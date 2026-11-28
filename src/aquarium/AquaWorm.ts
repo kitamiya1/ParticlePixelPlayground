@@ -264,6 +264,10 @@ export class Worm implements GrabCreature {
   get grip(): number {
     return this.spec.grip;
   }
+  /** 獲物（狙いで優先・少し遠くから挟める）・柔らかさ・接触の音 */
+  readonly prey = true;
+  readonly soft = 0.85;
+  readonly touchSound = 'soft' as const;
   /** 巣穴から出ている頭は少し遠くからでも挟める（スナモグリの触角と同じ）。外を這っている体はふつうの物と同じ */
   get bonus(): number {
     return this.nb > 0 ? 0.05 : 0.02;
@@ -2107,6 +2111,9 @@ export class Worm implements GrabCreature {
 export class WormGrip2 implements GrabCreature {
   primary = false;
   readonly bonus = 0;
+  readonly prey = true;
+  readonly soft = 0.85;
+  readonly touchSound = 'soft' as const;
   constructor(readonly worm: Worm) {}
   get name() {
     return this.worm.name;

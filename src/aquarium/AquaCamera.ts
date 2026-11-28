@@ -109,6 +109,14 @@ const MIN_ARM = 1.15;
 const RAISE_MAX = 0.84;
 /** 肩越し・一人称：頭の上の高さ・後ろへ引く最大・見下ろす角度・画角 */
 const CLOSE = { lift: 0.3, back: 0.2, down: 0.42, fov: 78 };
+/**
+ * ハサミ集中モードの一人称（カニの目線：2026-11-29。開発用設定ボードで変える）：fov = 縦の画角（度）・eyeUp / eyeFwd = 目の位置（体の座標。
+ * 体の中心から上・前へ m）・down = 前を見下ろす角（rad）・look = 見る先を作業している所（両方の鋏の間）へ寄せる割合・follow = 体に付いていく速さ（1 / 秒）・
+ * near = 近い切り取り面（m。鋏が目の前に来ても消えない）
+ */
+/** 冒険のカメラの調整値（開発用設定ボード）：follow = 注視点がカニを追う速さ（1 / 秒）・fov = ふだんの縦の画角（度） */
+export const CAM_TUNE = { follow: 8, fov: 55 };
+export const FP_TUNE = { fov: 74, eyeUp: 0.2, eyeFwd: 0.02, down: 0.7, look: 0.3, follow: 20, near: 0.012 };
 import type { VistaView } from './AquariumSpots';
 import type { CrabController } from './CrabController';
 
@@ -260,6 +268,18 @@ export class AquaCamera {
    * （寄せ具合は平滑化。戻すときも最後の位置からなめらかに）
    */
   work: V3 | null = null;
+  /**
+   * 一人称（集中モードのカメラの選択）：fp = 使う・fpW = 寄せ具合。fpSource = 目の位置と体の前・上（世界。main が CrabRig から渡す）。
+   * 画面のドラッグは見る向きを少しずらす（fpLook。離しても戻さない・集中モードを出ると 0）
+   */
+  fp = false;
+  fpW = 0;
+  fpSource: (() => { eye: V3; fwd: V3; up: V3 }) | null = null;
+  private fpYaw = 0;
+  private readonly fpPos: V3 = [0, 0, 0];
+  private readonly fpDir: V3 = [0, 0, 1];
+  private fpInit = false;
+  readonly fpLook = { yaw: 0, pitch: 0 };
   private workW = 0;
   private readonly workLast: V3 = [0, 0, 0];
 
@@ -419,7 +439,7 @@ export class AquaCamera {
 
     // 注視点はカニを追う（箱庭カメラ中も追っておき、戻したときに飛ばないようにする）。管の中は速く流れるので強めに追う
     const fast = c.region === 'drain' || c.region === 'return';
-    const kf = 1 - Math.exp(-dt * (fast ? 20 : 8));
+    const kf = 1 - Math.exp(-dt * (fast ? 20 : CAM_TUNE.follow));
     // 壁登り：注視点を面から離す（体の中心から面の外向きへ CLIMB_LIFT。腕が面のすぐそばから始まって壁へ食い込み、
     // カメラがカニに寄りすぎて壁しか見えなくなるのを防ぐ）。張り付く・離れるときはなめらかに
     this.climbW += ((c.climbing ? 1 : 0) - this.climbW) * (1 - Math.exp(-dt * 5));
@@ -533,7 +553,7 @@ export class AquaCamera {
     // 天井で止まったカメラは、それ以上上へ回した分だけ見下ろす
     if (this.lookDown > 1e-3) aim = tiltUp(next, aim, -this.lookDown * 0.85);
     // 見上げるほど画角を広げる（足もとのカニと上の景色が一緒に入る）。寄らされて近いときも少し広げる
-    const fov = 55 + 20 * smoothstep(0.05, 0.9, this.lookUp) + this.closeFov;
+    const fov = CAM_TUNE.fov + 20 * smoothstep(0.05, 0.9, this.lookUp) + this.closeFov;
     this.pose.fov = fov + (v?.fov ? (v.fov - fov) * Math.min(1, this.aimW / 0.62) : 0);
     // 地下：三人称の姿勢を近い視点（または肩越し）へ寄せる
     // （天井に張り付いている間は弱める：近い視点は「頭の上」＝天井の側に寄り、逆さのカニが画面の上の端へ逃げる。
@@ -550,6 +570,15 @@ export class AquaCamera {
     // カメラがカニに近いほど、カニを透かす（体の中心から 1.0 で 0、0.35 で最大）
     const P = this.pose.pos;
     this.crabFade = 0.75 * smoothstep(1.0, 0.35, Math.hypot(P[0] - c.x, P[1] - cy, P[2] - c.z));
+    // 一人称（集中モード）：目の位置へ寄せる（管の中では使わない）
+    const fpWant = this.fp && this.fpSource && c.region !== 'drain' && c.region !== 'return' ? 1 : 0;
+    this.fpW += (fpWant - this.fpW) * (1 - Math.exp(-dt * 7));
+    if (Math.abs(this.fpW - fpWant) < 1e-3) this.fpW = fpWant;
+    if (this.fpW > 1e-3) this.blendFp(c, dt, input);
+    else {
+      this.fpInit = false;
+      this.fpLook.yaw = this.fpLook.pitch = 0;
+    }
     this.sanitize(c);
   }
 
@@ -1185,8 +1214,60 @@ export class AquaCamera {
     return { free: Z, cutFrom, cutTo, passed };
   }
 
+  /**
+   * 一人称の姿勢：目（体の前上）から、体の前を少し見下ろす向きと作業している所（両方の鋏の間）の間を見る。目が地形・ガラスの中に
+   * 入りそうなら体の中心の側へ戻す（めり込まない）。体の移動・向きの変化には follow の速さで付いていく
+   */
+  private blendFp(c: CrabController, dt: number, input: Input) {
+    const S = this.fpSource!();
+    const T = FP_TUNE, w = this.world, region = this.region;
+    const center: V3 = [c.x, c.y + c.radius, c.z];
+    let eye: V3 = [S.eye[0], S.eye[1], S.eye[2]];
+    for (let k = 0; k < 6 && w.cameraSolid(eye[0], eye[1], eye[2], region) < 0.02; k++) eye = [eye[0] + (center[0] - eye[0]) * 0.35, eye[1] + (center[1] - eye[1]) * 0.35, eye[2] + (center[2] - eye[2]) * 0.35];
+    // 画面のドラッグ：見る向きを少しずらす
+    if (this.fpW > 0.5) {
+      this.fpLook.yaw = clamp(this.fpLook.yaw - input.dragDX * 0.004, -0.9, 0.9);
+      this.fpLook.pitch = clamp(this.fpLook.pitch + input.dragDY * 0.003, -0.6, 0.7);
+    }
+    // 体の前を down だけ見下ろした向き（体の上 up と前 fwd の面の中で）→ ずらし → 作業している所へ寄せる
+    const f = S.fwd, up = S.up;
+    const dn = T.down + this.fpLook.pitch, cd = Math.cos(dn), sd = Math.sin(dn);
+    let dir: V3 = unit([f[0] * cd - up[0] * sd, f[1] * cd - up[1] * sd, f[2] * cd - up[2] * sd]);
+    if (this.fpLook.yaw !== 0) {
+      // 体の上の軸まわりに回す
+      const a = this.fpLook.yaw, ca = Math.cos(a), sa = Math.sin(a);
+      const k = up, d = dir, kd = k[0] * d[0] + k[1] * d[1] + k[2] * d[2];
+      const cx = k[1] * d[2] - k[2] * d[1], cy = k[2] * d[0] - k[0] * d[2], cz = k[0] * d[1] - k[1] * d[0];
+      dir = unit([d[0] * ca + cx * sa + k[0] * kd * (1 - ca), d[1] * ca + cy * sa + k[1] * kd * (1 - ca), d[2] * ca + cz * sa + k[2] * kd * (1 - ca)]);
+    }
+    const W = this.work;
+    if (W && T.look > 0) {
+      const wd = unit([W[0] - eye[0], W[1] - eye[1], W[2] - eye[2]]);
+      // （作業している所が目のすぐ下・後ろ寄りでも、前を見る向きを残す）
+      if (wd[0] * f[0] + wd[1] * f[1] + wd[2] * f[2] > -0.2) dir = unit([dir[0] + (wd[0] - dir[0]) * T.look, dir[1] + (wd[1] - dir[1]) * T.look, dir[2] + (wd[2] - dir[2]) * T.look]);
+    }
+    const kf = this.fpInit ? 1 - Math.exp(-dt * T.follow) : 1;
+    this.fpInit = true;
+    for (let i = 0; i < 3; i++) {
+      this.fpPos[i] += (eye[i] - this.fpPos[i]) * kf;
+      this.fpDir[i] += (dir[i] - this.fpDir[i]) * kf;
+    }
+    const d = unit([this.fpDir[0], this.fpDir[1], this.fpDir[2]]);
+    const e = smoothstep(0, 1, this.fpW), P = this.pose;
+    const tg: V3 = [this.fpPos[0] + d[0] * 2, this.fpPos[1] + d[1] * 2, this.fpPos[2] + d[2] * 2];
+    P.pos = [P.pos[0] + (this.fpPos[0] - P.pos[0]) * e, P.pos[1] + (this.fpPos[1] - P.pos[1]) * e, P.pos[2] + (this.fpPos[2] - P.pos[2]) * e];
+    P.target = [P.target[0] + (tg[0] - P.target[0]) * e, P.target[1] + (tg[1] - P.target[1]) * e, P.target[2] + (tg[2] - P.target[2]) * e];
+    P.fov += (T.fov - P.fov) * e;
+    this.crabFade *= 1 - e;
+    this.cut.on *= 1 - e;
+    // 移動の基準（スティックの前 = 画面の奥）：見ている向きの水平成分
+    const hl = Math.hypot(d[0], d[2]);
+    if (hl > 0.05) this.fpYaw = Math.atan2(-d[0], -d[2]);
+  }
+
   /** カメラ基準の移動に使う向き（どちらのカメラでも、いま見ている向き） */
   get yaw(): number {
+    if (this.mode === 'adventure' && this.fpW > 0.5) return this.fpYaw;
     if (this.mode === 'adventure') return this.adventure.yaw;
     // ガラス越し：カメラが水槽の外にいる間は、その向きが移動の基準（スティックの上 = 画面の奥 = ガラスから離れる向き）
     if (this.mode === 'observe') return this.region === 'tank' ? this.observe.yaw : this.adventure.yaw;

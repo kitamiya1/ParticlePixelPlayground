@@ -11,6 +11,8 @@ import { clamp, lerp, mulberry32, type Rng } from '../core/math';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 
 export interface Fish {
+  /** 遠くで間引いている間に溜めた時間（AquaLife.lodR） */
+  lodAcc?: number;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   heading: number;
@@ -140,6 +142,11 @@ export class AquaLife {
     return this.world.surfaceBelow(x, yFrom, z);
   }
 
+  /** 遠くの小魚の更新を間引く距離（0 = 間引かない。画質の設定）・間引いた数（検証） */
+  lodR = 0;
+  lodSkipped = 0;
+  private frameNo = 0;
+
   update(dt: number, threat: Threat) {
     if (dt <= 0) return;
     this.updateFish(dt, threat);
@@ -191,10 +198,24 @@ export class AquaLife {
   private updateFish(dt: number, t: Threat) {
     const w = this.world;
     for (const s of this.schools) s.a += (dt * s.speed * s.dir) / Math.max(1, (s.rx + s.rz) * 0.5);
+    this.frameNo++;
+    let fi = 0;
     for (const f of this.fish) {
+      // 遠くの小魚（カニから lodR より遠い）は 1 フレームおきに、溜めた時間でまとめて進める（交互に半分ずつ。近くは毎フレーム）
+      let dtF = dt;
+      fi++;
+      if (this.lodR > 0 && Math.hypot(f.x - t.x, f.z - t.z) > this.lodR) {
+        f.lodAcc = (f.lodAcc ?? 0) + dt;
+        if (((this.frameNo + fi) & 1) !== 0) {
+          this.lodSkipped++;
+          continue;
+        }
+        dtF = Math.min(0.1, f.lodAcc);
+        f.lodAcc = 0;
+      } else f.lodAcc = 0;
       if (this.caught.has(f)) continue;
       if (f.eat) {
-        this.sinkEaten(dt, f, 0.03);
+        this.sinkEaten(dtF, f, 0.03);
         continue;
       }
       const s = this.schools[f.school];
@@ -208,7 +229,7 @@ export class AquaLife {
       const ed = Math.hypot(ex, ey, ez);
       let fear = 0;
       const fr = (t.speed ?? 9) < SNEAK_SPEED ? SNEAK_FISH : FLEE_FISH;
-      f.alertT = ed < fr ? (f.alertT ?? 0) + dt : 0;
+      f.alertT = ed < fr ? (f.alertT ?? 0) + dtF : 0;
       if (ed < fr && f.alertT > NOTICE_FISH) {
         fear = 1 - ed / FLEE_FISH;
         const k = (fear * 9) / Math.max(ed, 0.1);
@@ -216,7 +237,7 @@ export class AquaLife {
         dy += ey * k * 0.5;
         dz += ez * k;
       }
-      f.fear += (fear - f.fear) * (1 - Math.exp(-dt * 6));
+      f.fear += (fear - f.fear) * (1 - Math.exp(-dtF * 6));
       const maxV = lerp(1.5, 4.2, f.fear);
       const dl = Math.hypot(dx, dy, dz);
       if (dl > maxV) {
@@ -224,13 +245,13 @@ export class AquaLife {
         dy *= maxV / dl;
         dz *= maxV / dl;
       }
-      const k = 1 - Math.exp(-dt * lerp(2.5, 7, f.fear));
+      const k = 1 - Math.exp(-dtF * lerp(2.5, 7, f.fear));
       f.vx += (dx - f.vx) * k;
       f.vy += (dy - f.vy) * k;
       f.vz += (dz - f.vz) * k;
-      f.x += f.vx * dt;
-      f.y += f.vy * dt;
-      f.z += f.vz * dt;
+      f.x += f.vx * dtF;
+      f.y += f.vy * dtF;
+      f.z += f.vz * dtF;
       // 岩・流木・底床・透明な管から押し戻す
       const d = w.contactSolid(f.x, f.y, f.z);
       if (d < 0.22) {
@@ -253,10 +274,10 @@ export class AquaLife {
       const sp = Math.hypot(f.vx, f.vz);
       if (sp > 0.05) {
         const h = Math.atan2(f.vx, f.vz);
-        f.heading = f.heading + wrap(h - f.heading) * (1 - Math.exp(-dt * 8));
+        f.heading = f.heading + wrap(h - f.heading) * (1 - Math.exp(-dtF * 8));
       }
-      f.pitch += (clamp(Math.atan2(f.vy, Math.max(sp, 0.2)), -0.6, 0.6) - f.pitch) * (1 - Math.exp(-dt * 5));
-      f.phase += dt * (7 + Math.hypot(f.vx, f.vy, f.vz) * 5 + f.fear * 10);
+      f.pitch += (clamp(Math.atan2(f.vy, Math.max(sp, 0.2)), -0.6, 0.6) - f.pitch) * (1 - Math.exp(-dtF * 5));
+      f.phase += dtF * (7 + Math.hypot(f.vx, f.vy, f.vz) * 5 + f.fear * 10);
     }
   }
 

@@ -77,7 +77,8 @@ export class AquariumDigFx {
   /** 区画ごとの植物（根元が同じ円盤をまとめた株。done = もう消した） */
   private readonly plantsByChunk = new Map<number, { x: number; y: number; z: number; idx: number[]; done: boolean }[]>();
   private readonly pebblesByChunk = new Map<number, number[]>();
-  private readonly hiddenPebble: Uint8Array;
+  /** 掘って・検証エリアの床の下で消した景色の小石（AquaDecor の密度で戻さない） */
+  readonly hiddenPebble: Uint8Array;
   /**
    * 根元の砂が無くなった景色の小石（番号）を、消す代わりに物理の物にして落とす（AquaDecor.pebbleLost。true = 引き受けた）。
    * 無い・false なら従来どおり消す

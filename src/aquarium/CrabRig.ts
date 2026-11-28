@@ -112,6 +112,8 @@ export interface RigGrip {
   grip?: number;
   analog?: boolean;
   c0?: number;
+  /** 挟んでいる物の柔らかさ（0..1。指が食い込み、少し揺れる） */
+  soft?: number;
 }
 
 /** 鋏の目標（ハサミ集中モード。AquaClawFocus が毎フレーム書く）：w = 寄せる重み（0..1）・p = 鋏の先を置く所（世界）・roll = 手首のひねり（rad） */
@@ -121,17 +123,24 @@ export interface ClawFocusTarget {
   roll: number;
 }
 
-/** 鋏を目標へ動かす速さの上限（m / 秒。狙いの補助・集中モードで腕が瞬間移動しない） */
-const IK_SPEED = 2.4;
-const OPEN_MAX = 0.62;
+/**
+ * 腕と鋏の見た目の調整値（開発用設定ボードで変える。ここの値が標準）：
+ * - ikSpeed：鋏を目標へ動かす速さの上限（m / 秒。狙いの補助・集中モードで腕が瞬間移動しない。変更前 2.4）
+ * - openMax：開ききった指の角度（rad。遠くからでも開いているのが形で分かるよう大きく。変更前 0.62）
+ * - aimSmooth：腕の向き（通常のモードのマウス・右スティック）を追う速さ（1 / 秒。変更前 12）
+ * - softSink：柔らかい物に指が食い込む量（触れた開きに対する割合）
+ */
+export const RIG_TUNE = { ikSpeed: 3.4, openMax: 0.95, aimSmooth: 22, softSink: 0.35 };
 
 /** 指の開き（rad）：挟んでいる = 物の太さ、閉じていく途中 = 近づく開き → 触れる開き、それ以外 = 閉じ具合のまま */
-function gripOpen(G: RigGrip): number {
+function gripOpen(G: RigGrip, sink = 0): number {
   const width = G.width ?? 0.16;
-  if (G.hold) return width * (1 - 0.12 * (G.grip ?? 1));
-  if (G.analog) return G.target ? lerp(OPEN_MAX, width, clamp(G.close / Math.max(0.05, G.c0 ?? 0.5), 0, 1)) : OPEN_MAX * (1 - G.close);
-  if (G.target) return lerp(G.pre ?? OPEN_MAX, width, G.close);
-  return OPEN_MAX * (1 - G.close);
+  const OM = RIG_TUNE.openMax;
+  // 挟んでいる：硬い物は太さで止まる（強く握るほど少し食い込む）。柔らかい物は深く食い込む（sink：食い込んでいく途中の値）
+  if (G.hold) return Math.max(0.02, width * (1 - 0.12 * (G.grip ?? 1) - sink));
+  if (G.analog) return G.target ? lerp(OM, width, clamp(G.close / Math.max(0.05, G.c0 ?? 0.5), 0, 1)) : OM * (1 - G.close);
+  if (G.target) return lerp(Math.max(G.pre ?? OM, OM * 0.9), width, G.close);
+  return OM * (1 - G.close);
 }
 
 export class CrabRig {
@@ -188,6 +197,9 @@ export class CrabRig {
   private readonly qHand = new THREE.Quaternion();
   private readonly mHand = new THREE.Matrix4();
   private gw = 0;
+  /** 柔らかい物への指の食い込み（右・左。rad の割合） */
+  private sinkR = 0;
+  private sinkL = 0;
   private readonly ik = [HOLD.yaw, HOLD.pitch, HOLD.fold];
   /** 構えた鋏の先・いま描いている鋏の先・鋏の付け根（世界）と、鋏を目標へ伸ばしきれなかった距離 */
   readonly anchor: [number, number, number] = [0, 0, 0];
@@ -473,7 +485,13 @@ export class CrabRig {
     const anchorL = clawTip(HOLD.yaw, HOLD.pitch, HOLD.fold, handTilt, [0, 0, 0]);
     // 腕の向き（armAim）：構えた鋏の先を体の右・上・下へずらす（体を回さなくても横・上・下の物へ鋏を向けられる）。
     // 左の鋏は armAimL（無ければ右と同じ向き：右スティックで両腕が同じ向きを指す）
-    const ka = 1 - Math.exp(-dt * 12);
+    const ka = 1 - Math.exp(-dt * RIG_TUNE.aimSmooth);
+    // 柔らかい物：触れてから指が食い込んでいく（硬い物は太さで止まる。抵抗の違いを動きに出す）・脈打つように少し揺れる
+    const ks = 1 - Math.exp(-dt * 7);
+    const sinkR = this.grip.hold ? (this.grip.soft ?? 0) * RIG_TUNE.softSink * (this.grip.grip ?? 1) : 0;
+    const sinkL = this.gripL.hold ? (this.gripL.soft ?? 0) * RIG_TUNE.softSink * (this.gripL.grip ?? 1) : 0;
+    this.sinkR += (sinkR - this.sinkR) * ks + (this.grip.hold ? Math.sin(this.t * 9.5) * 0.004 * (this.grip.soft ?? 0) : 0);
+    this.sinkL += (sinkL - this.sinkL) * ks + (this.gripL.hold ? Math.sin(this.t * 8.7) * 0.004 * (this.gripL.soft ?? 0) : 0);
     this.aimS.x += (this.armAim.x - this.aimS.x) * ka;
     this.aimS.y += (this.armAim.y - this.aimS.y) * ka;
     const aL = this.armAimL ?? this.armAim;
@@ -575,7 +593,7 @@ export class CrabRig {
   private limitT(prev: [number, number, number] | null, t: readonly number[], dt: number, sx: 1 | -1, k: number, ik: number[], c: number, hold: boolean): [number, number, number] {
     if (hold) return [t[0], t[1], t[2]];
     const p = prev ?? clawTipS(sx, k, ik[0], ik[1], ik[2], c, [0, 0, 0]);
-    const dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2], l = Math.hypot(dx, dy, dz), m = IK_SPEED * Math.max(dt, 1e-3);
+    const dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2], l = Math.hypot(dx, dy, dz), m = RIG_TUNE.ikSpeed * Math.max(dt, 1e-3);
     if (l <= m) return [t[0], t[1], t[2]];
     return [p[0] + (dx * m) / l, p[1] + (dy * m) / l, p[2] + (dz * m) / l];
   }
@@ -676,8 +694,10 @@ export class CrabRig {
       pitchA = lerp(pitchA, this.ik[1], gw);
       fold = lerp(fold, this.ik[2], gw);
       // 指の開き：物の太さに合わせて開いて近づき、触れた所で止まる（強く握るほど少し食い込む）
-      open = lerp(open, gripOpen(this.grip), gw);
+      open = lerp(open, gripOpen(this.grip, this.sinkR), gw);
       // 滑りそう：鋏が小刻みに震え、少し開きかける（離せば止まる）
+      // （鋏の先の位置は震える前の姿勢で決める：震えは見た目だけ。震えた先を集中モードの目標の補正・挟む判定に戻さない）
+      this.toWorld(clawTip(yawA, pitchA, fold, tilt, this.t3), this.pinch);
       const sh = this.grip.hold ? this.grip.shake : 0;
       if (sh > 0.01) {
         yawA += Math.sin(this.t * 47) * 0.035 * sh;
@@ -685,7 +705,7 @@ export class CrabRig {
         open += 0.12 * sh;
       }
     }
-    this.toWorld(clawTip(yawA, pitchA, fold, tilt, this.t3), this.pinch);
+    if (gw <= 0.001) this.toWorld(clawTip(yawA, pitchA, fold, tilt, this.t3), this.pinch);
     this.poseClaw(GRIP_SX, GRIP_K, CRAB_BONE.armR, CRAB_BONE.handR, CRAB_BONE.fingerR, yawA, pitchA, fold, open, tilt, this.rollR * gw, this.handQR);
   }
 
@@ -752,7 +772,9 @@ export class CrabRig {
       yawA = lerp(yawA, this.ikL[0], gw);
       pitchA = lerp(pitchA, this.ikL[1], gw);
       fold = lerp(fold, this.ikL[2], gw);
-      open = lerp(open, gripOpen(this.gripL), gw);
+      open = lerp(open, gripOpen(this.gripL, this.sinkL), gw);
+      // （鋏の先の位置は震える前の姿勢で決める：震えは見た目だけ。震えた先を集中モードの目標の補正・挟む判定に戻さない）
+      this.toWorld(clawTipS(1, k, yawA, pitchA, fold, tilt, this.t3), this.pinchL);
       const sh = this.gripL.hold ? this.gripL.shake : 0;
       if (sh > 0.01) {
         yawA += Math.sin(this.t * 43) * 0.035 * sh;
@@ -760,7 +782,7 @@ export class CrabRig {
         open += 0.12 * sh;
       }
     }
-    this.toWorld(clawTipS(1, k, yawA, pitchA, fold, tilt, this.t3), this.pinchL);
+    if (gw <= 0.001) this.toWorld(clawTipS(1, k, yawA, pitchA, fold, tilt, this.t3), this.pinchL);
     this.poseClaw(1, k, CRAB_BONE.armL, CRAB_BONE.handL, CRAB_BONE.fingerL, yawA, pitchA, fold, open, tilt, this.rollL * gw, this.handQL);
   }
 

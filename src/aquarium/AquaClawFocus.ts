@@ -51,17 +51,46 @@ export interface ClawCtl {
 
 export const emptyCtl = (): ClawCtl => ({ mx: 0, my: 0, dx: 0, dy: 0, lift: 0, liftD: 0, roll: 0, close: 0 });
 
-/** スティックを倒しきったときの鋏の速さ（m / 秒）・マウス 1 px あたりの動き（m）・ひねりの速さ（rad / 秒） */
-const SPEED = 0.34;
-const MOUSE_K = 0.0011;
-const ROLL_SPEED = 2.2;
+/**
+ * 集中モードの調整値（開発用設定ボードで変える。ここの値が標準。変更前の値は AquaTune.ts の「変更前」プリセット）
+ * - 腕：speed = スティックを倒しきったときの鋏の速さ（m / 秒。変更前 0.34）・accel / decel = 目標の速さへ寄る速さ（1 / 秒。60 以上 = すぐ）・
+ *   curve = 倒し量の曲線（1 = 比例。大きいほど小さく倒したときに遅い = 細かい作業）・mouseK = マウス 1 px の動き（m）・rollSpeed・liftK（高さの速さの割合）
+ * - 体の追従：腕を伸ばしきっても届かない向きへ押し続けたときだけ、体が寄る。follow = 寄る速さ（歩く速さに対する割合）・
+ *   followStart = 寄り始める押し込み（届かなかった割合）・followDelay = その状態が続く時間（秒）・followSmooth = 速さのならし（1 / 秒）・
+ *   terrainProbe = 寄る先の地形を先に調べて止める（変更前の方式。坂・段差で止まる原因だった）
+ * - 旋回：左右の腕の「届かない向き」の差（体の中心まわりのねじり）で向きを変える。turnGain・turnMax（rad / 秒）・turnStart（始める強さ）・
+ *   turnSingle（片方の腕だけのときの割合）・turnSmooth（1 / 秒）
+ * - カメラ：camZoom / camPitch = 入ったときに寄せる距離・仰角
+ * - 挟んでいる間：holdK = 腕の速さの割合・holdAccel = 加速と減速の上限（1 / 秒。60 = すぐ。なめらかに止めると、両方の鋏で持った物の
+ *   片方の腕だけが可動範囲の端で先に止まり、もう片方が滑って物をねじるので、既定はすぐ止める）
+ */
+export const FOCUS_TUNE = {
+  speed: 0.6,
+  accel: 45,
+  decel: 70,
+  curve: 1.35,
+  mouseK: 0.0013,
+  rollSpeed: 2.2,
+  liftK: 0.8,
+  follow: 0.2,
+  followStart: 0.5,
+  followDelay: 0.06,
+  followSmooth: 6,
+  terrainProbe: false,
+  turnGain: 1.6,
+  turnMax: 1.4,
+  turnStart: 0.2,
+  turnSingle: 0.3,
+  turnSmooth: 8,
+  camZoom: 2.0,
+  camPitch: 0.85,
+  holdK: 0.55,
+  holdAccel: 60,
+};
 /** 面からの高さ（surface の最低限）・挟んでいる間に目標をつかみ点から離せる距離・鋏どうしの最小の間 */
 const HOVER = 0.025;
 const LEAD = 0.07;
 const CLAW_GAP = 0.075;
-/** 集中モードのカメラ（触っていなければ寄せる距離・仰角） */
-const CAM_ZOOM = 2.0;
-const CAM_PITCH = 0.85;
 
 interface Side {
   key: 'R' | 'L';
@@ -71,6 +100,8 @@ interface Side {
   roll: number;
   /** 鋏の下の面の高さ（印に使う） */
   floor: number;
+  /** 動かす速さ（入力の向き：右・前・高さ。m / 秒。加速・減速でならす） */
+  v: V3;
 }
 
 export class ClawFocus {
@@ -78,8 +109,8 @@ export class ClawFocus {
   /** 集中モードへ寄せている割合（0..1） */
   w = 0;
   scheme: FocusScheme = 'surface';
-  readonly R: Side = { key: 'R', p: [0, 0, 0], lift: 0, roll: 0, floor: 0 };
-  readonly L: Side = { key: 'L', p: [0, 0, 0], lift: 0, roll: 0, floor: 0 };
+  readonly R: Side = { key: 'R', p: [0, 0, 0], lift: 0, roll: 0, floor: 0, v: [0, 0, 0] };
+  readonly L: Side = { key: 'L', p: [0, 0, 0], lift: 0, roll: 0, floor: 0, v: [0, 0, 0] };
   /** 入る前のカメラ（戻す先）と、入ってから / 戻ってからの時間・カメラを触ったか */
   private saved: { zoom: number; pitch: number } | null = null;
   private camT = 0;
@@ -94,9 +125,15 @@ export class ClawFocus {
   private last: { x: number; y: number; z: number; h: number } | null = null;
   /** いま動かしている鋏を操作しているか（move の中） */
   private pushing = false;
-  /** 腕を伸ばしきってもまだ届かない量（水平。このフレーム）と、カニが寄る向き（世界の x, z。長さ = 寄る強さ 0..1。平滑化） */
-  private readonly reachPush: [number, number] = [0, 0];
+  /** 腕を伸ばしきってもまだ届かない量（水平。このフレーム。左右それぞれ）と、カニが寄る向き（世界の x, z。長さ = 寄る強さ 0..1。平滑化） */
+  private readonly pushS: Record<'R' | 'L', [number, number]> = { R: [0, 0], L: [0, 0] };
   readonly bodyMove: [number, number] = [0, 0];
+  /** 体の向きを変える速さ（rad / 秒。+ = 上から見て反時計回り＝ heading が増える向き。main が heading へ足す） */
+  bodyTurn = 0;
+  /** 寄り始める条件を満たしている時間 */
+  private followT = 0;
+  /** 検証・表示：このフレームの、左右の届かない割合（右・前の世界の向き）・ねじり・並進 */
+  readonly pull = { R: [0, 0] as [number, number], L: [0, 0] as [number, number], tau: 0, lin: 0 };
   readonly stats = { enters: 0, exits: 0, clampReach: 0, clampSolid: 0, clampLead: 0, clampIk: 0, pushApart: 0 };
 
   constructor(
@@ -118,6 +155,10 @@ export class ClawFocus {
     const A = this.camera.adventure;
     this.last = null;
     this.bodyMove[0] = this.bodyMove[1] = 0;
+    this.bodyTurn = 0;
+    this.followT = 0;
+    this.R.v = [0, 0, 0];
+    this.L.v = [0, 0, 0];
     if (on) {
       this.stats.enters++;
       // 目標はいまの構え（挟んでいればつかみ点）から始める
@@ -198,7 +239,7 @@ export class ClawFocus {
       this.camera.work = null;
       return;
     }
-    this.reachPush[0] = this.reachPush[1] = 0;
+    this.pushS.R[0] = this.pushS.R[1] = this.pushS.L[0] = this.pushS.L[1] = 0;
     // カニが動いた・向きを変えた分だけ、何も挟んでいない鋏の目標も一緒に動かす（体に付いてくる。寄ったときに空いた鋏が
     // 置いた物を引っかけて倒さない）。挟んでいる鋏は物の所のまま
     const c = this.crab;
@@ -225,14 +266,7 @@ export class ClawFocus {
       this.separate();
       this.keepSpan();
     }
-    // 届かない向きへ押し続けている（このフレームに動かそうとした量のうち、届かずに止めた分の割合）：ゆっくり寄る
-    // （半分以上を止めたときだけ。最大でふだんの歩きの約 3 割）
-    const pl = Math.hypot(this.reachPush[0], this.reachPush[1]);
-    const push = pl / Math.max(SPEED * dt, 1e-4);
-    const want = push > 0.5 && this.on ? (Math.min(1, push - 0.5) * 0.32) / pl : 0;
-    const kb = 1 - Math.exp(-dt * 6);
-    this.bodyMove[0] += (this.reachPush[0] * want - this.bodyMove[0]) * kb;
-    this.bodyMove[1] += (this.reachPush[1] * want - this.bodyMove[1]) * kb;
+    this.bodyFollow(dt);
     for (const S of [this.R, this.L]) {
       const F = S.key === 'R' ? this.rig.focusR : this.rig.focusL;
       F.w = this.w;
@@ -242,6 +276,73 @@ export class ClawFocus {
       F.roll = S.roll;
     }
     this.camera.work = this.on ? [(this.R.p[0] + this.L.p[0]) / 2, (this.R.p[1] + this.L.p[1]) / 2, (this.R.p[2] + this.L.p[2]) / 2] : null;
+  }
+
+  /**
+   * 腕から体へ伝わる移動の要求（左右別々）：腕の可動範囲の端で止めた量（届かない量）を、このフレームに動かそうとした量で割った割合
+   * u（右・左）。並進 = u右 + u左（同じ向きなら足し合う・逆向きなら打ち消す）。旋回 = 前後の押し引きの差（u右・前 − u左・前）
+   * （右を手前へ・左を奥へ = 上から見て時計回り）。片方だけのときは turnSingle の割合。精密な作業（範囲の中で動かしている）では u = 0 なので
+   * 体は動かない。挟んだ物が強く引っ張られている（ばねが伸びている）間は旋回を弱める（物・地形を無視して回らない）
+   */
+  private bodyFollow(dt: number) {
+    const T = FOCUS_TUNE, c = this.crab;
+    const norm = Math.max(T.speed * dt, 1e-4);
+    let lx = 0, lz = 0, tau = 0, active = 0;
+    // 体の前（世界）：旋回は左右の腕の前後の押し引きの差だけで決める（右を奥・左を手前 = 反時計回り、右を手前・左を奥 = 時計回り）。
+    // 横へ押した分は回さない（片方の腕を横へ伸ばしたときに体が回り始めない）
+    const hfx = Math.sin(c.heading), hfz = Math.cos(c.heading);
+    for (const S of [this.R, this.L]) {
+      const P = this.pushS[S.key];
+      const ux = P[0] / norm, uz = P[1] / norm;
+      this.pull[S.key][0] = ux;
+      this.pull[S.key][1] = uz;
+      if (Math.hypot(ux, uz) > 0.05) active++;
+      lx += ux;
+      lz += uz;
+      const fwd = ux * hfx + uz * hfz;
+      tau += S.key === 'R' ? fwd : -fwd;
+    }
+    if (active === 1) tau *= T.turnSingle;
+    const ll = Math.hypot(lx, lz);
+    this.pull.tau = tau;
+    this.pull.lin = ll;
+    // 並進：届かない割合が followStart を越えた状態が followDelay 続いたら、越えた分に応じて寄る（最大 follow）
+    this.followT = this.on && ll > T.followStart ? this.followT + dt : 0;
+    const want = this.followT >= T.followDelay && ll > 1e-4 ? (clamp((ll - T.followStart) / Math.max(0.05, 1 - T.followStart), 0, 1) * T.follow) / ll : 0;
+    // （寄り始めはなめらかに、押すのをやめたら速く止める：離した後に体が流れて鋏が行き過ぎない）
+    // （物を挟んでいる間は止まるのもなめらかに：体だけが急に止まると、持った物が勢いで回る）
+    const holdingAny = this.grabR.state === 'holding' || this.grabL.state === 'holding';
+    const kb = 1 - Math.exp(-dt * (want > 0 || holdingAny ? T.followSmooth : T.followSmooth * 5));
+    this.bodyMove[0] += (lx * want - this.bodyMove[0]) * kb;
+    this.bodyMove[1] += (lz * want - this.bodyMove[1]) * kb;
+    // 旋回：ねじりが turnStart を越えた分 × turnGain（最大 turnMax）。挟んだ物のばねが伸びている間は弱める
+    let st = 0;
+    for (const G of [this.grabR, this.grabL]) if (G.state === 'holding') st = Math.max(st, G.stretch);
+    const hold = clamp(1 - (st - 0.04) / 0.08, 0, 1);
+    const mag = Math.max(0, Math.abs(tau) - T.turnStart);
+    const w = this.on ? Math.sign(tau) * Math.min(T.turnMax, mag * T.turnGain) * hold : 0;
+    // （回り始めはなめらかに、押すのをやめたら速く止める）
+    this.bodyTurn += (w - this.bodyTurn) * (1 - Math.exp(-dt * (Math.abs(w) >= Math.abs(this.bodyTurn) ? T.turnSmooth : T.turnSmooth * 4)));
+    if (Math.abs(this.bodyTurn) < 1e-4 && w === 0) this.bodyTurn = 0;
+  }
+
+  /** 入力（スティックの倒し量 m）→ 動かす速さ：倒し量の曲線・加速・減速 */
+  private velocity(S: Side, c: ClawCtl, dt: number) {
+    const T = FOCUS_TUNE;
+    const mag = Math.hypot(c.mx, c.my);
+    const k = mag > 1e-4 ? Math.pow(Math.min(1, mag), T.curve) / mag : 0;
+    // （挟んでいる間は少し遅く・なめらかに：持った物を振り回して暴れさせない）
+    const held = (S.key === 'R' ? this.grabR : this.grabL).state === 'holding';
+    const sp = T.speed * (held ? T.holdK : 1);
+    const want: V3 = [c.mx * k * sp, c.my * k * sp, clamp(c.lift, -1, 1) * sp * T.liftK];
+    for (let i = 0; i < 3; i++) {
+      const v = S.v[i], t = want[i];
+      // 速くする向き（同じ向きでより速く）は accel、遅くする・向きを変えるは decel
+      let rate = Math.sign(t) === Math.sign(v) && Math.abs(t) > Math.abs(v) ? T.accel : T.decel;
+      if (held) rate = Math.min(rate, T.holdAccel);
+      S.v[i] = rate >= 60 ? t : v + (t - v) * (1 - Math.exp(-rate * dt));
+      if (Math.abs(S.v[i]) < 1e-5 && t === 0) S.v[i] = 0;
+    }
   }
 
   /** 方式ごとに目標を動かし、届く範囲・体・地形・挟んだ物で止める */
@@ -257,9 +358,11 @@ export class ClawFocus {
     const p = S.p;
     // （操作して動かしている鋏だけが、届かないときにカニを寄せる）
     this.pushing = Math.abs(c.mx) + Math.abs(c.my) + Math.abs(c.lift) > 0.05 || Math.abs(c.dx) + Math.abs(c.dy) + Math.abs(c.liftD) > 0.5;
-    const sx = c.mx * SPEED * dt + c.dx * MOUSE_K, sy = c.my * SPEED * dt - c.dy * MOUSE_K;
-    const lift = c.lift * SPEED * 0.8 * dt - c.liftD * MOUSE_K;
-    S.roll = clamp(S.roll + c.roll * ROLL_SPEED * dt, -1.3, 1.3);
+    this.velocity(S, c, dt);
+    const MK = FOCUS_TUNE.mouseK;
+    const sx = S.v[0] * dt + c.dx * MK, sy = S.v[1] * dt - c.dy * MK;
+    const lift = S.v[2] * dt - c.liftD * MK;
+    S.roll = clamp(S.roll + c.roll * FOCUS_TUNE.rollSpeed * dt, -1.3, 1.3);
     // （床の上での、入力どおりの動き：段を越える判定に）
     const mx = rx * sx + fx * sy, mz = rz * sx + fz * sy, ml = Math.hypot(mx, mz);
     const px0 = p[0], pz0 = p[2];
@@ -337,26 +440,35 @@ export class ClawFocus {
         const k = Math.min(1, (err - 0.012) / el) * 0.6;
         p[0] += ex * k; p[1] += ey * k; p[2] += ez * k;
         if (this.pushing) {
-          this.reachPush[0] -= ex * k;
-          this.reachPush[1] -= ez * k;
+          this.pushS[S.key][0] -= ex * k;
+          this.pushS[S.key][1] -= ez * k;
         }
         this.stats.clampIk++;
       }
     }
-    // 体の座標で、前の半分・体の横の範囲に留める（腕が体の後ろ・反対側へ回り込まない）
+    // 体の座標で、前の半分・体の横の範囲に留める（腕が体の後ろ・反対側へ回り込まない）。止めた分も体へ伝える
+    // （腕を手前へ引ききった = 体を後ろへ・反対側へ寄せきった = 横へ。左右の差で旋回）
     const b = rig.worldToBody(p, [0, 0, 0]);
     const sx = S.key === 'R' ? -1 : 1;
+    const b0x = b[0], b0z = b[2];
     b[0] = sx < 0 ? Math.min(b[0], 0.16) : Math.max(b[0], -0.16);
     b[2] = Math.max(b[2], 0.12);
-    rig.bodyToWorld(b, p);
+    if (b[0] !== b0x || b[2] !== b0z) {
+      const qx = p[0], qz = p[2];
+      rig.bodyToWorld(b, p);
+      if (this.pushing) {
+        this.pushS[S.key][0] += qx - p[0];
+        this.pushS[S.key][1] += qz - p[2];
+      }
+    } else rig.bodyToWorld(b, p);
     // 付け根から腕の長さまで
     let dx = p[0] - sh[0], dy = p[1] - sh[1], dz = p[2] - sh[2], dl = Math.hypot(dx, dy, dz);
     if (dl > reach) {
       const kk = reach / dl;
       // 届かない分（水平）：カニが少しずつそちらへ寄る（bodyPush。その場に留まるのが基本で、腕を伸ばしきったときだけ）
       if (this.pushing) {
-        this.reachPush[0] += dx * (1 - kk);
-        this.reachPush[1] += dz * (1 - kk);
+        this.pushS[S.key][0] += dx * (1 - kk);
+        this.pushS[S.key][1] += dz * (1 - kk);
       }
       p[0] = sh[0] + dx * kk; p[1] = sh[1] + dy * kk; p[2] = sh[2] + dz * kk;
       this.stats.clampReach++;
@@ -456,7 +568,7 @@ export class ClawFocus {
       return;
     }
     const k = 1 - Math.exp(-dt * 5);
-    const goal = this.on ? { zoom: Math.min(A.zoom, CAM_ZOOM), pitch: Math.max(A.pitch, CAM_PITCH) } : this.restore;
+    const goal = this.on ? { zoom: Math.min(A.zoom, FOCUS_TUNE.camZoom), pitch: Math.max(A.pitch, FOCUS_TUNE.camPitch) } : this.restore;
     if (!goal) return;
     A.zoom += (goal.zoom - A.zoom) * k;
     A.pitch += (goal.pitch - A.pitch) * k;
@@ -465,7 +577,7 @@ export class ClawFocus {
   /** 検証・表示用：いまの目標（右・左） */
   snapshot() {
     const r = (v: number) => +v.toFixed(3);
-    return { on: this.on, w: r(this.w), scheme: this.scheme, R: this.R.p.map(r), L: this.L.p.map(r), liftR: r(this.R.lift), liftL: r(this.L.lift), rollR: r(this.R.roll), rollL: r(this.L.roll) };
+    return { on: this.on, w: r(this.w), scheme: this.scheme, R: this.R.p.map(r), L: this.L.p.map(r), liftR: r(this.R.lift), liftL: r(this.L.lift), rollR: r(this.R.roll), rollL: r(this.L.roll), bodyMove: this.bodyMove.map(r), bodyTurn: r(this.bodyTurn), tau: r(this.pull.tau), lin: r(this.pull.lin) };
   }
 }
 
@@ -569,6 +681,13 @@ export class ClawMarks {
  * ドラッグ = 鋏の高さ・奥行き）。開閉は押している間閉じる（設定でたたくたびに切り替える方式にもできる）。右上に「通常へ」のボタン。
  * 指は Input.claim で 1 本ずつ持つ（4 本以上を同時に使える。押したまま指が外れても、離すまで同じ操作）
  */
+/**
+ * スマホのスティックの調整値（開発用設定ボード）：dead = 中央の効かない範囲（半径に対する割合）・radius = 倒しきる半径（スティックの幅に対する割合。
+ * 小さいほど少しの指の動きで倒しきる = 感度が高い）・tapMs / tapPx = 「たたく」とみなす時間と動き（2 本指の操作：スティックを素早くたたくと、
+ * その側のハサミを開閉する。たたいて切り替える方式のとき）
+ */
+export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12 };
+
 export class FocusTouch {
   readonly root: HTMLElement;
   /** 入力（AquaClawFocus へ渡す）：スティック（x = 右, y = 上）・高さのつまみの速さ・開閉 */
@@ -579,6 +698,10 @@ export class FocusTouch {
   mode: 'hold' | 'toggle' = 'hold';
   /** 押している指の数（自動検証） */
   fingers = 0;
+  /** スティックをたたいて開閉した回数（自動検証） */
+  stickTaps = 0;
+  /** 視点の切り替え（集中モードのカメラ ↔ 一人称） */
+  onCamera: () => void = () => {};
   private readonly latch = { L: false, R: false };
   private readonly held = { L: 0, R: 0 };
 
@@ -593,7 +716,8 @@ export class FocusTouch {
       <button class="fclose L" type="button" data-k="L" aria-label="左のハサミを閉じる"><span class="face">左</span></button>
       <button class="fclose R" type="button" data-k="R" aria-label="右のハサミを閉じる"><span class="face">右</span></button>
       <button class="fexit" type="button" aria-label="通常のモードへ戻る">通常へ</button>
-      <button class="fscheme" type="button" aria-label="腕の動かし方を切り替える">動かし方</button>`;
+      <button class="fscheme" type="button" aria-label="腕の動かし方を切り替える">動かし方</button>
+      <button class="fcam" type="button" aria-label="視点を切り替える（集中のカメラ / 一人称）">視点</button>`;
     document.body.appendChild(this.root);
     for (const k of ['L', 'R'] as const) {
       this.bindStick(this.root.querySelector<HTMLElement>(`.fstick.${k}`)!, k);
@@ -611,6 +735,7 @@ export class FocusTouch {
     };
     tap('.fexit', onExit);
     tap('.fscheme', onScheme);
+    tap('.fcam', () => this.onCamera());
     input.onReset(() => this.reset());
   }
 
@@ -634,6 +759,35 @@ export class FocusTouch {
   setMode(m: 'hold' | 'toggle') {
     this.mode = m;
     this.latch.L = this.latch.R = false;
+    this.sync();
+  }
+
+  /**
+   * 実際に挟んでいるか（ゲームの側から毎フレーム）：ボタンの見た目を「閉じる指示を受けた」（shut）と「挟んでいる」（held）で分ける。
+   * スティックの輪にも挟んでいる印（視線をボタンへ移さなくても、親指の下で分かる）
+   */
+  setHeld(k: 'L' | 'R', on: boolean) {
+    this.root.querySelector(`.fclose.${k}`)?.classList.toggle('held', on);
+    this.root.querySelector(`.fstick.${k}`)?.classList.toggle('held', on);
+  }
+
+  /** 視点のボタンの表示（一人称のとき on） */
+  setCamera(fp: boolean) {
+    this.root.querySelector('.fcam')?.classList.toggle('on', fp);
+  }
+
+  /** ボタンを押した瞬間の反応（短く光って沈む。入力を受けた印） */
+  private flash(el: Element) {
+    el.classList.remove('press');
+    void (el as HTMLElement).offsetWidth;
+    el.classList.add('press');
+    window.setTimeout(() => el.classList.remove('press'), 170);
+  }
+
+  /** たたいて切り替える：その側を開く ↔ 閉じる（スティック・ボタン共通） */
+  private toggleLatch(k: 'L' | 'R') {
+    this.latch[k] = !this.latch[k];
+    this.flash(this.root.querySelector(`.fclose.${k}`)!);
     this.sync();
   }
 
@@ -661,6 +815,7 @@ export class FocusTouch {
       this.held[k]++;
       if (this.mode === 'toggle') this.latch[k] = !this.latch[k];
       btn.classList.add('on');
+      this.flash(btn);
       this.input.claim(e, {
         end: () => {
           this.held[k] = Math.max(0, this.held[k] - 1);
@@ -676,7 +831,9 @@ export class FocusTouch {
   private bindStick(base: HTMLElement, k: 'L' | 'R') {
     const knob = base.querySelector<HTMLElement>('.knob')!;
     let id = -1;
-    const R = () => base.getBoundingClientRect().width * 0.36;
+    // （たたく判定：押した時刻と、押した所からの最大の動き）
+    let t0 = 0, ox = 0, oy = 0, moved = 0;
+    const R = () => base.getBoundingClientRect().width * FTOUCH_TUNE.radius;
     const update = (e: PointerEvent) => {
       const r = base.getBoundingClientRect();
       const s = this.input.pointerScale;
@@ -688,8 +845,11 @@ export class FocusTouch {
         dy *= rr / len;
       }
       knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-      const dead = len / rr < 0.1;
-      this.stick[k] = dead ? { x: 0, y: 0 } : { x: dx / rr, y: -dy / rr };
+      const dead = len / rr < FTOUCH_TUNE.dead;
+      moved = Math.max(moved, Math.hypot(e.clientX - ox, e.clientY - oy) * s);
+      // （中央の効かない範囲の外から 0 → 1 へつなぐ：境目で急に速くならない）
+      const kk = dead ? 0 : (len / rr - FTOUCH_TUNE.dead) / Math.max(0.05, 1 - FTOUCH_TUNE.dead) / Math.max(1e-6, len / rr);
+      this.stick[k] = dead ? { x: 0, y: 0 } : { x: (dx / rr) * kk, y: (-dy / rr) * kk };
     };
     base.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -697,6 +857,10 @@ export class FocusTouch {
       if (id !== -1) this.input.release(id);
       const mine = e.pointerId;
       id = mine;
+      t0 = performance.now();
+      ox = e.clientX;
+      oy = e.clientY;
+      moved = 0;
       capture(base, mine);
       base.classList.add('on');
       this.input.claim(e, {
@@ -707,6 +871,11 @@ export class FocusTouch {
           knob.style.transform = '';
           base.classList.remove('on');
           this.stick[k] = { x: 0, y: 0 };
+          // 素早くたたいた（ほとんど動かさずに離した）：たたいて切り替える方式なら、その側のハサミを開閉する（2 本指でも開閉できる）
+          if (this.mode === 'toggle' && performance.now() - t0 < FTOUCH_TUNE.tapMs && moved < FTOUCH_TUNE.tapPx) {
+            this.stickTaps++;
+            this.toggleLatch(k);
+          }
           this.sync();
         },
       });

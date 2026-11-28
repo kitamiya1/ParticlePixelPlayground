@@ -396,6 +396,134 @@ export class AquaAudio {
     this.stats.plays++;
   }
 
+  // ---------------- 鋏の音（2026-11-29：空振り・接触・滑り・解放。左右の鋏で音の位置を変える） ----------------
+
+  /** 音の位置（−1 = 左 … 1 = 右）の出口。StereoPanner が無い環境はそのまま */
+  private outAt(pan: number): AudioNode {
+    const ctx = this.ctx!;
+    if (typeof ctx.createStereoPanner !== 'function') return this.master!;
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    p.connect(this.master!);
+    return p;
+  }
+
+  /** 何も挟まずに閉じきった：硬いカチッ（2 つの短い破裂） */
+  clawShut(pan = 0, big = true) {
+    if (!this.canPlay()) return;
+    const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
+    this.noiseBurst(now, 0.016, big ? 3600 : 4300, 5, 0.16, out);
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(big ? 2300 : 2800, now);
+    o.frequency.exponentialRampToValueAtTime(big ? 1500 : 1900, now + 0.02);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 2400;
+    f.Q.value = 6;
+    const g = this.env(now, 0.001, 0.028, 0.05);
+    o.connect(f).connect(g).connect(out);
+    o.start(now);
+    o.stop(now + 0.04);
+    this.noiseBurst(now + 0.012, 0.012, 5200, 4, 0.06, out);
+    this.stats.plays++;
+  }
+
+  /**
+   * 物を挟んだ瞬間の接触の音（材質ごと）：stone = コツッ、shell = カチ（高め）、wood = コトッ（低め）、plant = クシュッ、
+   * soft = 柔らかく湿った音（生き物）。k = 強さ（0..1。握る強さ・挟んだ速さ）
+   */
+  clawTouch(kind: 'stone' | 'shell' | 'plant' | 'soft' | 'wood', pan = 0, k = 0.7) {
+    if (!this.canPlay()) return;
+    const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
+    const v = 0.55 + 0.45 * Math.max(0, Math.min(1, k)), jit = 0.92 + Math.random() * 0.16;
+    const tone = (type: OscillatorType, f0: number, f1: number, len: number, vol: number, q = 0) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0 * jit, now);
+      o.frequency.exponentialRampToValueAtTime(f1 * jit, now + len);
+      const g = this.env(now, 0.002, len, vol * v);
+      if (q > 0) {
+        const f = ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = f0;
+        f.Q.value = q;
+        o.connect(f).connect(g).connect(out);
+      } else o.connect(g).connect(out);
+      o.start(now);
+      o.stop(now + len + 0.02);
+    };
+    if (kind === 'stone') {
+      this.noiseBurst(now, 0.03, 1700 * jit, 3, 0.16 * v, out);
+      tone('triangle', 880, 520, 0.05, 0.09);
+    } else if (kind === 'shell') {
+      this.noiseBurst(now, 0.022, 2900 * jit, 4, 0.13 * v, out);
+      tone('triangle', 1500, 980, 0.04, 0.07);
+    } else if (kind === 'wood') {
+      this.noiseBurst(now, 0.04, 850 * jit, 2.2, 0.15 * v, out);
+      tone('sine', 420, 300, 0.07, 0.1);
+    } else if (kind === 'plant') {
+      this.noiseBurst(now, 0.06, 3200 * jit, 1.1, 0.1 * v, out);
+      this.noiseBurst(now + 0.025, 0.05, 4600 * jit, 1.4, 0.06 * v, out);
+    } else {
+      this.noiseBurst(now, 0.085, 520 * jit, 1.3, 0.13 * v, out);
+      tone('sine', 240, 120, 0.1, 0.08);
+      this.bubble(now + 0.05, 0.035);
+    }
+    this.stats.plays++;
+  }
+
+  /** 手放した：控えめなパチッ（指が開く音と小さな水の動き） */
+  clawRelease(pan = 0, held = true) {
+    if (!this.canPlay()) return;
+    const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
+    this.noiseBurst(now, 0.022, 2500, 2.4, held ? 0.08 : 0.04, out);
+    this.noiseBurst(now + 0.01, 0.018, 1400, 2, held ? 0.05 : 0.025, out);
+    if (held) this.bubble(now + 0.03, 0.03);
+    this.stats.plays++;
+  }
+
+  /** 鋏の滑り・きしみ（左右それぞれ・続く音）：ノイズ → 狭い帯域（揺らす）→ 音量。level 0 で止める */
+  private creak: Record<'R' | 'L', { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode | null; lfo: OscillatorNode } | null> = { R: null, L: null };
+
+  /** 毎フレーム：level = 滑りそうな度合い（0..1）。演出と物理の滑り（つかみ点の滑り・滑り落ちるまでの時間）は同じ値 */
+  setClawStrain(side: 'R' | 'L', level: number, pan = 0) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    let c = this.creak[side];
+    const on = this.canPlay() && level > 0.04;
+    if (!c && !on) return;
+    if (!c) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 900;
+      filter.Q.value = 9;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      // きしみ：帯域の高さを小刻みに揺らす（爪が表面を引っかく感じ）
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 23;
+      const lg = ctx.createGain();
+      lg.gain.value = 260;
+      lfo.connect(lg).connect(filter.frequency);
+      src.connect(filter).connect(gain);
+      if (pan) gain.connect(pan).connect(this.master);
+      else gain.connect(this.master);
+      src.start();
+      lfo.start();
+      c = this.creak[side] = { src, filter, gain, pan, lfo };
+    }
+    const t = ctx.currentTime, L = on ? Math.min(1, level) : 0;
+    c.gain.gain.setTargetAtTime(L * L * 0.09, t, 0.04);
+    c.filter.frequency.setTargetAtTime(650 + L * 1100, t, 0.05);
+    c.lfo.frequency.setTargetAtTime(14 + L * 22, t, 0.1);
+    if (c.pan) c.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.05);
+  }
+
   /** 音量の包絡（立ち上がり a 秒・全体 len 秒、最大 peak） */
   private env(now: number, a: number, len: number, peak: number): GainNode {
     const g = this.ctx!.createGain();
@@ -405,8 +533,8 @@ export class AquaAudio {
     return g;
   }
 
-  /** 短いノイズ（帯域 freq・鋭さ q） */
-  private noiseBurst(now: number, len: number, freq: number, q: number, vol: number) {
+  /** 短いノイズ（帯域 freq・鋭さ q・出口 out = 既定は全体の音量） */
+  private noiseBurst(now: number, len: number, freq: number, q: number, vol: number, out: AudioNode | null = null) {
     const ctx = this.ctx!;
     const s = ctx.createBufferSource();
     s.buffer = this.noiseBuf;
@@ -415,7 +543,7 @@ export class AquaAudio {
     f.frequency.value = freq;
     f.Q.value = q;
     const g = this.env(now, 0.003, len, vol);
-    s.connect(f).connect(g).connect(this.master!);
+    s.connect(f).connect(g).connect(out ?? this.master!);
     s.start(now, Math.random() * 0.5);
     s.stop(now + len + 0.02);
   }

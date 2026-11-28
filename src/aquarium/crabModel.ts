@@ -85,6 +85,9 @@ const COL = {
   claw: hex('#a7432a'),
   clawLight: hex('#d9895a'),
   fingerTip: hex('#efe1c8'),
+  /** 鋏の指の内側（向き合う面。明るい）・外側（暗い） */
+  clawInner: hex('#f2cf9c'),
+  clawOuter: hex('#7a2a1a'),
   eye: hex('#141012'),
   eyeGlint: hex('#e8eef2'),
   stalk: hex('#c0643c'),
@@ -210,15 +213,18 @@ function clawParts(): CrabPart[] {
       const fixed = sdCapsule(x, y, z, 0, -0.022 * k, 0.12 * k, 0.004 * k, -0.018 * k, 0.2 * k, 0.02 * k, 0.006 * k);
       return smin(palm, fixed, 0.02 * k) - noise3(x * 50, y * 50, z * 50, 5) * 0.002;
     };
+    // 指の内側（向き合う面）は明るく、外側は暗く：開いていると明るい「口」が見え、閉じると暗い輪郭だけになる（形で開閉が分かる）
     const handColor = (_x: number, y: number, z: number, _nx: number, ny: number): RGB => {
-      if (z > 0.16 * k) return COL.fingerTip;
+      if (z > 0.11 * k && ny > 0.25 && y > -0.034 * k) return z > 0.17 * k ? COL.fingerTip : COL.clawInner;
+      if (z > 0.175 * k) return COL.fingerTip;
+      if (z > 0.11 * k) return COL.clawOuter;
       if (ny < -0.3 || y < -0.025 * k) return mixRGB(COL.clawLight, COL.under, 0.4);
       return mixRGB(COL.claw, COL.shellLight, Math.max(0, ny) * 0.5);
     };
     parts.push({ bone: hand, sdf: handSdf, box: box(-0.05 * k, -0.07 * k, -0.04 * k, 0.05 * k, 0.07 * k, 0.23 * k), cell: 0.011, color: handColor, grain: 0.35 });
     // 可動指（付け根 = ボーンの原点。下向きに少し曲がる）
     const fingerSdf: Sdf = (x, y, z) => smin(sdCapsule(x, y, z, 0, 0, 0, 0, 0.004 * k, 0.045 * k, 0.017 * k, 0.012 * k), sdCapsule(x, y, z, 0, 0.004 * k, 0.045 * k, 0, -0.01 * k, 0.085 * k, 0.012 * k, 0.005 * k), 0.006);
-    const fingerColor = (_x: number, _y: number, z: number): RGB => (z > 0.045 * k ? COL.fingerTip : COL.claw);
+    const fingerColor = (_x: number, _y: number, z: number, _nx: number, ny: number): RGB => (ny < -0.25 && z > 0.012 * k ? (z > 0.06 * k ? COL.fingerTip : COL.clawInner) : z > 0.07 * k ? COL.fingerTip : COL.clawOuter);
     parts.push({ bone: finger, sdf: fingerSdf, box: box(-0.03 * k, -0.035 * k, -0.03 * k, 0.03 * k, 0.035 * k, 0.11 * k), cell: 0.009, color: fingerColor, grain: 0.2 });
   }
   return parts;
