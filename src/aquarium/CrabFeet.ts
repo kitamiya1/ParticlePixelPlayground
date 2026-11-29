@@ -31,7 +31,7 @@
 
 import * as THREE from 'three';
 import { CLIMBABLE, type AquariumWorld } from './AquariumWorld';
-import { LEGS, legTip } from './crabModel';
+import { LEGS, legTip, type LegSpec } from './crabModel';
 
 type V3 = [number, number, number];
 
@@ -246,7 +246,7 @@ export class CrabFeet {
    * 1 フレーム進める。root = 根（体の向き・位置。補正の前）、bodyY = 胴体の高さ（根の座標）、
    * vel = カニの速さ（世界）、grounded = 接地 / 張り付いている、climbN = 張り付いている面の向き（張り付いていなければ null）
    */
-  update(dt: number, root: THREE.Matrix4, bodyY: number, vel: V3, grounded: boolean, climbN: readonly number[] | null, hint: LedgeHint | null = null, faceHint: FaceSeek | null = null, sync: GaitSync | null = null) {
+  update(dt: number, root: THREE.Matrix4, bodyY: number, vel: V3, grounded: boolean, climbN: readonly number[] | null, hint: LedgeHint | null = null, faceHint: FaceSeek | null = null, sync: GaitSync | null = null, legs: readonly LegSpec[] = LEGS) {
     const t0 = performance.now();
     this.stats.frames++;
     this.clock += dt;
@@ -305,7 +305,7 @@ export class CrabFeet {
     const lift = 0.04 + Math.min(0.035, speed * 0.008);
     // 付け根・理想の位置（休みの位置。先読みは探すときだけ足す）
     for (const sx of [1, -1] as const) {
-      LEGS.forEach((L, i) => {
+      legs.forEach((L, i) => {
         const f = this.feet[legIndex(sx, i)];
         this.toWorld(root, sx * L.hip[0], L.hip[1] + bodyY, L.hip[2], f.hip);
         const tip = legTip(L);

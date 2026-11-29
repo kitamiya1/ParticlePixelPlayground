@@ -29,12 +29,14 @@
 #dev-board .db-builtins button { background: #3a3550; border-color: #6d6390; }
 #dev-board .db-row { padding: 5px 0 6px; border-bottom: 1px solid #22373a; }
 #dev-board .db-row.changed { background: rgba(240, 169, 90, 0.06); }
+#dev-board .db-group > summary { padding: 6px; background: #23363a; border-bottom: 1px solid #3f5d5d; cursor: pointer; }
 #dev-board .db-top { display: flex; align-items: center; gap: 6px; }
 #dev-board .db-label { flex: 1; font-weight: 600; }
 #dev-board .db-ctl { display: flex; align-items: center; gap: 3px; }
 #dev-board .db-ctl input[type='number'] { width: 76px; padding: 3px 4px; text-align: right; }
 #dev-board .db-ctl input.bad { border-color: #e05050; background: #3a1414; }
 #dev-board .db-ctl input[type='checkbox'] { width: 22px; height: 22px; }
+#dev-board .db-ctl input[type='color'] { width: 38px; height: 26px; padding: 2px; cursor: pointer; }
 #dev-board .db-ctl small { color: #9bb; min-width: 26px; }
 #dev-board .db-reset { padding: 2px 6px; min-height: 24px; }
 #dev-board .db-in input[type='range'] { width: 100%; height: 26px; margin: 2px 0; accent-color: #5fb3a5; touch-action: pan-x; }

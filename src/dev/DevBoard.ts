@@ -45,7 +45,8 @@ export class DevBoard {
   private cat = '';
   private filter = '';
   private state: 'open' | 'min' | 'hidden' = 'open';
-  private readonly rows = new Map<string, { el: HTMLElement; range: HTMLInputElement | null; num: HTMLInputElement | null; chk: HTMLInputElement | null; seg: HTMLElement | null }>();
+  private readonly rows = new Map<string, { el: HTMLElement; range: HTMLInputElement | null; num: HTMLInputElement | null; chk: HTMLInputElement | null; seg: HTMLElement | null; color: HTMLInputElement | null }>();
+  private readonly openGroups = new Set<string>();
   private perfT = 0;
   private readonly records: { label: string; r: PerfRecord }[] = [];
 
@@ -346,9 +347,31 @@ export class DevBoard {
     list.innerHTML = '';
     this.rows.clear();
     const f = this.filter.toLowerCase();
+    const groups = new Map<string, HTMLDetailsElement>();
     for (const d of this.P.defs.values()) {
-      if (f ? !(d.label.toLowerCase().includes(f) || d.id.toLowerCase().includes(f) || d.desc.toLowerCase().includes(f)) : d.cat !== this.cat) continue;
-      list.appendChild(this.row(d));
+      if (f ? ![d.label, d.id, d.desc, d.cat, d.group ?? ''].some((s) => s.toLowerCase().includes(f)) : d.cat !== this.cat) continue;
+      if (!d.group) {
+        list.appendChild(this.row(d));
+        continue;
+      }
+      const key = JSON.stringify([d.cat, d.group]);
+      let group = groups.get(key);
+      if (!group) {
+        group = document.createElement('details');
+        group.className = 'db-group';
+        const summary = document.createElement('summary');
+        summary.textContent = d.group;
+        group.appendChild(summary);
+        group.open = !!f || this.openGroups.has(key);
+        group.addEventListener('toggle', () => {
+          if (f) return;
+          if (group!.open) this.openGroups.add(key);
+          else this.openGroups.delete(key);
+        });
+        groups.set(key, group);
+        list.appendChild(group);
+      }
+      group.appendChild(this.row(d));
     }
     this.renderPresets();
   }
@@ -358,13 +381,34 @@ export class DevBoard {
     el.className = 'db-row';
     el.dataset.id = d.id;
     const fmt = (v: number) => fmtNum(v, d.step);
+    const isColor = d.kind === 'color';
     const range = d.options ? `${d.options.map((o) => o[1]).join(' / ')}` : d.kind === 'bool' ? '入 / 切' : `${fmt(d.min)}〜${fmt(d.max)}`;
-    const defTxt = d.options ? d.options.find((o) => o[0] === d.def)?.[1] ?? fmt(d.def) : d.kind === 'bool' ? (d.def ? '入' : '切') : fmt(d.def);
+    const defTxt = d.options ? d.options.find((o) => o[0] === d.def)?.[1] ?? fmt(d.def) : d.kind === 'bool' ? (d.def ? '入' : '切') : isColor ? colorHex(d.def) : fmt(d.def);
     el.innerHTML = `<div class="db-top"><span class="db-label">${esc(d.label)}</span><span class="db-ctl"></span><button type="button" class="db-reset" title="標準へ">↺</button></div>
       <div class="db-in"></div>
-      <div class="db-meta">標準 ${esc(defTxt)}${d.unit ? ` ${esc(d.unit)}` : ''} ・ 範囲 ${esc(range)}${d.unit && !d.options ? ` ${esc(d.unit)}` : ''}${filterCat(this.filter, d)}${d.desc ? `<br>${esc(d.desc)}` : ''}</div>`;
+      <div class="db-meta">標準 ${esc(defTxt)}${d.unit ? ` ${esc(d.unit)}` : ''}${isColor ? '' : ` ・ 範囲 ${esc(range)}${d.unit && !d.options ? ` ${esc(d.unit)}` : ''}`}${filterCat(this.filter, d)}${d.desc ? `<br>${esc(d.desc)}` : ''}</div>`;
     const ctl = el.querySelector('.db-ctl')!, inw = el.querySelector('.db-in')!;
     let rangeEl: HTMLInputElement | null = null, num: HTMLInputElement | null = null, chk: HTMLInputElement | null = null, seg: HTMLElement | null = null;
+    let color: HTMLInputElement | null = null;
+    // 操作中は即座に反映し、確定時に履歴と保存を 1 回だけ更新する。
+    const preview = (input: HTMLInputElement, read: () => number | string) => {
+      let from: number | null = null;
+      input.addEventListener('input', () => {
+        const v = this.P.validate(d, read());
+        if (v === null) return;
+        from ??= d.get();
+        d.write(v);
+        d.apply?.(v);
+        if (num) num.value = fmt(v);
+        el.classList.toggle('changed', Math.abs(v - d.def) > 1e-9);
+      });
+      input.addEventListener('change', () => {
+        const v = this.P.validate(d, read());
+        if (from !== null) d.write(from);
+        from = null;
+        if (v !== null) this.P.set(d.id, v);
+      });
+    };
     if (d.kind === 'bool') {
       chk = document.createElement('input');
       chk.type = 'checkbox';
@@ -382,6 +426,13 @@ export class DevBoard {
         seg.appendChild(b);
       }
       inw.appendChild(seg);
+    } else if (isColor) {
+      const picker = document.createElement('input');
+      picker.type = 'color';
+      picker.setAttribute('aria-label', d.label);
+      preview(picker, () => Number.parseInt(picker.value.slice(1), 16));
+      ctl.appendChild(picker);
+      color = picker;
     } else {
       num = document.createElement('input');
       num.type = 'number';
@@ -410,31 +461,13 @@ export class DevBoard {
       rangeEl.min = String(d.min);
       rangeEl.max = String(d.max);
       rangeEl.step = String(d.step);
-      // （動かしている間は履歴に残さず書き、離したら 1 回分を残す）
-      let from: number | null = null;
-      rangeEl.addEventListener('pointerdown', () => (from = d.get()));
-      rangeEl.addEventListener('input', () => {
-        const v = this.P.validate(d, rangeEl!.value);
-        if (v === null) return;
-        if (from === null) from = d.get();
-        d.write(v);
-        d.apply?.(v);
-        if (num) num.value = fmt(v);
-        el.classList.toggle('changed', Math.abs(v - d.def) > 1e-9);
-      });
-      rangeEl.addEventListener('change', () => {
-        const v = d.get();
-        if (from !== null && from !== v) {
-          d.write(from);
-          d.apply?.(from);
-          this.P.set(d.id, v);
-        }
-        from = null;
-      });
+      const slider = rangeEl;
+      slider.setAttribute('aria-label', d.label);
+      preview(slider, () => slider.value);
       inw.appendChild(rangeEl);
     }
     el.querySelector('.db-reset')!.addEventListener('click', () => this.P.reset(d.id));
-    this.rows.set(d.id, { el, range: rangeEl, num, chk, seg });
+    this.rows.set(d.id, { el, range: rangeEl, num, chk, seg, color });
     this.sync(d.id);
     return el;
   }
@@ -446,6 +479,7 @@ export class DevBoard {
     if (r.range && document.activeElement !== r.range) r.range.value = String(v);
     if (r.num && document.activeElement !== r.num) r.num.value = fmtNum(v, d.step);
     if (r.chk) r.chk.checked = v >= 0.5;
+    if (r.color) r.color.value = colorHex(v);
     if (r.seg) for (const b of r.seg.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', Number(b.dataset.v) === v);
     r.el.classList.toggle('changed', Math.abs(v - d.def) > 1e-9);
   }
@@ -598,6 +632,10 @@ export function secretGesture(onTrigger: () => void) {
       onTrigger();
     }
   }, true);
+}
+
+function colorHex(v: number): string {
+  return `#${v.toString(16).padStart(6, '0')}`;
 }
 
 function fmtNum(v: number, step: number): string {

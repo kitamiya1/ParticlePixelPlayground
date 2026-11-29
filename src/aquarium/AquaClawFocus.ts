@@ -18,12 +18,11 @@
 // - 印（ClawMarks）：鋏の先（右 = 橙・左 = 水色）・鋏の下の面の影と高さの線・いま閉じると挟む物の点（挟んでいる間はつかみ点）。
 
 import { clamp } from '../core/math';
-import { ARM_REACH, type GrabSystem, type Prop, type PropSystem } from './AquaGrab';
+import type { GrabSystem, Prop, PropSystem } from './AquaGrab';
 import type { AquaCamera } from './AquaCamera';
 import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
-import { CLAWS } from './crabModel';
 import type { Input } from '../game/Input';
 
 export type FocusScheme = 'surface' | 'ground' | 'screen';
@@ -428,8 +427,7 @@ export class ClawFocus {
   private clamp(S: Side, G: GrabSystem) {
     const p = S.p, rig = this.rig, c = this.crab;
     const sh = S.key === 'R' ? rig.shoulder : rig.shoulderL;
-    const k = S.key === 'R' ? CLAWS.scale.R : CLAWS.scale.L;
-    const reach = (ARM_REACH / CLAWS.scale.R) * k * 0.97;
+    const reach = G.armReach * 0.97;
     // 腕の関節で届かない所（届く球の中でも、腕の角の範囲で届かない向きがある）：前のフレームに鋏が目標へ届かなかった分だけ、
     // 目標を鋏の先の方へ戻す（腕の届く所に目標が留まる。届かない向きへ押していれば、カニがそちらへ寄る）
     const err = S.key === 'R' ? rig.reachErr : rig.reachErrL;
