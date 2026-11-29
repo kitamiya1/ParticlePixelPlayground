@@ -953,6 +953,13 @@ export class AquariumRenderer {
     return m;
   }
 
+  setCrabMesh(mesh: TriMesh) {
+    const old = this.crabMesh.geometry;
+    this.crabMesh.geometry = triGeometry(mesh);
+    this.stats.tris += mesh.triCount - (old.index?.count ?? 0) / 3;
+    old.dispose();
+  }
+
   setSize(w: number, h: number) {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);

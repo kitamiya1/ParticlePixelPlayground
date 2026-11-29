@@ -7,7 +7,7 @@
 // 新しい機能・生き物を足すとき：その機能のモジュールに `export const XXX_TUNE = { ... }` を置いて毎フレーム読み、
 // register() の中で `P.bind(XXX_TUNE, 'xxx', { 名前: { label, cat, min, max, unit, desc } })` を 1 行ずつ足す（範囲は物理が壊れない所まで）。
 
-import type { DevParams } from '../dev/DevParams';
+import type { DevParams, ParamSpec } from '../dev/DevParams';
 import { TOUCH_TUNE } from '../ui/TouchControls';
 import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
 import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
@@ -15,7 +15,63 @@ import { CLAW_TUNE } from './AquaGrab';
 import { DIG, FILL } from './AquariumDig';
 import { CRAB_TUNE } from './CrabController';
 import { RIG_TUNE } from './CrabRig';
+import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
+
+export function registerCrabModelTunables(P: DevParams, model: { kind: number; legacyScale: number }, sawagani: SawaganiSettings, apply: () => void) {
+  const select = 'カニのモデル', cat = 'サワガニの形';
+  P.bind(model, 'crabModel', {
+    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[1, 'ローポリ サワガニ'], [0, '従来モデル']], apply },
+    legacyScale: { cat: '従来モデルの形', label: '全体の大きさ', min: 0.8, max: 1.25, step: 0.01, unit: '倍', apply },
+  });
+
+  const dim = (label: string, min: number, max: number) => ({ label, min, max, step: 0.001, unit: 'm' });
+  const deg = (label: string, min: number, max: number) => ({ label, min, max, step: 1, unit: '°' });
+  const color = (label: string) => ({ label, kind: 'color' as const, min: 0, max: 0xffffff });
+  const group = <K extends keyof SawaganiSettings>(part: K, name: string, specs: Record<keyof SawaganiSettings[K], Omit<ParamSpec, 'cat'>>) => {
+    for (const [key, spec] of Object.entries(specs) as [keyof SawaganiSettings[K], Omit<ParamSpec, 'cat'>][]) {
+      const values = sawagani[part] as Record<keyof SawaganiSettings[K], number>;
+      P.add(`sawagani.${part}.${String(key)}`, { ...spec, cat, group: name, apply }, () => values[key], (v) => { values[key] = v; });
+    }
+  };
+  const sides = { label: '断面の分割数', kind: 'int' as const, min: 4, max: 10 };
+  const bodySides = { label: '断面の角数', options: [[6, '6'], [8, '8'], [10, '10'], [12, '12']] as const, kind: 'enum' as const };
+  const base = color('色');
+  group('shell', '甲羅', {
+    width: dim('幅', 0.47, 0.66), depth: dim('前後の長さ', 0.38, 0.53), height: dim('厚さ', 0.085, 0.17),
+    angle: deg('縁の傾き', 5, 30), sides: bodySides, color: base, rim: color('縁の色'),
+  });
+  group('belly', '腹部', {
+    width: dim('幅', 0.34, 0.51), depth: dim('前後の長さ', 0.28, 0.45), height: dim('厚さ', 0.075, 0.145),
+    angle: deg('下端の傾き', 4, 29), sides: bodySides, color: base,
+  });
+  group('mouth', '口器', {
+    width: dim('片側の幅', 0.042, 0.09), height: dim('高さ', 0.048, 0.109), thickness: dim('厚さ', 0.018, 0.043),
+    angle: deg('開き角の初期値', 0, 25), sides, color: base,
+  });
+  group('stalk', '眼柄', {
+    spread: { label: '左右の間隔（甲羅幅に対する比）', min: 0.5, max: 0.78, step: 0.01 },
+    length: dim('長さ', 0.054, 0.125), thickness: dim('太さ', 0.026, 0.055),
+    angle: deg('前への傾き', 14, 46), sides, color: base,
+  });
+  group('eye', '眼球', {
+    width: dim('幅', 0.048, 0.105), height: dim('高さ', 0.047, 0.097), depth: dim('奥行き', 0.050, 0.100),
+    angle: deg('上への傾き', -15, 30), sides, color: base,
+  });
+  group('arm', '腕', {
+    length: dim('長さ', 0.11, 0.19), width: dim('幅', 0.060, 0.126), thickness: dim('厚さ', 0.05, 0.11),
+    angle: deg('外への開き角', -5, 19), sides, color: base,
+  });
+  group('claw', 'ハサミ', {
+    length: dim('掌の長さ', 0.12, 0.195), width: dim('掌の幅', 0.081, 0.149), thickness: dim('掌の厚さ', 0.085, 0.16),
+    blade: dim('刃の長さ', 0.075, 0.144), angle: deg('内への折り角', -12, 18), sides, color: base, tip: color('刃の色'),
+  });
+  group('legs', '歩脚', {
+    upper: dim('上の節の長さ', 0.165, 0.27), lower: dim('下の節の長さ', 0.112, 0.18), tip: dim('脚先の長さ', 0.075, 0.13),
+    width: dim('脚の幅', 0.049, 0.103), thickness: dim('脚の厚さ', 0.048, 0.098),
+    angle: deg('脚先の曲げ角', 20, 53), spread: { label: '前後の開き', min: 0.77, max: 1.23, step: 0.01, unit: '倍' }, sides, color: base,
+  });
+}
 
 /**
  * 描画・電力・景色の実行時の値（main が毎フレーム読む。画質の段階で標準値が変わる）

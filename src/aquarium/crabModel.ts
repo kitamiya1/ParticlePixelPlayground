@@ -24,6 +24,7 @@ export const MXP = { hinge: [0.043, -0.04, 0.198] as [number, number, number], w
 
 /** 甲羅の中心の高さ（足元からの静止時の高さ） */
 export const BODY_HEIGHT = 0.17;
+export const BODY_RADIUS = 0.24;
 
 /** 歩脚の付け根と長さ */
 export interface LegSpec {
@@ -35,6 +36,8 @@ export interface LegSpec {
   b: number;
   /** 指節の下向きの曲がり（rad） */
   bend: number;
+  /** 足先への軸を中心に膝を前後へ開く角度（rad） */
+  splay?: number;
   /** 静止時の足先（体の座標、y = 地面からの高さ） */
   rest: { out: number; fwd: number };
 }
@@ -58,6 +61,55 @@ export const CLAWS = {
   /** 左右の大きさ（右 = 雄の大きい鋏） */
   scale: { L: 1, R: 1.22 },
 };
+
+type Point3 = [number, number, number];
+
+/** メッシュ・IK・物理で共有する、ボーンの付け根と接触位置。寸法は m、角度は rad。 */
+export interface CrabShape {
+  radius: number;
+  bodyHeight: number;
+  legs: readonly LegSpec[];
+  mouthHinge: Point3;
+  mouth: { x: number; y: number; z0: number; dz: number };
+  mouthRestAngle: number;
+  shoulder: Point3;
+  armLength: number;
+  armYaw: number;
+  clawFold: number;
+  palm: { L: number; R: number };
+  fingerHinge: Point3;
+  pinchZ: number;
+  gripLever: number;
+  gripContact: number;
+  idleOpen: number;
+  pressRadius: { L: number; R: number };
+}
+
+export const LEGACY_SHAPE: CrabShape = {
+  radius: BODY_RADIUS, bodyHeight: BODY_HEIGHT, legs: LEGS,
+  mouthHinge: MXP.hinge, mouth: { x: 0.012, y: -0.03, z0: 0.262, dz: 0.036 }, mouthRestAngle: 0,
+  shoulder: CLAWS.shoulder, armLength: CLAWS.armLen, armYaw: 0, clawFold: 0,
+  palm: CLAWS.scale, fingerHinge: [0, 0.024, 0.115], pinchZ: 0.165, gripLever: 0.1, gripContact: 0.005,
+  idleOpen: 0.04, pressRadius: { L: 0.008, R: 0.009 },
+};
+
+export function scaledLegacyShape(scale: number): CrabShape {
+  const s = LEGACY_SHAPE;
+  if (scale === 1) return s;
+  const point = ([x, y, z]: Point3): Point3 => [x * scale, y * scale, z * scale];
+  const { x, y, z0, dz } = s.mouth;
+  return {
+    ...s, radius: s.radius * scale, bodyHeight: s.bodyHeight * scale,
+    legs: s.legs.map((l) => ({
+      ...l, hip: point(l.hip), l1: l.l1 * scale, a: l.a * scale, b: l.b * scale,
+      rest: { out: l.rest.out * scale, fwd: l.rest.fwd * scale },
+    })),
+    mouth: { x: x * scale, y: y * scale, z0: z0 * scale, dz: dz * scale }, mouthHinge: point(s.mouthHinge),
+    shoulder: point(s.shoulder), armLength: s.armLength * scale, fingerHinge: point(s.fingerHinge), pinchZ: s.pinchZ * scale,
+    gripLever: s.gripLever * scale, gripContact: s.gripContact * scale,
+    pressRadius: { L: s.pressRadius.L * scale, R: s.pressRadius.R * scale },
+  };
+}
 
 export interface CrabPart {
   bone: number;

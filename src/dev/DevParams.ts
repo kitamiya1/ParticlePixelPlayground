@@ -13,12 +13,13 @@
 //   変更の履歴と取り消し・JSON の書き出し / 読み込み。
 // - 端末・ブラウザに依存する物（DOM・ファイル）は持たない（DevBoard.ts が画面を作る）。
 
-export type ParamKind = 'num' | 'int' | 'bool' | 'enum';
+export type ParamKind = 'num' | 'int' | 'bool' | 'enum' | 'color';
 
 export interface ParamSpec {
   /** 画面の名前・分類（ボードの見出し） */
   label: string;
   cat: string;
+  group?: string;
   kind?: ParamKind;
   min?: number;
   max?: number;
@@ -34,6 +35,7 @@ export interface ParamSpec {
 
 export interface ParamDef extends Required<Pick<ParamSpec, 'label' | 'cat'>> {
   id: string;
+  group?: string;
   kind: ParamKind;
   min: number;
   max: number;
@@ -140,8 +142,8 @@ export class DevParams {
     const min = kind === 'bool' ? 0 : sp.options ? Math.min(...sp.options.map((o) => o[0])) : sp.min ?? Math.min(0, def0);
     const max = kind === 'bool' ? 1 : sp.options ? Math.max(...sp.options.map((o) => o[0])) : sp.max ?? Math.max(1, def0 * 2);
     const d: ParamDef = {
-      id, label: sp.label, cat: sp.cat, kind, min, max,
-      step: kind === 'int' || kind === 'bool' || kind === 'enum' ? 1 : sp.step ?? niceStep(max - min),
+      id, label: sp.label, cat: sp.cat, group: sp.group, kind, min, max,
+      step: kind === 'int' || kind === 'bool' || kind === 'enum' || kind === 'color' ? 1 : sp.step ?? niceStep(max - min),
       unit: sp.unit ?? '', desc: sp.desc ?? '', options: sp.options ?? null,
       def: def0, get, write, apply: sp.apply,
     };
@@ -175,7 +177,7 @@ export class DevParams {
     const n = typeof raw === 'boolean' ? (raw ? 1 : 0) : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : typeof raw === 'number' ? raw : NaN;
     if (!Number.isFinite(n)) return null;
     let v = Math.min(d.max, Math.max(d.min, n));
-    if (d.kind === 'int') v = Math.round(v);
+    if (d.kind === 'int' || d.kind === 'color') v = Math.round(v);
     if (d.kind === 'bool') v = v >= 0.5 ? 1 : 0;
     if (d.kind === 'enum' && d.options) {
       let best = d.options[0][0];

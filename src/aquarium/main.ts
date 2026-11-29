@@ -13,12 +13,13 @@ import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCa
 import { AquaLife } from './AquaLife';
 import { buildAquariumMeshes, buildAquariumSurfels, buildBuddyMesh, buildBurrowMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildPropMeshes, buildShrimpMesh } from './AquariumBuild';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
-import { ARM_REACH, GrabSystem, PROP_KIND, PropSystem, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
+import { GrabSystem, PROP_KIND, PropSystem, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { AquaGamepad } from './AquaGamepad';
-import { CLAWS } from './crabModel';
+import { scaledLegacyShape } from './crabModel';
+import { buildSawaganiMesh, sawaganiSettings, sawaganiShape } from './SawaganiModel';
 import { DecorProps, type DecorItemDef } from './AquaDecor';
 import type { PebbleInfo } from './AquariumBuild';
 import type { Find } from './AquariumSpots';
@@ -52,7 +53,7 @@ import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from '
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
-import { QUALITY_PROFILE, registerAquaTunables, RUNTIME } from './AquaTune';
+import { QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
 import { FP_TUNE } from './AquaCamera';
@@ -145,9 +146,26 @@ async function boot() {
   const loading = document.getElementById('loading')!;
   const settings = gameSettings();
 
+  const devOn = devModeFromUrl();
+  const dev = new DevParams('aquarium', { enabled: devOn });
+  const model = { kind: 1, legacyScale: 1 };
+  const sawagani = sawaganiSettings();
+  let modelDirty = false;
+  registerCrabModelTunables(dev, model, sawagani, () => { modelDirty = true; });
+  const readShape = () => model.kind === 1 ? sawaganiShape(sawagani) : scaledLegacyShape(model.legacyScale);
+  const meshKey = () => model.kind === 1 ? JSON.stringify(sawagani) : String(model.legacyScale);
+  let shape = readShape();
+  let legacyMesh: ReturnType<typeof buildCrabMesh> | null = null;
+  const meshForModel = () => {
+    if (model.kind === 1) return buildSawaganiMesh(sawagani, shape);
+    legacyMesh ??= buildCrabMesh();
+    const scale = model.legacyScale;
+    return scale === 1 ? legacyMesh : { ...legacyMesh, pos: legacyMesh.pos.map((v) => v * scale) };
+  };
+
   const world = new AquariumWorld();
-  const crab = new CrabController(world);
-  const rig = new CrabRig();
+  const crab = new CrabController(world, shape);
+  const rig = new CrabRig(shape);
   // 接地 IK（第 4 段階）：8 本の脚が地形の上に足場を探す
   rig.attachFeet(world);
   const camera = new AquaCamera(world);
@@ -159,7 +177,9 @@ async function boot() {
   const built = buildAquariumMeshes(world);
   const plants = buildAquariumSurfels(world, built.light);
   diag(`build meshes+plants done ${(performance.now() - t0).toFixed(0)}ms`);
-  const crabMesh = buildCrabMesh();
+  const crabMesh = meshForModel();
+  modelDirty = false;
+  let activeModel = model.kind, modelKey = meshKey();
   // 探索：名前の付いた場所と発見物、小さな生き物
   const { spots, finds } = buildSpots(world);
   // 発見物（貝殻・光る石・泡の湧く所）のまわりは掘らない（掘ると宙に浮くので）
@@ -261,7 +281,8 @@ async function boot() {
   grab.promote = (pr) => decor.promote(pr);
   // 左の小さな鋏（ゲームパッドの左トリガー）：右と同じ仕組みの 2 本目。物の時間は 2 本で 1 回だけ進める（PropSystem.updateMany）
   const grabL = new GrabSystem(world, props);
-  grabL.armReach = ARM_REACH / CLAWS.scale.R * CLAWS.scale.L;
+  grab.setClawShape(shape, 'R');
+  grabL.setClawShape(shape, 'L');
   grabL.creatures.push(buddy.tug);
   grabL.ghosts = grab.ghosts;
   grabL.promote = grab.promote;
@@ -1530,8 +1551,6 @@ async function boot() {
       }
     }
   };
-  const devOn = devModeFromUrl();
-  const dev = new DevParams('aquarium', { enabled: devOn });
   RUNTIME.pixelScale = settings.pixelScale;
   const applyPebbles = (d: number) => decor.setDensity(d, (k) => view.digFx.hiddenPebble[k] === 1);
   registerAquaTunables(dev, {
@@ -1616,6 +1635,25 @@ async function boot() {
   let renderDt = 0;
   /** draw = このフレームで描く（固定の刻みで 2 回進めるときは最後だけ）。frameDt = 実際のフレームの間隔（FPS の数え方） */
   const tick = (dtRaw: number, draw = true, frameDt = dtRaw) => {
+    if (modelDirty) {
+      modelDirty = false;
+      const key = meshKey();
+      if (activeModel !== model.kind || modelKey !== key) {
+        const next = readShape();
+        const reposition = JSON.stringify(next) !== JSON.stringify(shape);
+        shape = next;
+        view.setCrabMesh(meshForModel());
+        activeModel = model.kind;
+        modelKey = key;
+        if (reposition) {
+          crab.shape = shape;
+          rig.setShape(shape);
+          grab.setClawShape(shape, 'R');
+          grabL.setClawShape(shape, 'L');
+          rig.update(0, crab);
+        }
+      }
+    }
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
     const slow = hitStop > 0 ? 0.25 : 1;
     if (hitStop > 0) hitStop -= Math.min(dtRaw, 0.05);
@@ -1753,8 +1791,8 @@ async function boot() {
         // （鋏の先の小さな球：挟める距離 FOCUS_REACH よりずっと小さく。近づくだけで物を押しのけて挟めない、を防ぐ）
         // （閉じていく途中の物・離した直後の物は押さない）
         // （目標は物の面から 1.2 cm 離すので、それより小さく：触れて止まっているだけの物は押さない。さらに押し込むと押す）
-        { p: rig.pinch, r: 0.009, skip: grab.holding ?? (grab.state === 'closing' ? grab.target : null) ?? grab.justReleased },
-        { p: rig.pinchL, r: 0.008, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
+        { p: rig.pinch, r: shape.pressRadius.R, skip: grab.holding ?? (grab.state === 'closing' ? grab.target : null) ?? grab.justReleased },
+        { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
       ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding') : [];
       const res = props.updateMany(dt, crab, reqs, tips);
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };

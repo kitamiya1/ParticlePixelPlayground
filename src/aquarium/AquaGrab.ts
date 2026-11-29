@@ -21,6 +21,7 @@ import { clamp, lerp, smoothstep } from '../core/math';
 import { ROOM } from './AquariumStand';
 import { TANK, type AquariumWorld, type SurfaceMaterial } from './AquariumWorld';
 import type { CrabController } from './CrabController';
+import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 
 /**
  * weed = ちぎった・抜いた水草（第 5 段階。形は円盤の集まり：AquaCatch.ts。静的なメッシュは持たない）。
@@ -85,8 +86,6 @@ export const GRIP_FORCE = 8;
 const CRAB_MASS = 0.85;
 /** 挟める距離（構えた鋏の先から物の表面まで。押した瞬間と、押したまま空で閉じているとき） */
 export const GRAB_REACH = 0.26; // （標準値。実際に使うのは CLAW_TUNE.grabReach）
-/** 右の鋏の大きさ（crabModel の CLAWS.scale.R。指の開きを物の太さに合わせる） */
-const CLAW_K_R = 1.22;
 /** 鋏の付け根から、伸ばしきった鋏の先までの長さ（CrabRig の腕と掌。少し余裕を引く）。これより遠い所は挟めない */
 export const ARM_REACH = 0.33;
 /** 鋏を閉じるまでの時間（この間に鋏を物へ伸ばす） */
@@ -1458,9 +1457,6 @@ export const FOCUS_REACH = 0.07; // （標準値。実際に使うのは CLAW_TU
  * 太い物（指より大きい石・積み木）は全体を挟まず縁をつまむので、太さは指の長さ（鋏の大きさ × 0.03）で頭打ち
  */
 export const OPEN_MAX = 0.62;
-export function openForThick(t: number, k: number): number {
-  return Math.asin(clamp((Math.min(t, 0.03 * k) / k - 0.005) / 0.1, 0.05, 0.95));
-}
 
 /**
  * 鋏で挟める生き物の体の一部（巣穴から出ているスナモグリの触角・鋏の付け根など。AquaTug の BurrowTug）。
@@ -1831,9 +1827,8 @@ export class GrabSystem {
 
   /** 挟む物・生き物の太さから、指の開き（触れる所・近づく間）と触れる閉じ具合を決める（k = 鋏の大きさ） */
   private fitWidth(pr: Prop | null, cr: GrabCreature | null) {
-    const k = this.armReach / ARM_REACH * CLAW_K_R;
     const t = pr ? 2 * Math.min(...pr.semi) : cr?.thick ? cr.thick() : 0.04;
-    this.width = openForThick(t, k);
+    this.width = Math.asin(clamp((Math.min(t, 0.30 * this.gripLever) - this.gripContact) / this.gripLever, 0.05, 0.95));
     this.preOpen = Math.max(OPEN_MAX, this.width + 0.12);
     // 集中モードで指が物に触れる押し込み（0.3〜0.7）：細い物ほど深く押し込んでから触れる。そこから先が握る強さ
     this.c0 = clamp(0.3 + 0.4 * (1 - this.width / OPEN_MAX), 0.3, 0.7);
@@ -2089,6 +2084,20 @@ export class GrabSystem {
   private blockedNow = false;
   /** 腕の届く長さ（付け根から。左の小さな鋏は短い） */
   armReach = ARM_REACH;
+  private gripLever = LEGACY_SHAPE.gripLever * LEGACY_SHAPE.palm.R;
+  private gripContact = LEGACY_SHAPE.gripContact * LEGACY_SHAPE.palm.R;
+
+  setClawShape(shape: CrabShape, side: 'L' | 'R') {
+    const length = (shape.armLength + shape.pinchZ) * shape.palm[side];
+    const legacyLength = (LEGACY_SHAPE.armLength + LEGACY_SHAPE.pinchZ) * LEGACY_SHAPE.palm.R;
+    const lever = shape.gripLever * shape.palm[side], contact = shape.gripContact * shape.palm[side];
+    this.armReach = ARM_REACH * length / legacyLength;
+    this.prevAnchor = this.fAnchor = null;
+    if (this.gripLever === lever && this.gripContact === contact) return;
+    this.gripLever = lever;
+    this.gripContact = contact;
+    if (this.state === 'holding' || this.state === 'closing') this.fitWidth(this.target, this.creature);
+  }
   /** もう 1 本の鋏（左右で同じ物・生き物を挟まない） */
   other: GrabSystem | null = null;
 
