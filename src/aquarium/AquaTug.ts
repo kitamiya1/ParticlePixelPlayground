@@ -137,6 +137,9 @@ export class BurrowTug implements GrabCreature {
   readonly grip: number;
   /** 挟める所の半径 */
   readonly rb = 0.07;
+  /** 柔らかさ・接触の音（触角・鋏の付け根：柔らかく湿った音） */
+  readonly soft = 0.4;
+  readonly touchSound = 'soft' as const;
   /** 挟める所の中心（= つかみ点。世界） */
   readonly p: V3 = [0, 0, 0];
   /** 穴の口（地表） */

@@ -187,6 +187,11 @@ const MEASURE_MS = 1.5;
 const AUDIT_MS = 1.2;
 
 const RADIUS = 0.24;
+/**
+ * 移動の調整値（開発用設定ボードで変える。ここの値が標準）：歩く・走る速さ（m / 秒）・地上の加速（1 / 秒：目標の速さへ寄る速さ）・
+ * 入力を離したときの止まる速さ（地面の摩擦に当たる）・横歩きで向きを変える速さ
+ */
+export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17 };
 /** 照準を上・下いっぱいにしたときの掘る向きの仰角（上は登れる坂の限界 57° より少し急、下は −57°）と、左右の最大 */
 export const DIG_PITCH_UP = 1.05;
 export const DIG_PITCH_DOWN = -1.0;
@@ -268,8 +273,12 @@ export class CrabController {
   /** 空中・水中にいる時間 */
   airTime = 0;
   readonly radius = RADIUS;
-  readonly walkSpeed = 2.3;
-  readonly runSpeed = 4.4;
+  get walkSpeed(): number {
+    return CRAB_TUNE.walk;
+  }
+  get runSpeed(): number {
+    return CRAB_TUNE.run;
+  }
   readonly swimDuration = 2.6;
   readonly events: CrabEvent[] = [];
   /** 穴掘り：照準・かき出しの位相（1 回で π 進む。左右の鋏が交互にかく）・掘る向きの仰角・かき出した回数 */
@@ -381,7 +390,10 @@ export class CrabController {
   private digT = 0;
   /** 十分深くまで掘った（水平に掘る）。地表近くへ戻ったら解除 */
   private digDeep = false;
-  readonly digInterval = 0.17;
+  /** かき出し 1 回の間（秒。CRAB_TUNE.digInterval：開発用設定ボードで変える） */
+  get digInterval(): number {
+    return CRAB_TUNE.digInterval;
+  }
 
   private jumpPrev = false;
   /** ジャンプ（または遊泳の開始）からボタンを押し続けている時間 */
@@ -818,7 +830,7 @@ export class CrabController {
     } else {
       // 水平方向の速さと加速
       let maxSpeed = (inp.run ? this.runSpeed : this.walkSpeed) * lerp(1, 0.72, s);
-      let accel = this.grounded ? 14 : lerp(3.0, 4.0, s);
+      let accel = this.grounded ? CRAB_TUNE.accel : lerp(3.0, 4.0, s);
       if (this.swimming) {
         maxSpeed = inp.run ? 4.2 : 3.3;
         accel = 5.5;
@@ -840,7 +852,7 @@ export class CrabController {
       if (inp.support && this.grounded && !this.swimming) maxSpeed *= inp.support.speed;
       const tvx = mx * maxSpeed, tvz = mz * maxSpeed;
       // 入力が無いとき：地上ではすぐ止まり、水中・空中ではゆっくり減速する
-      const k = 1 - Math.exp(-(hasInput ? accel : this.grounded ? 12 : lerp(0.6, 2.2, s)) * dt);
+      const k = 1 - Math.exp(-(hasInput ? accel : this.grounded ? CRAB_TUNE.stop : lerp(0.6, 2.2, s)) * dt);
       if (this.hopT > 0 && !this.grounded) this.hopT -= dt;
       else {
         this.hopT = 0;
@@ -1157,7 +1169,7 @@ export class CrabController {
       const a = wrap(move + Math.PI / 2 - this.heading), b = wrap(move - Math.PI / 2 - this.heading);
       const d = Math.abs(a) < Math.abs(b) ? a : b;
       // 鋏で物を挟んでいる間はゆっくり向きを変える（速く回ると鋏の先が大きく振れ、物が振り落とされる）
-      const turn = (this.grounded ? 7 : 3) * (inp.tow ? 0.35 : 1);
+      const turn = (this.grounded ? CRAB_TUNE.turn : 3) * (inp.tow ? 0.35 : 1);
       this.heading = wrap(this.heading + d * (1 - Math.exp(-turn * dt)));
     }
     // 体の向き基準の速度（+x = 左, +z = 前）

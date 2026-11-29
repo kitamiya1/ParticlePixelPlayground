@@ -59,6 +59,9 @@ export class PlantGrab implements GrabCreature {
   readonly rb = 0.04;
   readonly grip = PLANT_GRIP;
   readonly bonus = 0;
+  /** 柔らかさ・接触の音（クシュッ） */
+  readonly soft = 0.45;
+  readonly touchSound = 'plant' as const;
   /** 大きくしなるので、鋏が届かない量は広めに許す（引いても鋏がすぐ外れない） */
   readonly slipReach = 0.15;
   /** 引くほど歩みが重くなる（ふつうに歩いて引くと握る力の手前で止まる） */
@@ -647,6 +650,10 @@ export class LifeGrab implements GrabCreature {
   readonly rb = 0.07;
   grip = CRITTER.shrimp.grip;
   readonly bonus = 0;
+  /** 獲物（狙いで優先・少し遠くから挟める）・柔らかさ・接触の音（柔らかく湿った音） */
+  readonly prey = true;
+  readonly soft = 0.6;
+  readonly touchSound = 'soft' as const;
   private cand: Critter | null = null;
   held: Critter | null = null;
   /** 挟まれた生き物の速さ・暴れの残り時間と次の暴れまで・暴れる向き */

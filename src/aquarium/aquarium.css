@@ -589,3 +589,39 @@ body.claw-focus #touch-ui { display: none; }
   #focus-touch .fexit { transform: translateX(4px); }
   #focus-touch .fscheme { transform: translateX(calc(-100% - 4px)); }
 }
+/* ---------------- 2026-11-29：鋏の開閉の反応・挟んでいる印・視点の切り替え・HUD の配置の編集 ---------------- */
+/* 集中モードの「視点」（集中のカメラ ↔ 一人称）：「動かし方」の上。低い横長の画面では「通常へ」の右 */
+#focus-touch .fcam { position: fixed; left: 50%; transform: translateX(-50%); width: 64px; min-height: 40px; padding: 2px 4px; bottom: calc(114px + env(safe-area-inset-bottom));
+  border-radius: 20px; pointer-events: auto; font-size: 12px; font-weight: 700; color: #fff; background: rgba(20, 30, 40, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); }
+#focus-touch .fcam.on { background: rgba(60, 120, 110, 0.75); }
+@media (max-height: 420px) {
+  #focus-touch .fcam { bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(calc(100% + 12px)); }
+}
+/* 押した瞬間：短く明るく光って沈む（入力を受けた印。挟めたかは鋏の動き・音で分かる） */
+#focus-touch .fclose.press .face, body.aqua #touch-ui .grab.flash .face { animation: claw-press 0.17s ease-out; }
+@keyframes claw-press { 0% { filter: brightness(1.9); transform: scale(0.86); } 100% { filter: none; } }
+/* 実際に挟んでいる：輪を太く・濃く（閉じる指示を受けただけ = shut は薄い塗り） */
+#focus-touch .fclose.held .face { box-shadow: 0 0 0 3px rgba(255, 220, 170, 0.75) inset; }
+#focus-touch .fstick.held .ring { border-width: 4px; }
+body.aqua #touch-ui .grab.held .face { box-shadow: 0 0 0 3px rgba(255, 220, 170, 0.7) inset; }
+/* HUD の配置の編集（AquaHudLayout.ts） */
+#hud-edit { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+#hud-edit.show { pointer-events: auto; background: rgba(0, 0, 0, 0.12); }
+#hud-edit .he-bar { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); display: none; flex-wrap: wrap; gap: 4px; justify-content: center;
+  max-width: calc(100vw - 16px); padding: 6px; border-radius: 8px; background: rgba(14, 22, 26, 0.92); color: #dfeae6; font: 12px system-ui, sans-serif; z-index: 2; }
+#hud-edit.show .he-bar { display: flex; }
+#hud-edit .he-bar button, #hud-edit .he-bar select { font: inherit; color: inherit; background: #23363a; border: 1px solid #3f5d5d; border-radius: 4px; padding: 4px 7px; min-height: 30px; }
+#hud-edit .he-bar button.on { background: #3b7c73; }
+#hud-edit .he-sel { position: fixed; left: 50%; bottom: calc(8px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: none; gap: 8px; align-items: center; padding: 6px 10px;
+  border-radius: 8px; background: rgba(14, 22, 26, 0.92); color: #dfeae6; font: 12px system-ui, sans-serif; z-index: 2; }
+#hud-edit.show .he-sel.on { display: flex; }
+#hud-edit .he-sel input[type='range'] { width: 110px; }
+#hud-edit .he-box { position: fixed; border: 2px dashed rgba(255, 220, 120, 0.85); border-radius: 8px; background: rgba(255, 220, 120, 0.08); touch-action: none; cursor: move; }
+#hud-edit .he-box.sel { border-style: solid; background: rgba(255, 220, 120, 0.2); }
+#hud-edit .he-box span { position: absolute; left: 2px; top: -16px; font: 10px system-ui, sans-serif; color: #ffe; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+body.hud-editing #touch-ui, body.hud-editing #focus-touch { pointer-events: none !important; }
+body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: none !important; }
+/* 画面に小さく出す性能（開発用設定ボードの「デバッグ表示」） */
+#perf-hud { position: fixed; left: calc(6px + env(safe-area-inset-left)); bottom: calc(4px + env(safe-area-inset-bottom)); z-index: 59; display: none; pointer-events: none;
+  font: 11px ui-monospace, Menlo, Consolas, monospace; color: #e8fff8; background: rgba(0, 0, 0, 0.45); padding: 2px 6px; border-radius: 4px; }
+#perf-hud.show { display: block; }

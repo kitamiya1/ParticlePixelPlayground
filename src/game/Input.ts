@@ -74,6 +74,8 @@ export class Input {
   touchGrabLatch = false;
   /** 左のハサミの「挟む」スイッチ（水槽ゲーム。touchGrabLatch と同じ扱い） */
   touchGrabLatchL = false;
+  /** マウスの動きをゲームへ届けない（開発用設定ボードの上にマウスがある間） */
+  mouseBlocked = false;
   /** 腕の向き（水槽ゲーム用。x = 右, y = 上、長さ 0〜1。0 = ふだんの構え）。PC は E を押したままマウスを動かす */
   armAimExtra: { x: number; y: number } | null = null;
   /**
@@ -148,7 +150,7 @@ export class Input {
     });
     // マウスの位置（ボタンを押していなくても追う。F の照準に使う）と動き（集中モードの右の鋏。ポインターを固定している間も届く）
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || this.mouseBlocked) return;
       const locked = !!document.pointerLockElement;
       const dx = locked ? e.movementX : e.clientX - this.mouse.x, dy = locked ? e.movementY : e.clientY - this.mouse.y;
       if (Number.isFinite(dx) && Number.isFinite(dy) && Math.abs(dx) < 400 && Math.abs(dy) < 400) {

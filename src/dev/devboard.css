@@ -1,0 +1,62 @@
+/* 開発用設定ボード（DevBoard.ts）。PC・スマホとも。ゲームの画面より上（ヘルプ・メニューより上） */
+#dev-board {
+  position: fixed; z-index: 60; right: calc(8px + env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top));
+  width: min(380px, calc(100vw - 16px)); max-height: min(72vh, calc(100vh - 70px)); display: none; flex-direction: column;
+  background: rgba(14, 22, 26, 0.92); color: #dfeae6; border: 1px solid #3c5a57; border-radius: 8px;
+  font: 12px/1.4 system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#dev-board.show { display: flex; }
+#dev-board button { font: inherit; color: inherit; background: #23363a; border: 1px solid #3f5d5d; border-radius: 4px; padding: 4px 7px; min-height: 28px; cursor: pointer; }
+#dev-board button.on { background: #3b7c73; border-color: #66b3a6; color: #fff; }
+#dev-board button:active { transform: scale(0.96); }
+#dev-board input, #dev-board select, #dev-board textarea { font: inherit; color: #eef; background: #101a1d; border: 1px solid #3f5d5d; border-radius: 4px; }
+#dev-board .db-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #2d4547; cursor: move; }
+#dev-board .db-grip { background: #c8643c; color: #fff; padding: 1px 6px; border-radius: 3px; font-size: 11px; }
+#dev-board .db-title { flex: 1; font-weight: 600; }
+#dev-board .db-ab { min-width: 34px; font-weight: 700; background: #2c4d7a; }
+#dev-board .db-ab.b { background: #7a4a2c; }
+#dev-board .db-tabs { display: flex; gap: 2px; padding: 4px 6px 0; }
+#dev-board .db-tabs button { flex: 1; padding: 3px 2px; }
+#dev-board .db-body { overflow: auto; padding: 6px 8px 8px; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+#dev-board section { display: none; }
+#dev-board section.on { display: block; }
+#dev-board .db-cats { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 5px; }
+#dev-board .db-cats button { padding: 2px 6px; min-height: 24px; font-size: 11px; }
+#dev-board .db-cats button.changed::after, #dev-board .db-row.changed .db-label::after { content: '●'; color: #f0a95a; margin-left: 3px; font-size: 9px; }
+#dev-board .db-search { width: 100%; box-sizing: border-box; padding: 4px 6px; margin-bottom: 5px; }
+#dev-board .db-builtins { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+#dev-board .db-builtins:not(:empty)::before { content: '組み込み：'; align-self: center; color: #9bb; }
+#dev-board .db-builtins button { background: #3a3550; border-color: #6d6390; }
+#dev-board .db-row { padding: 5px 0 6px; border-bottom: 1px solid #22373a; }
+#dev-board .db-row.changed { background: rgba(240, 169, 90, 0.06); }
+#dev-board .db-top { display: flex; align-items: center; gap: 6px; }
+#dev-board .db-label { flex: 1; font-weight: 600; }
+#dev-board .db-ctl { display: flex; align-items: center; gap: 3px; }
+#dev-board .db-ctl input[type='number'] { width: 76px; padding: 3px 4px; text-align: right; }
+#dev-board .db-ctl input.bad { border-color: #e05050; background: #3a1414; }
+#dev-board .db-ctl input[type='checkbox'] { width: 22px; height: 22px; }
+#dev-board .db-ctl small { color: #9bb; min-width: 26px; }
+#dev-board .db-reset { padding: 2px 6px; min-height: 24px; }
+#dev-board .db-in input[type='range'] { width: 100%; height: 26px; margin: 2px 0; accent-color: #5fb3a5; touch-action: pan-x; }
+#dev-board .db-seg { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+#dev-board .db-seg button { padding: 2px 7px; min-height: 26px; }
+#dev-board .db-meta { color: #93a9a6; font-size: 11px; }
+#dev-board .db-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; align-items: center; }
+#dev-board .db-presets select { flex: 1; min-width: 90px; min-height: 28px; }
+#dev-board .db-presets input { flex: 1; min-width: 90px; min-height: 26px; padding: 2px 5px; }
+#dev-board .db-abdiff { color: #9bb; font-size: 11px; flex-basis: 100%; }
+#dev-board .db-perf { margin: 0; white-space: pre-wrap; font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #d6f0e8; }
+#dev-board .db-rprog { height: 6px; background: #1b2a2d; border-radius: 3px; margin: 6px 0; overflow: hidden; }
+#dev-board .db-rprog i { display: block; height: 100%; width: 0; background: #5fb3a5; }
+#dev-board .db-rtab { width: 100%; border-collapse: collapse; font-size: 11px; }
+#dev-board .db-rtab td, #dev-board .db-rtab th { border-bottom: 1px solid #2d4547; padding: 2px 3px; text-align: left; }
+#dev-board .db-rlabel { min-height: 26px; padding: 2px 5px; flex: 1; min-width: 80px; }
+#dev-board .db-hist { margin: 0; padding-left: 18px; }
+#dev-board .db-hist li { margin-bottom: 4px; color: #c9dcd8; }
+#dev-board .db-json { width: 100%; box-sizing: border-box; margin-top: 6px; font: 11px ui-monospace, monospace; user-select: text; -webkit-user-select: text; }
+#dev-board .db-note { color: #93a9a6; font-size: 11px; }
+#dev-pill {
+  position: fixed; z-index: 60; right: calc(8px + env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top)); display: none;
+  font: 600 11px system-ui, sans-serif; color: #fff; background: rgba(200, 100, 60, 0.85); border: 0; border-radius: 12px; padding: 5px 10px;
+}
+#dev-pill.show { display: block; }

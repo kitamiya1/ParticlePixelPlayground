@@ -54,12 +54,14 @@ interface Item {
   gone: boolean;
   /** 前に頂点を書いた姿勢（変わっていなければ書かない） */
   lastSig: number;
+  /** 景色の小石の密度で間引いた（頂点を中心に縮めて見えなくし、挟む候補からも外す） */
+  thinned: boolean;
 }
 
 export class DecorProps {
   private readonly items: Item[] = [];
   private readonly srcs: DecorSource[];
-  readonly stats = { total: 0, promoted: 0, demoted: 0, active: 0, fell: 0, hiddenByLimit: 0, writes: 0 };
+  readonly stats = { total: 0, promoted: 0, demoted: 0, active: 0, fell: 0, hiddenByLimit: 0, writes: 0, thinned: 0 };
 
   constructor(private readonly props: PropSystem, sources: DecorSource[]) {
     this.srcs = sources;
@@ -83,6 +85,7 @@ export class DecorProps {
           active: false,
           gone: false,
           lastSig: 0,
+          thinned: false,
         });
       });
     });
@@ -91,7 +94,71 @@ export class DecorProps {
 
   /** 挟む候補（まだ物理の物になっていない・消えていない影） */
   *ghosts(): Iterable<Prop> {
-    for (const it of this.items) if (!it.active && !it.gone) yield it.ghost;
+    for (const it of this.items) if (!it.active && !it.gone && !it.thinned) yield it.ghost;
+  }
+
+  /** いまの景色の小石の密度（0..1） */
+  density = 1;
+
+  /**
+   * 景色の小石（source 0）の密度（0..1）：番号ごとの決まった乱数が密度より大きい物を間引く（毎回同じ物が残る）。
+   * 物理の物になっている物（挟んだ・動かした物）・消えた物はそのまま。戻すときは置いた時の姿に戻す（hidden(k) = 掘って消えた小石は戻さない）。
+   * 積み木・検証エリアの物・名前の付いた挟める物は景色の物ではないので変わらない。進捗の保存には関係しない（景色の小石は保存しない）
+   */
+  setDensity(d: number, hidden: (k: number) => boolean = () => false): { shown: number; thinned: number } {
+    this.density = Math.max(0, Math.min(1, d));
+    const n0 = this.srcs.length ? this.srcs[0].items.length : 0;
+    let shown = 0, thin = 0;
+    const touched = new Set<number>();
+    for (let k = 0; k < n0; k++) {
+      const it = this.items[k];
+      const keep = hash01(k) < this.density;
+      if (it.active || it.gone) {
+        if (!it.gone) shown++;
+        continue;
+      }
+      if (!keep && !it.thinned) {
+        this.collapse(it);
+        it.thinned = true;
+        touched.add(it.src);
+      } else if (keep && it.thinned) {
+        it.thinned = false;
+        if (!hidden(k)) this.restore(it);
+        touched.add(it.src);
+      }
+      if (it.thinned) thin++;
+      else shown++;
+    }
+    for (const si of touched) {
+      const g = this.srcs[si].geo;
+      (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (g.getAttribute('normal') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    this.stats.thinned = thin;
+    return { shown, thinned: thin };
+  }
+
+  /** 頂点を中心へ縮める（見えない） */
+  private collapse(it: Item) {
+    const P = this.srcs[it.src].geo.getAttribute('position') as THREE.BufferAttribute;
+    const pa = P.array as Float32Array, c = it.def.c;
+    for (let v = it.def.v0; v < it.def.v0 + it.def.vn; v++) {
+      pa[v * 3] = c[0];
+      pa[v * 3 + 1] = c[1];
+      pa[v * 3 + 2] = c[2];
+    }
+    P.addUpdateRange(it.def.v0 * 3, it.def.vn * 3);
+  }
+
+  /** 置いた時の頂点・法線へ戻す */
+  private restore(it: Item) {
+    const g = this.srcs[it.src].geo;
+    const P = g.getAttribute('position') as THREE.BufferAttribute, N = g.getAttribute('normal') as THREE.BufferAttribute;
+    (P.array as Float32Array).set(it.pos0, it.def.v0 * 3);
+    (N.array as Float32Array).set(it.nrm0, it.def.v0 * 3);
+    P.addUpdateRange(it.def.v0 * 3, it.def.vn * 3);
+    N.addUpdateRange(it.def.v0 * 3, it.def.vn * 3);
+    it.lastSig = 0;
   }
 
   /** 影を物理の物にする（挟んだ瞬間・足もとの砂が無くなった） */
@@ -114,6 +181,8 @@ export class DecorProps {
     const it = this.srcs.length && k < this.srcs[0].items.length ? this.items[k] : undefined;
     if (!it) return false;
     if (it.active) return true;
+    // 密度で間引いた小石は、掘っても出さない（見えないまま）
+    if (it.thinned) return true;
     if (this.activeCount() >= MAX_ACTIVE && !this.trim(true)) {
       it.gone = true;
       this.stats.hiddenByLimit++;
@@ -214,6 +283,12 @@ export class DecorProps {
   }
 
 
+}
+
+/** 番号ごとの決まった 0..1 の値（小石の間引き） */
+function hash01(k: number): number {
+  const x = Math.sin(k * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 function qmul(a: Q4, b: Q4): Q4 {

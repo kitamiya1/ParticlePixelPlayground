@@ -1,0 +1,225 @@
+// 水槽探検の調整項目の登録（開発用設定ボード：src/dev/DevParams.ts）。2026-11-29。
+//
+// 各機能は自分の「調整用の入れ物」（CRAB_TUNE・CLAW_TUNE・RIG_TUNE・FOCUS_TUNE…）に標準値を持ち、毎フレームそこから読む。
+// ここでは入れ物を分類・名前・単位・範囲・説明つきでボードへ登録し、比較用の組み込みのプリセット（変更前・キビキビ・高速…）と
+// 画質の段階（省電力・標準・高品質）の標準値を決める。
+//
+// 新しい機能・生き物を足すとき：その機能のモジュールに `export const XXX_TUNE = { ... }` を置いて毎フレーム読み、
+// register() の中で `P.bind(XXX_TUNE, 'xxx', { 名前: { label, cat, min, max, unit, desc } })` を 1 行ずつ足す（範囲は物理が壊れない所まで）。
+
+import type { DevParams } from '../dev/DevParams';
+import { TOUCH_TUNE } from '../ui/TouchControls';
+import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
+import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
+import { CLAW_TUNE } from './AquaGrab';
+import { DIG, FILL } from './AquariumDig';
+import { CRAB_TUNE } from './CrabController';
+import { RIG_TUNE } from './CrabRig';
+import type { Quality } from './AquaUiPrefs';
+
+/**
+ * 描画・電力・景色の実行時の値（main が毎フレーム読む。画質の段階で標準値が変わる）
+ * - fpsCap：描画の上限（0 = 画面の更新に合わせる、60、30）。物理・操作は 60 回 / 秒の刻みで進めるので、上限を変えても速さは変わらない
+ * - dprCap：画面へ出す解像度の上限（端末の画素倍率の頭打ち）・pixelScale：ドットの大きさ（画面の px）
+ * - surfelDensity：水草・葉の円盤の量（0.3〜1。少ないほど 1 枚を大きく）・fx：水中の効果（0〜2）・particles：泡の量
+ * - lifeLod：遠くの小魚の更新を間引く距離（m。0 = 間引かない）・autoQuality：重いときに自動で画質を下げる
+ * - pebbleDensity：景色の小石の量（1 = 変更前の約 520 個）
+ * - perfHud：画面の左下に FPS・フレーム時間を小さく出す
+ */
+export const RUNTIME = {
+  fpsCap: 60,
+  dprCap: 2,
+  pixelScale: 3,
+  surfelDensity: 1,
+  fx: 2,
+  particles: 1,
+  lifeLod: 0,
+  autoQuality: true,
+  pebbleDensity: 0.2,
+  perfHud: false,
+};
+
+/** 画質の段階ごとの標準値（DevParams.rebase。開発用設定ボードで個別に変えた値はそのまま） */
+export const QUALITY_PROFILE: Record<Quality, Record<string, number>> = {
+  power: { 'render.fpsCap': 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1 },
+  standard: { 'render.fpsCap': 60, 'render.dprCap': 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 9, 'render.autoQuality': 1 },
+  high: { 'render.fpsCap': 0, 'render.dprCap': 3, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 0, 'render.autoQuality': 0 },
+};
+
+export interface TuneHooks {
+  camera: AquaCamera;
+  /** 値が変わったときの反映（画面の大きさ・小石の量・ドットの大きさ） */
+  onRender: () => void;
+  onPebbles: (d: number) => void;
+  /** 表示の設定（鋏の印・接地の診断・案内）の読み書き */
+  pref: (k: 'clawMarks' | 'footDiag' | 'guides', v?: boolean) => boolean;
+}
+
+export function registerAquaTunables(P: DevParams, h: TuneHooks) {
+  // ---------------- カニの移動 ----------------
+  const MV = 'カニの移動';
+  P.bind(CRAB_TUNE, 'crab', {
+    walk: { label: '歩く速さ', cat: MV, min: 0.8, max: 4.5, unit: 'm/秒', desc: 'スティックを倒しきったときの地上の速さ' },
+    run: { label: '走る速さ', cat: MV, min: 1.5, max: 7, unit: 'm/秒' },
+    accel: { label: '加速', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '目標の速さへ寄る速さ（大きいほどすぐ速くなる）' },
+    stop: { label: '減速（地面の摩擦）', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '入力を離したときに止まる速さ' },
+    turn: { label: '向きを変える速さ', cat: MV, min: 2, max: 20, unit: '1/秒', desc: '横歩きで体の向きを移動の向きへ合わせる速さ' },
+  });
+  // ---------------- ハサミの反応 ----------------
+  const CR = 'ハサミの反応';
+  P.bind(CLAW_TUNE, 'claw', {
+    closeT: { label: '閉じる時間', cat: CR, min: 0.03, max: 0.3, unit: '秒', desc: '押してから閉じきるまで（通常のモードはこの間に鋏を物へ伸ばす）' },
+    openT: { label: '開く時間', cat: CR, min: 0.03, max: 0.3, unit: '秒', desc: '離してから開ききるまで（集中モードはこの 2/3）' },
+    reachWait: { label: '届くまで待つ時間', cat: CR, min: 0, max: 0.4, unit: '秒', desc: '閉じきった後、鋏の先が物へ届くまで空振りにせず待つ' },
+  });
+  P.bind(RIG_TUNE, 'rig', {
+    ikSpeed: { label: '鋏の先の速さの上限（IK の追従）', cat: CR, min: 0.8, max: 8, unit: 'm/秒', desc: '腕が目標へ追いつく速さの上限（瞬間移動しない）' },
+    aimSmooth: { label: '腕の向きの追従', cat: CR, min: 4, max: 60, unit: '1/秒', desc: '通常のモードでマウス・右スティックの向きを追う速さ' },
+    openMax: { label: '開ききった指の角度', cat: CR, min: 0.4, max: 1.2, unit: 'rad', desc: '遠くからでも開いているのが形で分かる大きさ' },
+  });
+  P.bind(FOCUS_TUNE, 'focus', {
+    speed: { label: '集中：腕の速さ', cat: CR, min: 0.1, max: 1.5, unit: 'm/秒', desc: 'スティックを倒しきったときの鋏の速さ' },
+    accel: { label: '集中：腕の加速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '60 = すぐ（加速しない）' },
+    decel: { label: '集中：腕の減速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '離したとき・向きを変えたときに止まる速さ（60 = すぐ止まる）' },
+    curve: { label: '集中：倒し量の曲線', cat: CR, min: 1, max: 3, desc: '1 = 比例。大きいほど小さく倒したときにゆっくり（細かい作業向き）' },
+    mouseK: { label: '集中：マウスの感度', cat: CR, min: 0.0003, max: 0.004, step: 0.0001, unit: 'm/px' },
+    rollSpeed: { label: '集中：手首のひねりの速さ', cat: CR, min: 0.5, max: 6, unit: 'rad/秒' },
+    liftK: { label: '集中：高さの速さ', cat: CR, min: 0.2, max: 2, desc: '腕の速さに対する割合' },
+    holdK: { label: '集中：挟んでいる間の腕の速さ', cat: CR, min: 0.3, max: 1, desc: '腕の速さに対する割合（持った物を振り回して暴れさせない）' },
+    holdAccel: { label: '集中：挟んでいる間の加速の上限', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '60 = 上限なし' },
+  });
+  // ---------------- スティック ----------------
+  const ST = 'スティック';
+  P.bind(TOUCH_TUNE, 'touch', { dead: { label: '移動のスティックの中央の効かない範囲', cat: ST, min: 0, max: 0.4, desc: '半径に対する割合' } });
+  P.bind(FTOUCH_TUNE, 'ftouch', {
+    dead: { label: '集中：スティックの中央の効かない範囲', cat: ST, min: 0, max: 0.4, desc: '半径に対する割合' },
+    radius: { label: '集中：倒しきる半径（感度）', cat: ST, min: 0.18, max: 0.5, desc: 'スティックの幅に対する割合。小さいほど少しの指の動きで倒しきる' },
+    tapMs: { label: '集中：スティックをたたく時間', cat: ST, kind: 'int', min: 80, max: 400, unit: 'ms', desc: 'たたいて切り替える方式で、スティックを素早くたたくとその側のハサミを開閉する' },
+    tapPx: { label: '集中：たたくときの動きの上限', cat: ST, min: 4, max: 30, unit: 'px' },
+  });
+  // ---------------- つかむ力 ----------------
+  const GR = 'つかむ力';
+  P.bind(CLAW_TUNE, 'claw', {
+    grip: { label: '把持力', cat: GR, min: 0.3, max: 1.5, desc: '摩擦で支えられる力の倍率（小さいほど滑る）' },
+    arm: { label: '腕の筋力', cat: GR, min: 0.4, max: 2, desc: 'ばねの力の上限の倍率（重い物を持ち上げる・引きずる力）' },
+    slipT: { label: '滑り落ちるまでの時間', cat: GR, min: 0.05, max: 1.5, unit: '秒', desc: '伸びすぎ・届かない状態がこれだけ続くと滑り落ちる（滑りやすさ）' },
+    slipStretch: { label: '滑り始める伸び', cat: GR, min: 0.08, max: 0.6, unit: 'm' },
+  });
+  P.bind(RIG_TUNE, 'rig', { softSink: { label: '柔らかい物への指の食い込み', cat: GR, min: 0, max: 0.6, desc: '触れた開きに対する割合（ゴカイ・エビ・水草）' } });
+  // ---------------- 集中モードの体 ----------------
+  const FB = '集中モードの体';
+  P.bind(FOCUS_TUNE, 'focus', {
+    follow: { label: '体が寄る速さ', cat: FB, min: 0, max: 0.6, desc: '歩く速さに対する割合（腕を伸ばしきって押し続けたとき）' },
+    followStart: { label: '寄り始める押し込み', cat: FB, min: 0.1, max: 0.95, desc: '腕の可動範囲の端で止められた割合' },
+    followDelay: { label: '寄り始めるまでの時間', cat: FB, min: 0, max: 0.6, unit: '秒', desc: '細かい作業で体が動きすぎないように' },
+    followSmooth: { label: '寄る速さのならし', cat: FB, min: 1, max: 20, unit: '1/秒' },
+    terrainProbe: { label: '寄る先の地形を先に調べる（変更前）', cat: FB, desc: '入 = 変更前の方式（坂・段差の前で止まる原因）。切 = 通常のモードと同じ接地・段差・壁登りに任せる' },
+    turnGain: { label: '旋回の感度', cat: FB, min: 0, max: 5, desc: '左右の腕のねじり（右を手前・左を奥 = 時計回り）に対する回る速さ' },
+    turnMax: { label: '旋回の速さの上限', cat: FB, min: 0.2, max: 4, unit: 'rad/秒' },
+    turnStart: { label: '旋回を始める強さ', cat: FB, min: 0, max: 1 },
+    turnSingle: { label: '片方の腕だけの旋回', cat: FB, min: 0, max: 1, desc: '片方だけ押しているときの割合' },
+    turnSmooth: { label: '旋回のならし', cat: FB, min: 1, max: 30, unit: '1/秒' },
+  });
+  // ---------------- 捕まえる ----------------
+  const CA = '捕まえる';
+  P.bind(CLAW_TUNE, 'claw', {
+    grabReach: { label: '挟める距離（通常）', cat: CA, min: 0.1, max: 0.4, unit: 'm', desc: '構えた鋏の先から物の表面まで（腕の届く長さは越えない）' },
+    focusReach: { label: '挟める距離（集中）', cat: CA, min: 0.03, max: 0.14, unit: 'm', desc: '鋏の口から' },
+    creatureBonus: { label: '巣穴の触角の距離の上乗せ', cat: CA, min: 0, max: 0.15, unit: 'm' },
+    preyReach: { label: '獲物の距離の上乗せ', cat: CA, min: 0, max: 0.12, unit: 'm', desc: 'エビ・小魚・ゴカイを少し遠くから（集中モードは半分）' },
+    preyPriority: { label: '獲物の優先', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '選ぶ点数から引く分（近い物ほど点数が小さい）' },
+    pebblePenalty: { label: '景色の小石を選びにくく', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '小石の点数に足す分（小石の方がこれ以上近ければ小石を挟む）' },
+    assistR: { label: '狙いの補助の範囲', cat: CA, min: 0.3, max: 1.5, unit: 'm', desc: '閉じたまま近くの物へ腕を向ける' },
+  });
+  // ---------------- 穴掘り・盛り土 ----------------
+  const DG = '穴掘り・盛り土';
+  P.bind(CRAB_TUNE, 'crab', { digInterval: { label: 'かき出しの間（掘る速さ）', cat: DG, min: 0.07, max: 0.5, unit: '秒' } });
+  P.bind(DIG, 'dig', {
+    rMin: { label: '掘る：最初の半径', cat: DG, min: 0.15, max: 0.45, unit: 'm' },
+    grow: { label: '掘る：1 回ごとの広がり', cat: DG, min: 0.02, max: 0.15, unit: 'm' },
+    reach: { label: '掘れる距離', cat: DG, min: 0.6, max: 1.6, unit: 'm' },
+  });
+  P.bind(FILL, 'fill', {
+    rMin: { label: '盛る：最初の半径', cat: DG, min: 0.12, max: 0.4, unit: 'm' },
+    rMax: { label: '盛る：最大の半径', cat: DG, min: 0.3, max: 0.58, unit: 'm', desc: '保存の検証の上限（0.58）まで' },
+    grow: { label: '盛る：1 回ごとの広がり', cat: DG, min: 0.02, max: 0.15, unit: 'm' },
+    reach: { label: '盛れる距離', cat: DG, min: 0.8, max: 2.2, unit: 'm' },
+  });
+  // ---------------- カメラ ----------------
+  const CM = 'カメラ';
+  const A = h.camera.adventure;
+  P.add('cam.zoom', { label: '距離', cat: CM, min: 0.8, max: 12, unit: '倍', desc: 'いまの冒険のカメラの距離（ホイール・2 本指でも変わる）' }, () => A.zoom, (v) => (A.zoom = v));
+  P.add('cam.pitch', { label: '角度（見下ろし）', cat: CM, min: -0.4, max: 1.4, unit: 'rad', desc: 'いまの冒険のカメラの仰角' }, () => A.pitch, (v) => (A.pitch = v));
+  P.bind(CAM_TUNE, 'cam', {
+    follow: { label: '追従の速さ', cat: CM, min: 2, max: 30, unit: '1/秒' },
+    fov: { label: '視野角', cat: CM, min: 35, max: 85, unit: '度' },
+  });
+  P.bind(FOCUS_TUNE, 'focus', {
+    camZoom: { label: '集中：寄せる距離', cat: CM, min: 0.8, max: 5, unit: '倍' },
+    camPitch: { label: '集中：寄せる仰角', cat: CM, min: 0.2, max: 1.4, unit: 'rad' },
+  });
+  P.bind(FP_TUNE, 'fp', {
+    fov: { label: '一人称：視野角', cat: CM, min: 45, max: 100, unit: '度' },
+    eyeUp: { label: '一人称：目の高さ', cat: CM, min: 0, max: 0.3, unit: 'm', desc: '体の中心から上' },
+    eyeFwd: { label: '一人称：目の前後', cat: CM, min: -0.1, max: 0.35, unit: 'm', desc: '体の中心から前' },
+    down: { label: '一人称：見下ろす角', cat: CM, min: 0, max: 1.2, unit: 'rad' },
+    look: { label: '一人称：作業の所へ向ける', cat: CM, min: 0, max: 1, desc: '両方の鋏の間へ視線を寄せる割合' },
+    follow: { label: '一人称：体への追従', cat: CM, min: 3, max: 60, unit: '1/秒' },
+    near: { label: '一人称：近い切り取り面', cat: CM, min: 0.004, max: 0.05, step: 0.001, unit: 'm', desc: '小さいほど目の前の鋏が消えない' },
+  });
+  // ---------------- 描画と電力 ----------------
+  const RD = '描画と電力';
+  P.bind(RUNTIME, 'render', {
+    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '画面に合わせる'], [60, '60 FPS'], [30, '30 FPS']], desc: '物理・操作は 1 秒 60 回の刻みで進めるので、速さは変わらない', apply: h.onRender },
+    dprCap: { label: '画面の解像度の上限', cat: RD, min: 0.5, max: 3, step: 0.25, unit: '倍', desc: '端末の画素倍率の頭打ち（ドットの大きさは変わらない。後処理の重さが減る）', apply: h.onRender },
+    pixelScale: { label: 'ドットの大きさ', cat: RD, kind: 'int', min: 1, max: 6, unit: 'px', desc: '大きいほど描く画素が減る（見た目が粗くなる）', apply: h.onRender },
+    surfelDensity: { label: '水草・葉の円盤の量', cat: RD, min: 0.3, max: 1, desc: '少ないほど 1 枚を大きく描く（GPU の負荷が減る）', apply: h.onRender },
+    fx: { label: '水中の効果', cat: RD, kind: 'enum', options: [[0, '少ない'], [1, '標準'], [2, 'すべて']], desc: '少ない = 光の筋・漂う粒・花粉・光の輪なし／標準 = 光の筋なし', apply: h.onRender },
+    particles: { label: '泡の量', cat: RD, min: 0.2, max: 1, apply: h.onRender },
+    lifeLod: { label: '遠くの小魚を間引く距離', cat: RD, min: 0, max: 20, unit: 'm', desc: 'これより遠い小魚は 1 フレームおきに進める（0 = 間引かない）' },
+    autoQuality: { label: '重いときに自動で下げる', cat: RD, desc: 'フレーム時間が長い状態が続くと、解像度 → 円盤 → 効果 → 30 FPS の順に下げ、軽くなったら戻す' },
+  });
+  // ---------------- 景色 ----------------
+  P.add('scene.pebbleDensity', { label: '景色の小石の量', cat: '景色', min: 0, max: 1, step: 0.05, desc: '1 = 変更前（約 520 個）。積み木・検証エリアの物・名前の付いた挟める物・挟んで動かした小石は変わらない' }, () => RUNTIME.pebbleDensity, (v) => {
+    RUNTIME.pebbleDensity = v;
+    h.onPebbles(v);
+  });
+  // ---------------- デバッグ ----------------
+  const DB = 'デバッグ表示';
+  P.bind(RUNTIME, 'render', { perfHud: { label: '画面に性能を出す', cat: DB, desc: '左下に FPS・フレーム時間・CPU の時間' } });
+  for (const [k, label, desc] of [['clawMarks', '鋏の印', '挟める所・挟む所・集中モードの鋏の先と影（表示の設定と同じ）'], ['footDiag', '接地の診断', '足先・次の足場・届く範囲・支え'], ['guides', '案内', '挟める物の輪・物の名前・操作の知らせ']] as const) {
+    P.add(`debug.${k}`, { label, cat: DB, kind: 'bool', desc }, () => (h.pref(k) ? 1 : 0), (v) => h.pref(k, v >= 0.5));
+  }
+
+  // ---------------- 組み込みのプリセット（比べる） ----------------
+  const legacy: Record<string, number> = {
+    'claw.closeT': 0.13, 'claw.openT': 0.13, 'claw.reachWait': 0, 'rig.ikSpeed': 2.4, 'rig.aimSmooth': 12, 'rig.openMax': 0.62, 'rig.softSink': 0,
+    'focus.speed': 0.34, 'focus.accel': 60, 'focus.decel': 60, 'focus.holdK': 1, 'focus.holdAccel': 60, 'focus.curve': 1, 'focus.mouseK': 0.0011, 'focus.follow': 0.16, 'focus.followDelay': 0, 'focus.terrainProbe': 1, 'focus.turnGain': 0,
+    'claw.preyReach': 0, 'claw.preyPriority': 0, 'claw.pebblePenalty': 0, 'ftouch.radius': 0.36, 'ftouch.dead': 0.1,
+  };
+  // 「キビキビ（標準）」= 変更前のプリセットが変える値をすべて標準へ戻す組（どちらからでも行き来して比べられる）
+  const snappy: Record<string, number> = {};
+  for (const id of Object.keys(legacy)) snappy[id] = P.defs.get(id)?.def ?? P.get(id);
+  P.addBuiltin({
+    name: 'legacy', label: '変更前（比較用）', cat: CR, desc: 'PR #25 の値：閉じる 0.13 秒・腕 0.34 m/秒・加速なし・IK 2.4 m/秒・開き 0.62 rad・寄る先の地形を先に調べる・旋回なし',
+    values: legacy,
+  });
+  P.addBuiltin({
+    name: 'snappy', label: 'キビキビ（標準）', cat: CR, desc: 'いまの標準：閉じる 0.08 秒・腕 0.6 m/秒・すぐ止まる・IK 3.4 m/秒',
+    values: snappy,
+  });
+  P.addBuiltin({
+    name: 'fast', label: '高速', cat: CR, desc: '閉じる 0.05 秒・腕 0.9 m/秒・IK 5 m/秒（大きく素早く動かす）',
+    values: { 'claw.closeT': 0.05, 'claw.openT': 0.045, 'claw.reachWait': 0.2, 'rig.ikSpeed': 5, 'rig.aimSmooth': 32, 'focus.speed': 0.9, 'focus.accel': 60, 'focus.decel': 60, 'focus.curve': 1.6, 'focus.mouseK': 0.0017 },
+  });
+  P.addBuiltin({
+    name: 'precise', label: '精密', cat: CR, desc: '腕 0.42 m/秒・倒し量の曲線 1.9（小さく倒すとゆっくり）・閉じる 0.08 秒',
+    values: { 'claw.closeT': 0.08, 'claw.openT': 0.07, 'rig.ikSpeed': 3.4, 'focus.speed': 0.42, 'focus.accel': 30, 'focus.decel': 60, 'focus.curve': 1.9 },
+  });
+  for (const [n, v] of [['100', 1], ['50', 0.5], ['20', 0.2], ['10', 0.1]] as const) {
+    P.addBuiltin({ name: `pebbles${n}`, label: `小石 ${n}%`, cat: '景色', desc: `景色の小石を ${n}%（100% = 変更前）`, values: { 'scene.pebbleDensity': v } });
+  }
+  for (const q of ['power', 'standard', 'high'] as const) {
+    P.addBuiltin({ name: `quality-${q}`, label: { power: '省電力', standard: '標準', high: '高品質' }[q], cat: RD, desc: '画質の段階の値（表示の設定の「画質と電力」と同じ組）', values: QUALITY_PROFILE[q] });
+  }
+}

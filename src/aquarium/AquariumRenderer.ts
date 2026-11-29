@@ -456,6 +456,24 @@ export class AquariumRenderer {
   readonly decorGeo: { pebbles: THREE.BufferGeometry; finds: THREE.BufferGeometry };
   /** 描画中の円盤の割合（0..1。間引きで軽くする） */
   surfelDensity = 1;
+  /**
+   * 描画の負荷の設定（2026-11-29。main が画質の段階・開発用設定ボードから書く）：
+   * - dprCap：画面へ出す解像度の上限（端末の画素倍率をこれで頭打ち。ドット絵は低解像度で描いてから拡大するので、見た目のドットの大きさは
+   *   変わらない。後処理を画面の全画素で描く負荷が減る。iPhone の 3 倍 → 1 倍で 1/9）
+   * - fx：水中の効果（2 = すべて・1 = 光の筋なし・0 = 光の筋・漂う粒・花粉・発見物の光の輪なし）
+   * - particles：泡・しぶきの量（湧く間隔と上限の倍率。0.25〜1）
+   * - hideBody：一人称の視点で、自分の胴体・脚・口を描かない（左右の腕と鋏・挟んだ物は描く）
+   */
+  dprCap = 3;
+  fx = 2;
+  particles = 1;
+  hideBody = false;
+  /** 一人称の視点の近い切り取り面（鋏が目の前に来ても消えない） */
+  near = 0.05;
+  private readonly fxObjs: { motes?: THREE.Object3D; pollen?: THREE.Object3D; shafts?: THREE.Object3D; halos?: THREE.Object3D } = {};
+  /** 胴体・脚を描かないときのボーン（鋏のボーンだけ写す。ほかは 0 = 1 点に縮めて見えない） */
+  private readonly bodyHidden: THREE.Matrix4[] = [];
+  private readonly bonesU: { value: THREE.Matrix4[] };
   /** SurfelRenderer に渡す人型のリグ（キャラクターを持たないので使われない） */
   private readonly noRig = new CharacterRig();
 
@@ -469,6 +487,7 @@ export class AquariumRenderer {
     explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem },
     dig: { light: LightGrid; plantAnchors: Float32Array },
   ) {
+    this.bonesU = { value: rig.bones };
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
     this.renderer.autoClear = false;
     const u = this.uniforms;
@@ -600,7 +619,8 @@ export class AquariumRenderer {
     // 不透明の効果：滝・浮遊粒子・泡
     this.fallMat = new THREE.ShaderMaterial({ vertexShader: fallVertex, fragmentShader: fallFragment, uniforms: { uTime: u.uTime, uLen: { value: 4 } }, side: THREE.DoubleSide });
     this.fxScene.add(this.buildWaterfall());
-    this.fxScene.add(this.buildMotes());
+    this.fxObjs.motes = this.buildMotes();
+    this.fxScene.add(this.fxObjs.motes);
     this.bubbleGeo = new THREE.BufferGeometry();
     this.bubbleGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxBubbles * 3), 3).setUsage(THREE.DynamicDrawUsage));
     this.bubbleGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(this.maxBubbles), 1).setUsage(THREE.DynamicDrawUsage));
@@ -626,7 +646,10 @@ export class AquariumRenderer {
     const halos = this.buildHalos(explore.finds);
     halos.renderOrder = 1;
     this.alphaScene.add(halos);
-    this.fxScene.add(this.buildPollen());
+    this.fxObjs.pollen = this.buildPollen();
+    this.fxScene.add(this.fxObjs.pollen);
+    this.fxObjs.shafts = shafts;
+    this.fxObjs.halos = halos;
     const wf = world.waterfall;
     this.waterMat = new THREE.ShaderMaterial({
       vertexShader: waterVertex,
@@ -686,7 +709,7 @@ export class AquariumRenderer {
     // BLOB_UP：カニの接地影は上向きの面だけ（ガラス際の断面・壁に縦の帯を落とさない）
     const defines: Record<string, string> = { PPP_WATER: '', USE_BEAMS: '', BLOB_UP: '', ...extra };
     if (bones) {
-      uniforms.uBones = { value: this.rig.bones };
+      uniforms.uBones = this.bonesU;
       uniforms.uCrabFade = this.crabFadeU;
       defines.USE_BONES = '';
     }
@@ -931,8 +954,13 @@ export class AquariumRenderer {
   }
 
   setSize(w: number, h: number) {
-    this.renderer.setPixelRatio(window.devicePixelRatio || 1);
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);
+  }
+
+  /** 画面へ出す解像度の倍率（端末の画素倍率を dprCap で頭打ち） */
+  get pixelRatio(): number {
+    return Math.max(0.5, Math.min(window.devicePixelRatio || 1, this.dprCap));
   }
 
   /**
@@ -949,7 +977,7 @@ export class AquariumRenderer {
     const canvas = r.domElement;
     const p = this.pipeline;
     // 低解像度のターゲットは render と同じ大きさで用意する（最初のフレームで作り直さない）
-    p.ensureSize(Math.max(1, canvas.width), Math.max(1, canvas.height), Math.max(1, Math.round(s.pixelScale * (window.devicePixelRatio || 1))));
+    p.ensureSize(Math.max(1, canvas.width), Math.max(1, canvas.height), Math.max(1, Math.round(s.pixelScale * r.getPixelRatio())));
     // 低解像度のターゲットへ描く物はターゲットを付けたまま作る（画面へ描く物と出力の色空間が違い、別のシェーダーになるので）
     const jobs: { obj: THREE.Object3D; scene: THREE.Object3D; cam: THREE.Camera; target: THREE.WebGLRenderTarget | null; label: string }[] = [];
     const seen = new Set<THREE.Material>();
@@ -1007,7 +1035,7 @@ export class AquariumRenderer {
     if (top > 500) top = y + 0.3;
     else if (top < -500) top = kind ? -1e3 : y;
     for (let i = 0; i < n; i++) {
-      if (this.bubbles.length >= this.maxBubbles) this.bubbles.shift();
+      if (this.bubbles.length >= this.maxBubbles * Math.min(1, this.particles)) this.bubbles.shift();
       const a = Math.random() * Math.PI * 2, rr = Math.random() * spread;
       this.bubbles.push({
         x: x + Math.cos(a) * rr, y: y + Math.random() * spread * 0.5, z: z + Math.sin(a) * rr,
@@ -1048,7 +1076,7 @@ export class AquariumRenderer {
     // エアストーン：細かな泡が絶えず上る
     this.airStoneT -= dt;
     while (this.airStoneT < 0) {
-      this.airStoneT += 0.11;
+      this.airStoneT += 0.11 / this.particles;
       const [x, y, z] = this.world.airStone;
       this.spawn(0, x, y, z, 1, 0.08, 0.035, 1.2);
     }
@@ -1056,14 +1084,14 @@ export class AquariumRenderer {
     for (const sp of this.springs) {
       sp.t -= dt;
       while (sp.t < 0) {
-        sp.t += 0.09 / sp.scale;
+        sp.t += 0.09 / sp.scale / this.particles;
         this.spawn(0, sp.pos[0], sp.pos[1] + 0.04, sp.pos[2], 1, 0.1 * sp.scale, Math.random() < 0.15 ? 0.05 : 0.028, 0.8);
       }
     }
     // 水草の光合成の泡（森と広場の絨毯から、ときどき小さな泡が離れて上る）
     this.pearlT -= dt;
     while (this.pearlT < 0) {
-      this.pearlT += 0.07;
+      this.pearlT += 0.07 / this.particles;
       const inForest = Math.random() < 0.7;
       const x = inForest ? -15.4 + Math.random() * 11 : -11.5 + Math.random() * 6;
       const z = inForest ? -9.4 + Math.random() * 4.8 : 4.6 + Math.random() * 3.8;
@@ -1131,8 +1159,16 @@ export class AquariumRenderer {
   render(s: RenderSettings, cam: AquaCamera, crab: CrabController, time: number, dt: number) {
     const canvas = this.renderer.domElement;
     const cw = canvas.width, ch = canvas.height;
-    const dpr = window.devicePixelRatio || 1;
+    // （画面の解像度の上限 dprCap をかけた倍率。ドットの大きさ = pixelScale 画面の px のまま）
+    const dpr = this.renderer.getPixelRatio();
     const scale = Math.max(1, Math.round(s.pixelScale * dpr));
+    // 水中の効果の段階・一人称で胴体を描かない
+    const F = this.fxObjs;
+    if (F.shafts) F.shafts.visible = this.fx >= 2;
+    if (F.motes) F.motes.visible = this.fx >= 1;
+    if (F.pollen) F.pollen.visible = this.fx >= 1;
+    if (F.halos) F.halos.visible = this.fx >= 1;
+    this.bonesU.value = this.hideBody ? this.hiddenBones() : this.rig.bones;
     const p = this.pipeline;
     p.ensureSize(cw, ch, scale);
 
@@ -1179,7 +1215,7 @@ export class AquariumRenderer {
     const wide = 1.3;
     c.fov = aspect >= wide ? pose.fov : Math.min(cam.mode === 'diorama' ? 84 : 72,(2 * Math.atan((Math.tan((pose.fov * Math.PI) / 360) * wide) / aspect) * 180) / Math.PI);
     c.aspect = p.lowW / p.lowH;
-    c.near = cam.mode === 'diorama' ? 1 : 0.05;
+    c.near = cam.mode === 'diorama' ? 1 : this.near;
     c.far = 320;
     c.updateProjectionMatrix();
     c.position.set(...pose.pos);
@@ -1204,6 +1240,17 @@ export class AquariumRenderer {
     r.setRenderTarget(null);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
     p.composite(r, s, c, this.zero);
+  }
+
+  /** 胴体・脚・口のボーンを 0 にした組（鋏の 1〜6 番だけ写す） */
+  private hiddenBones(): THREE.Matrix4[] {
+    const B = this.bodyHidden, src = this.rig.bones;
+    if (B.length !== src.length) {
+      B.length = 0;
+      for (let i = 0; i < src.length; i++) B.push(new THREE.Matrix4().makeScale(0, 0, 0));
+    }
+    for (let i = 1; i <= 6; i++) B[i].copy(src[i]);
+    return B;
   }
 
   /** 世界座標 → 画面（CSS px）。画面外・背後なら null */

@@ -51,6 +51,8 @@ const CAMERA_HOLD_MS = 420;
 
 /** 挟むボタンを押したまま指をずらしたとき、視点の回転に使い始めるずれ（CSS px） */
 const GRAB_LOOK_DEAD = 10;
+/** 移動のスティックの調整値（開発用設定ボード）：中央の効かない範囲（半径に対する割合） */
+export const TOUCH_TUNE = { dead: 0.12 };
 
 /**
  * 印（24 × 24 の線画。色は文字の色。class="dot" の円は塗る：砂粒など）。
@@ -374,11 +376,19 @@ export class TouchControls {
       id = -1;
       look = false;
       btn.classList.remove('look', 'press');
+      holdEnd();
       this.showGrab();
     };
+    // （押している間の方式：押したら閉じ、離したら開く。たたいて切り替える方式：押すたびに切り替える）
     const flip = () => {
-      if (side === 'R') this.input.touchGrabLatch = !this.input.touchGrabLatch;
-      else this.input.touchGrabLatchL = !this.input.touchGrabLatchL;
+      const v = this.grabMode === 'hold' ? true : !(side === 'R' ? this.input.touchGrabLatch : this.input.touchGrabLatchL);
+      if (side === 'R') this.input.touchGrabLatch = v;
+      else this.input.touchGrabLatchL = v;
+    };
+    const holdEnd = () => {
+      if (this.grabMode !== 'hold') return;
+      if (side === 'R') this.input.touchGrabLatch = false;
+      else this.input.touchGrabLatchL = false;
     };
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -391,6 +401,11 @@ export class TouchControls {
       flip();
       this.grabToggles++;
       btn.classList.add('press');
+      // 押した瞬間の反応（短く光る：入力を受けた印。挟めたかは鋏の動き・音、挟んでいる間の太い輪 = held で分かる）
+      btn.classList.remove('flash');
+      void btn.offsetWidth;
+      btn.classList.add('flash');
+      window.setTimeout(() => btn.classList.remove('flash'), 170);
       capture(btn, mine);
       this.input.claim(e, {
         move: (ev) => {
@@ -417,6 +432,13 @@ export class TouchControls {
 
   /** 挟むスイッチを切り替えた回数（自動検証用） */
   grabToggles = 0;
+  /** 挟むボタンの方式（toggle = たたくたびに切り替え（既定）・hold = 押している間だけ閉じる） */
+  grabMode: 'toggle' | 'hold' = 'toggle';
+
+  /** 実際に挟んでいる（ゲームの側から毎フレーム）：閉じる指示（on）とは別に、太い輪で示す */
+  setGrabHeld(on: boolean, side: 'R' | 'L' = 'R') {
+    this.root.querySelector(side === 'R' ? '.grab:not(.grabL)' : '.grabL')?.classList.toggle('held', on);
+  }
 
   /** 挟むスイッチの見た目を Input.touchGrabLatch に合わせる（閉じている = on・文字「離す」） */
   showGrab() {
@@ -468,7 +490,7 @@ export class TouchControls {
       }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
       // 中心付近の小さなぶれは無視する
-      const dead = len / R < 0.12;
+      const dead = len / R < TOUCH_TUNE.dead;
       this.input.touchMove = dead ? { x: 0, y: 0 } : { x: dx / R, y: -dy / R };
     };
     const clear = () => {

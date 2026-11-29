@@ -43,9 +43,22 @@ export interface UiPrefs {
   focusToggle: 'hold' | 'toggle';
   /** 鋏の印（挟める所・挟む所・集中モードの鋏の先と影）。既定 true（小さく薄く） */
   clawMarks: boolean;
+  /**
+   * 画質と電力（2026-11-29）：power = 省電力（30 FPS・画面の解像度 1 倍・効果を減らす）、standard = 標準（60 FPS・解像度 2 倍まで・
+   * 重いときは自動で下げる）、high = 高品質（端末の解像度・すべての効果）。ゲームに必要な動き（鋏の開閉・生き物の動き）は変えない
+   */
+  quality: Quality;
+  /** スマホの通常のモードの「挟む」：たたいて切り替え（既定）・押している間 */
+  grabMode: 'toggle' | 'hold';
+  /** 集中モードの視点：作業を見下ろすカメラ（既定）・一人称（カニの目線） */
+  focusCam: 'work' | 'fp';
 }
 
-export const UI_DEFAULTS: UiPrefs = { btnScale: 0.75, btnAlpha: 0.25, guides: false, camStyle: 'tps', gait: 'hybrid', plants: 'dyn', footDiag: false, labels: false, wormFeel: 'std', focusScheme: 'surface', focusToggle: 'hold', clawMarks: true };
+export type Quality = 'power' | 'standard' | 'high';
+export const QUALITIES: Quality[] = ['power', 'standard', 'high'];
+export const QUALITY_LABEL: Record<Quality, string> = { power: '省電力', standard: '標準', high: '高品質' };
+
+export const UI_DEFAULTS: UiPrefs = { btnScale: 0.75, btnAlpha: 0.25, guides: false, camStyle: 'tps', gait: 'hybrid', plants: 'dyn', footDiag: false, labels: false, wormFeel: 'std', focusScheme: 'surface', focusToggle: 'hold', clawMarks: true, quality: 'standard', grabMode: 'toggle', focusCam: 'work' };
 export const BTN_SCALE_RANGE: [number, number] = [0.55, 1.1];
 export const BTN_ALPHA_RANGE: [number, number] = [0.08, 0.6];
 
@@ -76,6 +89,9 @@ export class UiPrefStore {
     if (!WORM_FEELS.includes(p.wormFeel)) p.wormFeel = UI_DEFAULTS.wormFeel;
     if (!FOCUS_SCHEMES.includes(p.focusScheme)) p.focusScheme = UI_DEFAULTS.focusScheme;
     if (p.focusToggle !== 'hold' && p.focusToggle !== 'toggle') p.focusToggle = UI_DEFAULTS.focusToggle;
+    if (!QUALITIES.includes(p.quality)) p.quality = UI_DEFAULTS.quality;
+    if (p.grabMode !== 'hold' && p.grabMode !== 'toggle') p.grabMode = UI_DEFAULTS.grabMode;
+    if (p.focusCam !== 'work' && p.focusCam !== 'fp') p.focusCam = UI_DEFAULTS.focusCam;
     this.prefs = p;
     // URL で決めた値は覚えない（覚えている値の方を残す）
     const keep = { ...readPrefs(), ...p };
@@ -102,6 +118,9 @@ function readPrefs(): UiPrefs {
         focusScheme: FOCUS_SCHEMES.includes(v.focusScheme) ? v.focusScheme : UI_DEFAULTS.focusScheme,
         focusToggle: v.focusToggle === 'toggle' ? 'toggle' : 'hold',
         clawMarks: typeof v.clawMarks === 'boolean' ? v.clawMarks : UI_DEFAULTS.clawMarks,
+        quality: QUALITIES.includes(v.quality) ? v.quality : UI_DEFAULTS.quality,
+        grabMode: v.grabMode === 'hold' ? 'hold' : 'toggle',
+        focusCam: v.focusCam === 'fp' ? 'fp' : 'work',
       };
     }
   } catch {
@@ -121,7 +140,7 @@ function writePrefs(p: UiPrefs) {
 /**
  * 設定の欄（音の欄の下）に「操作ボタン」「表示」「カメラ」「歩き方」の段を足す。touch = false では操作ボタンの段を出さない
  */
-export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { touch: boolean; cam?: boolean; gait?: boolean; plants?: boolean; worm?: boolean }) {
+export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { touch: boolean; cam?: boolean; gait?: boolean; plants?: boolean; worm?: boolean; onHudEdit?: () => void }) {
   const sec = document.createElement('div');
   sec.className = 'ui-prefs';
   sec.innerHTML = `${opts.touch ? `
@@ -141,6 +160,11 @@ export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { tou
     <div class="sec">ハサミ集中モードの腕の動かし方（比べて選ぶ）</div>
     <div class="row seg" data-k="fscheme">${FOCUS_SCHEMES.map((f) => `<button type="button" data-v="${f}">${FOCUS_SCHEME_LABEL[f]}</button>`).join('')}</div>${opts.touch ? `
     <div class="row seg" data-k="ftoggle"><button type="button" data-v="hold">開閉：押している間</button><button type="button" data-v="toggle">開閉：たたいて切り替え</button></div>` : ''}
+    <div class="row seg" data-k="fcam"><button type="button" data-v="work">集中の視点：見下ろす</button><button type="button" data-v="fp">集中の視点：一人称</button></div>${opts.touch ? `
+    <div class="row seg" data-k="gmode"><button type="button" data-v="toggle">通常の「挟む」：たたいて切り替え</button><button type="button" data-v="hold">押している間</button></div>
+    <div class="row"><button type="button" data-k="hudedit">操作ボタンの配置を編集（通常・集中）</button></div>` : ''}
+    <div class="sec">画質と電力（スマホが熱いときは省電力）</div>
+    <div class="row seg" data-k="quality">${QUALITIES.map((q) => `<button type="button" data-v="${q}">${QUALITY_LABEL[q]}</button>`).join('')}</div>
     <div class="sec">表示</div>
     <label class="row"><input type="checkbox" data-k="marks"> 鋏の印（挟める所・挟む所・集中モードの鋏の先と影）</label>
     <label class="row"><input type="checkbox" data-k="guides"> 案内を出す（挟める物の輪・物の名前・引っ張りの手応え・操作の知らせ）</label>
@@ -161,6 +185,10 @@ export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { tou
   for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="worm"] button')) b.addEventListener('click', () => store.set({ wormFeel: b.dataset.v as WormFeel }));
   for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="fscheme"] button')) b.addEventListener('click', () => store.set({ focusScheme: b.dataset.v as FocusScheme }));
   for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="ftoggle"] button')) b.addEventListener('click', () => store.set({ focusToggle: b.dataset.v as 'hold' | 'toggle' }));
+  for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="fcam"] button')) b.addEventListener('click', () => store.set({ focusCam: b.dataset.v as 'work' | 'fp' }));
+  for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="gmode"] button')) b.addEventListener('click', () => store.set({ grabMode: b.dataset.v as 'hold' | 'toggle' }));
+  for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="quality"] button')) b.addEventListener('click', () => store.set({ quality: b.dataset.v as Quality }));
+  q('hudedit')?.addEventListener('click', () => opts.onHudEdit?.());
   const mk = q<HTMLInputElement>('marks')!;
   mk.addEventListener('change', () => store.set({ clawMarks: mk.checked }));
   q('reset')!.addEventListener('click', () => store.set({ btnScale: UI_DEFAULTS.btnScale, btnAlpha: UI_DEFAULTS.btnAlpha, guides: UI_DEFAULTS.guides, labels: UI_DEFAULTS.labels }));
@@ -179,6 +207,9 @@ export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { tou
     for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="worm"] button')) b.classList.toggle('on', b.dataset.v === p.wormFeel);
     for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="fscheme"] button')) b.classList.toggle('on', b.dataset.v === p.focusScheme);
     for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="ftoggle"] button')) b.classList.toggle('on', b.dataset.v === p.focusToggle);
+    for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="fcam"] button')) b.classList.toggle('on', b.dataset.v === p.focusCam);
+    for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="gmode"] button')) b.classList.toggle('on', b.dataset.v === p.grabMode);
+    for (const b of sec.querySelectorAll<HTMLButtonElement>('[data-k="quality"] button')) b.classList.toggle('on', b.dataset.v === p.quality);
     mk.checked = p.clawMarks;
   });
 }
