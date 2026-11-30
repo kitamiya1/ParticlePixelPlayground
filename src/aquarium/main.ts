@@ -53,7 +53,7 @@ import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from '
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
-import { QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
+import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
 import { FP_TUNE } from './AquaCamera';
@@ -148,19 +148,27 @@ async function boot() {
 
   const devOn = devModeFromUrl();
   const dev = new DevParams('aquarium', { enabled: devOn });
-  const model = { kind: 1, legacyScale: 1 };
+  const model = { kind: 0, legacyScale: 1 };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
   registerCrabModelTunables(dev, model, sawagani, () => { modelDirty = true; });
   const readShape = () => model.kind === 1 ? sawaganiShape(sawagani) : scaledLegacyShape(model.legacyScale);
-  const meshKey = () => model.kind === 1 ? JSON.stringify(sawagani) : String(model.legacyScale);
+  const sawaganiKey = () => JSON.stringify(sawagani);
+  const meshKey = () => model.kind === 1 ? sawaganiKey() : String(model.legacyScale);
   let shape = readShape();
   let legacyMesh: ReturnType<typeof buildCrabMesh> | null = null;
+  let sawaganiMesh: { key: string; mesh: ReturnType<typeof buildSawaganiMesh> } | null = null;
+  const readLegacyMesh = () => legacyMesh ??= buildCrabMesh();
+  const readSawaganiMesh = (spec = sawaganiShape(sawagani)) => {
+    const key = sawaganiKey();
+    if (sawaganiMesh?.key !== key) sawaganiMesh = { key, mesh: buildSawaganiMesh(sawagani, spec) };
+    return sawaganiMesh.mesh;
+  };
   const meshForModel = () => {
-    if (model.kind === 1) return buildSawaganiMesh(sawagani, shape);
-    legacyMesh ??= buildCrabMesh();
+    if (model.kind === 1) return readSawaganiMesh(shape);
+    const mesh = readLegacyMesh();
     const scale = model.legacyScale;
-    return scale === 1 ? legacyMesh : { ...legacyMesh, pos: legacyMesh.pos.map((v) => v * scale) };
+    return scale === 1 ? mesh : { ...mesh, pos: mesh.pos.map((v) => v * scale) };
   };
 
   const world = new AquariumWorld();
@@ -1575,6 +1583,12 @@ async function boot() {
   let perfHudT = 0;
   const board = devOn
     ? new DevBoard(dev, perf, {
+        tuneNote: (cat) => {
+          if (!Object.values(CRAB_MODEL_CATEGORIES).includes(cat)) return '';
+          const legacy = readLegacyMesh().triCount.toLocaleString('ja-JP');
+          const lowPoly = readSawaganiMesh().triCount.toLocaleString('ja-JP');
+          return `三角ポリゴン数（現在の設定） 従来モデル ${legacy} ／ ローポリ サワガニ ${lowPoly}`;
+        },
         state: () => ({
           crab: { x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, state: crab.state, region: crab.region, climbing: crab.climbing },
           focus: focus.snapshot(), camera: { view: camera.view, mode: camera.mode, fp: camera.fpW, yaw: camera.yaw },
@@ -1653,6 +1667,7 @@ async function boot() {
           rig.update(0, crab);
         }
       }
+      board?.refreshTuneNote();
     }
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
     const slow = hitStop > 0 ? 0.25 : 1;
