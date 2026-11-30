@@ -20,6 +20,8 @@ export interface DevBoardOpts {
   state: () => Record<string, unknown>;
   /** 性能の欄に出す行（描画の解像度・描画の数・物理の数など。名前 → 値） */
   perfInfo: () => Record<string, string | number>;
+  /** 選んだ調整分類に表示する参考値 */
+  tuneNote?: (category: string) => string;
   /** 端末・設定の情報（記録・不具合報告） */
   meta: () => Record<string, unknown>;
   /** 最近のエラー（不具合報告） */
@@ -66,6 +68,7 @@ export class DevBoard {
           <div class="db-cats"></div>
           <input type="search" class="db-search" placeholder="名前で探す（全分類）">
           <div class="db-builtins"></div>
+          <div class="db-tune-note db-meta" role="status"></div>
           <div class="db-list"></div>
           <div class="db-bar">
             <button type="button" data-a="undo">取り消し</button><button type="button" data-a="redo">やり直し</button>
@@ -308,9 +311,16 @@ export class DevBoard {
     }
   }
 
+  refreshTuneNote() {
+    const note = this.root.querySelector('.db-tune-note')!;
+    const value = this.filter ? '' : this.o.tuneNote?.(this.cat) ?? '';
+    if (note.textContent !== value) note.textContent = value;
+  }
+
   private renderTune() {
     const cats = this.P.categories();
     if (!cats.includes(this.cat)) this.cat = cats[0] ?? '';
+    this.refreshTuneNote();
     const cw = this.root.querySelector('.db-cats')!;
     cw.innerHTML = '';
     for (const c of cats) {

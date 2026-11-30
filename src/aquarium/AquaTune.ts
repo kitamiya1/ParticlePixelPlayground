@@ -18,11 +18,13 @@ import { RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
 
+export const CRAB_MODEL_CATEGORIES = { select: 'カニのモデル', legacy: '従来モデルの形', sawagani: 'サワガニの形' };
+
 export function registerCrabModelTunables(P: DevParams, model: { kind: number; legacyScale: number }, sawagani: SawaganiSettings, apply: () => void) {
-  const select = 'カニのモデル', cat = 'サワガニの形';
+  const { select, legacy, sawagani: cat } = CRAB_MODEL_CATEGORIES;
   P.bind(model, 'crabModel', {
-    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[1, 'ローポリ サワガニ'], [0, '従来モデル']], apply },
-    legacyScale: { cat: '従来モデルの形', label: '全体の大きさ', min: 0.8, max: 1.25, step: 0.01, unit: '倍', apply },
+    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[0, '従来モデル'], [1, 'ローポリ サワガニ']], apply },
+    legacyScale: { cat: legacy, label: '全体の大きさ', min: 0.8, max: 1.25, step: 0.01, unit: '倍', apply },
   });
 
   const dim = (label: string, min: number, max: number) => ({ label, min, max, step: 0.001, unit: 'm' });
