@@ -664,3 +664,8 @@ body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: 
 #focus-touch .fclose .swipe svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #focus-touch .fclose.r-grab .swipe { display: flex; }
 #focus-touch .fclose .swipe svg .dot { fill: currentColor; stroke: none; }
+/* ---------------- 2026-12-02：4 本指の操作領域を左右半分いっぱいに・枠は既定で隠す ---------------- */
+/* 枠を隠す（開発用設定ボード「4 本指：操作領域の枠を見せる」で出す）。指の印はそのまま */
+#focus-touch.four:not(.zframe) .fzone { border-color: transparent; background: transparent; }
+/* 左上の表示の「詳細」は操作領域より上（領域が画面の上まで広がっても押せる。表示そのものは指を通す） */
+body:has(#focus-touch.four.show) #hud { z-index: 4; }

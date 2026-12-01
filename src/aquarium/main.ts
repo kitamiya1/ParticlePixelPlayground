@@ -56,6 +56,7 @@ import { PerfMonitor } from '../dev/PerfMonitor';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
+import { KNOCK_TUNE, WallKnock } from './AquaKnock';
 import { FP_TUNE, LOOK_TUNE } from './AquaCamera';
 import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
@@ -447,6 +448,8 @@ async function boot() {
   const eatG = () => (eat.side === 'R' ? grab : eat.side === 'L' ? grabL : null);
   // 効果音（最初に画面に触れた・キーを押したときに鳴らせるようになる）
   const audio = new AquaAudio();
+  // 登れない壁へ押し続けたら、空いている鋏で壁をノックする（AquaKnock）
+  const knock = new WallKnock(world, (kind, pan) => audio.clawTouch(kind, pan, 0.45));
   view.digFx.pebbleLost = (k) => decor.pebbleLost(k);
   const buildMs = performance.now() - t0;
 
@@ -960,9 +963,17 @@ async function boot() {
       fLook: { label: '4 本指：指 1 本の視点の感度', cat: ST, min: 0.2, max: 4, unit: '倍', desc: '右の領域に指 1 本：画面のドラッグに対する倍率' },
       zoneH: { label: '4 本指：操作領域の高さ', cat: ST, min: 0.25, max: 1, desc: '画面の下からの割合', apply: relayout },
       zoneW: { label: '4 本指：操作領域の幅', cat: ST, min: 0.2, max: 0.5, desc: '左右それぞれ、画面の幅に対する割合', apply: relayout },
+      zoneFrame: { label: '4 本指：操作領域の枠を見せる', cat: ST, desc: '既定は隠す（指の印は出る）', apply: relayout },
     });
     relayout();
   }
+  dev.bind(KNOCK_TUNE, 'knock', {
+    on: { label: '壁のノック', cat: 'ハサミの反応', desc: '登れない壁（ガラス・管）へ押し続けると、空いている鋏で軽く叩く' },
+    delay: { label: 'ノック：始めるまで', cat: 'ハサミの反応', min: 0.2, max: 5, unit: '秒', desc: '壁へ押し続けてから叩き始めるまで' },
+    interval: { label: 'ノック：間隔', cat: 'ハサミの反応', min: 0.3, max: 4, unit: '秒', desc: 'コンコンの組を繰り返す間隔' },
+    speed: { label: 'ノック：動きの速さ', cat: 'ハサミの反応', min: 0.3, max: 3, unit: '倍' },
+    taps: { label: 'ノック：1 組の回数', cat: 'ハサミの反応', kind: 'int', min: 1, max: 4 },
+  });
   // 一人称の目：体の座標の前上（FP_TUNE）。体の前・上の向き（世界）
   camera.fpSource = () => {
     const o = rig.bodyToWorld([0, 0, 0], [0, 0, 0]);
@@ -1915,9 +1926,12 @@ async function boot() {
       if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
       camera.update(dt, input, crab);
       // 挟む：鋏の構え → 体と鋏の姿勢 → 左右の鋏の状態 → 物・生き物を進める（ばね。2 本で 1 回）→ 動いた物へ鋏を伸ばし直す・生き物の体を置き直す
+      // 壁のノック：手で鋏を使っている（挟む・狙う・食べる・集中モード）間はやめる。挟んでいる鋏は使わない
+      knock.update(dt, crab, Math.atan2(mv.x, mv.y), inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle', L: grabL.state === 'idle' });
       Object.assign(rig.grip, grab.rigGrip());
       Object.assign(rig.gripL, grabL.rigGrip());
       applyAssist();
+      knock.apply({ R: rig.grip, L: rig.gripL });
       rig.update(dt, crab);
       const reqR = grab.pre(dt, grabHeld, crab, rig);
       const reqL = grabL.pre(dt, grabHeldL, crab, rig.left);
@@ -1948,6 +1962,7 @@ async function boot() {
       Object.assign(rig.grip, grab.rigGrip());
       Object.assign(rig.gripL, grabL.rigGrip());
       applyAssist();
+      knock.apply({ R: rig.grip, L: rig.gripL });
       rig.reaimGrip();
       buddy.placeInBurrow();
       // 物理の物になった景色の小石・貝殻の頂点を動かす・遠くで止まった物を景色へ戻す
@@ -2247,7 +2262,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

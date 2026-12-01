@@ -433,7 +433,7 @@ export class AquaAudio {
    * 物を挟んだ瞬間の接触の音（材質ごと）：stone = コツッ、shell = カチ（高め）、wood = コトッ（低め）、plant = クシュッ、
    * soft = 柔らかく湿った音（生き物）。k = 強さ（0..1。握る強さ・挟んだ速さ）
    */
-  clawTouch(kind: 'stone' | 'shell' | 'plant' | 'soft' | 'wood', pan = 0, k = 0.7) {
+  clawTouch(kind: 'stone' | 'shell' | 'plant' | 'soft' | 'wood' | 'glass', pan = 0, k = 0.7) {
     if (!this.canPlay()) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     const v = 0.55 + 0.45 * Math.max(0, Math.min(1, k)), jit = 0.92 + Math.random() * 0.16;
@@ -459,6 +459,11 @@ export class AquaAudio {
     } else if (kind === 'shell') {
       this.noiseBurst(now, 0.022, 2900 * jit, 4, 0.13 * v, out);
       tone('triangle', 1500, 980, 0.04, 0.07);
+    } else if (kind === 'glass') {
+      // ガラス・管（壁のノック）：軽い高めのコツッと、短く澄んだ響き
+      this.noiseBurst(now, 0.012, 4200 * jit, 5, 0.08 * v, out);
+      tone('sine', 2350, 2250, 0.11, 0.05);
+      tone('sine', 4700, 4500, 0.05, 0.018);
     } else if (kind === 'wood') {
       this.noiseBurst(now, 0.04, 850 * jit, 2.2, 0.15 * v, out);
       tone('sine', 420, 300, 0.07, 0.1);
