@@ -24,6 +24,7 @@ import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
 import type { Input } from '../game/Input';
+import { touchIcon } from '../ui/TouchControls';
 
 export type FocusScheme = 'surface' | 'ground' | 'screen';
 export const FOCUS_SCHEMES: FocusScheme[] = ['surface', 'ground', 'screen'];
@@ -62,6 +63,8 @@ export const emptyCtl = (): ClawCtl => ({ mx: 0, my: 0, dx: 0, dy: 0, lift: 0, l
  * - カメラ：camZoom / camPitch = 入ったときに寄せる距離・仰角
  * - 挟んでいる間：holdK = 腕の速さの割合・holdAccel = 加速と減速の上限（1 / 秒。60 = すぐ。なめらかに止めると、両方の鋏で持った物の
  *   片方の腕だけが可動範囲の端で先に止まり、もう片方が滑って物をねじるので、既定はすぐ止める）
+ * - 寄る先の積み木：stepTop = 上面がカニの足元からこれより低い積み木は乗り越える（止まらない。変更前 0.06）・pushMass = これより軽い積み木は
+ *   体で押して進む（AquaGrab の体の押し出しは 1 未満の物だけなので 1 まで）・blockHold = 塞がった後、塞がったままにする時間（秒。境目で震えない）
  */
 export const FOCUS_TUNE = {
   speed: 0.6,
@@ -85,6 +88,9 @@ export const FOCUS_TUNE = {
   camPitch: 0.85,
   holdK: 0.55,
   holdAccel: 60,
+  stepTop: 0.08,
+  pushMass: 1,
+  blockHold: 0.35,
 };
 /** 面からの高さ（surface の最低限）・挟んでいる間に目標をつかみ点から離せる距離・鋏どうしの最小の間 */
 const HOVER = 0.025;
@@ -681,10 +687,30 @@ export class ClawMarks {
  */
 /**
  * スマホのスティックの調整値（開発用設定ボード）：dead = 中央の効かない範囲（半径に対する割合）・radius = 倒しきる半径（スティックの幅に対する割合。
- * 小さいほど少しの指の動きで倒しきる = 感度が高い）・tapMs / tapPx = 「たたく」とみなす時間と動き（2 本指の操作：スティックを素早くたたくと、
- * その側のハサミを開閉する。たたいて切り替える方式のとき）
+ * 小さいほど少しの指の動きで倒しきる = 感度が高い）・tapMs / tapPx = 「たたく」とみなす時間と動き（これより動かす・長く押すとドラッグ＝鋏を動かす。
+ * たたいている間は鋏を動かさない）
+ * スティックで挟む（stickGrip。押している間挟む方式のとき）：たたく = gripMs だけ挟む・dblMs 以内にもう一度押す = 押している間挟んだまま動かす
+ * （離すとロックしていなければ開く）・swipePx = 挟むボタンを押したままこれだけ動かすとロック
+ * 4 本指（layout = 1。比べるための試作）：画面の左右の操作領域（下から zoneH・幅 zoneW の割合）に人差し指と親指を置き、2 本の中点の動き = 鋏の移動
+ * （fMove 倍 × マウスと同じ 1 px の動き）、2 本の間を近づける = 閉じる（pinchPx 近づけると閉じきる）・離す = 開く。fFollow = 追従の速さ（1 / 秒）・
+ * fDead = 動かし始めの効かない動き（px）
  */
-export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12 };
+export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12, stickGrip: true, gripMs: 700, dblMs: 320, swipePx: 28, layout: 0, fMove: 1.6, pinchPx: 70, fFollow: 14, fDead: 6, zoneH: 0.62, zoneW: 0.4 };
+
+/** 挟むボタンの役割（左右別々）：通常 = 挟む・スティックで挟んでいる間 = ロック・ロック中 = 解除 */
+type CloseRole = 'grab' | 'lock' | 'unlock';
+const ROLE_LABEL: Record<CloseRole, string> = { grab: '挟む', lock: 'ロック', unlock: '解除' };
+
+interface Zone {
+  pts: Map<number, { x: number; y: number }>;
+  mid: { x: number; y: number } | null;
+  d0: number;
+  c0: number;
+  close: number;
+  pend: { x: number; y: number };
+  travel: number;
+}
+const newZone = (): Zone => ({ pts: new Map(), mid: null, d0: 0, c0: 0, close: 0, pend: { x: 0, y: 0 }, travel: 0 });
 
 export class FocusTouch {
   readonly root: HTMLElement;
@@ -700,27 +726,41 @@ export class FocusTouch {
   stickTaps = 0;
   /** 視点の切り替え（集中モードのカメラ ↔ 一人称） */
   onCamera: () => void = () => {};
+  /** 把持ロック（ゲームパッドのロックと同じ物を使う。main が差し替える） */
+  lockRef: { get: (k: 'L' | 'R') => boolean; set: (k: 'L' | 'R', on: boolean) => void } = { get: () => false, set: () => {} };
   private readonly latch = { L: false, R: false };
   private readonly held = { L: 0, R: 0 };
+  /** スティックで挟む：たたいて挟んでいる期限（performance.now）・2 回目を押したまま挟んでいる・最後にたたいて離した時刻 */
+  private readonly tapUntil = { L: 0, R: 0 };
+  private readonly dragGrip = { L: false, R: false };
+  private readonly lastTap = { L: -1e9, R: -1e9 };
+  private readonly role: Record<'L' | 'R', CloseRole | ''> = { L: '', R: '' };
+  /** 4 本指：領域の指（id → 位置）・中点の基準・2 本の間の基準・閉じる量・まだ渡していない動き（px） */
+  private readonly zone = { L: newZone(), R: newZone() };
 
   constructor(private readonly input: Input, onExit: () => void, onScheme: () => void) {
     this.root = document.createElement('div');
     this.root.id = 'focus-touch';
+    const face = () => `<span class="face"><span class="ico"></span><span class="txt">挟む</span></span>`;
     this.root.innerHTML = `
+      <div class="fzone L" data-k="L"><i></i><i></i></div>
+      <div class="fzone R" data-k="R"><i></i><i></i></div>
       <div class="fstick L" data-k="L"><i class="ring"></i><div class="knob"></div></div>
       <div class="fstick R" data-k="R"><i class="ring"></i><div class="knob"></div></div>
       <div class="flift L" data-k="L"><i></i></div>
       <div class="flift R" data-k="R"><i></i></div>
-      <button class="fclose L" type="button" data-k="L" aria-label="左のハサミを閉じる"><span class="face">左</span></button>
-      <button class="fclose R" type="button" data-k="R" aria-label="右のハサミを閉じる"><span class="face">右</span></button>
+      <button class="fclose L" type="button" data-k="L" aria-label="左のハサミを閉じる">${face()}</button>
+      <button class="fclose R" type="button" data-k="R" aria-label="右のハサミを閉じる">${face()}</button>
       <button class="fexit" type="button" aria-label="通常のモードへ戻る">通常へ</button>
       <button class="fscheme" type="button" aria-label="腕の動かし方を切り替える">動かし方</button>
-      <button class="fcam" type="button" aria-label="視点を切り替える（集中のカメラ / 一人称）">視点</button>`;
+      <button class="fcam" type="button" aria-label="視点を切り替える（集中のカメラ / 一人称）">視点</button>
+      <button class="flayout" type="button" aria-label="操作の方式を切り替える（スティック / 4 本指）">4本指</button>`;
     document.body.appendChild(this.root);
     for (const k of ['L', 'R'] as const) {
       this.bindStick(this.root.querySelector<HTMLElement>(`.fstick.${k}`)!, k);
       this.bindLift(this.root.querySelector<HTMLElement>(`.flift.${k}`)!, k);
       this.bindClose(this.root.querySelector<HTMLButtonElement>(`.fclose.${k}`)!, k);
+      this.bindZone(this.root.querySelector<HTMLElement>(`.fzone.${k}`)!, k);
     }
     const tap = (sel: string, fn: () => void) => {
       const b = this.root.querySelector<HTMLButtonElement>(sel)!;
@@ -734,7 +774,12 @@ export class FocusTouch {
     tap('.fexit', onExit);
     tap('.fscheme', onScheme);
     tap('.fcam', () => this.onCamera());
+    tap('.flayout', () => {
+      FTOUCH_TUNE.layout = FTOUCH_TUNE.layout === 1 ? 0 : 1;
+      this.applyLayout();
+    });
     input.onReset(() => this.reset());
+    this.applyLayout();
   }
 
   show(on: boolean) {
@@ -742,15 +787,32 @@ export class FocusTouch {
     if (!on) this.reset();
   }
 
-  /** 指をすべて離した状態に（切り替え式で閉じているものは、そのまま） */
+  /** 操作の方式（FTOUCH_TUNE.layout：0 = スティック・1 = 4 本指）と操作領域の大きさを画面へ（開発用設定ボードで変えたときも呼ぶ） */
+  applyLayout() {
+    const four = FTOUCH_TUNE.layout === 1;
+    this.root.classList.toggle('four', four);
+    this.root.querySelector('.flayout')?.classList.toggle('on', four);
+    for (const el of this.root.querySelectorAll<HTMLElement>('.fzone')) {
+      el.style.height = `${(FTOUCH_TUNE.zoneH * 100).toFixed(1)}%`;
+      el.style.width = `${(FTOUCH_TUNE.zoneW * 100).toFixed(1)}%`;
+    }
+    this.reset();
+  }
+
+  /** 指をすべて離した状態に（切り替え式で閉じているもの・ロックは、そのまま） */
   private reset() {
     this.stick.L = { x: 0, y: 0 };
     this.stick.R = { x: 0, y: 0 };
     this.lift.L = this.lift.R = 0;
     this.held.L = this.held.R = 0;
+    this.dragGrip.L = this.dragGrip.R = false;
+    this.tapUntil.L = this.tapUntil.R = 0;
+    this.zone.L = newZone();
+    this.zone.R = newZone();
     this.sync();
     for (const k of this.root.querySelectorAll('.knob')) (k as HTMLElement).style.transform = '';
-    for (const e of this.root.querySelectorAll('.on')) e.classList.remove('on');
+    for (const e of this.root.querySelectorAll('.on:not(.flayout):not(.fcam)')) e.classList.remove('on');
+    for (const e of this.root.querySelectorAll<HTMLElement>('.fzone i')) e.style.display = 'none';
   }
 
   /** 開閉の方式を変える（切り替え式から戻すときは開く） */
@@ -767,6 +829,7 @@ export class FocusTouch {
   setHeld(k: 'L' | 'R', on: boolean) {
     this.root.querySelector(`.fclose.${k}`)?.classList.toggle('held', on);
     this.root.querySelector(`.fstick.${k}`)?.classList.toggle('held', on);
+    this.root.querySelector(`.fzone.${k}`)?.classList.toggle('held', on);
   }
 
   /** 視点のボタンの表示（一人称のとき on） */
@@ -796,11 +859,43 @@ export class FocusTouch {
     this.sync();
   }
 
+  /** スティックで挟んでいるか（たたいた後の少しの間・2 回目を押したまま） */
+  private stickHolding(k: 'L' | 'R') {
+    return this.dragGrip[k] || this.tapUntil[k] > performance.now();
+  }
+
+  /** 毎フレーム（main）：たたいて挟んだ時間の終わり・ロックの変化をボタンの役割へ */
+  tick() {
+    this.sync();
+  }
+
+  /** 4 本指：このフレームに渡す鋏の動き（px。x = 右, y = 下。マウスと同じ ClawCtl.dx / dy）。まだ渡していない動きを fFollow の速さで渡す */
+  drain(k: 'L' | 'R', dt: number): { x: number; y: number } {
+    const P = this.zone[k].pend;
+    const f = 1 - Math.exp(-Math.max(0.5, FTOUCH_TUNE.fFollow) * dt);
+    const out = { x: P.x * f, y: P.y * f };
+    P.x -= out.x;
+    P.y -= out.y;
+    return out;
+  }
+
   private sync() {
     for (const k of ['L', 'R'] as const) {
-      const on = this.mode === 'toggle' ? this.latch[k] : this.held[k] > 0;
-      this.close[k] = on ? 1 : 0;
-      this.root.querySelector(`.fclose.${k}`)?.classList.toggle('shut', on);
+      const stickOn = this.mode === 'hold' && this.stickHolding(k);
+      const on = this.mode === 'toggle' ? this.latch[k] : this.held[k] > 0 || stickOn;
+      this.close[k] = FTOUCH_TUNE.layout === 1 ? this.zone[k].close : on ? 1 : 0;
+      const btn = this.root.querySelector(`.fclose.${k}`);
+      if (!btn) continue;
+      btn.classList.toggle('shut', on);
+      // ボタンの役割：ロック中 = 解除・スティックで挟んでいる間 = ロック・それ以外 = 挟む（押している間挟む方式のとき）
+      const role: CloseRole = this.mode !== 'hold' ? 'grab' : this.lockRef.get(k) ? 'unlock' : stickOn ? 'lock' : 'grab';
+      if (role === this.role[k]) continue;
+      this.role[k] = role;
+      btn.classList.remove('r-grab', 'r-lock', 'r-unlock');
+      btn.classList.add(`r-${role}`);
+      btn.querySelector('.ico')!.innerHTML = touchIcon(role === 'grab' ? 'clawShut' : role);
+      btn.querySelector('.txt')!.textContent = ROLE_LABEL[role];
+      btn.setAttribute('aria-label', `${k === 'L' ? '左' : '右'}のハサミ：${ROLE_LABEL[role]}`);
     }
     this.fingers = this.input.activePointers;
   }
@@ -810,11 +905,31 @@ export class FocusTouch {
       e.preventDefault();
       e.stopPropagation();
       capture(btn, e.pointerId);
+      this.flash(btn);
+      const ox = e.clientX, oy = e.clientY;
+      if (this.mode === 'hold' && this.lockRef.get(k)) {
+        // ロック中：押すと解除（押している間は閉じたまま、離すと開く）
+        this.lockRef.set(k, false);
+      } else if (this.mode === 'hold' && this.stickHolding(k)) {
+        // スティックで挟んでいる間：押すとロック（閉じる入力を保つだけ。滑り・把持力の制約はそのまま）
+        this.lockRef.set(k, true);
+        this.tapUntil[k] = 0;
+        this.input.claim(e, { end: () => this.sync() });
+        this.sync();
+        return;
+      }
       this.held[k]++;
       if (this.mode === 'toggle') this.latch[k] = !this.latch[k];
       btn.classList.add('on');
-      this.flash(btn);
       this.input.claim(e, {
+        // 押したままスワイプ：ロック
+        move: (ev) => {
+          if (this.mode !== 'hold' || this.lockRef.get(k)) return;
+          if (Math.hypot(ev.clientX - ox, ev.clientY - oy) * this.input.pointerScale < FTOUCH_TUNE.swipePx) return;
+          this.lockRef.set(k, true);
+          this.flash(btn);
+          this.sync();
+        },
         end: () => {
           this.held[k] = Math.max(0, this.held[k] - 1);
           if (this.held[k] === 0) btn.classList.remove('on');
@@ -829,7 +944,7 @@ export class FocusTouch {
   private bindStick(base: HTMLElement, k: 'L' | 'R') {
     const knob = base.querySelector<HTMLElement>('.knob')!;
     let id = -1;
-    // （たたく判定：押した時刻と、押した所からの最大の動き）
+    // （たたく判定：押した時刻と、押した所からの最大の動き。たたいている間（tapPx・tapMs まで）は鋏を動かさない）
     let t0 = 0, ox = 0, oy = 0, moved = 0;
     const R = () => base.getBoundingClientRect().width * FTOUCH_TUNE.radius;
     const update = (e: PointerEvent) => {
@@ -842,9 +957,10 @@ export class FocusTouch {
         dx *= rr / len;
         dy *= rr / len;
       }
+      moved = Math.max(moved, Math.hypot(e.clientX - ox, e.clientY - oy) * s);
+      if (FTOUCH_TUNE.stickGrip && this.mode === 'hold' && moved < FTOUCH_TUNE.tapPx && performance.now() - t0 < FTOUCH_TUNE.tapMs) return;
       knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
       const dead = len / rr < FTOUCH_TUNE.dead;
-      moved = Math.max(moved, Math.hypot(e.clientX - ox, e.clientY - oy) * s);
       // （中央の効かない範囲の外から 0 → 1 へつなぐ：境目で急に速くならない）
       const kk = dead ? 0 : (len / rr - FTOUCH_TUNE.dead) / Math.max(0.05, 1 - FTOUCH_TUNE.dead) / Math.max(1e-6, len / rr);
       this.stick[k] = dead ? { x: 0, y: 0 } : { x: (dx / rr) * kk, y: (-dy / rr) * kk };
@@ -861,6 +977,11 @@ export class FocusTouch {
       moved = 0;
       capture(base, mine);
       base.classList.add('on');
+      // ダブルタップ：前にたたいてから dblMs 以内にもう一度押した = 押している間挟んだまま動かす
+      if (FTOUCH_TUNE.stickGrip && this.mode === 'hold' && t0 - this.lastTap[k] < FTOUCH_TUNE.dblMs) {
+        this.dragGrip[k] = true;
+        this.lastTap[k] = -1e9;
+      }
       this.input.claim(e, {
         move: (ev) => id === mine && update(ev),
         end: () => {
@@ -869,10 +990,21 @@ export class FocusTouch {
           knob.style.transform = '';
           base.classList.remove('on');
           this.stick[k] = { x: 0, y: 0 };
-          // 素早くたたいた（ほとんど動かさずに離した）：たたいて切り替える方式なら、その側のハサミを開閉する（2 本指でも開閉できる）
-          if (this.mode === 'toggle' && performance.now() - t0 < FTOUCH_TUNE.tapMs && moved < FTOUCH_TUNE.tapPx) {
+          const now = performance.now();
+          const tapped = now - t0 < FTOUCH_TUNE.tapMs && moved < FTOUCH_TUNE.tapPx;
+          if (this.dragGrip[k]) {
+            // ダブルタップ + ドラッグの終わり：開く（ロックしていれば閉じたまま）
+            this.dragGrip[k] = false;
+            this.tapUntil[k] = 0;
+          } else if (tapped && this.mode === 'toggle') {
+            // 素早くたたいた（たたいて切り替える方式）：その側のハサミを開閉する（2 本指でも開閉できる）
             this.stickTaps++;
             this.toggleLatch(k);
+          } else if (tapped && FTOUCH_TUNE.stickGrip) {
+            // 素早くたたいた（押している間挟む方式）：gripMs だけ挟む（その間に挟むボタン = ロック・もう一度押す = 挟んだまま動かす）
+            this.stickTaps++;
+            this.tapUntil[k] = now + FTOUCH_TUNE.gripMs;
+            this.lastTap[k] = now;
           }
           this.sync();
         },
@@ -881,6 +1013,81 @@ export class FocusTouch {
       this.sync();
     });
     base.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  /**
+   * 4 本指の操作領域：指 2 本（人差し指・親指）の中点の動き = 鋏の移動、2 本の間を近づける = 閉じる・離す = 開く。
+   * 指の数が変わったら基準を取り直す（跳ばない）。指をすべて離すと開く
+   */
+  private bindZone(el: HTMLElement, k: 'L' | 'R') {
+    const dots = el.querySelectorAll<HTMLElement>('i');
+    const avg = (v: { x: number; y: number }[]) => ({ x: v.reduce((a, q) => a + q.x, 0) / v.length, y: v.reduce((a, q) => a + q.y, 0) / v.length });
+    const rebase = () => {
+      const Z = this.zone[k], v = [...Z.pts.values()];
+      Z.mid = v.length ? avg(v) : null;
+      if (v.length >= 2) {
+        Z.d0 = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+        Z.c0 = Z.close;
+      }
+      Z.travel = 0;
+    };
+    const draw = () => {
+      const Z = this.zone[k], r = el.getBoundingClientRect(), v = [...Z.pts.values()];
+      dots.forEach((d, i) => {
+        const p = v[i];
+        d.style.display = p ? 'block' : 'none';
+        if (p) d.style.transform = `translate(${(p.x - r.left).toFixed(0)}px, ${(p.y - r.top).toFixed(0)}px) scale(${(1 - Z.close * 0.35).toFixed(2)})`;
+      });
+    };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.zone[k].pts.size >= 2) return;
+      const mine = e.pointerId;
+      capture(el, mine);
+      this.zone[k].pts.set(mine, { x: e.clientX, y: e.clientY });
+      rebase();
+      el.classList.add('on');
+      this.input.claim(e, {
+        move: (ev) => {
+          const Z = this.zone[k], p = Z.pts.get(mine);
+          if (!p) return;
+          p.x = ev.clientX;
+          p.y = ev.clientY;
+          const v = [...Z.pts.values()], s = this.input.pointerScale, m = avg(v);
+          if (Z.mid) {
+            const dx = (m.x - Z.mid.x) * s, dy = (m.y - Z.mid.y) * s;
+            // （動かし始めの効かない動き：指を置いた・開閉しただけで鋏が動かない）
+            Z.travel += Math.hypot(dx, dy);
+            if (Z.travel > FTOUCH_TUNE.fDead) {
+              Z.pend.x += dx * FTOUCH_TUNE.fMove;
+              Z.pend.y += dy * FTOUCH_TUNE.fMove;
+            }
+          }
+          Z.mid = m;
+          if (v.length >= 2) {
+            const d = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+            Z.close = clamp(Z.c0 + ((Z.d0 - d) * s) / Math.max(10, FTOUCH_TUNE.pinchPx), 0, 1);
+          }
+          draw();
+          this.sync();
+        },
+        end: () => {
+          const Z = this.zone[k];
+          if (!Z.pts.delete(mine)) return;
+          if (Z.pts.size === 0) {
+            Z.close = 0;
+            el.classList.remove('on');
+          }
+          rebase();
+          draw();
+          this.sync();
+        },
+      });
+      draw();
+      this.sync();
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   /** 高さのつまみ：押した所から上下にずらした量 = 高さを変える速さ */

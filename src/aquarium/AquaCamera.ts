@@ -119,8 +119,9 @@ export const CAM_TUNE = { follow: 8, fov: 55 };
 /**
  * 視点の操作（開発用設定ボード「視点」）：一人称で見回せる範囲（左右 fpYaw・上 fpUp・下 fpDown、rad）・
  * 自動追従（冒険カメラが進む向きの後ろへ回り込む速さ 1 / 秒。0 = しない）・触ってから追従を始めるまで（秒）・一人称の見回しを戻す速さ
+ * （fpYaw が 3.1 以上 = 左右は一周できる（範囲なし）。変更前 fpYaw 2.4・fpUp 1.9）
  */
-export const LOOK_TUNE = { fpYaw: 2.4, fpUp: 1.9, fpDown: 0.85, autoFollow: 0, autoDelay: 1.5, fpReturn: 0 };
+export const LOOK_TUNE = { fpYaw: 3.15, fpUp: 2.25, fpDown: 0.85, autoFollow: 0, autoDelay: 1.5, fpReturn: 0 };
 export const FP_TUNE = { fov: 74, eyeUp: 0.2, eyeFwd: 0.02, down: 0.7, look: 0.3, follow: 20, near: 0.012 };
 import type { VistaView } from './AquariumSpots';
 import type { CrabController } from './CrabController';
@@ -1239,8 +1240,11 @@ export class AquaCamera {
     // （見回せる範囲は LOOK_TUNE：上方・足元まで。触らずに少し経ったら fpReturn の速さで正面へ戻す）
     const LT = LOOK_TUNE;
     if (this.fpW > 0.5) {
-      this.fpLook.yaw = clamp(this.fpLook.yaw - input.dragDX * 0.004, -LT.fpYaw, LT.fpYaw);
-      this.fpLook.pitch = clamp(this.fpLook.pitch + input.dragDY * 0.003, -LT.fpUp, LT.fpDown);
+      const ny = this.fpLook.yaw - input.dragDX * 0.004;
+      // （左右の範囲が 3.1 以上なら一周できる：-π..π へ回し込む）
+      this.fpLook.yaw = LT.fpYaw >= 3.1 ? Math.atan2(Math.sin(ny), Math.cos(ny)) : clamp(ny, -LT.fpYaw, LT.fpYaw);
+      // （真上・真下の少し手前まで：見る向きが裏返らない）
+      this.fpLook.pitch = clamp(this.fpLook.pitch + input.dragDY * 0.003, Math.max(-LT.fpUp, -FP_TUNE.down - 1.5), Math.min(LT.fpDown, 1.5 - FP_TUNE.down));
       if (LT.fpReturn > 0 && this.userT > LT.autoDelay) {
         const r = Math.exp(-dt * LT.fpReturn);
         this.fpLook.yaw *= r;

@@ -48,7 +48,7 @@ window.addEventListener('error', (e) => recentErrors.push(`${new Date().toISOStr
 window.addEventListener('unhandledrejection', (e) => recentErrors.push(`${new Date().toISOString()} ${String((e as PromiseRejectionEvent).reason)}`) > 30 && recentErrors.shift());
 import { GpuGuard } from './AquaGpuGuard';
 import { WORM_DESC, WORM_NAME, WormSystem, type Worm } from './AquaWorm';
-import { ClawFocus, ClawMarks, emptyCtl, FocusTouch, FOCUS_SCHEME_LABEL, type ClawCtl } from './AquaClawFocus';
+import { ClawFocus, ClawMarks, emptyCtl, FocusTouch, FOCUS_SCHEME_LABEL, FTOUCH_TUNE, type ClawCtl } from './AquaClawFocus';
 import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from './AquaBlocks';
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
@@ -892,9 +892,9 @@ async function boot() {
     maxPitch: { label: '三人称：見下ろす限界', cat: '視点', min: 0.3, max: 1.55, step: 0.01, unit: 'rad' },
   });
   dev.bind(LOOK_TUNE, 'look', {
-    fpYaw: { label: '一人称：左右に見回せる範囲', cat: '視点', min: 0.2, max: 3.1, step: 0.05, unit: 'rad' },
-    fpUp: { label: '一人称：見上げる範囲', cat: '視点', min: 0, max: 2.2, step: 0.05, unit: 'rad', desc: '正面より少し下（FP_TUNE.down）が基準' },
-    fpDown: { label: '一人称：足元を見る範囲', cat: '視点', min: 0, max: 0.9, step: 0.05, unit: 'rad' },
+    fpYaw: { label: '一人称：左右に見回せる範囲', cat: '視点', min: 0.2, max: 3.15, step: 0.05, unit: 'rad', desc: '3.1 以上 = 一周できる（範囲なし）' },
+    fpUp: { label: '一人称：見上げる範囲', cat: '視点', min: 0, max: 2.4, step: 0.05, unit: 'rad', desc: '正面より少し下（FP_TUNE.down）が基準。真上の少し手前で止まる' },
+    fpDown: { label: '一人称：足元を見る範囲', cat: '視点', min: 0, max: 1.2, step: 0.05, unit: 'rad', desc: '真下の少し手前で止まる' },
     autoFollow: { label: '自動追従の速さ', cat: '視点', min: 0, max: 6, step: 0.1, unit: '1/秒', desc: '0 = しない。視点を触らずに少し経つと、進む向きの後ろへ回り込む' },
     autoDelay: { label: '自動追従を始めるまで', cat: '視点', min: 0, max: 6, step: 0.1, unit: '秒' },
     fpReturn: { label: '一人称：見回しを正面へ戻す速さ', cat: '視点', min: 0, max: 6, step: 0.1, unit: '1/秒', desc: '0 = 戻さない' },
@@ -926,7 +926,27 @@ async function boot() {
     uiPrefs.set({ focusCam: next });
     toast(next === 'fp' ? '視点：一人称（カニの目線）' : '視点：作業を見下ろす');
   };
-  if (focusTouch) focusTouch.onCamera = toggleFocusCam;
+  if (focusTouch) {
+    focusTouch.onCamera = toggleFocusCam;
+    // スマホの把持ロック：ゲームパッドの把持ロック（pad.lockL / lockR）をそのまま使う（閉じる入力を保つだけ）
+    focusTouch.lockRef = { get: (k) => (k === 'L' ? pad.lockL : pad.lockR), set: (k, on) => (k === 'L' ? (pad.lockL = on) : (pad.lockR = on)) };
+    // スマホの集中モードの操作（開発用設定ボード「スティック」）：スティックで挟む・ロックの判定と、4 本指の試作
+    const ST = 'スティック', relayout = () => focusTouch.applyLayout();
+    dev.bind(FTOUCH_TUNE, 'ftouch', {
+      stickGrip: { label: '集中：スティックで挟む', cat: ST, desc: 'たたく = 少しの間挟む・ダブルタップ + ドラッグ = 挟んだまま動かす（押している間挟む方式のとき）' },
+      gripMs: { label: '集中：たたいた後に挟んでいる時間', cat: ST, kind: 'int', min: 150, max: 3000, unit: 'ms', desc: 'この間に挟むボタン = ロック・もう一度押す = 挟んだまま動かす' },
+      dblMs: { label: '集中：ダブルタップの間', cat: ST, kind: 'int', min: 120, max: 700, unit: 'ms' },
+      swipePx: { label: '集中：挟むボタンのスワイプでロック', cat: ST, min: 8, max: 80, unit: 'px', desc: '押したままこれだけ動かすとロック' },
+      layout: { label: '集中：操作の方式', cat: ST, kind: 'enum', options: [[0, 'スティック'], [1, '4 本指（試作）']], apply: relayout },
+      fMove: { label: '4 本指：移動の感度', cat: ST, min: 0.2, max: 5, unit: '倍', desc: '指の中点の 1 px の動き × マウスと同じ鋏の動き' },
+      pinchPx: { label: '4 本指：開閉の感度', cat: ST, min: 20, max: 200, unit: 'px', desc: '2 本の指をこれだけ近づけると閉じきる（小さいほど敏感）' },
+      fFollow: { label: '4 本指：追従の速さ', cat: ST, min: 2, max: 40, unit: '1/秒' },
+      fDead: { label: '4 本指：デッドゾーン', cat: ST, min: 0, max: 40, unit: 'px', desc: '指を置いてからこれだけ動かすまで鋏を動かさない' },
+      zoneH: { label: '4 本指：操作領域の高さ', cat: ST, min: 0.25, max: 1, desc: '画面の下からの割合', apply: relayout },
+      zoneW: { label: '4 本指：操作領域の幅', cat: ST, min: 0.2, max: 0.5, desc: '左右それぞれ、画面の幅に対する割合', apply: relayout },
+    });
+    relayout();
+  }
   // 一人称の目：体の座標の前上（FP_TUNE）。体の前・上の向き（世界）
   camera.fpSource = () => {
     const o = rig.bodyToWorld([0, 0, 0], [0, 0, 0]);
@@ -1468,7 +1488,7 @@ async function boot() {
    * PC（WASD + Q / E 高さ + Z / X ひねり + 左 Shift 閉じる = 左、マウス + 左クリック閉じる + 右ドラッグ 高さ・ひねり = 右）・
    * スマホ（左右のスティック・高さのつまみ・開閉のボタン）をまとめる。開閉はいちばん強く押している物
    */
-  const focusCtls = (): { R: ClawCtl; L: ClawCtl } => {
+  const focusCtls = (focusDt = 1 / 60): { R: ClawCtl; L: ClawCtl } => {
     const R = emptyCtl(), L = emptyCtl();
     const P = pad.pf;
     if (pad.connected) {
@@ -1507,6 +1527,10 @@ async function boot() {
     if (T) {
       L.mx += T.stick.L.x; L.my += T.stick.L.y; L.lift += T.lift.L; L.close = Math.max(L.close, T.close.L);
       R.mx += T.stick.R.x; R.my += T.stick.R.y; R.lift += T.lift.R; R.close = Math.max(R.close, T.close.R);
+      // 4 本指の試作：2 本の指の中点の動き（マウスと同じ 1 px の動き）
+      const fl = T.drain('L', focusDt), fr = T.drain('R', focusDt);
+      L.dx += fl.x; L.dy += fl.y;
+      R.dx += fr.x; R.dy += fr.y;
     }
     const D = debug.focusCtl;
     if (D) {
@@ -1528,6 +1552,8 @@ async function boot() {
   };
   /** 離した・滑った数（集中モードのスマホの切り替え式ボタンを開く）・積み木の位置の指紋（動いて止まったら保存） */
   const slipSeen = { R: 0, L: 0 };
+  /** 集中モード：体が寄る先が積み木で塞がった後、塞がったままにする残り時間（FOCUS_TUNE.blockHold） */
+  let shuffleBlockT = 0;
   let blockSig = blocks.reduce((s, b) => s + b.p[0] * 3.1 + b.p[1] * 7.3 + b.p[2] * 1.7 + b.q[0] + b.q[1] * 2 + b.q[3] * 5, 0);
   /**
    * 鋏の印：通常モードは、いま押すと挟む所（右は常に。左は右と違う物のときか左を使っている間）。
@@ -1758,7 +1784,7 @@ async function boot() {
       rig.armAim.y = aim.y;
       rig.armAimL = aimL;
       // 集中モード：左右の鋏の目標・開閉（カニの姿勢を決める前に。届く範囲は前のフレームの付け根で決める）
-      focus.update(dt, ...(((c) => [c.R, c.L])(focusCtls()) as [ClawCtl, ClawCtl]), input);
+      focus.update(dt, ...(((c) => [c.R, c.L])(focusCtls(dt)) as [ClawCtl, ClawCtl]), input);
       // 仲間・巣穴（触角の出具合・引っ張っている間の体。引っ張っている間はカニを穴へ向け、穴の上に乗せない）
       const br = buddy.update(dt, crab);
       showPrompt((grab.busy && !grab.holdingCreature) || (grabL.busy && !grabL.holdingCreature) ? null : br.prompt);
@@ -1822,8 +1848,10 @@ async function boot() {
       //   動かせる箱（積み木など）だけは先に確かめて、体で押しのけない）
       const clear = (dx: number, dz: number, l: number) =>
         (!FOCUS_TUNE.terrainProbe || world.contactSolid(crab.x + (dx / l) * 0.14, crab.y + crab.radius, crab.z + (dz / l) * 0.14) > Math.min(crab.radius + 0.03, here - 0.02)) &&
-        props.movableDist(crab.x + (dx / l) * 0.08, crab.y + crab.radius, crab.z + (dz / l) * 0.08, crab.y + 0.06) > crab.radius + 0.03;
-      let shuffle = inFocus && bml > 0.03 && clear(bm[0], bm[1], bml);
+        props.movableDist(crab.x + (dx / l) * 0.08, crab.y + crab.radius, crab.z + (dz / l) * 0.08, crab.y + FOCUS_TUNE.stepTop, FOCUS_TUNE.pushMass) > crab.radius + (shuffleBlockT > 0 ? 0.05 : 0.03);
+      // （低い積み木（上面が stepTop より低い）は、通常の接地・段差の乗り越えで上に乗る・またぐ。軽い物（pushMass 未満）は体で押して進む
+      //   ＝ AquaGrab の体の押し出しと同じ。塞がったら blockHold 秒は塞がったまま・離れる距離も広く：境目で寄る・止まるを繰り返して震えない）
+      let shuffle = inFocus && bml > 0.03 && shuffleBlockT <= 0 && clear(bm[0], bm[1], bml);
       // 寄る向きに物があれば、体の横向き（カニは横へ歩く）の分だけで寄る（前の積み木の列に体を当てずに、横の物へ腕を届かせる）
       if (inFocus && bml > 0.03 && !shuffle) {
         const sx = -Math.cos(crab.heading), sz = Math.sin(crab.heading), d = bm[0] * sx + bm[1] * sz;
@@ -1833,6 +1861,8 @@ async function boot() {
           shuffle = true;
         }
       }
+      if (inFocus && bml > 0.03 && !shuffle && shuffleBlockT <= 0) shuffleBlockT = FOCUS_TUNE.blockHold;
+      else if (shuffleBlockT > 0) shuffleBlockT = bml > 0.03 ? shuffleBlockT - dt : 0;
       // 集中モードの体の移動（パッド：標準は L3 を押している間の左スティック。挟んでいる物は持ったまま）
       const fm = pad.focusMove, fmOn = inFocus && Math.hypot(fm.x, fm.y) > 0.05;
       const mv = !inFocus ? input.moveAxis() : fmOn ? { x: fm.x, y: fm.y } : shuffle ? { x: bm[0] * Math.cos(cyaw) - bm[1] * Math.sin(cyaw), y: -bm[0] * Math.sin(cyaw) - bm[1] * Math.cos(cyaw) } : { x: 0, y: 0 };
@@ -1916,6 +1946,7 @@ async function boot() {
       touchUi?.setGrabHeld(grabL.state === 'holding', 'L');
       focusTouch?.setHeld('R', grab.state === 'holding');
       focusTouch?.setHeld('L', grabL.state === 'holding');
+      focusTouch?.tick();
       audio.setClawStrain('R', grab.warn, clawPan(grab));
       audio.setClawStrain('L', grabL.warn, clawPan(grabL));
       life.lodR = RUNTIME.lifeLod;

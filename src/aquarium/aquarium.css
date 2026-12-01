@@ -625,3 +625,28 @@ body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: 
 #perf-hud { position: fixed; left: calc(6px + env(safe-area-inset-left)); bottom: calc(4px + env(safe-area-inset-bottom)); z-index: 59; display: none; pointer-events: none;
   font: 11px ui-monospace, Menlo, Consolas, monospace; color: #e8fff8; background: rgba(0, 0, 0, 0.45); padding: 2px 6px; border-radius: 4px; }
 #perf-hud.show { display: block; }
+/* ---------------- 2026-12-01：集中モードの挟むボタンの役割（挟む・ロック・解除）と 4 本指の試作 ---------------- */
+/* ボタンの位置・大きさは変えず、印・文字・色で役割を見分ける（左右それぞれ） */
+#focus-touch .fclose .face { flex-direction: column; gap: 1px; line-height: 1; }
+#focus-touch .fclose .ico svg { width: 26px; height: 26px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#focus-touch .fclose .ico svg .dot { fill: currentColor; stroke: none; }
+#focus-touch .fclose .txt { font-size: 12px; }
+#focus-touch .fclose.r-lock .face { color: #2a1c00; background: rgba(255, 206, 84, 0.85); border-color: #ffe39a; }
+#focus-touch .fclose.r-unlock .face { color: #fff; background: rgba(200, 54, 64, 0.78); border-color: #ffb1b6; }
+/* 4 本指：スティック・高さのつまみ・挟むボタンを隠し、左右の下に操作領域 */
+#focus-touch .fzone { display: none; position: fixed; bottom: 0; pointer-events: auto; touch-action: none; border: 1.5px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(12, 15, 24, 0.12); }
+#focus-touch .fzone.L { left: 0; border-color: rgba(112, 214, 255, 0.5); border-radius: 0 22px 0 0; }
+#focus-touch .fzone.R { right: 0; border-color: rgba(255, 172, 92, 0.5); border-radius: 22px 0 0 0; }
+#focus-touch .fzone.on { background: rgba(12, 15, 24, 0.24); }
+#focus-touch .fzone.held { border-style: solid; border-width: 3px; }
+#focus-touch .fzone i { display: none; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75); background: rgba(255, 255, 255, 0.14); pointer-events: none; }
+#focus-touch.four .fzone { display: block; }
+#focus-touch.four .fstick, #focus-touch.four .flift, #focus-touch.four .fclose { display: none; }
+#focus-touch .flayout { position: fixed; left: 50%; transform: translateX(-50%); width: 64px; min-height: 40px; padding: 2px 4px; bottom: calc(162px + env(safe-area-inset-bottom));
+  border-radius: 20px; pointer-events: auto; font-size: 12px; font-weight: 700; color: #fff; background: rgba(20, 30, 40, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); }
+#focus-touch .flayout.on { background: rgba(120, 90, 160, 0.8); }
+@media (max-height: 420px) {
+  #focus-touch .flayout { bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(calc(-200% - 12px)); }
+}
