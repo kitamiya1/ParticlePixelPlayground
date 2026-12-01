@@ -122,6 +122,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     accel: { label: '加速', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '目標の速さへ寄る速さ（大きいほどすぐ速くなる）' },
     stop: { label: '減速（地面の摩擦）', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '入力を離したときに止まる速さ' },
     turn: { label: '向きを変える速さ', cat: MV, min: 2, max: 20, unit: '1/秒', desc: '横歩きで体の向きを移動の向きへ合わせる速さ' },
+    climb: { label: '壁登りの速さ', cat: MV, min: 0.3, max: 1.2, desc: '壁・天井を歩く速さ（歩く・走る速さに対する割合）。坂道は地上と同じ速さ' },
   });
   P.bind(SLOW_TUNE, 'slow', {
     on: { label: '低速の歩き方（前歩き・後退・位置合わせ）', cat: MV, desc: '切 = 従来の横歩きだけ' },
@@ -136,7 +137,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   });
   P.bind(STEP_TUNE, 'stepup', {
     on: { label: '小さな段・積み木を乗り越える', cat: MV, desc: '歩いて当たった低い物の上へ持ち上げて乗る（切 = 従来の押し戻しだけ）' },
-    height: { label: '乗り越える段の高さ', cat: MV, min: 0.1, max: 0.9, desc: '体の半径に対する割合。上面が足元からこれより低い物を乗り越える' },
+    height: { label: '乗り越える段の高さ', cat: MV, min: 0.1, max: 1, desc: '体の半径に対する割合。上面が足元からこれより低い物を乗り越える' },
     ahead: { label: '段の上面を見る距離', cat: MV, min: 0.01, max: 0.15, step: 0.005, unit: 'm', desc: '当たった所からこれだけ先も低くて平らなら段（違えば坂・壁）' },
     flat: { label: '段の上面の平らさ', cat: MV, min: 0.002, max: 0.08, step: 0.002, unit: 'm', desc: '当たった所と先の上面の高さの差の上限' },
     noBounce: { label: '段・積み木の角で跳ねない', cat: MV, desc: '歩いていて角に当たった押し戻しで上向きの速さを持たない' },

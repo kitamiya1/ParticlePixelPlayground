@@ -702,8 +702,10 @@ export class ClawMarks {
  * 開閉は指を置いたときの 2 本の間が基準（相対）：その間の pinchRatio の割合（ただし pinchPx まで）近づけると閉じきる（初めから指が近くても、少し近づければ挟める）。
  * pinchDead = 開閉が効き始めるまでの間の変化（px。置いた瞬間の揺れで鋏が動かない）。fEdge = 指の中点が置いた所からこれより離れると、離れた分
  * （fEdgeSpan で倒しきる）をスティックとして渡す（腕を伸ばしきった先へ押し続ける = ハサミ主導の移動。0 = 使わない）
+ * 指 1 本（左右それぞれの領域の指の数で切り替え。2 本 = 上のハサミの操作）：左 = カニの体の移動（置いた所からのずれ。fStickPx で倒しきる）・
+ * 右 = 視点（上下左右。fLook 倍 × 画面のドラッグと同じ動き）
  */
-export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12, stickGrip: true, gripMs: 700, dblMs: 320, swipePx: 28, layout: 0, fMove: 1.6, pinchPx: 70, pinchRatio: 0.3, pinchDead: 3, fFollow: 14, fDead: 6, fEdge: 90, fEdgeSpan: 60, zoneH: 0.62, zoneW: 0.4 };
+export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12, stickGrip: true, gripMs: 700, dblMs: 320, swipePx: 28, layout: 0, fMove: 1.6, pinchPx: 70, pinchRatio: 0.3, pinchDead: 3, fFollow: 14, fDead: 6, fEdge: 90, fEdgeSpan: 60, zoneH: 0.62, zoneW: 0.4, fStickPx: 60, fLook: 1 };
 
 /** 挟むボタンの役割（左右別々）：通常 = 挟む・スティックで挟んでいる間 = ロック・ロック中 = 解除 */
 type CloseRole = 'grab' | 'lock' | 'unlock';
@@ -740,6 +742,8 @@ export class FocusTouch {
   onLayout: (four: boolean) => void = () => {};
   /** 4 本指：指の中点が置いた所から fEdge より離れた分のスティック（x = 右, y = 上。腕を伸ばしきった先へ押し続ける = ハサミ主導の移動） */
   readonly zoneStick = { L: { x: 0, y: 0 }, R: { x: 0, y: 0 } };
+  /** 4 本指：左の領域に指 1 本 = カニの体の移動（x = 右, y = 上。集中モードのパッドの体の移動と同じ） */
+  readonly bodyMove = { x: 0, y: 0 };
   /** 把持ロック（ゲームパッドのロックと同じ物を使う。main が差し替える） */
   lockRef: { get: (k: 'L' | 'R') => boolean; set: (k: 'L' | 'R', on: boolean) => void } = { get: () => false, set: () => {} };
   private readonly latch = { L: false, R: false };
@@ -796,9 +800,14 @@ export class FocusTouch {
     });
     input.onReset(() => this.reset());
     // 操作している間、ページの文字選択・長押しのメニューを出さない（ダブルタップ + ドラッグで青い選択のつまみが出ていた）
+    // （集中モード以外でも：文字を入れる・写す所は除く。iOS のダブルタップ + ドラッグの虫眼鏡は、操作部品の touchstart を止めて抑える）
     document.addEventListener('selectstart', (e) => {
-      if (this.root.classList.contains('show')) e.preventDefault();
+      const t = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+      if (!t?.closest('input, textarea, select, [contenteditable], .db-json, #hud-detail .log')) e.preventDefault();
     });
+    this.root.addEventListener('touchstart', (e) => {
+      if (e.target instanceof Element && e.target.closest('.fstick, .fzone, .flift, .fclose')) e.preventDefault();
+    }, { passive: false });
     this.root.addEventListener('contextmenu', (e) => e.preventDefault());
     this.applyLayout();
   }
@@ -832,6 +841,7 @@ export class FocusTouch {
     this.zone.R = newZone();
     this.zoneStick.L = { x: 0, y: 0 };
     this.zoneStick.R = { x: 0, y: 0 };
+    this.bodyMove.x = this.bodyMove.y = 0;
     this.sync();
     for (const k of this.root.querySelectorAll('.knob')) (k as HTMLElement).style.transform = '';
     for (const e of this.root.querySelectorAll('.on:not(.flayout):not(.fcam)')) e.classList.remove('on');
@@ -1063,6 +1073,8 @@ export class FocusTouch {
       Z.mid = v.length ? avg(v) : null;
       Z.a0 = Z.mid ? { ...Z.mid } : null;
       this.zoneStick[k] = { x: 0, y: 0 };
+      // （指の数が変わったら、体の移動は置き直した所から：急に動かない）
+      if (k === 'L') this.bodyMove.x = this.bodyMove.y = 0;
       if (v.length >= 2) {
         Z.d0 = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
         Z.c0 = Z.close;
@@ -1093,6 +1105,22 @@ export class FocusTouch {
           p.x = ev.clientX;
           p.y = ev.clientY;
           const v = [...Z.pts.values()], s = this.input.pointerScale, m = avg(v);
+          const T = FTOUCH_TUNE;
+          if (v.length === 1) {
+            // 指 1 本：左 = 体の移動（置いた所からのずれ）・右 = 視点（画面のドラッグと同じ）。ハサミは動かさない・開閉は保つ
+            if (k === 'R' && Z.mid) {
+              this.input.dragDX += (m.x - Z.mid.x) * s * T.fLook;
+              this.input.dragDY += (m.y - Z.mid.y) * s * T.fLook;
+            } else if (k === 'L' && Z.a0) {
+              const ox = (m.x - Z.a0.x) * s, oy = (m.y - Z.a0.y) * s, rr = Math.max(10, T.fStickPx), l = Math.hypot(ox, oy) / rr;
+              const kk = l < T.dead ? 0 : Math.min(1, (l - T.dead) / Math.max(0.05, 1 - T.dead)) / l;
+              this.bodyMove.x = (ox / rr) * kk;
+              this.bodyMove.y = (-oy / rr) * kk;
+            }
+            Z.mid = m;
+            draw();
+            return;
+          }
           if (Z.mid) {
             const dx = (m.x - Z.mid.x) * s, dy = (m.y - Z.mid.y) * s;
             // （動かし始めの効かない動き：指を置いた・開閉しただけで鋏が動かない）
@@ -1104,7 +1132,6 @@ export class FocusTouch {
           }
           Z.mid = m;
           // 置いた所から fEdge より離れた分 = スティック（腕を伸ばしきった先へ押し続けると、体が寄る・回る）
-          const T = FTOUCH_TUNE;
           if (Z.a0 && T.fEdge > 0) {
             const ox = (m.x - Z.a0.x) * s, oy = (m.y - Z.a0.y) * s, ol = Math.hypot(ox, oy);
             const e = ol > T.fEdge ? Math.min(1, (ol - T.fEdge) / Math.max(10, T.fEdgeSpan)) / ol : 0;
@@ -1123,6 +1150,8 @@ export class FocusTouch {
         end: () => {
           const Z = this.zone[k];
           if (!Z.pts.delete(mine)) return;
+          // （指 2 本 → 1 本：ハサミの開閉は保つ（挟んだまま体を動かせる）。まだ渡していない鋏の動きは捨てる（急に動かない））
+          Z.pend.x = Z.pend.y = 0;
           if (Z.pts.size === 0) {
             Z.close = 0;
             el.classList.remove('on');

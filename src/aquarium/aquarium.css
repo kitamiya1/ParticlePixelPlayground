@@ -259,6 +259,11 @@ body.aqua #view, body.aqua #touch-ui, body.aqua #touch-ui *, body.aqua #hud, bod
   -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 /* 集中モードの間はページのどこも選ばない（スティックのダブルタップ + ドラッグで文字選択の青いつまみが出ない） */
 body.aqua.claw-focus, body.aqua.claw-focus * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* ゲームの画面全体で文字選択・長押しのメニューを出さない（集中モード以外でも青い選択のつまみが断続的に出ていた）。
+   文字を入れる・写す所（入力欄・開発用設定ボードの JSON・詳細のログ）は除く */
+html:has(body.aqua), body.aqua, body.aqua * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body.aqua input, body.aqua textarea, body.aqua select, body.aqua [contenteditable], body.aqua #dev-board .db-json, body.aqua #hud-detail .log {
+  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }
 
 /* 繝壹・繧ｸ閾ｪ菴薙′諡｡螟ｧ縺輔ｌ縺ｦ縺励∪縺｣縺溘→縺阪・遏･繧峨○・・quaViewport.ts・峨りｦ九∴縺ｦ縺・ｋ遽・峇縺・▲縺ｱ縺・↓縲∵僑螟ｧ繧呈遠縺｡豸医＠縺溷､ｧ縺阪＆縺ｧ蜃ｺ縺吶・
    蜃ｺ縺励※縺・ｋ髢薙・ html / body 縺ｮ繝斐Φ繝√ｒ險ｱ縺暦ｼ医▽縺ｾ繧薙〒邵ｮ繧√ｉ繧後ｋ・峨∫衍繧峨○縺・Canvas 繧定ｦ・≧縺ｮ縺ｧ繧ｲ繝ｼ繝縺ｮ謖・↓縺ｯ縺ｪ繧峨↑縺・*/
