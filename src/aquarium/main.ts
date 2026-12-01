@@ -928,10 +928,20 @@ async function boot() {
   };
   if (focusTouch) {
     focusTouch.onCamera = toggleFocusCam;
+    // 4 本指へ切り替えたら、腕の動かし方は「画面に沿う」を初めの設定に（指の動き = 画面の上下左右。切り替えた後も「動かし方」で変えられる）
+    focusTouch.onLayout = (four) => {
+      if (four && focus.scheme !== 'screen') {
+        uiPrefs.set({ focusScheme: 'screen' });
+        toast(`4 本指：腕の動かし方 ${FOCUS_SCHEME_LABEL.screen}`);
+      }
+    };
     // スマホの把持ロック：ゲームパッドの把持ロック（pad.lockL / lockR）をそのまま使う（閉じる入力を保つだけ）
     focusTouch.lockRef = { get: (k) => (k === 'L' ? pad.lockL : pad.lockR), set: (k, on) => (k === 'L' ? (pad.lockL = on) : (pad.lockR = on)) };
     // スマホの集中モードの操作（開発用設定ボード「スティック」）：スティックで挟む・ロックの判定と、4 本指の試作
-    const ST = 'スティック', relayout = () => focusTouch.applyLayout();
+    const ST = 'スティック', relayout = () => {
+      focusTouch.applyLayout();
+      focusTouch.onLayout(FTOUCH_TUNE.layout === 1);
+    };
     dev.bind(FTOUCH_TUNE, 'ftouch', {
       stickGrip: { label: '集中：スティックで挟む', cat: ST, desc: 'たたく = 少しの間挟む・ダブルタップ + ドラッグ = 挟んだまま動かす（押している間挟む方式のとき）' },
       gripMs: { label: '集中：たたいた後に挟んでいる時間', cat: ST, kind: 'int', min: 150, max: 3000, unit: 'ms', desc: 'この間に挟むボタン = ロック・もう一度押す = 挟んだまま動かす' },
@@ -939,7 +949,11 @@ async function boot() {
       swipePx: { label: '集中：挟むボタンのスワイプでロック', cat: ST, min: 8, max: 80, unit: 'px', desc: '押したままこれだけ動かすとロック' },
       layout: { label: '集中：操作の方式', cat: ST, kind: 'enum', options: [[0, 'スティック'], [1, '4 本指（試作）']], apply: relayout },
       fMove: { label: '4 本指：移動の感度', cat: ST, min: 0.2, max: 5, unit: '倍', desc: '指の中点の 1 px の動き × マウスと同じ鋏の動き' },
-      pinchPx: { label: '4 本指：開閉の感度', cat: ST, min: 20, max: 200, unit: 'px', desc: '2 本の指をこれだけ近づけると閉じきる（小さいほど敏感）' },
+      pinchPx: { label: '4 本指：開閉の幅の上限', cat: ST, min: 20, max: 200, unit: 'px', desc: '2 本の指をこれだけ近づければ、置いた間が広くても閉じきる' },
+      pinchRatio: { label: '4 本指：開閉の感度', cat: ST, min: 0.08, max: 0.8, desc: '置いたときの 2 本の間のこの割合だけ近づけると閉じきる（小さいほど敏感。指が近くても少しで挟める）' },
+      pinchDead: { label: '4 本指：開閉の効き始め', cat: ST, min: 0, max: 20, unit: 'px', desc: '2 本の間がこれだけ変わるまで開閉しない（置いた瞬間の揺れ）' },
+      fEdge: { label: '4 本指：押し続ける距離', cat: ST, min: 0, max: 250, unit: 'px', desc: '指の中点を置いた所からこれより離すと、その先はスティックと同じ（腕の先へ体が寄る・回る）。0 = 使わない' },
+      fEdgeSpan: { label: '4 本指：押し続けの倒しきり', cat: ST, min: 10, max: 200, unit: 'px', desc: '押し続ける距離からさらにこれだけ離すと倒しきる' },
       fFollow: { label: '4 本指：追従の速さ', cat: ST, min: 2, max: 40, unit: '1/秒' },
       fDead: { label: '4 本指：デッドゾーン', cat: ST, min: 0, max: 40, unit: 'px', desc: '指を置いてからこれだけ動かすまで鋏を動かさない' },
       zoneH: { label: '4 本指：操作領域の高さ', cat: ST, min: 0.25, max: 1, desc: '画面の下からの割合', apply: relayout },
@@ -1531,6 +1545,9 @@ async function boot() {
       const fl = T.drain('L', focusDt), fr = T.drain('R', focusDt);
       L.dx += fl.x; L.dy += fl.y;
       R.dx += fr.x; R.dy += fr.y;
+      // （指の中点を置いた所から大きく離した分 = スティック：ハサミ主導の移動）
+      L.mx += T.zoneStick.L.x; L.my += T.zoneStick.L.y;
+      R.mx += T.zoneStick.R.x; R.my += T.zoneStick.R.y;
     }
     const D = debug.focusCtl;
     if (D) {
@@ -1554,6 +1571,8 @@ async function boot() {
   const slipSeen = { R: 0, L: 0 };
   /** 集中モード：体が寄る先が積み木で塞がった後、塞がったままにする残り時間（FOCUS_TUNE.blockHold） */
   let shuffleBlockT = 0;
+  /** 集中モード：画面の左右のドラッグで、まだカニの向きへ渡していない分（rad） */
+  let focusYawPend = 0;
   let blockSig = blocks.reduce((s, b) => s + b.p[0] * 3.1 + b.p[1] * 7.3 + b.p[2] * 1.7 + b.q[0] + b.q[1] * 2 + b.q[3] * 5, 0);
   /**
    * 鋏の印：通常モードは、いま押すと挟む所（右は常に。左は右と違う物のときか左を使っている間）。
@@ -1836,6 +1855,21 @@ async function boot() {
       // （今いる所より近くに面がある＝寄る先に何か立っている。乗っている床・石の床そのものは止めない：体の中心から床までは
       //   ちょうど体の半径なので、半径との比べだけでは、石の床の上では一度も寄れなかった）
       const here = bml > 1e-4 && FOCUS_TUNE.terrainProbe ? world.contactSolid(crab.x, crab.y + crab.radius, crab.z) : 1;
+      // 集中モードのカメラ：画面の左右のドラッグ = カニの向きを変える（カメラは正面に付いてくる。AquaCamera.yawLock）。上下は自由。
+      // 向きを変える速さは camTurnMax まで・挟んだ物が強く引っ張られている間は弱める（把持・物理が破綻しない）
+      const lockYaw = inFocus && FOCUS_TUNE.camLock && camera.mode === 'adventure';
+      if (lockYaw && dt > 0) {
+        focusYawPend = clamp(focusYawPend - input.dragDX * (camera.fpW > 0.5 ? 0.004 : 0.006), -1.2, 1.2);
+        if (!crab.climbing && crab.tumbleT <= 0) {
+          let st = 0;
+          for (const G of [grab, grabL]) if (G.state === 'holding') st = Math.max(st, G.stretch);
+          const rate = FOCUS_TUNE.camTurnMax * (grab.state === 'holding' || grabL.state === 'holding' ? FOCUS_TUNE.camTurnHold : 1) * clamp(1 - (st - 0.04) / 0.08, 0.15, 1);
+          const dh = clamp(focusYawPend, -rate * dt, rate * dt);
+          focusYawPend -= dh;
+          const h = crab.heading + dh;
+          crab.heading = Math.atan2(Math.sin(h), Math.cos(h));
+        }
+      } else focusYawPend = 0;
       // 左右の腕のねじりで体の向きを変える（AquaClawFocus.bodyTurn。地面の上・壁に張り付いていないときだけ）
       if (inFocus && focus.bodyTurn !== 0 && dt > 0 && !crab.climbing && crab.tumbleT <= 0) {
         const h = crab.heading + focus.bodyTurn * dt;
@@ -1872,6 +1906,9 @@ async function boot() {
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
       crab.update(dt, { move: mv, run: !inFocus && input.isRunning(), jumpHeld: !inFocus && input.isJumpHeld(), cameraYaw: moveLatch?.yaw ?? camera.yaw, dig: !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : face, tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      camera.yawLock = lockYaw ? crab.heading + Math.PI : null;
+      // （左右のドラッグはカニの向きへ渡したので、カメラ自身は回さない：camera.update が引く分を先に足しておく。触った判定は残す）
+      if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
       camera.update(dt, input, crab);
       // 挟む：鋏の構え → 体と鋏の姿勢 → 左右の鋏の状態 → 物・生き物を進める（ばね。2 本で 1 回）→ 動いた物へ鋏を伸ばし直す・生き物の体を置き直す
       Object.assign(rig.grip, grab.rigGrip());

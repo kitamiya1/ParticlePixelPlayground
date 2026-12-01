@@ -275,6 +275,11 @@ export class AquaCamera {
    */
   work: V3 | null = null;
   /**
+   * ハサミ集中モード：カメラの水平の向きをカニの正面へ合わせる（冒険カメラの yaw。null = ふだん）。画面の左右のドラッグはカメラを回さず、
+   * main がカニの向きを変える（カメラは向きに付いてくる）。一人称でも左右の見回しは使わない（上下は自由）
+   */
+  yawLock: number | null = null;
+  /**
    * 一人称（集中モードのカメラの選択）：fp = 使う・fpW = 寄せ具合。fpSource = 目の位置と体の前・上（世界。main が CrabRig から渡す）。
    * 画面のドラッグは見る向きを少しずらす（fpLook。離しても戻さない・集中モードを出ると 0）
    */
@@ -446,6 +451,10 @@ export class AquaCamera {
     if (LT.autoFollow > 0 && this.mode === 'adventure' && !this.viewing && this.userT > LT.autoDelay && Math.hypot(c.vx, c.vz) > 0.3) {
       const want = Math.atan2(-c.vx, -c.vz), k = 1 - Math.exp(-dt * LT.autoFollow);
       o.yaw += Math.atan2(Math.sin(want - o.yaw), Math.cos(want - o.yaw)) * k;
+    }
+    // ハサミ集中モード：水平の向きはカニの正面（ドラッグ・自動の回り込みより後で上書き。入った直後・回る間はなめらかに寄せる）
+    if (this.yawLock !== null && o === this.adventure) {
+      o.yaw += Math.atan2(Math.sin(this.yawLock - o.yaw), Math.cos(this.yawLock - o.yaw)) * (1 - Math.exp(-dt * 14));
     }
     this.aimW += ((this.viewing && v?.aim ? 0.62 : 0) - this.aimW) * (1 - Math.exp(-dt * 1.2));
 
@@ -1240,7 +1249,8 @@ export class AquaCamera {
     // （見回せる範囲は LOOK_TUNE：上方・足元まで。触らずに少し経ったら fpReturn の速さで正面へ戻す）
     const LT = LOOK_TUNE;
     if (this.fpW > 0.5) {
-      const ny = this.fpLook.yaw - input.dragDX * 0.004;
+      // （集中モードで向きを合わせている間：左右はカニの向きが変わる（main）ので、見回しの左右は 0 へ戻す）
+      const ny = this.yawLock !== null ? this.fpLook.yaw * Math.exp(-dt * 8) : this.fpLook.yaw - input.dragDX * 0.004;
       // （左右の範囲が 3.1 以上なら一周できる：-π..π へ回し込む）
       this.fpLook.yaw = LT.fpYaw >= 3.1 ? Math.atan2(Math.sin(ny), Math.cos(ny)) : clamp(ny, -LT.fpYaw, LT.fpYaw);
       // （真上・真下の少し手前まで：見る向きが裏返らない）

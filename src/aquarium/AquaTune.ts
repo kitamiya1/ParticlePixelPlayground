@@ -13,7 +13,7 @@ import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
 import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
 import { CLAW_TUNE } from './AquaGrab';
 import { DIG, FILL } from './AquariumDig';
-import { CRAB_TUNE, SLOW_TUNE } from './CrabController';
+import { CRAB_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
@@ -134,6 +134,13 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     turnMax: { label: '低速：旋回の速さの上限', cat: MV, min: 0.3, max: 8, unit: 'rad/秒', desc: '切り替えた瞬間の急旋回・鋏の狙いのずれを抑える' },
     blend: { label: '低速：横歩きへ戻るときのならし', cat: MV, min: 0, max: 2, unit: '秒', desc: '低速を出てからこの間は、横歩きの旋回にも上限を掛ける' },
   });
+  P.bind(STEP_TUNE, 'stepup', {
+    on: { label: '小さな段・積み木を乗り越える', cat: MV, desc: '歩いて当たった低い物の上へ持ち上げて乗る（切 = 従来の押し戻しだけ）' },
+    height: { label: '乗り越える段の高さ', cat: MV, min: 0.1, max: 0.9, desc: '体の半径に対する割合。上面が足元からこれより低い物を乗り越える' },
+    ahead: { label: '段の上面を見る距離', cat: MV, min: 0.01, max: 0.15, step: 0.005, unit: 'm', desc: '当たった所からこれだけ先も低くて平らなら段（違えば坂・壁）' },
+    flat: { label: '段の上面の平らさ', cat: MV, min: 0.002, max: 0.08, step: 0.002, unit: 'm', desc: '当たった所と先の上面の高さの差の上限' },
+    noBounce: { label: '段・積み木の角で跳ねない', cat: MV, desc: '歩いていて角に当たった押し戻しで上向きの速さを持たない' },
+  });
   // ---------------- ハサミの反応 ----------------
   const CR = 'ハサミの反応';
   P.bind(CLAW_TUNE, 'claw', {
@@ -191,6 +198,9 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     turnStart: { label: '旋回を始める強さ', cat: FB, min: 0, max: 1 },
     turnSingle: { label: '片方の腕だけの旋回', cat: FB, min: 0, max: 1, desc: '片方だけ押しているときの割合' },
     turnSmooth: { label: '旋回のならし', cat: FB, min: 1, max: 30, unit: '1/秒' },
+    camLock: { label: 'カメラをカニの正面に合わせる', cat: FB, desc: '左右のドラッグ = カニが向きを変え、カメラが付いてくる（上下は自由）。切 = 従来の自由なカメラ' },
+    camTurnMax: { label: 'カメラで向きを変える速さの上限', cat: FB, min: 0.5, max: 10, unit: 'rad/秒' },
+    camTurnHold: { label: '挟んでいる間の向きを変える速さ', cat: FB, min: 0.1, max: 1, desc: '上限に対する割合（持った物を振り回さない）' },
   });
   // ---------------- 捕まえる ----------------
   const CA = '捕まえる';
