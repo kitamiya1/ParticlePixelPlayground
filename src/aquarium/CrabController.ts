@@ -192,6 +192,17 @@ const AUDIT_MS = 1.2;
  * 入力を離したときの止まる速さ（地面の摩擦に当たる）・横歩きで向きを変える速さ
  */
 export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17 };
+/**
+ * 低速の歩き方（地上・通常モード。開発用設定ボード「カニの移動」）：スティックを少しだけ倒している間は、前歩き・体の向きを保った後退・
+ * 細かな横の位置合わせ。大きく倒す・走ると従来の横歩き。
+ * - on：使う / 使わない（従来の横歩きだけ）
+ * - enter / exit：低速に入る・出る倒し量（0..1。exit > enter のすき間で行き来しない）
+ * - speed：低速の速さの上限（歩く速さに対する割合）
+ * - front：前歩きにする向きの範囲（体の前 ± rad）・back：後退にする範囲（体の後ろ ± rad）。間は横へ位置合わせ（向きを変えない）
+ * - turn：前歩きで向きを合わせる速さ（1 / 秒）・turnMax：向きを変える速さの上限（rad / 秒。切り替えた瞬間の急旋回・鋏の狙いのずれを抑える）
+ * - blend：低速から横歩きへ戻った後、横歩きの向きの変え方にも turnMax を掛け続ける時間（秒）
+ */
+export const SLOW_TUNE = { on: true, enter: 0.45, exit: 0.6, speed: 0.4, front: 0.9, back: 0.9, turn: 4, turnMax: 2.2, blend: 0.6 };
 /** 照準を上・下いっぱいにしたときの掘る向きの仰角（上は登れる坂の限界 57° より少し急、下は −57°）と、左右の最大 */
 export const DIG_PITCH_UP = 1.05;
 export const DIG_PITCH_DOWN = -1.0;
@@ -304,6 +315,10 @@ export class CrabController {
   digYaw = 0;
   private digBaseYaw = 0;
   private digSign = 1;
+  /** 低速の歩き方（SLOW_TUNE）の中か */
+  slowWalk = false;
+  /** 低速の歩き方を出てからの時間（横歩きへ戻るときの急旋回を抑える） */
+  private slowAgo = Infinity;
   /** 空振りの度合い（0..1。照準の先に何も無いとき 1 へ。見た目の鋏の振り方に使う） */
   digWhiff = 0;
   /** 空振りした回数・掘った穴の急な面をよじ登った回数（自動検証用） */
@@ -841,6 +856,7 @@ export class CrabController {
     let px: number, py: number, pz: number;
     if (this.climbing) {
       this.ledge = null;
+      this.slowWalk = false;
       [px, py, pz] = this.climbMove(dt, inp, hasInput, s, cy);
     } else {
       // 水平方向の速さと加速
@@ -863,6 +879,11 @@ export class CrabController {
       }
       // 挟んでいる物が重いほど遅く歩く
       if (inp.tow) maxSpeed *= inp.tow.slow;
+      // 低速の歩き方：倒し量が小さい間（出入りにすき間）。走る・泳ぐ・掘る・壁の上・向きを決められている間（集中モード・巣穴）では使わない
+      const SL = SLOW_TUNE;
+      this.slowWalk = SL.on && this.grounded && !this.swimming && !digging && !ride && !inp.run && !inp.face && !this.pulling && hasInput && mag < (this.slowWalk ? SL.exit : SL.enter);
+      if (this.slowWalk) maxSpeed *= SL.speed / Math.max(0.05, SL.enter);
+      this.slowAgo = this.slowWalk ? 0 : this.slowAgo + dt;
       // 接地 IK：脚が追いつかない間は遅く（地上だけ。泳いでいる・空中では使わない）
       if (inp.support && this.grounded && !this.swimming) maxSpeed *= inp.support.speed;
       let tvx = mx * maxSpeed, tvz = mz * maxSpeed;
@@ -1183,6 +1204,18 @@ export class CrabController {
       this.headingFromFrame();
     } else if (this.frameMode) {
       // 起き上がっている途中：heading は rightUp が bodyF から決める
+    } else if (this.slowWalk && Math.hypot(this.vx, this.vz) > 0.03) {
+      // 低速：体の前の範囲へ進む = 前歩き（向きを進む向きへ）、後ろの範囲 = 向きを保って後退、その間 = 向きを変えずに横へ位置合わせ。
+      // 向きを変える速さは turnMax で頭打ち（横歩きから切り替えた瞬間に急に回らない・鋏の狙いが大きくずれない）
+      const SL = SLOW_TUNE;
+      const move = Math.atan2(this.vx, this.vz);
+      const rel = wrap(move - this.heading);
+      let d = 0;
+      if (Math.abs(rel) < SL.front) d = rel;
+      else if (Math.abs(rel) > Math.PI - SL.back) d = wrap(rel + Math.PI);
+      const turn = SL.turn * (inp.tow ? 0.35 : 1);
+      const step = clamp(d * (1 - Math.exp(-turn * dt)), -SL.turnMax * dt, SL.turnMax * dt);
+      this.heading = wrap(this.heading + step);
     } else if (hasInput && Math.hypot(this.vx, this.vz) > 0.2) {
       // 横歩き：移動方向の ±90° のうち、いまの向きに近い方へ体を回す
       const move = Math.atan2(this.vx, this.vz);
@@ -1190,7 +1223,10 @@ export class CrabController {
       const d = Math.abs(a) < Math.abs(b) ? a : b;
       // 鋏で物を挟んでいる間はゆっくり向きを変える（速く回ると鋏の先が大きく振れ、物が振り落とされる）
       const turn = (this.grounded ? CRAB_TUNE.turn : 3) * (inp.tow ? 0.35 : 1);
-      this.heading = wrap(this.heading + d * (1 - Math.exp(-turn * dt)));
+      let step = d * (1 - Math.exp(-turn * dt));
+      // （低速の歩き方から戻った直後：向きを変える速さに上限＝前歩きから横歩きへ急に回らない）
+      if (this.slowAgo < SLOW_TUNE.blend) step = clamp(step, -SLOW_TUNE.turnMax * dt, SLOW_TUNE.turnMax * dt);
+      this.heading = wrap(this.heading + step);
     }
     // 体の向き基準の速度（+x = 左, +z = 前）
     if (this.climbing || this.frameMode) {

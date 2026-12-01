@@ -469,10 +469,10 @@ export class PropSystem {
    * 動かせる箱だけへの距離（石の床は数えない）。ハサミ集中モードでカニが寄る先に積み木があるか。
    * 上面が minTop より低い箱（平たい石・寝た棒：カニは上に乗る・またぐ。体で横から押さない）は数えない
    */
-  movableDist(x: number, y: number, z: number, minTop = -Infinity): number {
+  movableDist(x: number, y: number, z: number, minTop = -Infinity, minMass = 0): number {
     let d = 1e3;
     for (const b of this.boxes) {
-      if (b.fixed) continue;
+      if (b.fixed || b.mass < minMass) continue;
       const [qx, qy, qz, qw] = b.q;
       const ext = Math.abs(2 * (qx * qy + qz * qw)) * b.semi[0] + Math.abs(1 - 2 * (qx * qx + qz * qz)) * b.semi[1] + Math.abs(2 * (qy * qz - qx * qw)) * b.semi[2];
       if (b.p[1] + ext < minTop) continue;

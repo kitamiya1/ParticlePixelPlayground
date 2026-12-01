@@ -13,7 +13,7 @@ import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
 import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
 import { CLAW_TUNE } from './AquaGrab';
 import { DIG, FILL } from './AquariumDig';
-import { CRAB_TUNE } from './CrabController';
+import { CRAB_TUNE, SLOW_TUNE } from './CrabController';
 import { RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
@@ -123,6 +123,17 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     stop: { label: '減速（地面の摩擦）', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '入力を離したときに止まる速さ' },
     turn: { label: '向きを変える速さ', cat: MV, min: 2, max: 20, unit: '1/秒', desc: '横歩きで体の向きを移動の向きへ合わせる速さ' },
   });
+  P.bind(SLOW_TUNE, 'slow', {
+    on: { label: '低速の歩き方（前歩き・後退・位置合わせ）', cat: MV, desc: '切 = 従来の横歩きだけ' },
+    enter: { label: '低速：入る倒し量', cat: MV, min: 0.1, max: 0.9, desc: 'スティックの倒し量（0..1）がこれより小さいと低速の歩き方' },
+    exit: { label: '低速：出る倒し量', cat: MV, min: 0.1, max: 1, desc: '入る倒し量より大きくする（境目で行き来しない）' },
+    speed: { label: '低速：速さ', cat: MV, min: 0.1, max: 1, desc: '歩く速さに対する割合（入る倒し量のとき）' },
+    front: { label: '低速：前歩きの範囲', cat: MV, min: 0, max: 1.5, unit: 'rad', desc: '体の前 ± この角度へ進むと、向きを進む向きへ合わせて前歩き' },
+    back: { label: '低速：後退の範囲', cat: MV, min: 0, max: 1.5, unit: 'rad', desc: '体の後ろ ± この角度へ進むと、向きを保ったまま後退。間は向きを変えずに横へ位置合わせ' },
+    turn: { label: '低速：旋回の感度', cat: MV, min: 0.5, max: 15, unit: '1/秒', desc: '前歩きで向きを合わせる速さ' },
+    turnMax: { label: '低速：旋回の速さの上限', cat: MV, min: 0.3, max: 8, unit: 'rad/秒', desc: '切り替えた瞬間の急旋回・鋏の狙いのずれを抑える' },
+    blend: { label: '低速：横歩きへ戻るときのならし', cat: MV, min: 0, max: 2, unit: '秒', desc: '低速を出てからこの間は、横歩きの旋回にも上限を掛ける' },
+  });
   // ---------------- ハサミの反応 ----------------
   const CR = 'ハサミの反応';
   P.bind(CLAW_TUNE, 'claw', {
@@ -152,8 +163,8 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   P.bind(FTOUCH_TUNE, 'ftouch', {
     dead: { label: '集中：スティックの中央の効かない範囲', cat: ST, min: 0, max: 0.4, desc: '半径に対する割合' },
     radius: { label: '集中：倒しきる半径（感度）', cat: ST, min: 0.18, max: 0.5, desc: 'スティックの幅に対する割合。小さいほど少しの指の動きで倒しきる' },
-    tapMs: { label: '集中：スティックをたたく時間', cat: ST, kind: 'int', min: 80, max: 400, unit: 'ms', desc: 'たたいて切り替える方式で、スティックを素早くたたくとその側のハサミを開閉する' },
-    tapPx: { label: '集中：たたくときの動きの上限', cat: ST, min: 4, max: 30, unit: 'px' },
+    tapMs: { label: '集中：スティックをたたく時間', cat: ST, kind: 'int', min: 80, max: 400, unit: 'ms', desc: 'これより短く押して離す = たたく（挟む）。これより長い・動かす = ドラッグ（鋏を動かす）' },
+    tapPx: { label: '集中：ドラッグとみなす距離', cat: ST, min: 4, max: 30, unit: 'px', desc: 'これより動かすとドラッグ（たたいている間は鋏を動かさない）' },
   });
   // ---------------- つかむ力 ----------------
   const GR = 'つかむ力';
@@ -171,6 +182,9 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     followStart: { label: '寄り始める押し込み', cat: FB, min: 0.1, max: 0.95, desc: '腕の可動範囲の端で止められた割合' },
     followDelay: { label: '寄り始めるまでの時間', cat: FB, min: 0, max: 0.6, unit: '秒', desc: '細かい作業で体が動きすぎないように' },
     followSmooth: { label: '寄る速さのならし', cat: FB, min: 1, max: 20, unit: '1/秒' },
+    stepTop: { label: '乗り越える積み木の高さ', cat: FB, min: 0, max: 0.2, step: 0.005, unit: 'm', desc: '上面が足元からこれより低い積み木は、寄るのを止めずに乗り越える（変更前 0.06）' },
+    pushMass: { label: '体で押して進む積み木の重さ', cat: FB, min: 0, max: 1, desc: 'これより軽い積み木は止まらずに体で押す（0 = 押さない。体の押し出しは 1 未満の物だけ）' },
+    blockHold: { label: '塞がったときの止まる時間', cat: FB, min: 0, max: 1.5, unit: '秒', desc: '積み木で塞がった後、この間は寄らない（境目で寄る・止まるを繰り返して震えない）' },
     terrainProbe: { label: '寄る先の地形を先に調べる（変更前）', cat: FB, desc: '入 = 変更前の方式（坂・段差の前で止まる原因）。切 = 通常のモードと同じ接地・段差・壁登りに任せる' },
     turnGain: { label: '旋回の感度', cat: FB, min: 0, max: 5, desc: '左右の腕のねじり（右を手前・左を奥 = 時計回り）に対する回る速さ' },
     turnMax: { label: '旋回の速さの上限', cat: FB, min: 0.2, max: 4, unit: 'rad/秒' },
