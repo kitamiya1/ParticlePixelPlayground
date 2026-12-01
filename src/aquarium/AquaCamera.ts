@@ -116,6 +116,11 @@ const CLOSE = { lift: 0.3, back: 0.2, down: 0.42, fov: 78 };
  */
 /** 冒険のカメラの調整値（開発用設定ボード）：follow = 注視点がカニを追う速さ（1 / 秒）・fov = ふだんの縦の画角（度） */
 export const CAM_TUNE = { follow: 8, fov: 55 };
+/**
+ * 視点の操作（開発用設定ボード「視点」）：一人称で見回せる範囲（左右 fpYaw・上 fpUp・下 fpDown、rad）・
+ * 自動追従（冒険カメラが進む向きの後ろへ回り込む速さ 1 / 秒。0 = しない）・触ってから追従を始めるまで（秒）・一人称の見回しを戻す速さ
+ */
+export const LOOK_TUNE = { fpYaw: 2.4, fpUp: 1.9, fpDown: 0.85, autoFollow: 0, autoDelay: 1.5, fpReturn: 0 };
 export const FP_TUNE = { fov: 74, eyeUp: 0.2, eyeFwd: 0.02, down: 0.7, look: 0.3, follow: 20, near: 0.012 };
 import type { VistaView } from './AquariumSpots';
 import type { CrabController } from './CrabController';
@@ -435,6 +440,12 @@ export class AquaCamera {
       o.zoom += (clamp(v.zoom, o.minZoom, o.maxZoom) - o.zoom) * k;
     }
 
+    // 自動追従：視点を触らずに少し経ったら、進む向きの後ろへゆっくり回り込む（LOOK_TUNE.autoFollow = 0 でしない）
+    const LT = LOOK_TUNE;
+    if (LT.autoFollow > 0 && this.mode === 'adventure' && !this.viewing && this.userT > LT.autoDelay && Math.hypot(c.vx, c.vz) > 0.3) {
+      const want = Math.atan2(-c.vx, -c.vz), k = 1 - Math.exp(-dt * LT.autoFollow);
+      o.yaw += Math.atan2(Math.sin(want - o.yaw), Math.cos(want - o.yaw)) * k;
+    }
     this.aimW += ((this.viewing && v?.aim ? 0.62 : 0) - this.aimW) * (1 - Math.exp(-dt * 1.2));
 
     // 注視点はカニを追う（箱庭カメラ中も追っておき、戻したときに飛ばないようにする）。管の中は速く流れるので強めに追う
@@ -1225,9 +1236,16 @@ export class AquaCamera {
     let eye: V3 = [S.eye[0], S.eye[1], S.eye[2]];
     for (let k = 0; k < 6 && w.cameraSolid(eye[0], eye[1], eye[2], region) < 0.02; k++) eye = [eye[0] + (center[0] - eye[0]) * 0.35, eye[1] + (center[1] - eye[1]) * 0.35, eye[2] + (center[2] - eye[2]) * 0.35];
     // 画面のドラッグ：見る向きを少しずらす
+    // （見回せる範囲は LOOK_TUNE：上方・足元まで。触らずに少し経ったら fpReturn の速さで正面へ戻す）
+    const LT = LOOK_TUNE;
     if (this.fpW > 0.5) {
-      this.fpLook.yaw = clamp(this.fpLook.yaw - input.dragDX * 0.004, -0.9, 0.9);
-      this.fpLook.pitch = clamp(this.fpLook.pitch + input.dragDY * 0.003, -0.6, 0.7);
+      this.fpLook.yaw = clamp(this.fpLook.yaw - input.dragDX * 0.004, -LT.fpYaw, LT.fpYaw);
+      this.fpLook.pitch = clamp(this.fpLook.pitch + input.dragDY * 0.003, -LT.fpUp, LT.fpDown);
+      if (LT.fpReturn > 0 && this.userT > LT.autoDelay) {
+        const r = Math.exp(-dt * LT.fpReturn);
+        this.fpLook.yaw *= r;
+        this.fpLook.pitch *= r;
+      }
     }
     // 体の前を down だけ見下ろした向き（体の上 up と前 fwd の面の中で）→ ずらし → 作業している所へ寄せる
     const f = S.fwd, up = S.up;
@@ -1241,10 +1259,12 @@ export class AquaCamera {
       dir = unit([d[0] * ca + cx * sa + k[0] * kd * (1 - ca), d[1] * ca + cy * sa + k[1] * kd * (1 - ca), d[2] * ca + cz * sa + k[2] * kd * (1 - ca)]);
     }
     const W = this.work;
-    if (W && T.look > 0) {
+    // （見回している間は作業している所へ寄せない：大きく見回すほど弱める）
+    const look = T.look * clamp(1 - Math.max(Math.abs(this.fpLook.yaw), Math.abs(this.fpLook.pitch)) / 0.6, 0, 1);
+    if (W && look > 0) {
       const wd = unit([W[0] - eye[0], W[1] - eye[1], W[2] - eye[2]]);
       // （作業している所が目のすぐ下・後ろ寄りでも、前を見る向きを残す）
-      if (wd[0] * f[0] + wd[1] * f[1] + wd[2] * f[2] > -0.2) dir = unit([dir[0] + (wd[0] - dir[0]) * T.look, dir[1] + (wd[1] - dir[1]) * T.look, dir[2] + (wd[2] - dir[2]) * T.look]);
+      if (wd[0] * f[0] + wd[1] * f[1] + wd[2] * f[2] > -0.2) dir = unit([dir[0] + (wd[0] - dir[0]) * look, dir[1] + (wd[1] - dir[1]) * look, dir[2] + (wd[2] - dir[2]) * look]);
     }
     const kf = this.fpInit ? 1 - Math.exp(-dt * T.follow) : 1;
     this.fpInit = true;

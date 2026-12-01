@@ -31,6 +31,8 @@ export interface ParamSpec {
   options?: readonly (readonly [number, string])[];
   /** 値が変わったときに呼ぶ（メッシュの作り直し・画面の大きさなど。入れ物へは書いた後） */
   apply?: (v: number) => void;
+  /** 調整の欄に出さない（専用の欄で編集する値。保存・プリセット・JSON は同じ） */
+  hidden?: boolean;
 }
 
 export interface ParamDef extends Required<Pick<ParamSpec, 'label' | 'cat'>> {
@@ -48,6 +50,7 @@ export interface ParamDef extends Required<Pick<ParamSpec, 'label' | 'cat'>> {
   get(): number;
   write(v: number): void;
   apply?: (v: number) => void;
+  hidden?: boolean;
 }
 
 export interface ParamChange {
@@ -145,7 +148,7 @@ export class DevParams {
       id, label: sp.label, cat: sp.cat, group: sp.group, kind, min, max,
       step: kind === 'int' || kind === 'bool' || kind === 'enum' || kind === 'color' ? 1 : sp.step ?? niceStep(max - min),
       unit: sp.unit ?? '', desc: sp.desc ?? '', options: sp.options ?? null,
-      def: def0, get, write, apply: sp.apply,
+      def: def0, get, write, apply: sp.apply, hidden: sp.hidden,
     };
     if (!Number.isFinite(def0)) throw new Error(`調整値 ${id} の標準値が数ではありません`);
     this.defs.set(id, d);
@@ -278,7 +281,7 @@ export class DevParams {
 
   categories(): string[] {
     const cats: string[] = [];
-    for (const d of this.defs.values()) if (!cats.includes(d.cat)) cats.push(d.cat);
+    for (const d of this.defs.values()) if (!d.hidden && !cats.includes(d.cat)) cats.push(d.cat);
     return cats;
   }
 
