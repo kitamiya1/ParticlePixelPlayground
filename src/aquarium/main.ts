@@ -956,6 +956,8 @@ async function boot() {
       fEdgeSpan: { label: '4 本指：押し続けの倒しきり', cat: ST, min: 10, max: 200, unit: 'px', desc: '押し続ける距離からさらにこれだけ離すと倒しきる' },
       fFollow: { label: '4 本指：追従の速さ', cat: ST, min: 2, max: 40, unit: '1/秒' },
       fDead: { label: '4 本指：デッドゾーン', cat: ST, min: 0, max: 40, unit: 'px', desc: '指を置いてからこれだけ動かすまで鋏を動かさない' },
+      fStickPx: { label: '4 本指：指 1 本の移動の倒しきり', cat: ST, min: 20, max: 200, unit: 'px', desc: '左の領域に指 1 本：置いた所からこれだけ離すと体の移動が最大（中央の効かない範囲は「スティック」と同じ）' },
+      fLook: { label: '4 本指：指 1 本の視点の感度', cat: ST, min: 0.2, max: 4, unit: '倍', desc: '右の領域に指 1 本：画面のドラッグに対する倍率' },
       zoneH: { label: '4 本指：操作領域の高さ', cat: ST, min: 0.25, max: 1, desc: '画面の下からの割合', apply: relayout },
       zoneW: { label: '4 本指：操作領域の幅', cat: ST, min: 0.2, max: 0.5, desc: '左右それぞれ、画面の幅に対する割合', apply: relayout },
     });
@@ -1898,7 +1900,9 @@ async function boot() {
       if (inFocus && bml > 0.03 && !shuffle && shuffleBlockT <= 0) shuffleBlockT = FOCUS_TUNE.blockHold;
       else if (shuffleBlockT > 0) shuffleBlockT = bml > 0.03 ? shuffleBlockT - dt : 0;
       // 集中モードの体の移動（パッド：標準は L3 を押している間の左スティック。挟んでいる物は持ったまま）
-      const fm = pad.focusMove, fmOn = inFocus && Math.hypot(fm.x, fm.y) > 0.05;
+      // （スマホの 4 本指：左の領域に指 1 本 = 体の移動。パッドと同じ扱い）
+      const tbm = focusTouch && FTOUCH_TUNE.layout === 1 ? focusTouch.bodyMove : null;
+      const fm = tbm && Math.hypot(tbm.x, tbm.y) > Math.hypot(pad.focusMove.x, pad.focusMove.y) ? tbm : pad.focusMove, fmOn = inFocus && Math.hypot(fm.x, fm.y) > 0.05;
       const mv = !inFocus ? input.moveAxis() : fmOn ? { x: fm.x, y: fm.y } : shuffle ? { x: bm[0] * Math.cos(cyaw) - bm[1] * Math.sin(cyaw), y: -bm[0] * Math.sin(cyaw) - bm[1] * Math.cos(cyaw) } : { x: 0, y: 0 };
       if (moveLatch && (Math.hypot(mv.x, mv.y) < 0.2 || Math.abs(Math.atan2(Math.sin(Math.atan2(mv.x, mv.y) - moveLatch.ang), Math.cos(Math.atan2(mv.x, mv.y) - moveLatch.ang))) > 1.0)) moveLatch = null;
       // 鋏が挟む方に使われている間は掘れない（掘るのも鋏を使うので）

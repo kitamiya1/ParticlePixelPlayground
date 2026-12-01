@@ -189,9 +189,10 @@ const AUDIT_MS = 1.2;
 
 /**
  * 移動の調整値（開発用設定ボードで変える。ここの値が標準）：歩く・走る速さ（m / 秒）・地上の加速（1 / 秒：目標の速さへ寄る速さ）・
- * 入力を離したときの止まる速さ（地面の摩擦に当たる）・横歩きで向きを変える速さ
+ * 入力を離したときの止まる速さ（地面の摩擦に当たる）・横歩きで向きを変える速さ・
+ * climb：壁・天井を歩く速さ（歩く・走る速さに対する割合。坂道は地上と同じ速さ）
  */
-export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17 };
+export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75 };
 /**
  * 低速の歩き方（地上・通常モード。開発用設定ボード「カニの移動」）：スティックを少しだけ倒している間は、前歩き・体の向きを保った後退・
  * 細かな横の位置合わせ。大きく倒す・走ると従来の横歩き。
@@ -211,7 +212,7 @@ export const SLOW_TUNE = { on: true, enter: 0.45, exit: 0.6, speed: 0.4, front: 
  * - flat：当たった所と ahead 先の上面の高さの差の上限（m。これより上がり続けるなら坂・壁として越えない）
  * - noBounce：歩いていて段の角に当たった押し戻しで、上向きの速さを持たない（跳ねない）
  */
-export const STEP_TUNE = { on: true, height: 0.45, ahead: 0.05, flat: 0.02, noBounce: true };
+export const STEP_TUNE = { on: true, height: 0.75, ahead: 0.05, flat: 0.02, noBounce: true };
 /** 照準を上・下いっぱいにしたときの掘る向きの仰角（上は登れる坂の限界 57° より少し急、下は −57°）と、左右の最大 */
 export const DIG_PITCH_UP = 1.05;
 export const DIG_PITCH_DOWN = -1.0;
@@ -247,7 +248,6 @@ const GRAB_COOLDOWN = 0.6;
 const CLIMB_GRAB_T = 0.1;
 const CLIMB_INTO = 0.35;
 const CLIMB_SPEED = 1.6;
-const CLIMB_RUN = 2.5;
 /**
  * 天井歩きの安定化（2026-11-26、iPhone の実機の報告「小さな出っ張りで意図せず裏返る」から）：
  * - 面の向きは、体の中心と、面に沿って NORMAL_SAMPLE_R 離れた 6 点の法線を平均して決める（小さな出っ張り・くぼみで向きが跳ねない）。
@@ -995,10 +995,14 @@ export class CrabController {
       // 小さな段・積み木（STEP_TUNE）：上面が足元から低い物へ歩いて当たったら、横へ押し戻さずに上へ持ち上げて乗る
       // （球の押し戻しは段の角で上向きの速さを生み、跳ねる・低速では押し戻されて登れなかった）
       const ST = STEP_TUNE, vyIn = this.vy;
+      // （直前の床の向き：坂を登る上向きの速さは跳ねではない）
+      const gx0 = this.groundN[0], gy0 = this.groundN[1], gz0 = this.groundN[2];
+      let stepped = false;
       if (ST.on && wasGrounded && hasInput && !this.swimming && !ride && !digging && this.tumbleT <= 0 && this.vy <= 0.5) {
         const t = this.stepUp(px, py, pz, mx / mag, mz / mag);
         if (t > 0) {
           py += t;
+          stepped = true;
           if (this.vy > 0) this.vy = 0;
           this.wallHoldT = 0;
           this.stepUps++;
@@ -1026,7 +1030,14 @@ export class CrabController {
         }
       }
       // 歩いていて（跳んでいない）段・積み木の角に当たった押し戻しで、上向きの速さを持たない（跳ねない。位置の押し戻しはそのまま）
-      if (ST.noBounce && wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && this.vy > Math.max(0, vyIn)) this.vy = Math.max(0, vyIn);
+      // （坂道：直前の床に沿って登る分の上向きの速さは残す。消すと毎フレーム坂へ食い込んで押し戻され、登りが遅くなっていた）
+      if (ST.noBounce && wasGrounded && vyIn <= 0.5 && !this.swimming && !ride) {
+        const slopeVy = gy0 > floorNY ? -(this.vx * gx0 + this.vz * gz0) / gy0 : 0;
+        const cap = Math.max(0, vyIn, slopeVy);
+        if (this.vy > cap) this.vy = cap;
+      }
+      // 段へ持ち上げたフレームは接地のまま（下の吸着で元の高さへ戻さない。戻すと段の縁で持ち上げと吸着を繰り返して登れなかった）
+      if (stepped && !this.grounded) this.grounded = true;
       // 下り坂・段差：直前まで接地していて上へ跳んでいなければ、少し下の地面へ吸着する
       if (!this.grounded && wasGrounded && this.vy <= 0.5 && !this.swimming && !ride) {
         let t = 0;
@@ -1501,8 +1512,20 @@ export class CrabController {
     // （前から当たっている：床に載っているだけ・横をかすっているだけは越えない）
     if (hn < 0.2 || -(n[0] * ux + n[2] * uz) / hn < 0.5) return 0;
     const feet = py - r, H = ST.height * r;
-    const cx = px - n[0] * d + ux * 0.01, cz = pz - n[2] * d + uz * 0.01;
-    const top = w.contactSurfaceBelow(cx, feet + H + 0.01, cz);
+    // 段の上面：進む向きへ前から順に見て、上面が急に上がる所（坂ではなく段の角）。当たった所を法線から求めると、
+    // 段の角と足元の砂が同じくらいの距離のとき（石の床の縁など）法線が混ざって砂の上を見てしまい、越えられなかった
+    const at = (s: number) => w.contactSurfaceBelow(px + ux * s, feet + H + 0.01, pz + uz * s);
+    let prev = at(r * 0.2), top = -Infinity, cx = px, cz = pz;
+    for (let s = r * 0.2 + 0.015; s <= r * 1.02; s += 0.015) {
+      const h = at(s);
+      if (h - prev > 0.01 && h > feet + 0.008) {
+        top = h;
+        cx = px + ux * (s + 0.01);
+        cz = pz + uz * (s + 0.01);
+        break;
+      }
+      prev = h;
+    }
     if (top > feet + H || top < feet + 0.008) return 0;
     const top2 = w.contactSurfaceBelow(cx + ux * ST.ahead, feet + H + 0.01, cz + uz * ST.ahead);
     if (top2 > feet + H || top2 - top > ST.flat) return 0;
@@ -2080,7 +2103,7 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? CLIMB_RUN : CLIMB_SPEED) * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);
     this.vx += (Dx * sp - this.vx) * k;
     this.vy += (Dy * sp - this.vy) * k;
