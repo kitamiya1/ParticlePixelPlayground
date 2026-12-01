@@ -34,9 +34,11 @@ export interface DevBoardOpts {
   toast: (msg: string) => void;
   /** ボードの上にマウスがある（ゲームのマウスの動きを止める） */
   onHover?: (over: boolean) => void;
+  /** ゲーム側の欄（キーコンフィグなど）：見出しの名前・初めて開いたときに中身を作る・開いている間の書き直し（0.25 秒ごと） */
+  extraTabs?: { id: string; label: string; mount: (el: HTMLElement) => void; show?: () => void; tick?: () => void }[];
 }
 
-type Tab = 'tune' | 'perf' | 'rec' | 'hist' | 'io';
+type Tab = string;
 
 const POS_KEY = 'ppp-dev:board';
 
@@ -61,7 +63,7 @@ export class DevBoard {
         <button type="button" class="db-min" title="縮める">－</button>
         <button type="button" class="db-x" title="隠す（PC：\` キー・スマホ：左上を 5 回たたく）">×</button></div>
       <div class="db-tabs">
-        <button type="button" data-t="tune" class="on">調整</button><button type="button" data-t="perf">性能</button><button type="button" data-t="rec">記録</button><button type="button" data-t="hist">履歴</button><button type="button" data-t="io">入出力</button>
+        <button type="button" data-t="tune" class="on">調整</button><button type="button" data-t="perf">性能</button><button type="button" data-t="rec">記録</button><button type="button" data-t="hist">履歴</button><button type="button" data-t="io">入出力</button>${(o.extraTabs ?? []).map((t) => `<button type="button" data-t="${t.id}">${t.label}</button>`).join('')}
       </div>
       <div class="db-body">
         <section data-t="tune">
@@ -89,6 +91,7 @@ export class DevBoard {
           <div class="db-bar"><button type="button" data-a="rsave">最後の記録を JSON で保存</button><button type="button" data-a="rcopy">コピー</button><button type="button" data-a="rall">全部の記録を保存</button></div>
         </section>
         <section data-t="hist"><ol class="db-hist"></ol></section>
+        ${(o.extraTabs ?? []).map((t) => `<section data-t="${t.id}" class="db-extra"></section>`).join('')}
         <section data-t="io">
           <div class="db-bar"><button type="button" data-a="jsave">調整値を JSON で保存</button><button type="button" data-a="jcopy">JSON をコピー</button><button type="button" data-a="jopen">ファイルから読み込む</button></div>
           <textarea class="db-json" rows="5" placeholder="ここに JSON を貼り付けて「貼り付けた JSON を読み込む」"></textarea>
@@ -158,6 +161,7 @@ export class DevBoard {
     if (this.state !== 'open') return;
     if (this.tab === 'perf') this.renderPerf();
     if (this.tab === 'rec') this.renderRecProgress();
+    this.o.extraTabs?.find((t) => t.id === this.tab)?.tick?.();
   }
 
   private bind() {
@@ -305,6 +309,15 @@ export class DevBoard {
     if (this.tab === 'perf') this.renderPerf();
     if (this.tab === 'hist') this.renderHist();
     if (this.tab === 'rec') this.renderRecTable();
+    const ex = this.o.extraTabs?.find((t) => t.id === this.tab);
+    if (ex) {
+      const el = this.root.querySelector<HTMLElement>(`.db-body section[data-t="${ex.id}"]`)!;
+      if (!el.dataset.mounted) {
+        el.dataset.mounted = '1';
+        ex.mount(el);
+      }
+      ex.show?.();
+    }
     if (this.tab === 'io') {
       const w = this.P.warnings;
       this.root.querySelector('.db-note')!.textContent = `調整値は localStorage（ppp-dev:${this.P.app}）に覚える。進捗の保存とは別。標準と違う値：${Object.keys(this.P.overrides()).length} 個。${w.length ? `注意：${w.slice(-3).join(' / ')}` : ''}`;
@@ -359,6 +372,7 @@ export class DevBoard {
     const f = this.filter.toLowerCase();
     const groups = new Map<string, HTMLDetailsElement>();
     for (const d of this.P.defs.values()) {
+      if (d.hidden) continue;
       if (f ? ![d.label, d.id, d.desc, d.cat, d.group ?? ''].some((s) => s.toLowerCase().includes(f)) : d.cat !== this.cat) continue;
       if (!d.group) {
         list.appendChild(this.row(d));

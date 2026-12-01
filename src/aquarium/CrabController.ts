@@ -480,7 +480,19 @@ export class CrabController {
     if (this.climbing) this.releaseClimb('drops');
   }
 
+  /** 短距離ダッシュ（集中モード）：残り時間・水平の速度 */
+  dashT = 0;
+  private dashV: [number, number] = [0, 0];
+
+  /** (dx, dz)（水平の単位）へ speed で time 秒だけ走る（地形の当たり・段差はふだんの移動と同じ） */
+  dash(dx: number, dz: number, speed: number, time: number) {
+    if (!Number.isFinite(dx + dz + speed + time) || this.climbing) return;
+    this.dashV = [dx * speed, dz * speed];
+    this.dashT = Math.max(0, time);
+  }
+
   update(dt: number, inp: CrabInput) {
+    if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
     // 引っ張っている間：穴へ向く（移動の入力はふだんどおり）。穴掘りはしない（鋏を使っている）
     this.pulling = !!inp.pull;
     if (inp.pull) {
@@ -853,9 +865,14 @@ export class CrabController {
       if (inp.tow) maxSpeed *= inp.tow.slow;
       // 接地 IK：脚が追いつかない間は遅く（地上だけ。泳いでいる・空中では使わない）
       if (inp.support && this.grounded && !this.swimming) maxSpeed *= inp.support.speed;
-      const tvx = mx * maxSpeed, tvz = mz * maxSpeed;
+      let tvx = mx * maxSpeed, tvz = mz * maxSpeed;
+      const dashing = this.dashT > 0 && !digging;
+      if (dashing) {
+        tvx = this.dashV[0];
+        tvz = this.dashV[1];
+      }
       // 入力が無いとき：地上ではすぐ止まり、水中・空中ではゆっくり減速する
-      const k = 1 - Math.exp(-(hasInput ? accel : this.grounded ? CRAB_TUNE.stop : lerp(0.6, 2.2, s)) * dt);
+      const k = 1 - Math.exp(-(dashing ? 30 : hasInput ? accel : this.grounded ? CRAB_TUNE.stop : lerp(0.6, 2.2, s)) * dt);
       if (this.hopT > 0 && !this.grounded) this.hopT -= dt;
       else {
         this.hopT = 0;

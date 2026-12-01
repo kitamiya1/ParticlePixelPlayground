@@ -62,3 +62,15 @@
   font: 600 11px system-ui, sans-serif; color: #fff; background: rgba(200, 100, 60, 0.85); border: 0; border-radius: 12px; padding: 5px 10px;
 }
 #dev-pill.show { display: block; }
+
+/* パッドの欄（キーコンフィグ：AquaPadConfig） */
+#dev-board .pc-mode button.on, #dev-board .pc-cell button.on { background: #3a6; color: #fff; }
+#dev-board .pc-live, #dev-board .pc-conf { white-space: pre-wrap; margin: 4px 0; }
+#dev-board .pc-conf.warn { color: #f96; }
+#dev-board .pc-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+#dev-board .pc-name { flex: 1 1 8em; min-width: 6em; font-size: 12px; }
+#dev-board .pc-name.hot { color: #7f7; font-weight: bold; }
+#dev-board .pc-cell { display: flex; gap: 2px; align-items: center; }
+#dev-board .pc-cell input { width: 6.2em; font-size: 12px; }
+#dev-board .pc-cell select { font-size: 11px; width: 5em; min-width: 5em; }
+#dev-board .pc-cell button { padding: 0 4px; }
