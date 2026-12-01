@@ -1,26 +1,10 @@
-# アプリ版（Tauri 2）の Windows・Android のビルド（署名なし）。main・PR で同じ手順を再現する。iOS は app-ios.yml（macOS）。
+# アプリ版（Tauri 2）の Windows・Android のビルド（署名なし）。手動実行（workflow_dispatch）だけで動く。iOS は app-ios.yml（macOS）。
 # 成果物（Actions の Artifacts）：Windows の NSIS / MSI のインストーラー、Android の universal release APK（未署名）、ビルドのログ。
 # 署名（Windows のコード署名・Android の配布用の鍵）はここでは行わない。手順と確認の方法：docs/app-packaging/BUILD.md
 name: App (Windows, Android, unsigned)
 
+# ネイティブアプリのビルドは利用者が明示的に許可した時だけ手動（Actions タブの Run workflow）で動かす（CLAUDE.md の「ビルド・検証方針」）。
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'aquarium.html'
-      - 'package*.json'
-      - 'vite.config.ts'
-      - '.github/workflows/app-build.yml'
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'aquarium.html'
-      - 'package*.json'
-      - 'vite.config.ts'
-      - '.github/workflows/app-build.yml'
   workflow_dispatch:
 
 permissions:

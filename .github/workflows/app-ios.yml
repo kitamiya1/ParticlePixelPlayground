@@ -4,26 +4,8 @@
 # 試験用のビルドは機能 selftest 付き（環境変数 AQUA_SELFTEST で自動検証を動かす。配布するビルドには付けない：src-tauri/Cargo.toml）。
 name: App (iOS, unsigned, simulator test)
 
+# ネイティブアプリのビルドは利用者が明示的に許可した時だけ手動（Actions タブの Run workflow）で動かす（CLAUDE.md の「ビルド・検証方針」）。
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'aquarium.html'
-      - 'package*.json'
-      - 'vite.config.ts'
-      - '.github/workflows/app-ios.yml'
-      - 'docs/app-packaging/tools/ios-sim-*'
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'aquarium.html'
-      - 'package*.json'
-      - 'vite.config.ts'
-      - '.github/workflows/app-ios.yml'
-      - 'docs/app-packaging/tools/ios-sim-*'
   workflow_dispatch:
 
 permissions:

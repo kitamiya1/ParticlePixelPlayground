@@ -13,7 +13,7 @@
 | `src/aquarium/AquaPlatform.ts` | ブラウザ版とアプリ版の違い（ファイルの書き出し・読み込み・起動の記録）は、ここだけに置く |
 | `npm run build:app` | `vite build --mode app` → `dist-app/`（ゲームのページだけ）。Tauri のビルドが自動で実行する |
 
-## 2. CI（GitHub Actions）— main と PR で同じ手順を再現する
+## 2. CI（GitHub Actions）— 手動実行でだけ動く
 
 | ワークフロー | ランナー | 作る物（Artifacts） | 検証 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 | `.github/workflows/app-build.yml` の `android` | ubuntu-latest（JDK 21・NDK 28.2） | universal release APK（未署名、4 ABI）、SHA-256、権限の一覧 | ビルドが通る・release の APK に `INTERNET` の権限が無い |
 | `.github/workflows/app-ios.yml` | macos-15 | シミュレーター用 `.app`（署名なし）、Xcode プロジェクト、起動の試験の画面・記録・まとめ | シミュレーターで初回起動 × 3・対照 × 2・再起動・続けて起動 × 3・GPU 処理を止めた後の復旧（`tools/ios-sim-run.sh`、約 50 分）。実機用（`aarch64`）のビルドは署名が無いので失敗する（想定どおり。`continue-on-error`） |
 
-どれも `src/**`・`src-tauri/**`・`aquarium.html`・`package*.json`・`vite.config.ts` が変わった push（main）と PR、または手動（workflow_dispatch）で動く。
+どれも手動（workflow_dispatch、Actions タブの Run workflow）でだけ動く。push・PR では自動で動かない。ネイティブアプリのビルドは利用者が明示的に許可した時だけ実行する（リポジトリ直下の `CLAUDE.md` の「ビルド・検証方針」）。
 iOS の試験用ビルドは機能 `selftest` 付き（環境変数 `AQUA_SELFTEST` で自動検証を動かす）。配布するビルドには付けない（2.1）。
 
 ### 2.1 試験用の機能（配布するビルドでは無効）
