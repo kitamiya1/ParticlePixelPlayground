@@ -255,8 +255,10 @@ body.aqua #menu, body.aqua #save-panel { -webkit-touch-callout: none; -webkit-us
    豕ｨ諢擾ｼ嗾ouch-action 縺ｯ荳ｭ縺ｧ繧ｹ繧ｯ繝ｭ繝ｼ繝ｫ縺吶ｋ隕∫ｴ・郁ｪｬ譏弱・繧ｻ繝ｼ繝悶・谺・ｼ峨〒蛹ｺ蛻・ｉ繧後√◎縺薙〒縺ｯ蜈育･悶・ none 縺悟柑縺九↑縺・・
    縺昴ｌ繧峨・谺・・閾ｪ蛻・〒 pan-y 縺ｫ縺吶ｋ縲ＪOS 縺ｮ繝斐Φ繝√・諡｡螟ｧ縺ｯ AquaViewport.ts 縺ｧ繧よｭ｢繧√ｋ */
 html:has(body.aqua), body.aqua { touch-action: none; overscroll-behavior: none; }
-body.aqua #view, body.aqua #touch-ui, body.aqua #touch-ui *, body.aqua #hud, body.aqua #help {
-  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body.aqua #view, body.aqua #touch-ui, body.aqua #touch-ui *, body.aqua #hud, body.aqua #help, body.aqua #focus-touch, body.aqua #focus-touch *, body.aqua #claw-marks {
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+/* 集中モードの間はページのどこも選ばない（スティックのダブルタップ + ドラッグで文字選択の青いつまみが出ない） */
+body.aqua.claw-focus, body.aqua.claw-focus * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
 /* 繝壹・繧ｸ閾ｪ菴薙′諡｡螟ｧ縺輔ｌ縺ｦ縺励∪縺｣縺溘→縺阪・遏･繧峨○・・quaViewport.ts・峨りｦ九∴縺ｦ縺・ｋ遽・峇縺・▲縺ｱ縺・↓縲∵僑螟ｧ繧呈遠縺｡豸医＠縺溷､ｧ縺阪＆縺ｧ蜃ｺ縺吶・
    蜃ｺ縺励※縺・ｋ髢薙・ html / body 縺ｮ繝斐Φ繝√ｒ險ｱ縺暦ｼ医▽縺ｾ繧薙〒邵ｮ繧√ｉ繧後ｋ・峨∫衍繧峨○縺・Canvas 繧定ｦ・≧縺ｮ縺ｧ繧ｲ繝ｼ繝縺ｮ謖・↓縺ｯ縺ｪ繧峨↑縺・*/
@@ -650,3 +652,10 @@ body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: 
 @media (max-height: 420px) {
   #focus-touch .flayout { bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(calc(-200% - 12px)); }
 }
+/* ---------------- 2026-12-01：挟むボタンのスワイプでロックの案内・4 本指 ---------------- */
+/* 通常（挟む）のとき：ボタンの上の縁に小さな「↑ 鍵」（押したままスワイプでロック）。ロック・解除のときは出さない */
+#focus-touch .fclose .swipe { position: absolute; top: -4px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 1px;
+  padding: 1px 5px; border-radius: 9px; font-size: 10px; line-height: 14px; color: #ffe39a; background: rgba(20, 30, 40, 0.7); pointer-events: none; }
+#focus-touch .fclose .swipe svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#focus-touch .fclose.r-grab .swipe { display: flex; }
+#focus-touch .fclose .swipe svg .dot { fill: currentColor; stroke: none; }

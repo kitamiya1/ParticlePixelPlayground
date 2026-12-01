@@ -203,6 +203,15 @@ export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, di
  * - blend：低速から横歩きへ戻った後、横歩きの向きの変え方にも turnMax を掛け続ける時間（秒）
  */
 export const SLOW_TUNE = { on: true, enter: 0.45, exit: 0.6, speed: 0.4, front: 0.9, back: 0.9, turn: 4, turnMax: 2.2, blend: 0.6 };
+/**
+ * 小さな段・積み木の乗り越え（地上を歩いているとき。通常の歩き・低速の歩き共通。開発用設定ボード「カニの移動」）：
+ * - on：使う（切 = 従来の球の押し戻しだけ）
+ * - height：乗り越える段の高さの上限（体の半径に対する割合。上面が足元からこれより低い物 = 胴体に当たらない段）
+ * - ahead：段の上面が平らか（壁・急な坂でないか）を見る、当たった所から先の距離（m）
+ * - flat：当たった所と ahead 先の上面の高さの差の上限（m。これより上がり続けるなら坂・壁として越えない）
+ * - noBounce：歩いていて段の角に当たった押し戻しで、上向きの速さを持たない（跳ねない）
+ */
+export const STEP_TUNE = { on: true, height: 0.45, ahead: 0.05, flat: 0.02, noBounce: true };
 /** 照準を上・下いっぱいにしたときの掘る向きの仰角（上は登れる坂の限界 57° より少し急、下は −57°）と、左右の最大 */
 export const DIG_PITCH_UP = 1.05;
 export const DIG_PITCH_DOWN = -1.0;
@@ -394,6 +403,8 @@ export class CrabController {
   ledge: Ledge | null = null;
   // （第 10 段階：waits = 足場が見つからないまま押し続けて待った（以前は踏み出していた）・reclass = 段差として下ろし始めてから崖に分け直した・
   // keeps = 支えが足りなくなったが縁の上へ戻した・guards = 縁の無い向きへ漂って足場の無い所へ出かけたのを止めた）
+  /** 小さな段・積み木へ持ち上げて乗った回数（フレーム数。検証） */
+  stepUps = 0;
   readonly ledgeStats = { edges: 0, holdT: 0, steps: 0, climbs: 0, stepOffs: 0, falls: 0, maxDescV: 0, waits: 0, reclass: 0, keeps: 0, guards: 0 };
   /** 最後に支えを失って落ちたときの様子（自動検証用） */
   ledgeFall: { kind: string; over: number; gap: number; down: number; planted: number; t: number } | null = null;
@@ -981,6 +992,18 @@ export class CrabController {
       // 床とみなす面の向き（法線の y の下限）。掘った穴の中は砂に爪を掛けて急な坂（約 66° まで）も登れる
       // （斜め上へ掘った穴の床はかき出しの継ぎ目で段々になり、平均の傾きより急な所ができるので）。それ以外は約 57° まで
       const floorNY = this.region === 'tank' && w.dig.count > 0 && w.dig.carve(px, py, pz) < 0.3 ? DUG_FLOOR_NY : 0.55;
+      // 小さな段・積み木（STEP_TUNE）：上面が足元から低い物へ歩いて当たったら、横へ押し戻さずに上へ持ち上げて乗る
+      // （球の押し戻しは段の角で上向きの速さを生み、跳ねる・低速では押し戻されて登れなかった）
+      const ST = STEP_TUNE, vyIn = this.vy;
+      if (ST.on && wasGrounded && hasInput && !this.swimming && !ride && !digging && this.tumbleT <= 0 && this.vy <= 0.5) {
+        const t = this.stepUp(px, py, pz, mx / mag, mz / mag);
+        if (t > 0) {
+          py += t;
+          if (this.vy > 0) this.vy = 0;
+          this.wallHoldT = 0;
+          this.stepUps++;
+        }
+      }
       for (let it = 0; it < 4; it++) {
         const d = w.contactSolid(px, py, pz);
         if (d >= this.radius) break;
@@ -1002,6 +1025,8 @@ export class CrabController {
           this.groundN[2] = n[2];
         }
       }
+      // 歩いていて（跳んでいない）段・積み木の角に当たった押し戻しで、上向きの速さを持たない（跳ねない。位置の押し戻しはそのまま）
+      if (ST.noBounce && wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && this.vy > Math.max(0, vyIn)) this.vy = Math.max(0, vyIn);
       // 下り坂・段差：直前まで接地していて上へ跳んでいなければ、少し下の地面へ吸着する
       if (!this.grounded && wasGrounded && this.vy <= 0.5 && !this.swimming && !ride) {
         let t = 0;
@@ -1462,6 +1487,35 @@ export class CrabController {
 
   /** 縁で支えが足りなくなったときに、縁の上へ戻す量（このステップだけ。ledgeSupport が書き、step が使う） */
   private keepBack: [number, number] | null = null;
+
+  /**
+   * 小さな段・積み木へ乗る（STEP_TUNE）：体の球 (px, py, pz) が、進む向き (ux, uz) の前から物に食い込んでいて、当たった所とその先の
+   * 上面が足元から height × 半径 以内で平らなら、食い込みが無くなるまで上へ持ち上げる量を返す（越えない・食い込んでいないなら 0）
+   */
+  private stepUp(px: number, py: number, pz: number, ux: number, uz: number): number {
+    const w = this.world, r = this.radius, ST = STEP_TUNE;
+    const d = w.contactSolid(px, py, pz);
+    if (d >= r - 0.0001) return 0;
+    const n = w.contactNormal(px, py, pz);
+    const hn = Math.hypot(n[0], n[2]);
+    // （前から当たっている：床に載っているだけ・横をかすっているだけは越えない）
+    if (hn < 0.2 || -(n[0] * ux + n[2] * uz) / hn < 0.5) return 0;
+    const feet = py - r, H = ST.height * r;
+    const cx = px - n[0] * d + ux * 0.01, cz = pz - n[2] * d + uz * 0.01;
+    const top = w.contactSurfaceBelow(cx, feet + H + 0.01, cz);
+    if (top > feet + H || top < feet + 0.008) return 0;
+    const top2 = w.contactSurfaceBelow(cx + ux * ST.ahead, feet + H + 0.01, cz + uz * ST.ahead);
+    if (top2 > feet + H || top2 - top > ST.flat) return 0;
+    // 持ち上げる量（食い込みが無くなるまで。上に体が入らない＝頭上が塞がっていれば越えない）
+    let t = 0;
+    for (let i = 0; i < 6; i++) {
+      const dd = w.contactSolid(px, py + t, pz);
+      if (dd >= r - 0.0001) return t;
+      t += r - dd + 0.0003;
+      if (t > H) return 0;
+    }
+    return 0;
+  }
 
   /**
    * 第 10 段階：足場の無い所へ歩いて出かけたのを止める（接地主導・ハイブリッド。縁の手がかり ledge の処理の後で、まだ接地していないとき）。
