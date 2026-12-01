@@ -704,8 +704,9 @@ export class ClawMarks {
  * （fEdgeSpan で倒しきる）をスティックとして渡す（腕を伸ばしきった先へ押し続ける = ハサミ主導の移動。0 = 使わない）
  * 指 1 本（左右それぞれの領域の指の数で切り替え。2 本 = 上のハサミの操作）：左 = カニの体の移動（置いた所からのずれ。fStickPx で倒しきる）・
  * 右 = 視点（上下左右。fLook 倍 × 画面のドラッグと同じ動き）
+ * 操作領域は既定で画面の左右半分すべて（左右は指を置いたときに決まり、途中で真ん中を越えても変わらない）。zoneFrame = 領域の枠を見せる（既定は隠す）
  */
-export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12, stickGrip: true, gripMs: 700, dblMs: 320, swipePx: 28, layout: 0, fMove: 1.6, pinchPx: 70, pinchRatio: 0.3, pinchDead: 3, fFollow: 14, fDead: 6, fEdge: 90, fEdgeSpan: 60, zoneH: 0.62, zoneW: 0.4, fStickPx: 60, fLook: 1 };
+export const FTOUCH_TUNE = { dead: 0.1, radius: 0.36, tapMs: 220, tapPx: 12, stickGrip: true, gripMs: 700, dblMs: 320, swipePx: 28, layout: 0, fMove: 1.6, pinchPx: 70, pinchRatio: 0.3, pinchDead: 3, fFollow: 14, fDead: 6, fEdge: 90, fEdgeSpan: 60, zoneH: 1, zoneW: 0.5, zoneFrame: false, fStickPx: 60, fLook: 1 };
 
 /** 挟むボタンの役割（左右別々）：通常 = 挟む・スティックで挟んでいる間 = ロック・ロック中 = 解除 */
 type CloseRole = 'grab' | 'lock' | 'unlock';
@@ -821,6 +822,7 @@ export class FocusTouch {
   applyLayout() {
     const four = FTOUCH_TUNE.layout === 1;
     this.root.classList.toggle('four', four);
+    this.root.classList.toggle('zframe', FTOUCH_TUNE.zoneFrame);
     this.root.querySelector('.flayout')?.classList.toggle('on', four);
     for (const el of this.root.querySelectorAll<HTMLElement>('.fzone')) {
       el.style.height = `${(FTOUCH_TUNE.zoneH * 100).toFixed(1)}%`;

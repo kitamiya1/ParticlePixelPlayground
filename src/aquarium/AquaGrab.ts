@@ -1587,7 +1587,7 @@ export type GrabState = 'idle' | 'closing' | 'holding' | 'empty';
 
 /** 離した・滑った・抜けた出来事（表示用） */
 /** 挟んだ瞬間の接触の音（石：コツッ・水草：クシュッ・生き物：柔らかく湿った音・流木：コトッ） */
-export type ClawTouchSound = 'stone' | 'shell' | 'plant' | 'soft' | 'wood';
+export type ClawTouchSound = 'stone' | 'shell' | 'plant' | 'soft' | 'wood' | 'glass';
 /**
  * 鋏の出来事。shut = 何も挟まずに閉じきった（空振り：カチッ）
  */

@@ -390,6 +390,10 @@ export class CrabController {
   private gaveUpHint: FaceHint | null = null;
   /** 前の脚が壁を探している間（毎ステップ延ばす）・その壁の向き */
   private wallHoldT = 0;
+  /** 登れない壁へ向かって押している（床に立ったまま。壁をノックする合図：main / AquaKnock） */
+  wallBlocked = false;
+  /** その壁への水平の向き（単位） */
+  readonly wallDir: [number, number] = [0, 0];
   private readonly wallHoldN: [number, number, number] = [0, 0, 0];
   private xferCool = 0;
   private exitWait = 0;
@@ -1076,6 +1080,23 @@ export class CrabController {
             this.grounded = true;
             this.groundN.splice(0, 3, ...nb);
           }
+        }
+      }
+      // 登れない高い壁（ガラス・管・アクリル・高い箱）との隅：押し戻しの向きが床と壁の間（約 45°）になり、それを床の向きにして
+      // 体が壁へ起き上がっていた → 体の傾きは壁から少し離れた足元の床の向きにする（登れる面・段（STEP_TUNE.height より低い）は従来どおり）
+      this.wallBlocked = false;
+      if (this.grounded && !this.swimming && !ride) {
+        const wall = this.groundN[1] < 0.97 ? this.unclimbableWall(px, py, pz, -this.groundN[0], -this.groundN[2]) : null;
+        if (wall) {
+          const nb = w.contactNormal(px - wall[0] * 0.12, py - this.radius + 0.05, pz - wall[1] * 0.12);
+          this.groundN.splice(0, 3, ...(nb[1] > floorNY ? nb : ([0, 1, 0] as [number, number, number])));
+        }
+        // 登れない壁へ向かって押している（触れていて、押す向きのすぐ先が登れない高い壁）：壁のノックの合図
+        const mw = hasInput && w.contactSolid(px, py, pz) < this.radius + 0.03 ? this.unclimbableWall(px, py, pz, mx, mz) : null;
+        if (mw) {
+          this.wallBlocked = true;
+          this.wallDir[0] = mw[0];
+          this.wallDir[1] = mw[1];
         }
       }
       // 接地主導：縁を越えた胴体を脚で支えて下ろす（床に触れていない間）
@@ -2250,6 +2271,20 @@ export class CrabController {
       this.turnClimbN(m, dt);
     }
     return [px, py, pz];
+  }
+
+  /**
+   * 向き (dx, dz)（水平）のすぐ先が登れない高い壁か（ガラス・管・アクリル・高い箱：contactSolid にあって climbSolid に無く、
+   * 歩いて越えられる段の高さ（STEP_TUNE.height）より上まで続く）。そうなら壁への水平の単位の向き、違えば null
+   */
+  private unclimbableWall(px: number, py: number, pz: number, dx: number, dz: number): [number, number] | null {
+    const l = Math.hypot(dx, dz);
+    if (l < 0.05) return null;
+    const ux = dx / l, uz = dz / l, w = this.world, r = this.radius + 0.08;
+    const qx = px + ux * r, qz = pz + uz * r;
+    if (w.contactSolid(qx, py, qz) > 0.03 || w.climbSolid(qx, py, qz) < 0.08) return null;
+    if (w.contactSolid(qx, Math.max(py, py - this.radius * (1 - STEP_TUNE.height) + 0.06), qz) > 0.06) return null;
+    return [ux, uz];
   }
 
   /**
