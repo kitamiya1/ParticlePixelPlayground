@@ -170,6 +170,11 @@ async function boot() {
     if (sawaganiMesh?.key !== key) sawaganiMesh = { key, mesh: buildSawaganiMesh(sawagani, spec) };
     return sawaganiMesh.mesh;
   };
+  /** モデルごとの三角ポリゴン数（開発用設定ボード：モデルの調整の欄・描画と電力） */
+  const modelTris = () => {
+    const n = (v: number) => v.toLocaleString('ja-JP');
+    return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
+  };
   const meshForModel = () => {
     if (model.kind === 1) return readSawaganiMesh(shape);
     const mesh = readLegacyMesh();
@@ -1035,6 +1040,8 @@ async function boot() {
     back: { label: 'ノック：振り幅（壁から離す）', cat: 'ハサミの反応', min: 0.02, max: 0.2, unit: 'm', desc: '構えたときの鋏の先と壁の間（振りかぶるとさらに 2 cm）' },
     lift: { label: 'ノック：振り幅（上げる高さ）', cat: 'ハサミの反応', min: 0, max: 0.15, unit: 'm' },
     into: { label: 'ノック：壁へ向かう入力の下限', cat: 'ハサミの反応', min: 0.3, max: 1, desc: '入力の向きと壁の向きの cos（1 = 真っすぐ壁へ押したときだけ。小さいほど斜めでも叩く）' },
+    flick: { label: 'ノック：手首の返し', cat: 'ハサミの反応', min: 0, max: 1.2, unit: 'rad', desc: '振りかぶると鋏の先を上へ起こし、叩くと振り下ろす（腕を伸ばさずに叩く動きを大きく見せる）' },
+    lean: { label: 'ノック：体の乗り出し', cat: 'ハサミの反応', min: 0, max: 0.2, unit: 'rad', desc: '振りかぶると少し反り、叩くと前へ乗り出す' },
   });
   // 一人称の目：体の座標の前上（FP_TUNE）。体の前・上の向き（世界）
   camera.fpSource = () => {
@@ -1870,9 +1877,7 @@ async function boot() {
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
           if (!Object.values(CRAB_MODEL_CATEGORIES).includes(cat)) return '';
-          const legacy = readLegacyMesh().triCount.toLocaleString('ja-JP');
-          const lowPoly = readSawaganiMesh().triCount.toLocaleString('ja-JP');
-          return `三角ポリゴン数（現在の設定） 従来モデル ${legacy} ／ ローポリ サワガニ ${lowPoly}`;
+          return `三角ポリゴン数（現在の設定） ${modelTris()}`;
         },
         state: () => ({
           crab: { x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, state: crab.state, region: crab.region, climbing: crab.climbing },
@@ -1892,6 +1897,7 @@ async function boot() {
             '描画の数': `${drawStats.calls} 回・三角形 ${(drawStats.tris / 1000).toFixed(0)}k・点 ${(drawStats.points / 1000).toFixed(1)}k・円盤 ${(view.stats.surfels / 1000).toFixed(0)}k`,
             '物理の数': `動いている物 ${awake} / ${props.props.length}・景色の小石 ${decor.count - decor.stats.thinned} / ${decor.count}・泡 ${view.stats.bubbles}`,
             '生き物': `小魚 ${life.fish.length}（間引き ${life.lodSkipped}）・エビ ${life.shrimp.length}・ゴカイ ${worms.worms.filter((w) => !w.absent).length}${buddy.absent ? '' : '・スナモグリ 1'}・${fresh.counts()}`,
+            'カニの三角形': modelTris(),
             '描画の上限': `${effectiveFpsCap() || '画面'}${autoQ.level ? `（自動で ${autoQ.level} 段下げ中）` : ''}・画質 ${uiPrefs.prefs.quality}`,
           };
         },

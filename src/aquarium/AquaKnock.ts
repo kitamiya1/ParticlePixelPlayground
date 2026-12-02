@@ -10,9 +10,12 @@ import type { ClawTouchSound } from './AquaGrab';
 /**
  * 開発用設定ボード（ハサミの反応）：on = 使う・delay = 押し続けてから叩き始めるまで（秒）・interval = コンコンの組の間隔（秒）・
  * speed = 叩く動きの速さ（倍）・taps = 1 組で叩く回数・windup / strike / hold / recoil = 振りかぶる・叩く・当てたまま・引き戻す時間（秒）・
- * back = 振りかぶったときの鋏の先と壁の間（m）・lift = 振りかぶって上げる高さ（m）・into = 入力が壁へ向かう度合いの下限（cos）
+ * back = 振りかぶったときの鋏の先と壁の間（m）・lift = 振りかぶって上げる高さ（m）・into = 入力が壁へ向かう度合いの下限（cos）・
+ * flick = 手首の返し（振りかぶると鋏の先を上へ起こし、叩くと下へ振り下ろす。rad）・lean = 体の反らし / 乗り出し（rad）。
+ * 腕は伸ばせる長さが決まっていて、壁から離す振り幅は約 9 cm まで（無理に伸ばさない）。手首の返しと体の動き・上げる高さで
+ * 叩く動きを大きく見せる
  */
-export const KNOCK_TUNE = { on: true, delay: 0.5, interval: 1.3, speed: 1, taps: 2, windup: 0.15, strike: 0.07, hold: 0.05, recoil: 0.12, back: 0.075, lift: 0.045, into: 0.75 };
+export const KNOCK_TUNE = { on: true, delay: 0.5, interval: 1.3, speed: 1, taps: 2, windup: 0.15, strike: 0.07, hold: 0.05, recoil: 0.12, back: 0.075, lift: 0.07, into: 0.75, flick: 0.45, lean: 0.06 };
 
 interface KnockCrab {
   readonly x: number;
@@ -61,6 +64,9 @@ export class WallKnock {
   private ang = 0;
   private hitTap = -1;
   private readonly target: [number, number, number] = [0, 0, 0];
+  /** 手首の返し（rad。− = 鋏の先を上へ）・体の乗り出し（rad。+ = 前へ） */
+  private tilt = 0;
+  private lean = 0;
   private readonly dir: [number, number] = [0, 0];
 
   constructor(private readonly world: KnockWorld, private readonly sound: (kind: ClawTouchSound, pan: number) => void) {}
@@ -125,6 +131,7 @@ export class WallKnock {
     const sp = Math.max(0.2, T.speed);
     const wu = T.windup / sp, st = T.strike / sp, ho = T.hold / sp, rc = T.recoil / sp, tap = wu + st + ho + rc;
     let off = T.back, up = T.lift * 0.4, k = -1;
+    let tilt = 0, lean = 0;
     if (!faced) {
       this.phase = 'turn';
       this.ct = 0;
@@ -142,26 +149,36 @@ export class WallKnock {
           const e = ease(u / wu);
           off = T.back + 0.02 * e;
           up = T.lift * (0.4 + 0.6 * e);
+          tilt = -T.flick * e;
+          lean = -0.6 * T.lean * e;
           this.phase = 'windup';
         } else if (u < wu + st) {
           // 叩く：加速しながら壁の面へ（上げた高さから少し下ろしながら）
           const e = ((u - wu) / st) ** 2;
           off = T.back + 0.02 - (T.back + 0.02 - HIT) * e;
           up = T.lift * (1 - 0.8 * e);
+          tilt = -T.flick + 1.3 * T.flick * e;
+          lean = T.lean * (-0.6 + 1.6 * e);
           this.phase = 'strike';
         } else if (u < wu + st + ho) {
           off = HIT;
           up = T.lift * 0.2;
+          tilt = 0.3 * T.flick;
+          lean = T.lean;
           this.phase = 'hold';
         } else {
           // 引き戻す：構えへ
           const e = ease((u - wu - st - ho) / rc);
           off = HIT + (T.back - HIT) * e;
           up = T.lift * (0.2 + 0.2 * e);
+          tilt = 0.3 * T.flick * (1 - e);
+          lean = T.lean * (1 - e);
           this.phase = 'recoil';
         }
       }
     }
+    this.tilt = tilt;
+    this.lean = lean;
     this.target[0] = wx - d0 * off;
     this.target[1] = wy + up;
     this.target[2] = wz - d1 * off;
@@ -181,9 +198,13 @@ export class WallKnock {
 
   /** 叩いている鋏の構えを上書きする（AquaGrab.rigGrip を書いた後） */
   apply(grip: { R: RigGrip; L: RigGrip }) {
+    // （手首の返し・体の乗り出しは叩いている間だけ：毎フレーム消してから書く）
+    grip.R.tilt = grip.L.tilt = grip.R.lean = grip.L.lean = 0;
     // （壁の方を向いている途中は鋏を伸ばさない：横を向いたまま壁へ腕を伸ばさない）
     if (!this.side || this.phase === 'turn') return;
     const g = grip[this.side];
+    g.tilt = this.tilt;
+    g.lean = this.lean;
     g.on = true;
     g.close = 0.85;
     g.hold = false;

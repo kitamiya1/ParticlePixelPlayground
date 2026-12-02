@@ -16,8 +16,9 @@ import { BUDDY_TUNE } from './AquaBuddy';
 import { LIFE_TUNE } from './AquaLife';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
-import { CRAB_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
-import { RIG_TUNE } from './CrabRig';
+import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
+import { GAIT as FEET_GAIT } from './CrabFeet';
+import { ARM_TUNE, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
 
@@ -26,7 +27,7 @@ export const CRAB_MODEL_CATEGORIES = { select: 'カニのモデル', legacy: '�
 export function registerCrabModelTunables(P: DevParams, model: { kind: number; legacyScale: number }, sawagani: SawaganiSettings, apply: () => void) {
   const { select, legacy, sawagani: cat } = CRAB_MODEL_CATEGORIES;
   P.bind(model, 'crabModel', {
-    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[0, '従来モデル'], [1, 'ローポリ サワガニ']], apply },
+    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[0, '従来モデル（標準）'], [1, 'ローポリ サワガニ（不採用・比較用）']], apply, desc: '通常のプレイは従来モデル（SDF）。ローポリは比較用に残している' },
     legacyScale: { cat: legacy, label: '全体の大きさ', min: 0.8, max: 1.25, step: 0.01, unit: '倍', apply },
   });
 
@@ -147,6 +148,51 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     ahead: { label: '段の上面を見る距離', cat: MV, min: 0.01, max: 0.15, step: 0.005, unit: 'm', desc: '当たった所からこれだけ先も低くて平らなら段（違えば坂・壁）' },
     flat: { label: '段の上面の平らさ', cat: MV, min: 0.002, max: 0.08, step: 0.002, unit: 'm', desc: '当たった所と先の上面の高さの差の上限' },
     noBounce: { label: '段・積み木の角で跳ねない', cat: MV, desc: '歩いていて角に当たった押し戻しで上向きの速さを持たない' },
+  });
+  // ---------------- カニの脚・歩行 ----------------
+  // （接地 IK の可視化・接地診断は「表示」の欄の「接地の診断」。足運びの切り替えは表示の設定の「歩き方」）
+  const LG = 'カニの脚・歩行';
+  P.bind(GAIT_TUNE, 'gait', {
+    strideWalk: { label: '従来の足運び：歩幅（歩き）', cat: LG, min: 0.03, max: 0.14, step: 0.005, unit: 'm', desc: '足先の片側への振れ。歩行の周期もこれに合わせる（足が地面で滑らない）' },
+    strideRun: { label: '従来の足運び：歩幅（走り）', cat: LG, min: 0.04, max: 0.16, step: 0.005, unit: 'm' },
+    liftWalk: { label: '従来の足運び：足の持ち上げ（歩き）', cat: LG, min: 0.01, max: 0.1, step: 0.005, unit: 'm' },
+    liftRun: { label: '従来の足運び：足の持ち上げ（走り）', cat: LG, min: 0.01, max: 0.12, step: 0.005, unit: 'm' },
+    fwdScale: { label: '前後歩きの歩幅', cat: LG, min: 0.3, max: 1, desc: '前・後ろへ歩くときの振れ（横歩きに対する割合。前後の脚が交差しない）' },
+    blendLo: { label: '歩幅を走りへ変え始める速さ', cat: LG, min: 1, max: 4, unit: 'm/秒' },
+    blendHi: { label: '歩幅を走りへ変え終える速さ', cat: LG, min: 1.5, max: 6, unit: 'm/秒' },
+    runHys: { label: '歩き ↔ 走りの切り替えのすき間', cat: LG, min: 0, max: 0.4, desc: '境目の速さに対する割合（壁沿いを斜めに走ったときに状態が行き来しない）' },
+  });
+  P.bind(FEET_GAIT, 'feet', {
+    strideMin: { label: '接地の足運び：歩幅（最小）', cat: LG, min: 0.06, max: 0.3, step: 0.005, unit: 'm', desc: '1 回の接地の間に胴体が進む距離（周期の半分）。足先が体から離れる量もこれで決まる' },
+    strideK: { label: '接地の足運び：歩幅の速さへの比例', cat: LG, min: 0, max: 0.08, step: 0.002, unit: 'm/(m/秒)' },
+    strideMax: { label: '接地の足運び：歩幅（最大）', cat: LG, min: 0.1, max: 0.4, step: 0.005, unit: 'm' },
+    swingMin: { label: '接地の足運び：踏み替えの最短時間', cat: LG, min: 0.04, max: 0.2, step: 0.005, unit: '秒' },
+    swingMax: { label: '接地の足運び：踏み替えの最長時間', cat: LG, min: 0.08, max: 0.4, step: 0.005, unit: '秒' },
+    swingFrac: { label: '接地の足運び：踏み替えの割合', cat: LG, min: 0.4, max: 1, desc: '踏み替えの時間の、半周期に対する割合（小さいほど接地している時間が長い）' },
+    lift: { label: '接地の足運び：足の持ち上げ', cat: LG, min: 0.01, max: 0.08, step: 0.002, unit: 'm' },
+    liftRun: { label: '接地の足運び：速さで足す持ち上げ', cat: LG, min: 0, max: 0.02, step: 0.001, unit: 'm/(m/秒)' },
+    liftMax: { label: '接地の足運び：持ち上げの上限', cat: LG, min: 0.02, max: 0.1, step: 0.002, unit: 'm' },
+  });
+  P.bind(LEG_TUNE, 'leg', {
+    yawRange: { label: '関節：付け根の前後の振り', cat: LG, min: 0.1, max: 1.2, unit: 'rad', desc: '休みの向き ± この角度（となりの脚と交差・反転しない）' },
+    hipMin: { label: '関節：長節の下げの限界', cat: LG, min: -1.2, max: 0.2, unit: 'rad' },
+    hipMax: { label: '関節：長節の上げの限界', cat: LG, min: 0.3, max: 1.5, unit: 'rad', desc: '膝を上げすぎない（大きいとクモのように見える）' },
+    kneeMin: { label: '関節：膝の曲がりの最小', cat: LG, min: 0, max: 1, unit: 'rad', desc: '伸ばしきらない（0 = まっすぐまで伸ばせる）' },
+    kneeMax: { label: '関節：膝の曲がりの最大', cat: LG, min: 1.2, max: 2.9, unit: 'rad', desc: 'たたみすぎない（足先を体へ寄せすぎない）' },
+    outMin: { label: '足先を体から離す最小', cat: LG, min: 0, max: 0.6, desc: '付け根から外への距離の下限（脚の届く長さに対する割合。体の下へ入れない）' },
+  });
+  const legName = ['前脚（第 1）', '第 2 脚', '第 3 脚', '後脚（第 4）'];
+  P.bind(LEG_OFFSET, 'legOff', Object.fromEntries(legName.flatMap((n, i) => [
+    [`out${i}`, { label: `${n}の目標：外へ`, cat: LG, group: '脚ごとの IK 目標', min: -0.1, max: 0.1, step: 0.002, unit: 'm', desc: '休みの位置（従来の足運び）と理想の位置（接地の足運び）を外へずらす（左右対称）' }],
+    [`fwd${i}`, { label: `${n}の目標：前へ`, cat: LG, group: '脚ごとの IK 目標', min: -0.1, max: 0.1, step: 0.002, unit: 'm' }],
+  ])) as { [K in keyof typeof LEG_OFFSET]?: ParamSpec });
+  P.bind(ARM_TUNE, 'arm', {
+    yawMin: { label: '腕：付け根の内への限界', cat: LG, group: '腕の可動範囲', min: -1.5, max: 0, unit: 'rad' },
+    yawMax: { label: '腕：付け根の外への限界', cat: LG, group: '腕の可動範囲', min: 0.3, max: 1.8, unit: 'rad' },
+    pitchMin: { label: '腕：上げの限界', cat: LG, group: '腕の可動範囲', min: -2, max: 0, unit: 'rad' },
+    pitchMax: { label: '腕：下げの限界', cat: LG, group: '腕の可動範囲', min: 0.3, max: 2, unit: 'rad' },
+    foldMin: { label: '腕：掌の折りの最小', cat: LG, group: '腕の可動範囲', min: 0, max: 1, unit: 'rad', desc: '掌を腕とまっすぐに近くまで開く限界' },
+    foldMax: { label: '腕：掌の折りの最大', cat: LG, group: '腕の可動範囲', min: 1, max: 2.6, unit: 'rad', desc: '掌を内へ折りたたむ限界（大きいと腕に食い込む）' },
   });
   // ---------------- ハサミの反応 ----------------
   const CR = 'ハサミの反応';

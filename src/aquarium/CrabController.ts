@@ -195,6 +195,24 @@ const AUDIT_MS = 1.2;
  */
 export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75, gAir: 24, gWater: 5.2 };
 /**
+ * 従来の足運び（A）の歩幅と足の持ち上げ（開発用設定ボード「カニの脚・歩行」）。歩く速さ ↔ 走る速さの間は速さでなめらかに変える
+ * （以前は速さ 3.2 m/秒を境に歩幅と歩行の位相の進み方が跳び、壁沿いを斜めに走ると脚の動きが細かく切り替わっていた）。
+ * - strideWalk / strideRun：片側への足先の振れ（m。歩行の位相の進み方もこれに合わせる＝足が地面で滑らない）
+ * - liftWalk / liftRun：前へ戻す間の足先の持ち上げ（m）
+ * - fwdScale：前後へ歩くときの振れ（横歩きに対する割合。前後に並んだ脚が交差しない）
+ * - blendLo / blendHi：歩幅を歩き → 走りの値へ変える速さの範囲（m/秒）
+ * - runHys：歩き ↔ 走りの状態の切り替えのすき間（境目の速さに対する割合。境目の近くで状態が行き来しない）
+ */
+export const GAIT_TUNE = { strideWalk: 0.075, strideRun: 0.1, liftWalk: 0.05, liftRun: 0.07, fwdScale: 0.6, blendLo: 2.6, blendHi: 3.9, runHys: 0.12 };
+/** 速さ → 走りへの寄せ具合（0..1） */
+export function runBlend(speed: number): number {
+  return smoothstep(GAIT_TUNE.blendLo, Math.max(GAIT_TUNE.blendLo + 0.05, GAIT_TUNE.blendHi), speed);
+}
+/** 速さ → 従来の足運びの歩幅（片側への振れ。歩行の位相 1 周 = 2π が 0.64 × 歩幅 ×… の進みに当たる） */
+export function strideLen(speed: number): number {
+  return lerp(GAIT_TUNE.strideWalk, GAIT_TUNE.strideRun, runBlend(speed));
+}
+/**
  * 低速の歩き方（地上・通常モード。開発用設定ボード「カニの移動」）：スティックを少しだけ倒している間は、前歩き・体の向きを保った後退・
  * 細かな横の位置合わせ。大きく倒す・走ると従来の横歩き。
  * - on：使う / 使わない（従来の横歩きだけ）
@@ -432,6 +450,13 @@ export class CrabController {
   /** ジャンプ（または遊泳の開始）からボタンを押し続けている時間 */
   private holdT = -1;
   private coyote = 0;
+  /**
+   * 地面から一瞬だけ離れた（でこぼこ・段・壁際で 1〜数フレーム浮いた）のを、接地のまま扱う間か（跳んだ・遊泳・沈んでいる間は false）。
+   * 状態（歩き・走り）と見た目の接地（CrabRig：接地 IK の足場を全部置き直さない）に使う
+   */
+  get nearGround(): boolean {
+    return this.grounded || this.climbing || (this.coyote > 0 && this.vy < 3 && !this.swimming && !this.sinking);
+  }
   private swimming = false;
   private sinking = false;
   private wasUnder = false;
@@ -1327,7 +1352,8 @@ export class CrabController {
     }
 
     // 歩行位相（脚 1 歩の振れ幅に合わせ、地面に対して足が滑らない速さ）
-    if (this.grounded || this.climbing) this.stridePhase += (this.speed * dt) / (0.64 * (this.speed > 3.2 ? 0.1 : 0.075));
+    // （歩幅は速さでなめらかに変える：境目で位相の進み方が跳ばない）
+    if (this.grounded || this.climbing) this.stridePhase += (this.speed * dt) / (0.64 * strideLen(this.speed));
 
     // 状態
     // （生き物を引っ張っている間も歩行・待機のまま：脚は歩みに合わせて動き、踏ん張りは CrabRig が pulling で重ねる）
@@ -1335,7 +1361,16 @@ export class CrabController {
     else if (digging) this.state = 'dig';
     else if (this.climbing) this.state = 'climb';
     else if (this.swimming) this.state = 'swim';
-    else if (this.grounded) this.state = this.speed < 0.25 ? 'idle' : this.speed < (this.walkSpeed + this.runSpeed) * 0.5 * lerp(1, 0.72, s) ? 'walk' : 'run';
+    else if (this.grounded || (this.nearGround && (this.state === 'walk' || this.state === 'run' || this.state === 'idle'))) {
+      // （一瞬だけ浮いた：歩き・走りのまま。でこぼこ・壁際で 歩き ↔ 跳ぶ が細かく切り替わらない）
+      // 歩き ↔ 走り・待機 ↔ 歩きは、いまの状態からすき間（ヒステリシス）を空けて切り替える（壁沿いを斜めに走ると、壁へ向かう分の
+      // 速さが削られて境目の前後を行き来し、状態が細かく切り替わっていた）
+      const mid = (this.walkSpeed + this.runSpeed) * 0.5 * lerp(1, 0.72, s), hy = GAIT_TUNE.runHys;
+      const prev = this.state;
+      const idleV = prev === 'walk' || prev === 'run' ? 0.18 : 0.25;
+      const runV = prev === 'run' ? mid * (1 - hy) : prev === 'walk' ? mid * (1 + hy * 0.5) : mid;
+      this.state = this.speed < idleV ? 'idle' : this.speed < runV ? 'walk' : 'run';
+    }
     else if (this.sinking || (s > 0.5 && this.vy < 0)) this.state = 'sink';
     else this.state = this.vy > 0 ? 'jump' : 'fall';
   }

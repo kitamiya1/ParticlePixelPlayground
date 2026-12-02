@@ -122,9 +122,11 @@ const CUBE_EDGES: [number, number][] = (() => {
  * vertex(x, y, z, nx, ny, nz) で頂点を登録し、その番号を返させる（色付けは呼び出し側）。
  * foldSafe = true：四角形を 2 つの三角形に分ける対角線を、折れ返らない方から選ぶ（ねじれた四角形を決まった対角線で
  * 分けると、片方の三角形が裏返って内側を向き、裏面を描かないので小さな穴になる。穴掘りの空洞の内側のように
- * 内から見る面で使う。既定は従来どおり a–c で分ける＝既存のメッシュは変わらない）。
+ * 内から見る面で使う）。既定で使う：カニの鋏・腕・岩・流木・小さな生き物に開いて見えた三角形の穴は、外から見る面でも
+ * この裏返りが原因だった（裏返った三角形はカニで約 200 → 7 枚、岩で約 240 → 1 枚。残りはほぼ真横を向いた極小の面）。
+ * false = 従来どおり a–c で分ける。
  */
-export function surfaceNets(sdf: Sdf, box: Box3Like, h: number, mb: MeshBuilder, vertex: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number, foldSafe = false) {
+export function surfaceNets(sdf: Sdf, box: Box3Like, h: number, mb: MeshBuilder, vertex: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number, foldSafe = true) {
   const [ox, oy, oz] = box.min;
   const nx = Math.max(2, Math.ceil((box.max[0] - ox) / h) + 1);
   const ny = Math.max(2, Math.ceil((box.max[1] - oy) / h) + 1);
