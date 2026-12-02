@@ -40,6 +40,7 @@ import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
 import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
+import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 
 function triGeometry(m: TriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -394,6 +395,9 @@ export class AquariumRenderer {
     /** 陸地の色味（暖かい光）と木漏れ日のまだらの強さ */
     uLandTint: { value: new THREE.Vector3(1.07, 1.02, 0.9) },
     uDapple: { value: 0.16 },
+    /** 霞の上限（遠くの見通し = 1 - これ）・水面の揺らぎの強さ（見た目の調整 AquaLook） */
+    uWaterFogMax: { value: 0.92 },
+    uWaveAmp: { value: 1 },
     /** 濾過槽の部屋ごとの水の箱（max.y = 水面） */
     uSumpMin: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x0, SUMP.floorTop, SUMP_IN.minZ)) },
     uSumpMax: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x1, c.level, SUMP_IN.maxZ)) },
@@ -634,7 +638,7 @@ export class AquariumRenderer {
       vertexShader: shaftVertex,
       fragmentShader: shaftFragment,
       defines: { GROUND_CLIP: '' },
-      uniforms: { uTime: u.uTime, uShaftDir: { value: new THREE.Vector3(-LAMP_DIR[0], -LAMP_DIR[1], -LAMP_DIR[2]) }, ...this.groundTexture() },
+      uniforms: { uTime: u.uTime, uShaftDir: { value: new THREE.Vector3(-LAMP_DIR[0], -LAMP_DIR[1], -LAMP_DIR[2]) }, uShaftGain: { value: 1 }, ...this.groundTexture() },
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -655,7 +659,7 @@ export class AquariumRenderer {
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
       uniforms: {
-        uTime: u.uTime, uSunDir: u.uSunDir, uWaterY: u.uWaterY, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos,
+        uTime: u.uTime, uSunDir: u.uSunDir, uWaterY: u.uWaterY, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp,
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
         uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], 0.8) },
         // 縦穴式の排水口：水面に丸い穴（この中は水面を描かない）
@@ -682,7 +686,7 @@ export class AquariumRenderer {
     }
 
     // 配管・濾過槽・節穴の光
-    this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene }, { uTime: u.uTime, uSunDir: u.uSunDir, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos });
+    this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene }, { uTime: u.uTime, uSunDir: u.uSunDir, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp });
     this.plumbing.beamList.forEach((b, i) => {
       if (i > 2) return;
       this.beamU.uBeamP.value[i].set(b.start[0], b.start[1], b.start[2], b.r);
@@ -1171,7 +1175,7 @@ export class AquariumRenderer {
     const scale = Math.max(1, Math.round(s.pixelScale * dpr));
     // 水中の効果の段階・一人称で胴体を描かない
     const F = this.fxObjs;
-    if (F.shafts) F.shafts.visible = this.fx >= 2;
+    if (F.shafts) F.shafts.visible = this.fx >= 2 && LOOK.shaftsOn;
     if (F.motes) F.motes.visible = this.fx >= 1;
     if (F.pollen) F.pollen.visible = this.fx >= 1;
     if (F.halos) F.halos.visible = this.fx >= 1;
@@ -1185,6 +1189,7 @@ export class AquariumRenderer {
     u.uAmbient.value = s.ambient;
     u.uShadowStrength.value = s.shadowStrength;
     u.uLightSteps.value = s.lightSteps;
+    this.applyLook();
     u.uSnap.value = s.pointSnap ? 1 : 0;
     u.uRes.value.set(p.lowW, p.lowH);
     u.uCharPos.value.set(crab.x, crab.y, crab.z);
@@ -1246,7 +1251,54 @@ export class AquariumRenderer {
     r.render(this.alphaScene, c);
     r.setRenderTarget(null);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
-    p.composite(r, s, c, this.zero);
+    const ps = this.postS;
+    ps.palette = LOOK.quantOn ? s.palette : 'none';
+    ps.outline = LOOK.outlineOn ? s.outline : 0;
+    ps.outlineThresh = s.outlineThresh;
+    ps.outlineDarken = s.outlineDarken;
+    ps.dither = LOOK.ditherOn ? s.dither : 0;
+    ps.ditherMatrix = s.ditherMatrix;
+    ps.colorLevels = s.colorLevels;
+    p.composite(r, ps, c, this.zero);
+  }
+
+  /** 後処理へ渡す値（見た目の調整の入 / 切をかけた後。毎フレーム作らない） */
+  private readonly postS = { palette: '', outline: 0, outlineThresh: 0, outlineDarken: 0, dither: 0, ditherMatrix: 4, colorLevels: 6 };
+
+  /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
+  private applyLook() {
+    const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
+    u.uSunColor.value.setRGB(...lookRGB(L.sunColor, D.sunColor, O.sun, L.sunPower));
+    u.uSkyColor.value.setRGB(...lookRGB(L.skyColor, D.skyColor, O.sky));
+    u.uGroundColor.value.setRGB(...lookRGB(L.groundColor, D.groundColor, O.ground));
+    if (L.sunAz === D.sunAz && L.sunEl === D.sunEl) u.uSunDir.value.set(...LAMP_DIR);
+    else {
+      const az = (L.sunAz * Math.PI) / 180, el = (L.sunEl * Math.PI) / 180;
+      u.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+    }
+    (this.shaftMat.uniforms.uShaftDir.value as THREE.Vector3).copy(u.uSunDir.value).negate();
+    this.shaftMat.uniforms.uShaftGain.value = L.shafts;
+    u.uWaterFog.value.set(...lookRGB(L.waterColor, D.waterColor, O.waterFog));
+    u.uWaterAbsorb.value.set(...lookRGB(L.absorbColor, D.absorbColor, O.absorb));
+    u.uWaterDensity.value = L.density;
+    u.uWaterHaze.value = L.hazeOn ? L.haze : 0;
+    u.uWaterFogMax.value = 1 - L.clarity;
+    u.uCaustic.value = L.causticOn ? L.caustic : 0;
+    u.uWaterAtten.value = L.atten;
+    u.uWaveAmp.value = L.waveOn ? L.wave : 0;
+    u.uCurrent.value = L.current;
+    if (L.landOn) u.uLandTint.value.set(...lookRGB(L.landColor, D.landColor, O.land, L.landColor === D.landColor ? L.landBright / D.landBright : L.landBright));
+    else u.uLandTint.value.set(1, 1, 1);
+    u.uDapple.value = L.landOn ? L.dapple : 0;
+    const pu = this.pipeline.post.uniforms;
+    pu.uGradeOn.value = L.gradeOn ? 1 : 0;
+    if (L.gradeOn) {
+      pu.uGrade.value.set(Math.pow(2, L.exposure), L.contrast, L.saturation, L.bright);
+      const t = L.temperature;
+      pu.uTint.value.set(1 + t * 0.18, 1 + t * 0.03, 1 - t * 0.2);
+    }
+    pu.uBloom.value.set(L.bloomOn ? L.bloom : 0, L.bloomThresh, L.bloomSpread);
+    pu.uVignette.value.set(L.vignetteOn ? L.vignette : 0, L.vignetteRange);
   }
 
   /** 胴体・脚・口のボーンを 0 にした組（鋏の 1〜6 番だけ写す） */

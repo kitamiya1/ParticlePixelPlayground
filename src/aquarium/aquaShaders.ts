@@ -28,6 +28,7 @@ uniform vec3 uFall;     // 滝壺の x, z, 半径
 uniform vec3 uCharPos;
 uniform vec3 uDrain;    // 排水口の x, z, 水面の穴の半径（0 なら無し）
 uniform float uDrainRim; // 管の口の高さ（漏斗の暗さ）
+uniform float uWaveAmp;  // 水面の揺らぎの強さ（見た目の調整。1 = これまで）
 varying vec3 vWorld;
 ${BAYER}
 vec2 waveGrad(vec2 p, float t) {
@@ -53,7 +54,7 @@ void main() {
 #endif
   vec3 V = normalize(cameraPosition - vWorld);
   bool below = cameraPosition.y < uWaterY;
-  vec2 g = waveGrad(vWorld.xz, uTime);
+  vec2 g = waveGrad(vWorld.xz, uTime) * uWaveAmp;
   float rp = ring(vWorld.xz, uRipple, uTime) + ring(vWorld.xz, uRipple2, uTime);
   // カニが水面近くを動くと小さな波紋
   float cd = length(vWorld.xz - uCharPos.xz);
@@ -143,6 +144,9 @@ void main() {
 
 export const shaftFragment = /* glsl */ `
 uniform float uTime;
+#ifndef BEAM
+uniform float uShaftGain; // 水槽の光の筋の強さ（見た目の調整。1 = これまで）
+#endif
 #ifdef BEAM
 uniform float uBeamFade;
 uniform float uBeamIn;  // 始まりを薄く立ち上げる長さの割合（節穴の光は穴の外側の短い部分）
@@ -176,7 +180,7 @@ void main() {
 #else
   float k = pow(1.0 - u * u, 2.0) * smoothstep(0.0, 0.12, v) * pow(1.0 - v, 1.6);
   k *= 0.55 + 0.45 * sin(uTime * 0.6 + abs(vPhase) + v * 2.5);
-  gl_FragColor = vec4(vec3(0.7, 0.95, 0.88) * k * vStrength * 0.16, 1.0);
+  gl_FragColor = vec4(vec3(0.7, 0.95, 0.88) * k * vStrength * 0.16 * uShaftGain, 1.0);
 #endif
 }
 `;

@@ -53,6 +53,8 @@ uniform float uWaterAtten;
 uniform float uCurrent;
 uniform vec3 uLandTint;
 uniform float uDapple;
+// 霞の上限（遠くでも残る見通し = 1 - これ。水槽の見た目の調整）
+uniform float uWaterFogMax;
 // 水槽の外の水（濾過槽の部屋ごとの水の箱。max.y = 水面）。使わない箱は min > max にしておく
 uniform vec3 uSumpMin[4];
 uniform vec3 uSumpMax[4];
@@ -131,7 +133,7 @@ vec3 pppWaterTint(vec3 c, vec3 p) {
   float L = pppWaterPath(cameraPosition, p);
   float f = (1.0 - exp(-L * uWaterDensity)) * uWaterHaze;
   vec3 fogc = uWaterFog * (0.6 + 0.4 * exp(-depth * 0.15));
-  return mix(c, fogc, clamp(f, 0.0, 0.92));
+  return mix(c, fogc, clamp(f, 0.0, uWaterFogMax));
 }
 #endif
 `;
@@ -338,6 +340,12 @@ uniform float uPaletteSpread;
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform float uMaskOut;
+// 見た目の調整（水槽探検。既定は切 = これまでと同じ）。uGrade = (露出の倍率, コントラスト, 彩度, 明るさ)・uTint = 色温度の掛け算
+uniform float uGradeOn;
+uniform vec4 uGrade;
+uniform vec3 uTint;
+uniform vec3 uBloom;    // 強さ（0 = 切）, 閾値, 広がり（低解像度の画素）
+uniform vec2 uVignette; // 強さ（0 = 切）, 範囲
 ${BAYER}
 
 float linDepth(float d) {
@@ -381,6 +389,29 @@ void main() {
       float edge = step(uOutlineThresh, m);
       col = mix(col, col * uOutlineDarken, edge * uOutline);
     }
+  }
+  if (uBloom.x > 0.0) {
+    // 明るい所のにじみ：まわりの低解像度の画素を 2 重の輪で 16 回読み、閾値を超えた分を足す
+    vec3 b = vec3(0.0);
+    vec2 r = uBloom.z / uLowRes;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.7853982;
+      vec2 o = vec2(cos(a), sin(a)) * r;
+      b += max(texture2D(tColor, uv + o).rgb - uBloom.y, 0.0);
+      b += max(texture2D(tColor, uv + o * 0.5).rgb - uBloom.y, 0.0);
+    }
+    col += b * (uBloom.x / 16.0);
+  }
+  if (uGradeOn > 0.5) {
+    col = col * uGrade.x + uGrade.w;
+    col = (col - 0.5) * uGrade.y + 0.5;
+    col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, uGrade.z) * uTint;
+  }
+  if (uVignette.x > 0.0) {
+    // 低解像度の画素ごとに決める（ドットの絵のまま）。q = 画面の中心から -0.5..0.5
+    vec2 q = (pix + 0.5 - uLowRes * 0.5 - uOffset) / uCanvasLow;
+    float rr = length(q) * 1.4142;
+    col *= 1.0 - uVignette.x * smoothstep(1.0 - uVignette.y, 1.25 - uVignette.y * 0.5, rr);
   }
 
   float bay = uDitherMatrix < 3.0 ? bayer2(pix) : uDitherMatrix < 6.0 ? bayer4(pix) : bayer8(pix);
