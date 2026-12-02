@@ -1,0 +1,1311 @@
+// 淡水の水槽の小さな生き物（2026-12-02。ゲームロジック側。Three.js に依存しない）。見た目は AquariumRenderer がインスタンス描画する。
+//
+// 生息環境：生き物ごとに淡水・汽水・海水のどこにすむかを SPECIES に持つ。水槽の環境（TANK_ENV。標準 = 淡水）に合わない種類は
+// 通常の出現から外す（モデル・機能は残す。開発用設定ボードの「テスト」からは環境に関係なく出せる）。
+//
+// - トビケラの幼虫（caddis）：岩・流木の面に、砂粒・小石を綴った筒の巣がまとまって付いている（3 か所 × 5 個）。巣の口から頭と
+//   胸が少し出ている。鋏で挟んで引くと、スナモグリと同じ引き抜きの仕組み（AquaTug.BurrowTug）を軽く短くした手応えで抜ける
+//   （スポッ）。抜けた幼虫は鋏に挟まれたまま（そのまま食べる・落とす）、巣は空のまま残る。空の巣には時間が経つと別の幼虫が入る。
+// - カゲロウの幼虫（mayfly）：隠れ石（重い石・平たい石）の下に隠れている（尾の先だけ見える）。石を持ち上げる・ずらすと見つかり、
+//   カニから離れる向きへ素早く逃げ、しばらくすると近くの別の石の下へ潜り込む。逃げている間は鋏で捕まえられる。
+// - カワニナ（snail）：岩・流木・ガラス・底の面に付いて、面に沿ってゆっくり這う。カニが近くで動く・鋏が触れると殻に体を引っ込める。
+//   挟んで引き続けると面から剥がれ（ペリッ）、持ち運べる。落とすと底でしばらく引っ込んだ後、また這い出す。
+// - プラナリア（planaria）：底・岩の面を、体をくねらせて滑るように這う。挟んだまま「掘る」で体を 2 つに切れる。切れた 2 匹は
+//   時間とともに元の大きさへ再生する（増える）。数の上限（FRESH_TUNE.planMax）を越えた切れ端は再生せずに溶けて消える。
+// - 管理：種類ごとの目標の数（FRESH_TUNE）を下回ると、再出現の時間ごとに 1 匹ずつ、カニから離れたすみかに出る（捕り尽くしても
+//   いなくならない）。食べかけ・落とした幼虫はしばらくすると消える。状態は保存しない（読み込むと初めの配置から）。
+// 挟む・暴れる・剥がす・引き抜く（FreshGrab）は既存の GrabSystem の窓口（GrabCreature）として左右の鋏に 1 つずつ入れる。
+
+import { clamp, lerp, mulberry32, type Rng } from '../core/math';
+import type { DevParams } from '../dev/DevParams';
+import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
+import type { Eaten } from './AquaLife';
+import { BurrowTug, type TugSpec } from './AquaTug';
+import { TANK, type AquariumWorld } from './AquariumWorld';
+
+// ---------------- 生息環境 ----------------
+
+export type Habitat = 'fresh' | 'brackish' | 'marine';
+export const HABITATS: readonly Habitat[] = ['fresh', 'brackish', 'marine'];
+export const HABITAT_LABEL: Record<Habitat, string> = { fresh: '淡水', brackish: '汽水', marine: '海水' };
+
+/** 生き物の種類と、想定する実在の生き物・生息環境 */
+export const SPECIES = {
+  sawagani: { name: 'サワガニ', model: '渓流・沢', habitat: ['fresh'] },
+  fish: { name: '小魚', model: 'オイカワ・カワムツなど川の小魚', habitat: ['fresh'] },
+  shrimp: { name: 'エビ', model: 'ミナミヌマエビ・ヌマエビの仲間', habitat: ['fresh', 'brackish'] },
+  gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'] },
+  sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'] },
+  caddis: { name: 'トビケラの幼虫', model: '砂粒の筒巣を作るトビケラ（ニンギョウトビケラなど）', habitat: ['fresh'] },
+  mayfly: { name: 'カゲロウの幼虫', model: '石の下の平たいカゲロウ（ヒラタカゲロウなど）', habitat: ['fresh'] },
+  snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'] },
+  planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'] },
+} as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[] }>;
+export type SpeciesId = keyof typeof SPECIES;
+
+/** 水槽の環境（開発用設定ボード「生き物の管理」。0 = 淡水・1 = 汽水・2 = 海水） */
+export const TANK_ENV = { env: 0 };
+export const tankHabitat = (): Habitat => HABITATS[TANK_ENV.env] ?? 'fresh';
+/** その種類が今の水槽の環境にすむか（通常の出現の対象か） */
+export function livesHere(id: SpeciesId): boolean {
+  return (SPECIES[id].habitat as readonly Habitat[]).includes(tankHabitat());
+}
+
+// ---------------- 調整値 ----------------
+
+/**
+ * 淡水の小さな生き物の調整値（開発用設定ボード「淡水の生き物」）。
+ * 数（mayflyN など）は目標の数：減ったら再出現の時間（…Respawn）ごとに 1 匹ずつ戻る（多い分は消さない）
+ */
+export const FRESH_TUNE = {
+  caddisHold: 1, caddisPeek: 1, caddisRespawn: 25, caddisStray: 25, caddisKick: 3,
+  mayflyN: 8, mayflySpeed: 1.5, mayflyFlee: 2.2, mayflyMove: 0.06, mayflyAlertR: 0.45, mayflyKick: 6, mayflyRespawn: 35,
+  snailN: 12, snailSpeed: 0.05, snailAlertR: 0.7, snailHide: 4, snailHold: 3.8, snailRespawn: 50,
+  planN: 6, planMax: 16, planSpeed: 0.12, planRegen: 30, planCutMin: 0.55, planKick: 2.5, planRespawn: 40,
+};
+
+// ---------------- 個体 ----------------
+
+export type FreshKind = 'caddis' | 'mayfly' | 'snail' | 'planaria';
+/**
+ * 状態：case = 巣の中（トビケラ）・hidden = 石の下（カゲロウ）・flee = 逃げている・seek = 隠れる石へ向かう・crawl = 這っている・
+ * hide = 殻に引っ込んでいる（付いたまま）・held = 鋏に挟まれている・fall = 落ちている / 底で動かない
+ */
+export type FreshState = 'case' | 'hidden' | 'flee' | 'seek' | 'crawl' | 'hide' | 'held' | 'fall';
+
+export interface Critter {
+  kind: FreshKind;
+  state: FreshState;
+  x: number;
+  y: number;
+  z: number;
+  /** 体の上（付いている面の法線）と前（頭の向き。面に沿う） */
+  readonly n: V3;
+  readonly f: V3;
+  vy: number;
+  /** 動きの位相・強さ（0..1。逃げる・暴れる） */
+  phase: number;
+  act: number;
+  /** 体を出している量（0..1。トビケラ = 巣から、カワニナ = 殻から） */
+  out: number;
+  /** 状態の残り時間・経過時間 */
+  t: number;
+  /** 大きさ（プラナリア：切ると半分。再生で 1 へ） */
+  size: number;
+  alive: boolean;
+  /** 曲がる速さ（rad/秒。這う向きのゆらぎ） */
+  turn: number;
+  eat?: Eaten;
+  debug?: boolean;
+  /** トビケラ：いま入っている巣・初めに入った巣（テストの巣を消す） */
+  home?: CaddisCase | null;
+  nest?: CaddisCase;
+  /** カゲロウ：隠れている石と、石の中心から見た向き・隠れた所（石が止まっている間の位置） */
+  shelter?: Prop | null;
+  sa?: number;
+  spot?: [number, number, number];
+  /** カワニナ：剥がす進み（0..1）。プラナリア：上限を越えた切れ端（溶けて消えるまでの秒） */
+  peel?: number;
+  fade?: number;
+}
+
+export interface CaddisCase {
+  /** 巣の中心・軸（尾 → 口。面に沿う）・付いている面の法線 */
+  readonly c: V3;
+  readonly axis: V3;
+  readonly n: V3;
+  larva: Critter | null;
+  refillT: number;
+  debug?: boolean;
+}
+
+export type FreshEvent =
+  | { kind: 'pop'; c: Critter; at: V3 }
+  | { kind: 'peel'; c: Critter; at: V3 }
+  | { kind: 'cut'; c: Critter; piece: Critter; at: V3; capped: boolean }
+  | { kind: 'reveal'; c: Critter; at: V3 }
+  | { kind: 'retract'; c: Critter; at: V3 }
+  | { kind: 'burrow'; c: Critter; at: V3 };
+
+/** カニ（体の中心・速さ）と鋏の先（刺激） */
+export interface FreshThreat {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  tips: readonly (readonly number[])[];
+}
+
+/** 体の半径（挟める所） */
+const RADIUS: Record<FreshKind, number> = { caddis: 0.04, mayfly: 0.045, snail: 0.065, planaria: 0.045 };
+/** 巣の長さの半分・太さ（AquariumBuild.buildCaddisCaseMesh と合わせる） */
+export const CASE_HALF = 0.11;
+export const CASE_R = 0.034;
+/** 描く数の上限（インスタンスの束の大きさ） */
+export const FRESH_CAP = { case: 48, caddis: 48, mayfly: 40, snail: 48, planaria: 48 };
+/** 隠れ石になる物の種類 */
+const SHELTER_KINDS: ReadonlySet<PropKind> = new Set(['stone', 'slab', 'shell', 'pillar']);
+
+/** トビケラの引き抜き（スナモグリの引き抜きを軽く短く：挟んで少し引けば、ほんの一瞬抵抗してスポッと抜ける） */
+const CADDIS_TUG: TugSpec = {
+  name: 'トビケラの幼虫',
+  grip: GRIP_FORCE * 0.8,
+  mass: 0.05,
+  hideLen: -0.01,
+  peekLen: 0.03,
+  extLen: 0.12,
+  extMin: -0.05,
+  bodyK: 90,
+  bodyMax: 0.05,
+  bodyZeta: 0.8,
+  hold: [1.3, 1.5, 1.7, 1.8],
+  slide: 2.6,
+  holdRef: 1.5,
+  drive: 0.25,
+  rimMu: 0.15,
+  leanMin: 1.5,
+  leanMax: 1.5,
+  bendRate: 6,
+  stages: [
+    { until: 0.35, tremorA: 0.15, tremorF: 10, tugP: 1.3, tugDur: 0.12, tugGap: [0.35, 0.6], tugDrive: 2.5, restK: 1, restT: 0 },
+    { until: 0.75, tremorA: 0.1, tremorF: 8, tugP: 1.4, tugDur: 0.15, tugGap: [0.4, 0.7], tugDrive: 2.5, restK: 0.7, restT: 0.25 },
+    { until: 1, tremorA: 0.2, tremorF: 12, tugP: 1.3, tugDur: 0.1, tugGap: [0.3, 0.5], tugDrive: 2, restK: 0.8, restT: 0.2 },
+  ],
+  give: 0.7,
+  giveW: 0.1,
+  giveK: 0.3,
+  tire: 0.2,
+  tireMin: 0.6,
+  recover: 0.1,
+  releaseRetract: 0.6,
+};
+
+const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function normalize(v: V3): V3 {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  if (l < 1e-6) {
+    v[0] = 0; v[1] = 1; v[2] = 0;
+  } else {
+    v[0] /= l; v[1] /= l; v[2] /= l;
+  }
+  return v;
+}
+/** f を n に垂直にして長さ 1 に（つぶれたら n に垂直な向きを作る） */
+function tangent(f: V3, n: readonly number[]) {
+  const d = dot(f, n);
+  f[0] -= n[0] * d; f[1] -= n[1] * d; f[2] -= n[2] * d;
+  if (Math.hypot(f[0], f[1], f[2]) < 1e-4) {
+    const a: V3 = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const e = dot(a, n);
+    f[0] = a[0] - n[0] * e; f[1] = a[1] - n[1] * e; f[2] = a[2] - n[2] * e;
+  }
+  normalize(f);
+}
+/** n のまわりに f を a だけ回す（f ⟂ n） */
+function rotate(f: V3, n: readonly number[], a: number) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const cx = n[1] * f[2] - n[2] * f[1], cy = n[2] * f[0] - n[0] * f[2], cz = n[0] * f[1] - n[1] * f[0];
+  f[0] = f[0] * c + cx * s; f[1] = f[1] * c + cy * s; f[2] = f[2] * c + cz * s;
+}
+
+interface Site {
+  p: V3;
+  n: V3;
+}
+
+/** すみかを避ける所 */
+export interface FreshAvoid {
+  x: number;
+  z: number;
+  r: number;
+}
+
+export class FreshLife {
+  readonly cases: CaddisCase[] = [];
+  readonly larvae: Critter[] = [];
+  readonly mayflies: Critter[] = [];
+  readonly snails: Critter[] = [];
+  readonly planaria: Critter[] = [];
+  /** 隠れ石（カゲロウ・プラナリアのすみか。初めに置く物） */
+  readonly stones: Prop[] = [];
+  /** 鋏に挟まれている個体（ふだんの動きを止める。位置は FreshGrab が決める） */
+  readonly caught = new Set<Critter>();
+  readonly events: FreshEvent[] = [];
+  /** 水槽の環境で出す（淡水）。false の間は通常の個体を止めて描かない（テストの個体は動く） */
+  on = true;
+  readonly stats = { pops: 0, peels: 0, cuts: 0, reveals: 0, respawns: 0, crawlSnaps: 0 };
+  private readonly rng: Rng = mulberry32(5150);
+  private readonly rockSites: Site[] = [];
+  private readonly snailSites: Site[] = [];
+  private readonly floorSites: Site[] = [];
+  private respawnT = { mayfly: 0, snail: 0, planaria: 0 };
+  private manageT = 0;
+  private frame = 0;
+
+  constructor(readonly world: AquariumWorld, private readonly props: PropSystem, opts: { near: { x: number; z: number }; avoid: FreshAvoid[] }) {
+    const avoid = opts.avoid;
+    const far = (x: number, z: number, extra = 0) => !avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r + extra);
+    this.findSites(opts.near, far);
+    // 隠れ石：スタート地点から近い順に、砂の上の開けた所へ 6 個（重い石 4・平たい石 2。互いに 2.6 以上離す）
+    const W = world, near = opts.near;
+    const spots: [number, number, number][] = [];
+    for (let x = TANK.minX + 1.5; x < TANK.maxX - 1.5; x += 0.7) {
+      for (let z = TANK.minZ + 1.5; z < TANK.maxZ - 1.5; z += 0.7) {
+        const g = W.groundAt(x, z);
+        if (g > TANK.waterY - 1 || g - TANK.floorY < 0.3) continue;
+        const d = Math.hypot(x - near.x, z - near.z);
+        if (d < 2.2 || !far(x, z, 0.4) || W.pipeClear(x, z) < 0.7) continue;
+        if (W.hardSolid(x, g + 0.15, z) < 0.7 || W.solid(x, g + 0.3, z) < 0.25) continue;
+        // 平らな所（坂に置くと転がっていく）
+        let flat = true;
+        for (let k = 0; k < 6 && flat; k++) flat = Math.abs(W.groundAt(x + Math.sin(k) * 0.45, z + Math.cos(k) * 0.45) - g) < 0.05;
+        if (!flat) continue;
+        spots.push([x, z, d]);
+      }
+    }
+    spots.sort((a, b) => a[2] - b[2]);
+    const chosen: [number, number][] = [];
+    for (const [x, z] of spots) {
+      if (chosen.length >= 6) break;
+      if (chosen.some(([cx, cz]) => Math.hypot(cx - x, cz - z) < 2.6)) continue;
+      chosen.push([x, z]);
+    }
+    chosen.forEach(([x, z], i) => {
+      const kind: PropKind = i % 3 === 2 ? 'slab' : 'stone';
+      const pr = props.add(`fresh-stone${i}`, kind, x, z, 6, kind === 'slab' ? 1.35 : 1.05 + this.rng() * 0.2, this.rng() * 6.28);
+      this.stones.push(pr);
+    });
+    // トビケラの巣：岩・流木の面に 3 か所 × 5 個
+    this.placeCases(near, far);
+    // カゲロウ：隠れ石 1 個に 1〜2 匹。カワニナ・プラナリア：すみかの候補から
+    for (let i = 0; i < FRESH_TUNE.mayflyN; i++) {
+      const pr = this.stones[i % Math.max(1, this.stones.length)];
+      if (!pr) break;
+      const c = this.make('mayfly', pr.p[0], pr.p[1], pr.p[2]);
+      this.hideUnder(c, pr, this.rng() * 6.28);
+      this.mayflies.push(c);
+    }
+    for (let i = 0; i < FRESH_TUNE.snailN; i++) {
+      const s = this.snailSites[Math.floor(this.rng() * this.snailSites.length)];
+      if (s) this.snails.push(this.placeOn(this.make('snail', 0, 0, 0), s));
+    }
+    for (let i = 0; i < FRESH_TUNE.planN; i++) {
+      const s = this.pickPlanSite(null);
+      if (s) this.planaria.push(this.placeOn(this.make('planaria', 0, 0, 0), s));
+    }
+  }
+
+  // ---------------- すみかの候補 ----------------
+
+  /** 点を水槽の中身（砂・岩・流木）の面へ寄せる。面の材質が mats でなければ null */
+  private snap(x: number, y: number, z: number, mats: readonly string[] | null): Site | null {
+    const W = this.world;
+    const p: V3 = [x, y, z];
+    for (let k = 0; k < 4; k++) {
+      const d = W.solid(p[0], p[1], p[2]);
+      const n = W.solidNormal(p[0], p[1], p[2]);
+      p[0] -= n[0] * d; p[1] -= n[1] * d; p[2] -= n[2] * d;
+      if (Math.abs(d) < 0.004) break;
+    }
+    if (Math.abs(W.solid(p[0], p[1], p[2])) > 0.02) return null;
+    const n = normalize(W.solidNormal(p[0], p[1], p[2]));
+    if (mats && !mats.includes(W.surfaceMaterial(p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02))) return null;
+    return { p, n };
+  }
+
+  private okWater(p: readonly number[], margin = 0.6): boolean {
+    const W = this.world;
+    return p[1] < TANK.waterY - 0.5 && W.insideTank(p[0], p[2], margin) && W.pipeClear(p[0], p[2]) > 0.4 && W.regionAt(p[0], p[1] + 0.05, p[2]) === 'tank';
+  }
+
+  /** 岩・流木の面（水中・まわりが開けている）・ガラスの面・底の砂の候補を集める */
+  private findSites(near: { x: number; z: number }, far: (x: number, z: number, extra?: number) => boolean) {
+    const W = this.world, rng = this.rng;
+    const boxes = [...W.rocks.filter((r) => r.zone === 'water').map((r) => r.box), ...W.woods.map((w) => w.box)];
+    for (const b of boxes) {
+      for (let k = 0; k < 14; k++) {
+        const x = lerp(b.min[0], b.max[0], rng()), y = lerp(b.min[1], b.max[1], 0.3 + 0.7 * rng()), z = lerp(b.min[2], b.max[2], rng());
+        const s = this.snap(x, y, z, ['rock', 'wood']);
+        if (!s || !this.okWater(s.p) || !far(s.p[0], s.p[2])) continue;
+        if (s.p[1] < W.groundAt(s.p[0], s.p[2]) + 0.06) continue;
+        // まわりが開けている（別の岩・砂に埋もれていない）
+        if (W.solid(s.p[0] + s.n[0] * 0.12, s.p[1] + s.n[1] * 0.12, s.p[2] + s.n[2] * 0.12) < 0.08) continue;
+        this.rockSites.push(s);
+      }
+    }
+    // ガラスの面（底から 0.3〜1.6 の高さ）
+    for (let k = 0; k < 40; k++) {
+      const side = k % 4;
+      const u = rng();
+      const x = side < 2 ? lerp(TANK.minX + 1, TANK.maxX - 1, u) : side === 2 ? TANK.minX + 0.05 : TANK.maxX - 0.05;
+      const z = side >= 2 ? lerp(TANK.minZ + 1, TANK.maxZ - 1, u) : side === 0 ? TANK.minZ + 0.05 : TANK.maxZ - 0.05;
+      const g = W.groundAt(x, z);
+      const y = g + 0.3 + rng() * 1.3;
+      const n: V3 = side === 0 ? [0, 0, 1] : side === 1 ? [0, 0, -1] : side === 2 ? [1, 0, 0] : [-1, 0, 0];
+      const p: V3 = [x + n[0] * 0.02, y, z + n[2] * 0.02];
+      if (y > TANK.waterY - 0.6 || W.pipeClear(x, z) < 0.6 || !far(x, z)) continue;
+      if (W.solid(p[0] + n[0] * 0.15, p[1], p[2] + n[2] * 0.15) < 0.1) continue;
+      this.snailSites.push({ p, n });
+    }
+    this.snailSites.push(...this.rockSites);
+    // 底の砂（岩の根元の近く・スタート地点から 2.5〜14）
+    for (let k = 0; k < 160 && this.floorSites.length < 40; k++) {
+      const x = lerp(TANK.minX + 1, TANK.maxX - 1, rng()), z = lerp(TANK.minZ + 1, TANK.maxZ - 1, rng());
+      const d = Math.hypot(x - near.x, z - near.z);
+      if (d < 2.5 || d > 14 || !far(x, z)) continue;
+      const g = W.groundAt(x, z);
+      if (g > TANK.waterY - 0.8 || W.pipeClear(x, z) < 0.5) continue;
+      if (W.hardSolid(x, g + 0.05, z) > 0.9) continue;
+      if (W.solid(x, g + 0.25, z) < 0.15) continue;
+      this.floorSites.push({ p: [x, g, z], n: [0, 1, 0] });
+    }
+  }
+
+  private placeCases(near: { x: number; z: number }, far: (x: number, z: number, extra?: number) => boolean) {
+    const cand = [...this.rockSites].filter((s) => s.n[1] > 0.25).sort((a, b) => Math.hypot(a.p[0] - near.x, a.p[2] - near.z) - Math.hypot(b.p[0] - near.x, b.p[2] - near.z));
+    const centers: Site[] = [];
+    for (const s of cand) {
+      if (centers.length >= 3) break;
+      if (Math.hypot(s.p[0] - near.x, s.p[2] - near.z) < 2.5) continue;
+      if (centers.some((c) => Math.hypot(c.p[0] - s.p[0], c.p[2] - s.p[2]) < 4)) continue;
+      centers.push(s);
+    }
+    for (const c of centers) {
+      const got: Site[] = [c];
+      for (let k = 0; k < 40 && got.length < 5; k++) {
+        const s = this.snap(c.p[0] + (this.rng() - 0.5) * 0.7 + c.n[0] * 0.1, c.p[1] + (this.rng() - 0.5) * 0.5 + c.n[1] * 0.1, c.p[2] + (this.rng() - 0.5) * 0.7 + c.n[2] * 0.1, ['rock', 'wood']);
+        if (!s || s.n[1] < 0.1 || !this.okWater(s.p) || !far(s.p[0], s.p[2])) continue;
+        if (got.some((g) => Math.hypot(g.p[0] - s.p[0], g.p[1] - s.p[1], g.p[2] - s.p[2]) < 0.13)) continue;
+        if (this.world.solid(s.p[0] + s.n[0] * 0.1, s.p[1] + s.n[1] * 0.1, s.p[2] + s.n[2] * 0.1) < 0.07) continue;
+        got.push(s);
+      }
+      for (const s of got) this.addCase(s, false);
+    }
+  }
+
+  /** 巣を面 s に置き、幼虫を入れる（口は斜め上・ばらばらの向き） */
+  private addCase(s: Site, debug: boolean): CaddisCase {
+    const n = s.n;
+    const axis: V3 = [this.rng() - 0.5, 0.35, this.rng() - 0.5];
+    tangent(axis, n);
+    const c: V3 = [s.p[0] + n[0] * CASE_R * 0.8, s.p[1] + n[1] * CASE_R * 0.8, s.p[2] + n[2] * CASE_R * 0.8];
+    const cs: CaddisCase = { c, axis, n: [n[0], n[1], n[2]], larva: null, refillT: 0, debug };
+    this.cases.push(cs);
+    this.fillCase(cs, debug);
+    return cs;
+  }
+
+  private fillCase(cs: CaddisCase, debug: boolean) {
+    const L = this.make('caddis', cs.c[0], cs.c[1], cs.c[2]);
+    L.state = 'case';
+    L.home = cs;
+    L.nest = cs;
+    L.out = 0;
+    L.debug = debug;
+    cs.larva = L;
+    this.syncInCase(L);
+    this.larvae.push(L);
+  }
+
+  /** 巣の口（世界） */
+  mouth(cs: CaddisCase): V3 {
+    return [cs.c[0] + cs.axis[0] * CASE_HALF, cs.c[1] + cs.axis[1] * CASE_HALF, cs.c[2] + cs.axis[2] * CASE_HALF];
+  }
+
+  /** 巣の中の幼虫：体の中心 = 口から少し奥（out = 出ている量。頭と胸が出る） */
+  private syncInCase(L: Critter) {
+    const cs = L.home!;
+    const m = this.mouth(cs);
+    const k = -0.07 + 0.06 * L.out * FRESH_TUNE.caddisPeek;
+    L.x = m[0] + cs.axis[0] * k;
+    L.y = m[1] + cs.axis[1] * k;
+    L.z = m[2] + cs.axis[2] * k;
+    L.n[0] = cs.n[0]; L.n[1] = cs.n[1]; L.n[2] = cs.n[2];
+    L.f[0] = cs.axis[0]; L.f[1] = cs.axis[1]; L.f[2] = cs.axis[2];
+  }
+
+  private make(kind: FreshKind, x: number, y: number, z: number): Critter {
+    const r = this.rng;
+    const f: V3 = [Math.sin(r() * 6.28), 0, Math.cos(r() * 6.28)];
+    normalize(f);
+    return { kind, state: 'crawl', x, y, z, n: [0, 1, 0], f, vy: 0, phase: r() * 6.28, act: 0, out: 1, t: r() * 2, size: 1, alive: true, turn: (r() - 0.5) * 0.6 };
+  }
+
+  private placeOn(c: Critter, s: Site): Critter {
+    const lift = c.kind === 'snail' ? 0.0 : 0.005;
+    c.x = s.p[0] + s.n[0] * lift;
+    c.y = s.p[1] + s.n[1] * lift;
+    c.z = s.p[2] + s.n[2] * lift;
+    c.n[0] = s.n[0]; c.n[1] = s.n[1]; c.n[2] = s.n[2];
+    tangent(c.f, c.n);
+    c.state = 'crawl';
+    return c;
+  }
+
+  private pickPlanSite(away: { x: number; z: number } | null): Site | null {
+    const list = [...this.floorSites, ...this.rockSites.filter((s) => s.n[1] > 0.6)];
+    for (let k = 0; k < 12; k++) {
+      const s = list[Math.floor(this.rng() * list.length)];
+      if (s && (!away || Math.hypot(s.p[0] - away.x, s.p[2] - away.z) > 4)) return s;
+    }
+    return null;
+  }
+
+  // ---------------- カゲロウの隠れ石 ----------------
+
+  private hideUnder(c: Critter, pr: Prop, a: number) {
+    c.state = 'hidden';
+    c.shelter = pr;
+    c.sa = a;
+    c.spot = [pr.p[0], pr.p[2], this.lift(pr)];
+    c.act = 0;
+    // 潜り込んだ直後（石が落ち着くまで）は、石の小さな動きを見つかったことにしない
+    c.t = 2.5;
+    this.syncHidden(c);
+  }
+
+  /** 石の下：頭を石の中心へ向け、尾の先だけ石の縁から出す */
+  private syncHidden(c: Critter) {
+    const pr = c.shelter!, a = c.sa ?? 0;
+    const r = Math.max(pr.semi[0], pr.semi[2]) * 0.8;
+    c.x = pr.p[0] + Math.sin(a) * r;
+    c.z = pr.p[2] + Math.cos(a) * r;
+    c.y = this.world.surfaceBelow(c.x, pr.p[1], c.z) + 0.004;
+    c.n[0] = 0; c.n[1] = 1; c.n[2] = 0;
+    c.f[0] = -Math.sin(a); c.f[1] = 0; c.f[2] = -Math.cos(a);
+  }
+
+  /** 石の底と、その下の地面との隙間 */
+  private lift(pr: Prop): number {
+    return pr.p[1] - this.world.surfaceBelow(pr.p[0], pr.p[1], pr.p[2]) - pr.semi[1];
+  }
+
+  /** 石が動いた・持ち上げられた */
+  private shelterMoved(c: Critter): boolean {
+    const pr = c.shelter;
+    if (!pr || !this.props.props.includes(pr)) return true;
+    if (pr.held) return true;
+    const sp = c.spot!;
+    const d = Math.hypot(pr.p[0] - sp[0], pr.p[2] - sp[1]);
+    const lift = this.lift(pr);
+    if (!pr.awake && d < FRESH_TUNE.mayflyMove && lift - sp[2] < 0.08) {
+      // 止まっている間は隠れた所を石に合わせる（初めに石が落ち着くまでの小さな滑り）
+      sp[0] = pr.p[0];
+      sp[1] = pr.p[2];
+      sp[2] = lift;
+    }
+    return d > FRESH_TUNE.mayflyMove || lift - sp[2] > 0.08;
+  }
+
+  /** 近くの止まっている隠れ石（込み合っていない物） */
+  private findShelter(x: number, z: number, r: number): Prop | null {
+    let best: Prop | null = null, bd = r;
+    for (const pr of this.props.props) {
+      if (!SHELTER_KINDS.has(pr.kind) || pr.held || pr.fixed || pr.semi[0] < 0.08) continue;
+      const d = Math.hypot(pr.p[0] - x, pr.p[2] - z);
+      if (d >= bd) continue;
+      if (this.mayflies.filter((m) => m.shelter === pr && m.state === 'hidden').length >= 3) continue;
+      best = pr;
+      bd = d;
+    }
+    return best;
+  }
+
+  // ---------------- 更新 ----------------
+
+  /** 見えている・動く個体か（水槽の環境が合わないときはテストの個体だけ） */
+  active(c: Critter): boolean {
+    return c.alive && (this.on || !!c.debug);
+  }
+
+  caseActive(cs: CaddisCase): boolean {
+    return this.on || !!cs.debug;
+  }
+
+  update(dt: number, t: FreshThreat) {
+    if (dt <= 0) return;
+    this.frame++;
+    for (const c of this.larvae) if (this.active(c) && !this.caught.has(c)) this.updateLarva(c, dt, t);
+    for (const c of this.mayflies) if (this.active(c) && !this.caught.has(c)) this.updateMayfly(c, dt, t);
+    let budget = 8;
+    for (let i = 0; i < this.snails.length; i++) {
+      const c = this.snails[i];
+      if (!this.active(c) || this.caught.has(c)) continue;
+      // 面へ寄せ直す（重い）のは毎フレーム数匹ずつ・カニの近くは毎フレーム
+      const snap = (i + this.frame) % 4 === 0 || Math.hypot(c.x - t.x, c.z - t.z) < 2;
+      this.updateSnail(c, dt, t, snap && budget-- > 0);
+    }
+    for (let i = 0; i < this.planaria.length; i++) {
+      const c = this.planaria[i];
+      if (!this.active(c) || this.caught.has(c)) continue;
+      const snap = (i + this.frame) % 3 === 0 || Math.hypot(c.x - t.x, c.z - t.z) < 2.5;
+      this.updatePlanaria(c, dt, snap && budget-- > 0);
+    }
+    this.manageT += dt;
+    if (this.manageT >= 0.5) {
+      this.manage(this.manageT, t);
+      this.manageT = 0;
+    }
+  }
+
+  /** 食べかけ・落とした個体：底へ沈んで止まる。着いたら true */
+  private fall(c: Critter, dt: number): boolean {
+    const W = this.world;
+    const floor = W.surfaceBelow(c.x, c.y + 0.25, c.z) + 0.004;
+    c.n[0] += (0 - c.n[0]) * 0.2; c.n[1] += (1 - c.n[1]) * 0.2; c.n[2] += (0 - c.n[2]) * 0.2;
+    normalize(c.n);
+    tangent(c.f, c.n);
+    if (c.y > floor + 1e-3) {
+      c.vy = Math.max(-0.9, c.vy - 1.8 * dt);
+      c.y = Math.max(floor, c.y + c.vy * dt);
+      return false;
+    }
+    c.y = floor;
+    c.vy = 0;
+    return true;
+  }
+
+  /** 底を歩く（岩・流木の側面へは入らない。入れなければ向きを変える）。進めたら true */
+  private walkFloor(c: Critter, v: number, dt: number): boolean {
+    const W = this.world;
+    const nx = clamp(c.x + c.f[0] * v * dt, TANK.minX + 0.25, TANK.maxX - 0.25);
+    const nz = clamp(c.z + c.f[2] * v * dt, TANK.minZ + 0.25, TANK.maxZ - 0.25);
+    let ok = W.solid(nx, c.y + 0.06, nz) > 0.025 && W.pipeClear(nx, nz) > 0.08;
+    const floor = ok ? W.surfaceBelow(nx, c.y + 0.25, nz) : c.y;
+    if (ok && floor > TANK.waterY - 0.3) ok = false;
+    if (!ok) {
+      rotate(c.f, c.n, (this.rng() < 0.5 ? 1 : -1) * (1 + this.rng()));
+      return false;
+    }
+    c.x = nx;
+    c.z = nz;
+    c.y += (floor + 0.004 - c.y) * (1 - Math.exp(-dt * 20));
+    c.n[0] = 0; c.n[1] = 1; c.n[2] = 0;
+    tangent(c.f, c.n);
+    return true;
+  }
+
+  /**
+   * 面に沿って這う（岩・流木・ガラス・底）：面に沿った前の向きへ進み、snap のときは面の距離と向きで寄せ直す（角を回り込む）。
+   * 水面の近くへは行かない。面から離れてしまったら落ちる
+   */
+  private crawl(c: Critter, v: number, dt: number, snap: boolean, gap: number) {
+    const W = this.world;
+    c.turn += (this.rng() - 0.5) * dt * 1.2;
+    c.turn = clamp(c.turn, -0.7, 0.7);
+    rotate(c.f, c.n, c.turn * dt);
+    // 水面・水槽の端へ近づいたら下へ・内へ向ける
+    if (c.y > TANK.waterY - 0.5) {
+      c.f[1] -= dt * 2;
+      tangent(c.f, c.n);
+    }
+    c.x += c.f[0] * v * dt;
+    c.y += c.f[1] * v * dt;
+    c.z += c.f[2] * v * dt;
+    if (!snap) return;
+    this.stats.crawlSnaps++;
+    const d = W.contactSolid(c.x, c.y, c.z);
+    if (d > 0.25) {
+      c.state = 'fall';
+      c.t = 0;
+      return;
+    }
+    const n = W.contactNormal(c.x, c.y, c.z);
+    c.x -= n[0] * (d - gap);
+    c.y -= n[1] * (d - gap);
+    c.z -= n[2] * (d - gap);
+    c.n[0] += (n[0] - c.n[0]) * 0.6; c.n[1] += (n[1] - c.n[1]) * 0.6; c.n[2] += (n[2] - c.n[2]) * 0.6;
+    normalize(c.n);
+    tangent(c.f, c.n);
+    if (!W.insideTank(c.x, c.z, 0.05) || W.regionAt(c.x, c.y, c.z) !== 'tank' || c.y > TANK.waterY - 0.2) {
+      // 水槽の外・水の外へ出かけた：向きを反対に
+      c.x -= c.f[0] * v * dt * 2;
+      c.y -= c.f[1] * v * dt * 2;
+      c.z -= c.f[2] * v * dt * 2;
+      rotate(c.f, c.n, Math.PI);
+    }
+  }
+
+  private updateLarva(c: Critter, dt: number, t: FreshThreat) {
+    c.phase += dt * (c.state === 'case' ? 3 : 7);
+    if (c.state === 'case') {
+      // 頭と胸を出して辺りを探る。カニが速く近づくと少し引っ込む（挟めなくはならない）
+      const d = Math.hypot(c.x - t.x, c.y - t.y, c.z - t.z);
+      const want = d < 0.9 && t.speed > 0.9 ? 0.45 : 0.85 + 0.15 * Math.sin(c.phase * 0.7);
+      c.out += (want - c.out) * (1 - Math.exp(-dt * 4));
+      this.syncInCase(c);
+      return;
+    }
+    if (c.eat) {
+      this.fall(c, dt);
+      return;
+    }
+    // 巣から出された幼虫：底でもぞもぞ這い、しばらくすると砂に潜る
+    c.t += dt;
+    if (c.state === 'fall') {
+      if (this.fall(c, dt)) c.state = 'crawl';
+    } else this.walkFloor(c, 0.05, dt);
+    c.act = 0.6;
+    if (c.t > FRESH_TUNE.caddisStray) {
+      c.alive = false;
+      this.events.push({ kind: 'burrow', c, at: [c.x, c.y, c.z] });
+    }
+  }
+
+  private updateMayfly(c: Critter, dt: number, t: FreshThreat) {
+    if (c.eat) {
+      this.fall(c, dt);
+      return;
+    }
+    const ed = Math.hypot(c.x - t.x, c.z - t.z);
+    if (c.state === 'hidden') {
+      c.phase += dt * 1.5;
+      c.t -= dt;
+      const pr = c.shelter;
+      if (c.t > 0 && pr && !pr.held && c.spot) {
+        c.spot[0] = pr.p[0];
+        c.spot[1] = pr.p[2];
+        c.spot[2] = this.lift(pr);
+      }
+      if (this.shelterMoved(c)) {
+        this.reveal(c, t);
+        return;
+      }
+      this.syncHidden(c);
+      return;
+    }
+    c.t -= dt;
+    if (c.state === 'fall') {
+      c.phase += dt * 4;
+      if (this.fall(c, dt)) this.reveal(c, t);
+      return;
+    }
+    if (c.state === 'flee') {
+      // 小刻みに体を振りながら素早く走る（止まる → 走る）
+      c.phase += dt * 26;
+      const v = FRESH_TUNE.mayflySpeed * (0.55 + 0.45 * Math.max(0, Math.sin(c.phase * 0.35)));
+      if (!this.walkFloor(c, v, dt)) c.t -= dt;
+      c.act = 1;
+      if (c.t <= 0) {
+        c.state = 'seek';
+        c.t = 2;
+        c.shelter = this.findShelter(c.x, c.z, 3.5);
+      }
+      return;
+    }
+    // seek：近くの石の下へ（カニが近くで動くとまた逃げる）
+    c.phase += dt * 10;
+    c.act = 0.3;
+    if (ed < 0.5 && t.speed > 0.3) {
+      this.flee(c, t, 1.2);
+      return;
+    }
+    const pr = c.shelter;
+    if (!pr || pr.held || !this.props.props.includes(pr)) {
+      if (c.t <= 0) {
+        c.shelter = this.findShelter(c.x, c.z, 4);
+        c.t = 2;
+      }
+      if (!this.walkFloor(c, 0.25, dt)) c.t = 0;
+      return;
+    }
+    const dx = pr.p[0] - c.x, dz = pr.p[2] - c.z, dl = Math.hypot(dx, dz);
+    if (dl < Math.max(pr.semi[0], pr.semi[2]) * 0.9 && !pr.awake) {
+      this.hideUnder(c, pr, Math.atan2(-dx, -dz));
+      return;
+    }
+    const tf: V3 = [dx / (dl || 1), 0, dz / (dl || 1)];
+    c.f[0] += (tf[0] - c.f[0]) * (1 - Math.exp(-dt * 5));
+    c.f[2] += (tf[2] - c.f[2]) * (1 - Math.exp(-dt * 5));
+    tangent(c.f, c.n);
+    if (!this.walkFloor(c, 0.4, dt) && c.t <= 0) {
+      c.shelter = null;
+      c.t = 1.5;
+    }
+  }
+
+  private reveal(c: Critter, t: FreshThreat) {
+    c.shelter = null;
+    this.stats.reveals++;
+    this.events.push({ kind: 'reveal', c, at: [c.x, c.y, c.z] });
+    this.flee(c, t, FRESH_TUNE.mayflyFlee);
+  }
+
+  /** カニから離れる向き（± ばらつき）へ逃げる */
+  private flee(c: Critter, t: FreshThreat, time: number) {
+    c.state = 'flee';
+    c.t = time;
+    const a = Math.atan2(c.x - t.x, c.z - t.z) + (this.rng() - 0.5) * 1.4;
+    c.f[0] = Math.sin(a); c.f[1] = 0; c.f[2] = Math.cos(a);
+    c.n[0] = 0; c.n[1] = 1; c.n[2] = 0;
+  }
+
+  private updateSnail(c: Critter, dt: number, t: FreshThreat, snap: boolean) {
+    if (c.eat) {
+      this.fall(c, dt);
+      return;
+    }
+    // 刺激：カニが近くで動く・鋏の先が触れる → 殻に引っ込む
+    const ed = Math.hypot(c.x - t.x, c.y - t.y, c.z - t.z);
+    let poked = ed < FRESH_TUNE.snailAlertR && t.speed > 0.25;
+    for (const p of t.tips) if (Math.hypot(c.x - p[0], c.y - p[1], c.z - p[2]) < 0.16) poked = true;
+    if (poked && c.state !== 'fall') {
+      if (c.state !== 'hide' && c.out > 0.5) this.events.push({ kind: 'retract', c, at: [c.x, c.y, c.z] });
+      c.state = 'hide';
+      c.t = FRESH_TUNE.snailHide * (0.8 + 0.4 * this.rng());
+    }
+    c.phase += dt * 2;
+    if (c.state === 'fall') {
+      // 剥がされて落とされた：底で引っ込んだまま、しばらくして這い出す
+      c.out += (0 - c.out) * (1 - Math.exp(-dt * 8));
+      if (this.fall(c, dt)) {
+        c.t += dt;
+        if (c.t > FRESH_TUNE.snailHide) c.state = 'crawl';
+      }
+      return;
+    }
+    if (c.state === 'hide') {
+      c.out += (0 - c.out) * (1 - Math.exp(-dt * 10));
+      c.t -= dt;
+      if (c.t <= 0) c.state = 'crawl';
+      return;
+    }
+    c.out += (1 - c.out) * (1 - Math.exp(-dt * 1.5));
+    if (c.out > 0.8) this.crawl(c, FRESH_TUNE.snailSpeed, dt, snap, 0.004);
+  }
+
+  private updatePlanaria(c: Critter, dt: number, snap: boolean) {
+    if (c.eat) {
+      this.fall(c, dt);
+      return;
+    }
+    if (c.fade !== undefined) {
+      c.fade -= dt;
+      if (c.fade <= 0) c.alive = false;
+    } else if (c.size < 1) c.size = Math.min(1, c.size + (dt * 0.5) / Math.max(1, FRESH_TUNE.planRegen));
+    c.phase += dt * 6;
+    // 伸び縮み（act：−1 縮む … 1 伸びる）
+    c.act = Math.sin(c.phase * 0.25) * 0.6;
+    if (c.state === 'fall') {
+      if (this.fall(c, dt)) c.state = 'crawl';
+      return;
+    }
+    const v = FRESH_TUNE.planSpeed * (0.6 + 0.4 * Math.max(0, c.act + 0.4)) * Math.sqrt(c.size);
+    this.crawl(c, c.fade !== undefined ? v * 0.2 : v, dt, snap, 0.004);
+  }
+
+  // ---------------- 数の管理 ----------------
+
+  private natural(list: Critter[]): number {
+    let n = 0;
+    for (const c of list) if (c.alive && !c.debug && c.fade === undefined) n++;
+    return n;
+  }
+
+  private manage(dt: number, t: FreshThreat) {
+    // 消えた個体を一覧から外す（挟まれている・食べている個体は残す）
+    for (const list of [this.larvae, this.mayflies, this.snails, this.planaria]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const c = list[i];
+        if (!c.alive && !this.caught.has(c)) list.splice(i, 1);
+        // 食べかけ（動かない）は 40 秒で消える
+        else if (c.eat && !this.caught.has(c) && (c.t += dt) > 40) c.alive = false;
+      }
+    }
+    if (!this.on) return;
+    const far = (x: number, z: number) => Math.hypot(x - t.x, z - t.z) > 3;
+    // 空の巣：時間が経つと別の幼虫が入る（カニがすぐそばにいる間は待つ）
+    for (const cs of this.cases) {
+      if (cs.larva || cs.debug) continue;
+      cs.refillT -= dt;
+      if (cs.refillT <= 0 && Math.hypot(cs.c[0] - t.x, cs.c[2] - t.z) > 2) this.fillCase(cs, false), this.stats.respawns++;
+    }
+    const R = this.respawnT;
+    if (this.natural(this.mayflies) < FRESH_TUNE.mayflyN && (R.mayfly += dt) >= FRESH_TUNE.mayflyRespawn) {
+      const pr = this.stones.filter((s) => this.props.props.includes(s) && !s.held && far(s.p[0], s.p[2]))[Math.floor(this.rng() * this.stones.length)];
+      if (pr) {
+        const c = this.make('mayfly', pr.p[0], pr.p[1], pr.p[2]);
+        this.hideUnder(c, pr, this.rng() * 6.28);
+        this.mayflies.push(c);
+        this.stats.respawns++;
+        R.mayfly = 0;
+      }
+    }
+    if (this.natural(this.snails) < FRESH_TUNE.snailN && (R.snail += dt) >= FRESH_TUNE.snailRespawn) {
+      const s = this.snailSites[Math.floor(this.rng() * this.snailSites.length)];
+      if (s && far(s.p[0], s.p[2]) && this.snails.length < FRESH_CAP.snail) {
+        this.snails.push(this.placeOn(this.make('snail', 0, 0, 0), s));
+        this.stats.respawns++;
+        R.snail = 0;
+      }
+    }
+    if (this.natural(this.planaria) < FRESH_TUNE.planN && (R.planaria += dt) >= FRESH_TUNE.planRespawn) {
+      const s = this.pickPlanSite({ x: t.x, z: t.z });
+      if (s && this.planaria.length < FRESH_CAP.planaria) {
+        this.planaria.push(this.placeOn(this.make('planaria', 0, 0, 0), s));
+        this.stats.respawns++;
+        R.planaria = 0;
+      }
+    }
+  }
+
+  // ---------------- 鋏から（FreshGrab） ----------------
+
+  /** トビケラが巣から抜けた */
+  popLarva(c: Critter) {
+    const cs = c.home;
+    if (cs) {
+      cs.larva = null;
+      cs.refillT = FRESH_TUNE.caddisRespawn * (0.8 + 0.4 * this.rng());
+      const m = this.mouth(cs);
+      this.events.push({ kind: 'pop', c, at: m });
+    }
+    c.home = null;
+    c.state = 'held';
+    c.t = 0;
+    c.out = 1;
+    this.stats.pops++;
+  }
+
+  peelSnail(c: Critter) {
+    c.state = 'held';
+    c.t = 0;
+    this.stats.peels++;
+    this.events.push({ kind: 'peel', c, at: [c.x, c.y, c.z] });
+  }
+
+  /** 鋏から離れた（release = 離した・slip = 逃げた）。vel = 勢い */
+  released(c: Critter, why: 'release' | 'slip' | 'pop', vel: readonly number[], t: { x: number; z: number }) {
+    c.vy = vel[1] * 0.3;
+    c.t = 0;
+    if (c.kind === 'caddis') {
+      if (c.home) {
+        c.state = 'case';
+        this.syncInCase(c);
+      } else c.state = 'fall';
+    } else if (c.kind === 'mayfly') {
+      if (c.eat) c.state = 'fall';
+      else this.flee(c, { x: t.x, y: 0, z: t.z, speed: 0, tips: [] }, FRESH_TUNE.mayflyFlee * 0.7);
+    } else if (c.kind === 'snail') {
+      if (c.state === 'hide') return;
+      c.state = 'fall';
+      c.out = 0;
+    } else c.state = 'fall';
+    void why;
+  }
+
+  /**
+   * プラナリアを切る：挟んでいる側（頭の側）が半分の大きさで残り、尾の側が新しい個体になる。上限を越えたら切れ端は溶けて消える
+   */
+  cut(c: Critter): Critter | null {
+    if (c.kind !== 'planaria' || c.size < FRESH_TUNE.planCutMin || c.eat) return null;
+    const half = c.size * 0.5;
+    c.size = half;
+    const back = 0.15 * half;
+    const p = this.make('planaria', c.x - c.f[0] * back, c.y - c.f[1] * back + 0.02, c.z - c.f[2] * back);
+    p.f[0] = c.f[0]; p.f[1] = c.f[1]; p.f[2] = c.f[2];
+    p.size = half;
+    p.state = 'fall';
+    p.debug = c.debug;
+    const n = this.planaria.filter((q) => q.alive && q.fade === undefined).length;
+    const capped = n >= Math.min(FRESH_TUNE.planMax, FRESH_CAP.planaria) || this.planaria.length >= FRESH_CAP.planaria;
+    if (capped) p.fade = 6;
+    if (this.planaria.length < FRESH_CAP.planaria) this.planaria.push(p);
+    this.stats.cuts++;
+    this.events.push({ kind: 'cut', c, piece: p, at: [c.x, c.y, c.z], capped });
+    return p;
+  }
+
+  /** 食べ終えた */
+  eaten(c: Critter) {
+    c.alive = false;
+    if (c.home) {
+      c.home.larva = null;
+      c.home.refillT = FRESH_TUNE.caddisRespawn;
+      c.home = null;
+    }
+  }
+
+  drainEvents(): FreshEvent[] {
+    return this.events.splice(0, this.events.length);
+  }
+
+  // ---------------- 開発用設定ボード（テスト） ----------------
+
+  /** (x, z) のまわりに 1 匹置く（保存しない。debug）。置けなければ null */
+  spawn(kind: FreshKind, x: number, z: number): Critter | null {
+    const W = this.world;
+    const g = W.groundAt(x, z);
+    if (kind === 'caddis') {
+      if (this.cases.length >= FRESH_CAP.case) return null;
+      // 近くの岩・流木の面（無ければ砂の上）に巣ごと置く
+      let s: Site | null = null;
+      for (let k = 0; k < 16 && !s; k++) {
+        const a = k * 2.4, r = 0.2 + k * 0.06;
+        const q = this.snap(x + Math.sin(a) * r, g + 0.3 + (k % 3) * 0.2, z + Math.cos(a) * r, ['rock', 'wood']);
+        if (q && q.n[1] > 0.1 && this.okWater(q.p, 0.3)) s = q;
+      }
+      s ??= { p: [x, W.surfaceBelow(x, g + 1, z), z], n: [0, 1, 0] };
+      return this.addCase(s, true).larva;
+    }
+    const list = kind === 'mayfly' ? this.mayflies : kind === 'snail' ? this.snails : this.planaria;
+    if (list.length >= FRESH_CAP[kind]) return null;
+    const y = W.surfaceBelow(x, g + 1, z);
+    const c = this.make(kind, x, y + 0.004, z);
+    c.debug = true;
+    if (kind === 'mayfly') {
+      const pr = this.findShelter(x, z, 0.6);
+      if (pr) this.hideUnder(c, pr, this.rng() * 6.28);
+      else {
+        c.state = 'seek';
+        c.shelter = this.findShelter(x, z, 4);
+        c.t = 2;
+      }
+    }
+    list.push(c);
+    return c;
+  }
+
+  /** テストの個体を取り除く（巣も） */
+  remove(c: Critter) {
+    this.caught.delete(c);
+    c.alive = false;
+    for (const list of [this.larvae, this.mayflies, this.snails, this.planaria]) {
+      const i = list.indexOf(c);
+      if (i >= 0) list.splice(i, 1);
+    }
+    const cs = c.nest;
+    if (cs?.debug) {
+      const i = this.cases.indexOf(cs);
+      if (i >= 0) this.cases.splice(i, 1);
+    } else if (cs && cs.larva === c) {
+      cs.larva = null;
+      cs.refillT = FRESH_TUNE.caddisRespawn;
+    }
+  }
+
+  /** 開発用の表示：種類ごとの数（通常 / テスト） */
+  counts(): string {
+    const n = (l: Critter[]) => `${l.filter((c) => c.alive && !c.debug).length}${l.some((c) => c.debug) ? `+${l.filter((c) => c.debug).length}` : ''}`;
+    return `トビケラ ${n(this.larvae)}（巣 ${this.cases.length}）・カゲロウ ${n(this.mayflies)}・カワニナ ${n(this.snails)}・プラナリア ${n(this.planaria)}`;
+  }
+
+  /** 挟める候補（すべての種類） */
+  *all(): Generator<Critter> {
+    yield* this.larvae;
+    yield* this.mayflies;
+    yield* this.snails;
+    yield* this.planaria;
+  }
+}
+
+// ---------------- 鋏で挟む（左右の鋏に 1 つずつ） ----------------
+
+/** 種類ごとの、挟まれたときの重さ・握られる力（これを越えて暴れると逃げる）・暴れる強さと間隔 */
+const HELD: Record<FreshKind, { name: string; mass: number; grip: number; every: readonly [number, number]; kickT: number }> = {
+  caddis: { name: SPECIES.caddis.name, mass: 0.04, grip: GRIP_FORCE * 0.6, every: [0.6, 1.2], kickT: 0.1 },
+  mayfly: { name: SPECIES.mayfly.name, mass: 0.04, grip: GRIP_FORCE * 0.45, every: [0.3, 0.7], kickT: 0.08 },
+  snail: { name: SPECIES.snail.name, mass: 0.12, grip: GRIP_FORCE * 0.9, every: [9, 9], kickT: 0 },
+  planaria: { name: SPECIES.planaria.name, mass: 0.04, grip: GRIP_FORCE * 0.5, every: [0.5, 1.1], kickT: 0.25 },
+};
+
+const kickOf = (k: FreshKind) => (k === 'caddis' ? FRESH_TUNE.caddisKick : k === 'mayfly' ? FRESH_TUNE.mayflyKick : k === 'planaria' ? FRESH_TUNE.planKick : 0);
+
+export class FreshGrab implements GrabCreature {
+  name = '生き物';
+  readonly p: V3 = [0, 0, 0];
+  readonly rb = 0.06;
+  grip = GRIP_FORCE * 0.6;
+  readonly bonus = 0;
+  readonly prey = true;
+  private cand: Critter | null = null;
+  held: Critter | null = null;
+  /** 巣から引き抜いている間（トビケラ） */
+  private tug: BurrowTug | null = null;
+  /** 面に付いたカワニナを剥がしている間（付いていた所） */
+  private anchor: V3 | null = null;
+  private readonly v: V3 = [0, 0, 0];
+  private readonly kd: V3 = [0, 0, 0];
+  private kickT = 0;
+  private nextT = 0.3;
+  private tt = 0;
+  private readonly rng = mulberry32(31);
+  /** 口元へ運ばれている（AquaEat。main が毎フレーム書く）：暴れない */
+  subdued = false;
+  /** 逃がしたときの向き（カニの位置。main が毎フレーム書く） */
+  crab = { x: 0, z: 0 };
+  readonly stats = { grabs: 0, escapes: 0, releases: 0 };
+
+  constructor(private readonly sys: FreshLife) {}
+
+  get soft(): number {
+    const c = this.held ?? this.cand;
+    return c?.kind === 'snail' ? 0.1 : c?.kind === 'caddis' && c.home ? 0.5 : 0.85;
+  }
+
+  get touchSound(): 'shell' | 'soft' | 'stone' {
+    const c = this.held ?? this.cand;
+    return c?.kind === 'snail' ? 'shell' : 'soft';
+  }
+
+  /** 巣の中・面に付いたまま（食べられない：踏ん張っている） */
+  get anchored(): boolean {
+    return !!this.tug || !!this.anchor;
+  }
+
+  grabbable(): boolean {
+    return true;
+  }
+
+  /** 挟む所（巣の中の幼虫は頭） */
+  private point(c: Critter): V3 {
+    if (c.kind === 'caddis' && c.home && c.state === 'case') {
+      const cs = c.home, k = CASE_HALF + 0.015 * c.out;
+      return [cs.c[0] + cs.axis[0] * k, cs.c[1] + cs.axis[1] * k, cs.c[2] + cs.axis[2] * k];
+    }
+    const lift = c.kind === 'snail' ? 0.05 : 0.015;
+    return [c.x + c.n[0] * lift, c.y + c.n[1] * lift, c.z + c.n[2] * lift];
+  }
+
+  nearest(from: readonly number[]): { p: V3; d: number } | null {
+    let best: { p: V3; d: number; c: Critter } | null = null;
+    const S = this.sys;
+    for (const c of S.all()) {
+      if (!S.active(c) || S.caught.has(c) || c.eat?.gone || c.state === 'hidden') continue;
+      if (Math.abs(c.x - from[0]) > 0.6 || Math.abs(c.z - from[2]) > 0.6) continue;
+      const p = this.point(c);
+      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - RADIUS[c.kind] * Math.sqrt(c.size);
+      if (d > 0.35 || (best && d >= best.d)) continue;
+      best = { p, d: Math.max(0, d), c };
+    }
+    if (!best) return null;
+    this.cand = best.c;
+    if (!this.held) this.name = HELD[best.c.kind].name;
+    return { p: best.p, d: best.d };
+  }
+
+  gripPoint(): readonly number[] {
+    if (this.tug) return this.tug.gripPoint();
+    const c = this.held ?? this.cand;
+    if (c) {
+      const p = this.point(c);
+      this.p[0] = p[0]; this.p[1] = p[1]; this.p[2] = p[2];
+    }
+    return this.p;
+  }
+
+  aim(_at: readonly number[]) {}
+
+  onGrab() {
+    const c = this.cand;
+    if (!c) return;
+    this.held = c;
+    this.sys.caught.add(c);
+    const H = HELD[c.kind];
+    this.name = H.name;
+    this.grip = c.eat ? GRIP_FORCE * 1.5 : H.grip;
+    this.v[0] = this.v[1] = this.v[2] = 0;
+    this.kickT = 0;
+    this.nextT = 0.15;
+    this.tug = null;
+    this.anchor = null;
+    this.stats.grabs++;
+    if (c.kind === 'caddis' && c.home && c.state === 'case') {
+      // 巣から引き抜く：スナモグリの引き抜き（BurrowTug）を軽く・短くした手応え
+      const cs = c.home;
+      const spec: TugSpec = { ...CADDIS_TUG, hold: CADDIS_TUG.hold.map((h) => h * FRESH_TUNE.caddisHold) as [number, number, number, number] };
+      const T = new BurrowTug(this.sys.mouth(cs), spec, this.rng);
+      T.dir[0] = cs.axis[0]; T.dir[1] = cs.axis[1]; T.dir[2] = cs.axis[2];
+      T.peek = 1;
+      T.u = spec.peekLen;
+      T.onGrab();
+      this.tug = T;
+      this.grip = spec.grip;
+    } else if (c.kind === 'snail' && c.state !== 'fall') {
+      // 面に付いている：殻に引っ込み、剥がすまで動かない
+      this.anchor = [c.x, c.y, c.z];
+      c.peel = 0;
+      c.out = 0;
+      this.grip = GRIP_FORCE * 0.95;
+    }
+    // （巣の中の幼虫は抜けるまで case のまま）
+    if (this.anchor) c.state = 'hide';
+    else if (!this.tug) c.state = 'held';
+  }
+
+  onRelease(kind: 'release' | 'slip' | 'pop') {
+    const c = this.held;
+    this.held = null;
+    this.tug?.onRelease(kind === 'pop' ? 'release' : kind);
+    this.tug = null;
+    const wasAnchored = !!this.anchor;
+    this.anchor = null;
+    if (!c) return;
+    this.sys.caught.delete(c);
+    if (kind === 'slip') this.stats.escapes++;
+    else this.stats.releases++;
+    if (wasAnchored && c.kind === 'snail') {
+      c.state = 'hide';
+      c.t = FRESH_TUNE.snailHide;
+      return;
+    }
+    this.sys.released(c, kind, this.v, this.crab);
+  }
+
+  /** 巣の中の幼虫を BurrowTug の体の軸に合わせる（頭 = つかみ点） */
+  private syncTug(c: Critter) {
+    const T = this.tug!, m = T.mouth, d = T.dir;
+    const k = T.u - 0.05;
+    c.x = m[0] + d[0] * k;
+    c.y = m[1] + d[1] * k;
+    c.z = m[2] + d[2] * k;
+    c.f[0] = d[0]; c.f[1] = d[1]; c.f[2] = d[2];
+    tangent(c.n, c.f);
+    c.out = 1;
+    c.act = 0.4 + 0.6 * T.env;
+    c.phase += 0.3;
+  }
+
+  stepHeld(dt: number, a0: readonly number[], a1: readonly number[]): { force: V3; over: number; tugOver: number; stretch: number; done: boolean } {
+    const c = this.held!;
+    this.tt += dt;
+    if (this.tug) {
+      const r = this.tug.stepHeld(dt, a0, a1);
+      this.syncTug(c);
+      if (r.done) {
+        // スポッ：抜けた幼虫は鋏に挟まれたまま（巣は空のまま残る）
+        this.tug = null;
+        this.sys.popLarva(c);
+        this.v[0] = this.v[1] = this.v[2] = 0;
+        this.grip = HELD.caddis.grip;
+      }
+      return { ...r, done: false };
+    }
+    const kv = dt > 0 ? 1 / dt : 0;
+    const out: V3 = [0, 0, 0];
+    if (this.anchor) {
+      // 剥がす：付いた所は動かない（ばねの力はカニへ返る）。張りが踏ん張りを越えている間だけ少しずつ剥がれる
+      const A = this.anchor;
+      const ex = a1[0] - A[0], ey = a1[1] - A[1], ez = a1[2] - A[2];
+      const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv, (a1[1] - a0[1]) * kv, (a1[2] - a0[2]) * kv, 2.0, this.grip, out);
+      const T = Math.hypot(out[0], out[1], out[2]), H = FRESH_TUNE.snailHold;
+      if (T > H) c.peel = (c.peel ?? 0) + ((T - H) / H) * 2.2 * dt;
+      c.out = 0;
+      if ((c.peel ?? 0) >= 1) {
+        this.anchor = null;
+        this.sys.peelSnail(c);
+        this.grip = HELD.snail.grip;
+      }
+      return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
+    }
+    const H = HELD[c.kind];
+    // 暴れる（食べられ始めた・口元へ運ばれている間は動かない）
+    const dead = !!c.eat || this.subdued;
+    this.nextT -= dt;
+    if (dead || c.kind === 'snail') {
+      this.nextT = 1;
+      this.kickT = 0;
+    }
+    if (this.nextT <= 0) {
+      this.nextT = H.every[0] + this.rng() * (H.every[1] - H.every[0]);
+      this.kickT = H.kickT;
+      const a = this.rng() * Math.PI * 2;
+      const ax = c.x - a1[0], az = c.z - a1[2], al = Math.hypot(ax, az) || 1;
+      this.kd[0] = (ax / al) * 0.6 + Math.cos(a) * 0.8;
+      this.kd[1] = (this.rng() - 0.3) * 0.5;
+      this.kd[2] = (az / al) * 0.6 + Math.sin(a) * 0.8;
+      const l = Math.hypot(this.kd[0], this.kd[1], this.kd[2]) || 1;
+      for (let j = 0; j < 3; j++) this.kd[j] /= l;
+    }
+    let kick = 0;
+    if (this.kickT > 0) {
+      this.kickT -= dt;
+      kick = kickOf(c.kind);
+    }
+    const wig = dead || c.kind === 'snail' ? 0 : Math.sin(this.tt * (c.kind === 'planaria' ? 9 : 24)) * (c.kind === 'planaria' ? 0.5 : 0.8);
+    const gp = this.point(c);
+    const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
+    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], H.mass, this.grip, out);
+    const fx = out[0] + this.kd[0] * kick + this.kd[2] * wig, fy = out[1] + this.kd[1] * kick, fz = out[2] + this.kd[2] * kick - this.kd[0] * wig;
+    for (const [j, f] of [fx, fy, fz].entries()) this.v[j] = (this.v[j] + (f / H.mass) * dt) * Math.exp(-dt * 6);
+    let nx = c.x + this.v[0] * dt, ny = c.y + this.v[1] * dt, nz = c.z + this.v[2] * dt;
+    const W = this.sys.world;
+    const r = RADIUS[c.kind] * 0.8;
+    for (let k = 0; k < 3; k++) {
+      const d = W.contactSolid(nx, ny + 0.02, nz);
+      if (d >= r) break;
+      const n = W.contactNormal(nx, ny + 0.02, nz);
+      nx += n[0] * (r - d);
+      ny += n[1] * (r - d);
+      nz += n[2] * (r - d);
+    }
+    c.x = nx;
+    c.y = ny;
+    c.z = nz;
+    // 体の向き：体を起こし、暴れる向きへ少しずつ
+    c.n[0] += (0 - c.n[0]) * 0.1; c.n[1] += (1 - c.n[1]) * 0.1; c.n[2] += (0 - c.n[2]) * 0.1;
+    normalize(c.n);
+    if (!dead && c.kind !== 'snail') {
+      rotate(c.f, c.n, Math.sin(this.tt * 11) * 0.06 + (kick > 0 ? 0.15 : 0));
+      c.phase += dt * (c.kind === 'planaria' ? 10 : 22);
+      c.act = c.kind === 'planaria' ? Math.sin(this.tt * 5) : 1;
+    } else if (c.kind !== 'planaria') c.act = 0;
+    tangent(c.f, c.n);
+    const over = raw / this.grip;
+    return { force: out, over, tugOver: kick > 0 ? over : 0, stretch: Math.hypot(ex, ey, ez), done: false };
+  }
+
+  /** 挟んでいるプラナリアを切る（切れた尾の側を返す。切れない大きさ・種類なら null） */
+  cut(): Critter | null {
+    const c = this.held;
+    if (!c || c.kind !== 'planaria') return null;
+    return this.sys.cut(c);
+  }
+
+  /** いま挟んでいる生き物の速さ（離したときの勢い） */
+  get vel(): readonly number[] {
+    return this.v;
+  }
+}
+
+// ---------------- 開発用設定ボード ----------------
+
+/** 「生き物の管理」（水槽の環境・小魚とエビの再出現）と「淡水の生き物」（種類ごとの速さ・警戒・捕獲の抵抗・数・再出現）を登録する */
+export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespawn: { fish: number; shrimp: number }) {
+  const MG = '生き物の管理';
+  const envDesc = HABITATS.map((h) => `${HABITAT_LABEL[h]}：${Object.values(SPECIES).filter((s) => (s.habitat as readonly Habitat[]).includes(h)).map((s) => s.name).join('・')}`).join(' ／ ');
+  P.bind(TANK_ENV, 'env', {
+    env: { label: '水槽の環境', cat: MG, kind: 'enum', options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]] as const), desc: `合わない生き物は通常の出現から外す（テストの生成は環境に関係なく出せる）。${envDesc}`, apply: onEnv },
+  });
+  P.bind(lifeRespawn, 'life.respawn', {
+    fish: { label: '小魚：食べた後に戻るまで', cat: MG, min: 5, max: 600, unit: '秒' },
+    shrimp: { label: 'エビ：食べた後に戻るまで', cat: MG, min: 5, max: 600, unit: '秒' },
+  });
+  const FW = '淡水の生き物';
+  P.bind(FRESH_TUNE, 'fresh', {
+    caddisHold: { label: 'トビケラ：引き抜きの抵抗', cat: FW, min: 0.2, max: 4, unit: '倍', desc: '巣に踏ん張る強さ（小さいほど軽くスポッと抜ける）' },
+    caddisPeek: { label: 'トビケラ：巣から出ている量', cat: FW, min: 0.3, max: 2, unit: '倍' },
+    caddisKick: { label: 'トビケラ：挟まれて暴れる強さ', cat: FW, min: 0, max: 10 },
+    caddisRespawn: { label: 'トビケラ：空の巣に次が入るまで', cat: FW, min: 2, max: 300, unit: '秒' },
+    caddisStray: { label: 'トビケラ：落とした幼虫が潜るまで', cat: FW, min: 3, max: 120, unit: '秒' },
+    mayflyN: { label: 'カゲロウ：数', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹', desc: '減ったら再出現の時間ごとに隠れ石の下へ戻る' },
+    mayflySpeed: { label: 'カゲロウ：逃げる速さ', cat: FW, min: 0.2, max: 4, unit: 'm/秒' },
+    mayflyFlee: { label: 'カゲロウ：逃げ続ける時間', cat: FW, min: 0.3, max: 8, unit: '秒' },
+    mayflyMove: { label: 'カゲロウ：見つかる石のずれ', cat: FW, min: 0.01, max: 0.4, unit: 'm', desc: '隠れ石がこれだけ動く（または持ち上がる）と逃げ出す' },
+    mayflyKick: { label: 'カゲロウ：挟まれて暴れる強さ（捕獲の抵抗）', cat: FW, min: 0, max: 15 },
+    mayflyRespawn: { label: 'カゲロウ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    snailN: { label: 'カワニナ：数', cat: FW, kind: 'int', min: 0, max: 40, unit: '匹' },
+    snailSpeed: { label: 'カワニナ：這う速さ', cat: FW, min: 0.005, max: 0.3, unit: 'm/秒' },
+    snailAlertR: { label: 'カワニナ：引っ込む距離（警戒）', cat: FW, min: 0, max: 3, unit: 'm', desc: 'カニがこの距離の中で動くと殻に引っ込む（鋏の先が触れても）' },
+    snailHide: { label: 'カワニナ：引っ込んでいる時間', cat: FW, min: 0.5, max: 20, unit: '秒' },
+    snailHold: { label: 'カワニナ：剥がす力（捕獲の抵抗）', cat: FW, min: 0.5, max: 7.5, unit: 'N', desc: '鋏の張りがこれを越えている間だけ剥がれていく（握る力 7.6 を越えると鋏が滑る）' },
+    snailRespawn: { label: 'カワニナ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    planN: { label: 'プラナリア：数（初めと再出現の目標）', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹' },
+    planMax: { label: 'プラナリア：増える上限', cat: FW, kind: 'int', min: 1, max: 48, unit: '匹', desc: '切って増えるのはここまで（越えた切れ端は溶けて消える）' },
+    planSpeed: { label: 'プラナリア：這う速さ', cat: FW, min: 0.01, max: 0.6, unit: 'm/秒' },
+    planRegen: { label: 'プラナリア：再生の時間', cat: FW, min: 2, max: 300, unit: '秒', desc: '半分の大きさから元の大きさに戻るまで' },
+    planCutMin: { label: 'プラナリア：切れる大きさの下限', cat: FW, min: 0.2, max: 1, unit: '倍', desc: 'これより小さい個体は「掘る」で切らずに食べる' },
+    planKick: { label: 'プラナリア：挟まれて暴れる強さ', cat: FW, min: 0, max: 10 },
+    planRespawn: { label: 'プラナリア：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+  });
+}

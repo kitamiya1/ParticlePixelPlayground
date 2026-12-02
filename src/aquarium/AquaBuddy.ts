@@ -81,6 +81,13 @@ export class BuddySystem {
   act = 0;
   state: BuddyState = 'burrow';
   found = false;
+  /**
+   * 水槽の環境にすまない（淡水の水槽：スナモグリは汽水・海水の生き物）：動かさない・描かない・挟めない。保存の内容は読み込んだまま
+   * 残す（環境を戻せば元どおり）。開発用設定ボードの「テスト」で出せる（そのときは保存に混ぜない：saveSnap）
+   */
+  absent = false;
+  /** テストで出した間の保存の内容（出す前の状態。null = いまの状態を保存する） */
+  saveSnap: { save: BuddySave; examined: boolean } | null = null;
   mode: BuddyMode = 'free';
   home: [number, number];
   /** 巣穴（地表の点）と、穴の向き（体が抜けてくる軸。上向き + カニの側へ少し） */
@@ -118,6 +125,11 @@ export class BuddySystem {
     this.home = [bx, bz];
     this.tug = new BurrowTug(this.burrow, SUNAMOGURI_TUG, mulberry32(777));
     this.placeInBurrow();
+  }
+
+  /** 保存する内容（テストで出している間は出す前の状態） */
+  saveData(): { save: BuddySave; examined: boolean } {
+    return this.saveSnap ?? { save: this.toSave(), examined: this.examined };
   }
 
   /** 保存用 */
@@ -239,6 +251,10 @@ export class BuddySystem {
    * 穴に近づきすぎない。t = 張力 / 踏ん張り）
    */
   update(dt: number, crab: CrabController): { pull: { x: number; z: number; t: number } | null; prompt: BuddyPrompt | null } {
+    if (this.absent) {
+      this.tug.peek = 0;
+      return { pull: null, prompt: null };
+    }
     if (dt <= 0) return { pull: this.tug.held ? { x: this.burrow[0], z: this.burrow[2], t: clamp(this.tug.load, 0, 1) } : null, prompt: null };
     this.phase += dt * (this.state === 'walk' || this.state === 'follow' ? 9 : this.state === 'pulling' ? 10 + 10 * this.tug.env : this.state === 'rest' ? 1.2 : 3);
     if (!this.found) return this.updateBurrow(dt, crab);

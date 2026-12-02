@@ -37,6 +37,8 @@ export interface Eaten {
   gone: boolean;
   /** 底へ沈む速さ（離された食べかけ） */
   vy: number;
+  /** 食べ終えて消えてからの時間（秒。AquaLife.RESPAWN で戻る） */
+  goneT?: number;
 }
 
 interface School {
@@ -106,6 +108,15 @@ export class AquaLife {
   readonly caught = new Set<Fish | Shrimp>();
   private readonly schools: School[] = [];
   private readonly rng: Rng = mulberry32(77);
+  /** 水槽の環境にすむか（AquaFresh.livesHere。合わない間は通常の個体を止めて描かない・挟めない。テストの個体は動く） */
+  fishOn = true;
+  shrimpOn = true;
+  /**
+   * 食べ終えて消えた個体が戻るまでの時間（秒。開発用設定ボード「生き物の管理」）：群れ・住みかへ新しい個体として戻る
+   * （捕り尽くしても、いなくならない）
+   */
+  static readonly RESPAWN = { fish: 60, shrimp: 45 };
+  private goneT = 0;
 
   constructor(private readonly world: AquariumWorld) {
     const rng = this.rng;
@@ -158,6 +169,36 @@ export class AquaLife {
     if (dt <= 0) return;
     this.updateFish(dt, threat);
     this.updateShrimp(dt, threat);
+    this.goneT += dt;
+    if (this.goneT >= 1) {
+      this.respawn(this.goneT, threat);
+      this.goneT = 0;
+    }
+  }
+
+  /** 食べ終えて消えた個体：時間が経つと、カニから離れた群れ・住みかに新しい個体として戻る */
+  private respawn(dt: number, t: Threat) {
+    const back = (b: Fish | Shrimp, wait: number, x: number, y: number, z: number): boolean => {
+      const e = b.eat;
+      if (!e?.gone || this.caught.has(b)) return false;
+      e.goneT = (e.goneT ?? 0) + dt;
+      if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < 4) return false;
+      b.eat = undefined;
+      b.x = x;
+      b.y = y;
+      b.z = z;
+      return true;
+    };
+    for (const f of this.fish) {
+      const s = this.schools[f.school];
+      if (s) back(f, AquaLife.RESPAWN.fish, s.c[0] + f.off[0], s.c[1] + f.off[1], s.c[2] + f.off[2]) && (f.fear = 0);
+    }
+    for (const s of this.shrimp) {
+      if (back(s, AquaLife.RESPAWN.shrimp, s.home[0], this.floorAt(s.home[0], s.home[1], this.innerStart(s.home[0], s.home[1])), s.home[1])) {
+        s.state = 'idle';
+        s.airborne = false;
+      }
+    }
   }
 
   /**
@@ -249,7 +290,7 @@ export class AquaLife {
         dtF = Math.min(0.1, f.lodAcc);
         f.lodAcc = 0;
       } else f.lodAcc = 0;
-      if (this.caught.has(f)) continue;
+      if (this.caught.has(f) || (!this.fishOn && !f.debug)) continue;
       if (f.eat) {
         this.sinkEaten(dtF, f, 0.03);
         continue;
@@ -321,7 +362,7 @@ export class AquaLife {
     const w = this.world;
     const rng = this.rng;
     for (const s of this.shrimp) {
-      if (this.caught.has(s)) continue;
+      if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
       if (s.eat) {
         this.sinkEaten(dt, s, 0);
         continue;

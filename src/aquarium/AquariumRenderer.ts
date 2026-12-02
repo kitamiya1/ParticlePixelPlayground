@@ -29,6 +29,7 @@ import type { AquaLife } from './AquaLife';
 import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
 import { WormView } from './AquaWormView';
+import type { FreshLife, Critter } from './AquaFresh';
 import type { Prop, PropKind, PropSystem } from './AquaGrab';
 import type { AquariumMeshes, LightGrid } from './AquariumBuild';
 import { AquariumDigFx } from './AquariumDigFx';
@@ -203,7 +204,23 @@ void main() {
     p.z += iTug.x * (1.0 - stair);
   }
 #endif
-#ifdef FISH
+#if defined(SNAIL)
+  // カワニナ：柔らかい体（aMisc.x = 1）を殻の口へ引っ込める（iAnim.y = 出ている量）。触角はゆっくり揺れる
+  float inn = aMisc.x * (1.0 - iAnim.y);
+  p = mix(p, vec3(0.0, 0.035, 0.02), inn * 0.95);
+  p.x += sin(iAnim.x + p.z * 30.0) * 0.004 * aMisc.x * iAnim.y * step(0.1, p.z);
+#elif defined(SOFTBODY)
+  // トビケラ・カゲロウの幼虫・プラナリア：頭から尾へ伝わる横のくねり（尾ほど大きい）。STRETCH は伸び縮み（iAnim.y：−1 … 1）
+#ifdef STRETCH
+  float amp = 0.003 + tail * 0.014;
+  p.z *= 1.0 + iAnim.y * 0.14;
+  p.x *= 1.0 - iAnim.y * 0.1;
+#else
+  float amp = (0.002 + tail * 0.016) * (0.4 + iAnim.y);
+#endif
+  p.x += sin(iAnim.x - p.z * 18.0) * amp;
+  n.x -= cos(iAnim.x - p.z * 18.0) * tail * 0.3;
+#elif defined(FISH)
   float sw = sin(iAnim.x - p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
   p.x += sw;
   n.x -= cos(iAnim.x - p.z * 16.0) * tail * 0.6;
@@ -439,6 +456,9 @@ export class AquariumRenderer {
   private readonly buddy: BuddySystem | null = null;
   /** ゴカイ（AquaWorm。体の頂点を毎フレーム作り直す） */
   readonly worms: WormView | null = null;
+  /** 淡水の小さな生き物（AquaFresh）：トビケラの巣・幼虫・カゲロウの幼虫・カワニナ・プラナリア */
+  private readonly fresh: { sys: FreshLife; caseM: THREE.InstancedMesh; larva: THREE.InstancedMesh; mayfly: THREE.InstancedMesh; snail: THREE.InstancedMesh; plan: THREE.InstancedMesh } | null = null;
+  private burrowObj: THREE.Mesh | null = null;
   /** 挟める物（AquaGrab）と、種類ごとのインスタンスの束 */
   private readonly props: PropSystem | null = null;
   private readonly propMeshes: { mesh: THREE.InstancedMesh; list: Prop[]; kind: PropKind }[] = [];
@@ -493,7 +513,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array },
   ) {
     this.bonesU = { value: rig.bones };
@@ -564,6 +584,7 @@ export class AquariumRenderer {
       const burrow = new THREE.Mesh(triGeometry(explore.buddy.burrowMesh), worldMat);
       burrow.frustumCulled = false;
       this.meshScene.add(burrow);
+      this.burrowObj = burrow;
       this.stats.tris += explore.buddy.mesh.triCount + explore.buddy.burrowMesh.triCount;
     }
     // 挟める物（小石・貝殻・重い石）：種類ごとに 1 つのインスタンスの束
@@ -593,6 +614,20 @@ export class AquariumRenderer {
       this.worms = new WormView(explore.worms, mat);
       this.meshScene.add(this.worms.mesh);
       this.stats.tris += this.worms.stats.tris;
+    }
+    if (explore.fresh) {
+      const { meshes: M, cap } = explore.fresh;
+      const caseM = this.creatureMesh(M.case, cap.case, false);
+      (caseM.material as THREE.ShaderMaterial).uniforms.uCharLift.value = 0.08;
+      this.fresh = {
+        sys: explore.fresh.sys,
+        caseM,
+        larva: this.creatureMesh(M.caddis, cap.caddis, false, { SOFTBODY: '' }),
+        mayfly: this.creatureMesh(M.mayfly, cap.mayfly, false, { SOFTBODY: '' }),
+        snail: this.creatureMesh(M.snail, cap.snail, false, { SNAIL: '' }),
+        plan: this.creatureMesh(M.planaria, cap.planaria, false, { SOFTBODY: '', STRETCH: '' }),
+      };
+      for (const m of [caseM, this.fresh.larva, this.fresh.mayfly, this.fresh.snail, this.fresh.plan]) m.count = 0;
     }
     for (const f of explore.finds) if (f.kind === 'spring') this.springs.push({ pos: f.pos, scale: f.scale, t: Math.random() });
     this.baseTris = this.stats.tris;
@@ -746,6 +781,53 @@ export class AquariumRenderer {
     return im;
   }
 
+  private readonly bx = new THREE.Vector3();
+  private readonly by = new THREE.Vector3();
+  private readonly bz = new THREE.Vector3();
+
+  /** 1 個のインスタンス：位置・上（面の法線）・前・大きさ・動き（位相・強さ） */
+  private putBasis(m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, up: readonly number[], fw: readonly number[], s: number, ph: number, act: number) {
+    this.by.set(up[0], up[1], up[2]);
+    this.bz.set(fw[0], fw[1], fw[2]);
+    this.bx.crossVectors(this.by, this.bz).normalize();
+    this.bz.crossVectors(this.bx, this.by);
+    this.m4.makeBasis(this.bx.multiplyScalar(s), this.by.multiplyScalar(s), this.bz.multiplyScalar(s));
+    this.m4.setPosition(x, y, z);
+    m.setMatrixAt(i, this.m4);
+    (m.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute).setXY(i, ph, act);
+  }
+
+  /** 淡水の小さな生き物（見えていない個体は描かない：数を詰める） */
+  private updateFresh() {
+    const F = this.fresh;
+    if (!F) return;
+    const S = F.sys;
+    const eatS = (c: Critter) => (!c.eat ? 1 : c.eat.gone ? 0 : Math.max(0.2, Math.cbrt(c.eat.left)));
+    let n = 0;
+    for (const cs of S.cases) if (S.caseActive(cs) && n < F.caseM.instanceMatrix.count) this.putBasis(F.caseM, n++, cs.c[0], cs.c[1], cs.c[2], cs.n, cs.axis, 1, 0, 1);
+    F.caseM.count = n;
+    const fill = (m: THREE.InstancedMesh, list: readonly Critter[], act: (c: Critter) => number, scale: (c: Critter) => number = () => 1) => {
+      let k = 0;
+      for (const c of list) {
+        if (!S.active(c) || k >= m.instanceMatrix.count) continue;
+        const s = eatS(c) * scale(c);
+        if (s <= 0) continue;
+        this.putBasis(m, k++, c.x, c.y, c.z, c.n, c.f, s, c.phase, act(c));
+      }
+      m.count = k;
+      m.visible = k > 0;
+      m.instanceMatrix.needsUpdate = true;
+      (m.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute).needsUpdate = true;
+    };
+    F.caseM.visible = n > 0;
+    F.caseM.instanceMatrix.needsUpdate = true;
+    (F.caseM.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute).needsUpdate = true;
+    fill(F.larva, S.larvae, (c) => (c.eat ? 0 : c.act));
+    fill(F.mayfly, S.mayflies, (c) => (c.eat ? 0 : c.act));
+    fill(F.snail, S.snails, (c) => c.out);
+    fill(F.plan, S.planaria, (c) => (c.eat ? 0 : c.act), (c) => c.size * (c.fade !== undefined ? clamp(c.fade / 6, 0.3, 1) : 1));
+  }
+
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
   private updateCreatures() {
     const L = this.life;
@@ -757,7 +839,7 @@ export class AquariumRenderer {
     L.fish.forEach((f, i) => {
       this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(eatScale(f.eat)));
+      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) : 0));
       this.fishMesh.setMatrixAt(i, this.m4);
       fa.setXY(i, f.phase, f.fear);
     });
@@ -767,14 +849,17 @@ export class AquariumRenderer {
     L.shrimp.forEach((s, i) => {
       this.e4.set(0, s.heading, 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(s.x, s.y, s.z), this.q4, this.s4.setScalar(eatScale(s.eat)));
+      this.m4.compose(this.v4.set(s.x, s.y, s.z), this.q4, this.s4.setScalar(L.shrimpOn || s.debug ? eatScale(s.eat) : 0));
       this.shrimpMesh.setMatrixAt(i, this.m4);
       sa.setXY(i, s.phase, s.state === 'dart' && !s.eat ? 1 : 0);
     });
     this.s4.setScalar(1);
     this.shrimpMesh.instanceMatrix.needsUpdate = sa.needsUpdate = true;
+    this.updateFresh();
     const B = this.buddy, bm = this.buddyMesh;
-    if (B && bm) {
+    if (bm) bm.visible = !B?.absent;
+    if (this.burrowObj) this.burrowObj.visible = !B?.absent;
+    if (B && bm && !B.absent) {
       // 体の軸（+z = 頭）を pitch だけ上へ起こし（巣穴の中は頭が上）、横に roll
       this.e4.set(-B.pitch, B.heading, B.roll, 'YXZ');
       this.q4.setFromEuler(this.e4);
