@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/math';
-import type { CrabController } from './CrabController';
+import { GAIT_TUNE, runBlend, strideLen, type CrabController } from './CrabController';
 import type { AquariumWorld } from './AquariumWorld';
 import { CrabFeet } from './CrabFeet';
 import { CRAB_BONE, CRAB_BONE_COUNT, LEGACY_SHAPE, legBone, legTip, type CrabShape } from './crabModel';
@@ -63,9 +63,29 @@ const ARM_AIM = { side: 0.13, up: 0.1, down: 0.12, fwd: 0.03, pull: 0.04 };
  * 第 3 顎脚の開き（rad）・震え（rad）
  */
 const MOUTH = { open: 0.95, flutter: 0.22, rest: 0.035 };
-/** IK の角の範囲 */
-const IK_MIN = [-0.9, -1.45, 0.05];
-const IK_MAX = [1.25, 1.35, 2.1];
+/**
+ * 腕（鋏脚）の可動範囲（開発用設定ボード「カニの脚・歩行」。挟む・集中モード・ノックの IK が使う角の範囲）：
+ * 付け根の左右（yaw。+ = 外へ）・上下（pitch。+ = 下へ）・掌の折り（fold。+ = 内へ折る）の下限 / 上限（rad）
+ */
+export const ARM_TUNE = { yawMin: -0.9, yawMax: 1.25, pitchMin: -1.45, pitchMax: 1.35, foldMin: 0.05, foldMax: 2.1 };
+const ikMin = (j: number) => (j === 0 ? ARM_TUNE.yawMin : j === 1 ? ARM_TUNE.pitchMin : ARM_TUNE.foldMin);
+const ikMax = (j: number) => Math.max(ikMin(j) + 0.05, j === 0 ? ARM_TUNE.yawMax : j === 1 ? ARM_TUNE.pitchMax : ARM_TUNE.foldMax);
+
+/**
+ * 歩脚の関節の可動域（開発用設定ボード「カニの脚・歩行」。従来・接地のどちらの足運びにも掛ける）：
+ * - yawRange：付け根の前後の振り（休みの向き ± rad。となりの脚と交差・反転しない）
+ * - hipMin / hipMax：長節の上下の角（rad。+ = 膝を上へ。大きすぎると膝が高く上がりクモのように見える）
+ * - kneeMin / kneeMax：膝の曲がり（rad。0 = まっすぐ。伸ばしきらない・折りたたみすぎない）
+ * - outMin：足先を付け根から外へ出す最小（脚の届く長さに対する割合。体の下へ入れない）
+ * 宙・水中・沈む・転ぶ間は（脚を大きく漕ぐので）制限を緩める
+ */
+export const LEG_TUNE = { yawRange: 0.34, hipMin: -0.45, hipMax: 0.85, kneeMin: 0.3, kneeMax: 2.5, outMin: 0.25 };
+/**
+ * 脚ごとの足先の目標（休みの位置）のずれ（m。左右対称。0 = 前脚 … 3 = 後脚）：out = 外へ・fwd = 前へ。
+ * 従来の足運びの休みの位置と、接地の足運びの理想の位置の両方に足す
+ */
+export const LEG_OFFSET = { out0: 0, fwd0: 0, out1: 0, fwd1: 0, out2: 0, fwd2: 0, out3: 0, fwd3: 0 };
+const offKey = () => Object.values(LEG_OFFSET).join(',');
 
 /** 挟む鋏の状態（AquaGrab.rigGrip が毎フレーム書く） */
 export interface RigGrip {
@@ -89,6 +109,9 @@ export interface RigGrip {
   c0?: number;
   /** 挟んでいる物の柔らかさ（0..1。指が食い込み、少し揺れる） */
   soft?: number;
+  /** 壁のノック（AquaKnock）：手首の返し（掌の傾きに足す rad。− = 鋏の先を上へ）・体の乗り出し（rad。+ = 前へ） */
+  tilt?: number;
+  lean?: number;
 }
 
 /** 鋏の目標（ハサミ集中モード。AquaClawFocus が毎フレーム書く）：w = 寄せる重み（0..1）・p = 鋏の先を置く所（世界）・roll = 手首のひねり（rad） */
@@ -239,7 +262,21 @@ export class CrabRig {
   private readonly rootInv = new THREE.Matrix4();
   private readonly fv = new THREE.Vector3();
 
+  /** 脚ごとの目標のずれ（LEG_OFFSET）を足した脚（ずれが変わったときだけ作り直す） */
+  private legsC: { src: readonly CrabShape['legs'][number][]; key: string; legs: CrabShape['legs'][number][] } | null = null;
+  /** 関節の制限の強さ（1 = 地上・壁。宙・水中では 0 へ） */
+  private limW = 1;
+
   constructor(private shape: CrabShape = LEGACY_SHAPE) {}
+
+  private get legs(): readonly CrabShape['legs'][number][] {
+    const src = this.shape.legs, key = offKey();
+    if (this.legsC?.src !== src || this.legsC.key !== key) {
+      const O = LEG_OFFSET as Record<string, number>;
+      this.legsC = { src, key, legs: src.map((L, i) => (O[`out${i}`] || O[`fwd${i}`] ? { ...L, rest: { out: L.rest.out + O[`out${i}`], fwd: L.rest.fwd + O[`fwd${i}`] } } : L)) };
+    }
+    return this.legsC.legs;
+  }
 
   setShape(shape: CrabShape) {
     this.shape = shape;
@@ -350,12 +387,15 @@ export class CrabRig {
     const tug = (Math.sin(t * 31) * 0.018 + Math.sin(t * 19.7) * 0.012) * W.pull * (0.35 + sh) + 0.07 * sh * W.pull;
     const roll = Math.sin(ph) * (0.035 * W.walk + 0.05 * W.run) + Math.sin(c.swimPhase * 0.5) * 0.08 * W.swim + Math.sin(dph) * 0.045 * W.dig + Math.sin(t * 23) * 0.03 * sh * W.pull;
     // 穴掘り：掘る向きへ頭を下げる（上へ掘るときは上げる）。かき出すたびに小さく前へのめる（空振りではのめらず、少し伸び上がる）
-    const pitch = -0.12 * W.swim + clamp(c.vy * 0.03, -0.12, 0.12) * (W.air + W.swim) + W.dig * (0.14 - c.digPitch * 0.4 + Math.abs(Math.sin(dph)) * 0.06 * (1 - wh) - 0.05 * wh) - W.pull * (0.06 + 0.22 * pt) + tug - 0.95 * tumble + fd * (0.06 + 0.025 * this.feed.push);
+    // 壁のノック：振りかぶると少し反り、叩くと前へ乗り出す（AquaKnock が grip.lean に書く）
+    const knockLean = (this.grip.lean ?? 0) + (this.gripL.lean ?? 0);
+    const pitch = knockLean - 0.12 * W.swim + clamp(c.vy * 0.03, -0.12, 0.12) * (W.air + W.swim) + W.dig * (0.14 - c.digPitch * 0.4 + Math.abs(Math.sin(dph)) * 0.06 * (1 - wh) - 0.05 * wh) - W.pull * (0.06 + 0.22 * pt) + tug - 0.95 * tumble + fd * (0.06 + 0.025 * this.feed.push);
     this.body.makeTranslation(0, this.shape.bodyHeight + bob - squat + 0.03 * W.air + 0.06 * tumble, 0).multiply(this.m1.makeRotationZ(roll)).multiply(this.m2.makeRotationX(pitch));
     this.bones[CRAB_BONE.body].copy(this.body);
 
     // 接地 IK：足場を探して足先を置く（根の補正の前の向きで探す）→ 胴体の高さ・傾きの補正を根に掛ける
-    const grounded = (c.grounded || c.climbing) && c.state !== 'swim' && c.tumbleT <= 0;
+    // （一瞬だけ浮いた間も接地のまま：接地 IK の足場を全部置き直して脚が跳ばない）
+    const grounded = c.nearGround && c.state !== 'swim' && c.tumbleT <= 0;
     const ik = this.gait !== 'cycle';
     const ikWant = ik && this.feet ? Math.max(0, 1 - W.air - W.swim - W.sink - tumble) * (grounded ? 1 : 0) : 0;
     this.ikW += (ikWant - this.ikW) * (1 - Math.exp(-dt * 10));
@@ -363,8 +403,8 @@ export class CrabRig {
     const leadLike = this.gait === 'lead' || hybrid;
     if (this.feet && ik) {
       // ハイブリッド：歩いている間は B の踏み替えの番を A の位相に合わせる（A の組 0 が上がり始める ph = −π/2 を 0 にする）
-      const sync = hybrid ? { phase: (((c.stridePhase + Math.PI / 2) / (2 * Math.PI)) % 1 + 1) % 1, stride: Math.PI * 0.64 * (c.speed > 3.2 ? 0.1 : 0.075) } : null;
-      this.feet.update(dt, this.root, this.body.elements[13], [c.vx, c.vy, c.vz], grounded, c.climbing ? c.climbN : null, leadLike ? c.ledge : null, leadLike ? c.faceHint : null, sync, this.shape.legs);
+      const sync = hybrid ? { phase: (((c.stridePhase + Math.PI / 2) / (2 * Math.PI)) % 1 + 1) % 1, stride: Math.PI * 0.64 * strideLen(c.speed) } : null;
+      this.feet.update(dt, this.root, this.body.elements[13], [c.vx, c.vy, c.vz], grounded, c.climbing ? c.climbN : null, leadLike ? c.ledge : null, leadLike ? c.faceHint : null, sync, this.legs);
     }
     if (hybrid && this.feet && ik) this.updateHybrid(dt, c, W.dig);
     else {
@@ -399,16 +439,21 @@ export class CrabRig {
     }
 
     // 歩脚
-    const amp = 0.075 * W.walk + 0.1 * W.run + 0.06 * digMove + 0.07 * climbMove;
-    const lift = 0.055 * W.walk + 0.08 * W.run + 0.045 * digMove + 0.06 * climbMove;
+    // 歩幅・持ち上げは速さでなめらかに（歩き ↔ 走りの状態の重みでは変えない：境目で脚の動きが跳ばない。GAIT_TUNE）
+    const G = GAIT_TUNE, rb = runBlend(c.speed);
+    const amp = strideLen(c.speed) * move + 0.06 * digMove + 0.07 * climbMove;
+    const lift = lerp(G.liftWalk, G.liftRun, rb) * move + 0.045 * digMove + 0.06 * climbMove;
+    // 前後へ歩くときは振れを小さく（前後に並んだ脚が交差しない）
+    const ampF = amp * lerp(1, G.fwdScale, Math.abs(this.dirZ));
+    this.limW = clamp(1 - W.air - W.swim - W.sink - tumble, 0, 1);
     for (const sx of [1, -1] as const) {
-      this.shape.legs.forEach((L, i) => {
+      this.legs.forEach((L, i) => {
         const group = (i + (sx === 1 ? 0 : 1)) % 2;
         const phi = ph + group * Math.PI;
         const restX = sx * L.rest.out, restZ = L.rest.fwd;
         // 歩行：足先を進む向きに振り、前へ戻す間だけ持ち上げる
-        let fx = restX + this.dirX * amp * Math.sin(phi);
-        let fz = restZ + this.dirZ * amp * Math.sin(phi);
+        let fx = restX + this.dirX * ampF * Math.sin(phi);
+        let fz = restZ + this.dirZ * ampF * Math.sin(phi);
         let fy = lift * Math.max(0, Math.cos(phi));
         // 待機：踏み直し
         const tp = this.tap[(sx === 1 ? 0 : 4) + i];
@@ -514,7 +559,7 @@ export class CrabRig {
     // 食事：食べている鋏の構え（= 食べ物のつかみ点を寄せる所）を口元へ。手首を少しひねって食べ物をちぎる
     const F = this.feed;
     this.feedTo(GRIP_SX, anchorL);
-    const tiltR = handTilt + (F.side === GRIP_SX ? F.twist * 0.32 * F.w : 0);
+    const tiltR = handTilt + (F.side === GRIP_SX ? F.twist * 0.32 * F.w : 0) + (this.grip.tilt ?? 0);
     this.toWorld(anchorL, this.anchor);
     this.toWorld([GRIP_SX * this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulder);
     if (this.gw > 0.001) {
@@ -538,7 +583,7 @@ export class CrabRig {
     this.toFocus(this.focusL, anchorLL);
     this.rollL += (this.focusL.roll * this.focusL.w - this.rollL) * ka;
     this.feedTo(1, anchorLL);
-    const tiltL = handTilt + (F.side === 1 ? F.twist * 0.32 * F.w : 0);
+    const tiltL = handTilt + (F.side === 1 ? F.twist * 0.32 * F.w : 0) + (this.gripL.tilt ?? 0);
     this.toWorld(anchorLL, this.anchorL);
     this.toWorld([this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulderL);
     this.gwL += ((this.gripL.on ? 1 : 0) - this.gwL) * (1 - Math.exp(-dt * 16));
@@ -838,7 +883,7 @@ export class CrabRig {
       }
       for (let j = 0; j < 3; j++) {
         const d = J[j] * y[0] + J[3 + j] * y[1] + J[6 + j] * y[2];
-        x[j] = clamp(x[j] + clamp(d, -0.35, 0.35), IK_MIN[j], IK_MAX[j]);
+        x[j] = clamp(x[j] + clamp(d, -0.35, 0.35), ikMin(j), ikMax(j));
       }
     }
     this.clawTipS(sx, k, x[0], x[1], x[2], c, p);
@@ -850,18 +895,29 @@ export class CrabRig {
    * 付け根の向き（前後の振り）→ 長節の持ち上げ → 下の節の曲げ、の順に回す。
    */
   private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number) {
-    const L = this.shape.legs[i];
+    const L = this.legs[i];
     const hipX = sx * L.hip[0], hipY = L.hip[1] + this.body.elements[13], hipZ = L.hip[2];
     const out = (fx - hipX) * sx;
     const fwd = fz - hipZ;
-    const psi = Math.atan2(fwd, Math.max(out, 0.02));
-    const u = Math.hypot(out, fwd);
-    const v = fy - hipY;
     const tip = legTip(L);
     const l2 = Math.hypot(tip.u, tip.v);
     const delta = Math.atan2(tip.v, tip.u);
     const l1 = L.l1;
-    const D = clamp(Math.hypot(u, v), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+    // 関節の可動域（LEG_TUNE）：付け根の前後の振りは休みの向き ± yawRange（となりの脚と交差・体の内へ反転しない）。
+    // 宙・水中（limW → 0）は大きく漕ぐので緩める
+    const T = LEG_TUNE, slack = (1 - this.limW) * 1.6;
+    const psiRest = Math.atan2(L.rest.fwd - L.hip[2], Math.max(L.rest.out - L.hip[0], 0.02));
+    const psiRaw = Math.atan2(fwd, Math.max(out, 0.02));
+    const psi = clamp(psiRaw, psiRest - T.yawRange - slack, psiRest + T.yawRange + slack);
+    // 振りを制限した向きへ足先を写し、付け根から外へ outMin より近づけない（体の下へ入れない）
+    let u = Math.max(0, out * Math.cos(psi) + fwd * Math.sin(psi));
+    u = Math.max(u, T.outMin * (l1 + l2) * this.limW);
+    const v = fy - hipY;
+    // 膝の曲がりの範囲から、付け根 → 足先の距離の範囲（伸ばしきらない・たたみすぎない）
+    const kMin = clamp(T.kneeMin, 0, 1.5), kMax = clamp(Math.max(T.kneeMax, kMin + 0.1), 0.2, 3);
+    const dMax = Math.sqrt(l1 * l1 + l2 * l2 + 2 * l1 * l2 * Math.cos(kMin));
+    const dMin = Math.sqrt(Math.max(1e-6, l1 * l1 + l2 * l2 + 2 * l1 * l2 * Math.cos(kMax)));
+    const D = clamp(Math.hypot(u, v), Math.max(Math.abs(l1 - l2) + 1e-3, dMin), Math.min(l1 + l2 - 1e-3, dMax));
     const phi = Math.atan2(v, u);
     const a1 = Math.acos(clamp((l1 * l1 + D * D - l2 * l2) / (2 * l1 * D), -1, 1));
     const up = this.bones[legBone(sx, i, false)];
@@ -885,9 +941,13 @@ export class CrabRig {
         .multiply(this.m1.makeRotationZ(sx * Math.atan2(kv, Math.hypot(ku, kw))));
       return;
     }
-    const beta = phi + a1; // 膝を上に
+    // 膝を上に。長節の上下の角は LEG_TUNE の範囲まで（膝を高く上げすぎない）。制限した分は下の節が足先の方を向く
+    const beta0 = phi + a1, beta = clamp(beta0, T.hipMin - slack, T.hipMax + slack);
     const ku = l1 * Math.cos(beta), kv = l1 * Math.sin(beta);
-    const alphaT = Math.atan2(v - kv, u - ku);
+    // 制限した（膝を上げきれない）ときは、足先の高さを目標に合わせる向きへ下の節を向ける（足先が地面へめり込まない。
+    // 届かない高さなら目標の方へ）
+    const sv = (v - kv) / l2;
+    const alphaT = beta !== beta0 && Math.abs(sv) <= 1 ? Math.asin(sv) : Math.atan2(v - kv, u - ku);
     const alpha2 = alphaT - delta;
     up.multiply(this.m1.makeRotationZ(sx * beta));
     lo.copy(up).multiply(this.m1.makeTranslation(sx * l1, 0, 0)).multiply(this.m2.makeRotationZ(sx * (alpha2 - beta)));

@@ -148,10 +148,10 @@ const PROBE_BUDGET = 4;
  *   足場の無い脚は宙で構える（同じ無効な所へ何度も運ばない）
  * - 接地している足先は毎フレーム地形の面へ寄せる（浮き・めり込みを直す。消えた足場は踏み替える）
  */
-const GAIT = {
-  strideMin: 0.15,
-  strideK: 0.032,
-  strideMax: 0.36,
+export const GAIT = {
+  strideMin: 0.12,
+  strideK: 0.03,
+  strideMax: 0.26,
   swingMin: 0.075,
   swingMax: 0.2,
   /** 動いているとみなす速さ・体の向きの回る速さ（rad / 秒） */
@@ -168,7 +168,16 @@ const GAIT = {
   /** 足先を面へ寄せる：これより離れて・めり込んでいたら寄せる。これより離れたら足場が消えた */
   snapTol: 0.004,
   lostTol: 0.05,
-} as const;
+  /**
+   * 接地の足運び（B）の見た目（開発用設定ボード「カニの脚・歩行」）：lift = 踏み替えで足先を持ち上げる高さ（m。歩き）・
+   * liftRun = 速さ 1 m/秒ごとに足す高さ・liftMax = 持ち上げの上限・swingFrac = 踏み替えの時間（半周期に対する割合。小さいほど
+   * 接地している時間が長い）。体から足先が離れる量は歩幅（strideMin / strideK / strideMax）で決まる
+   */
+  lift: 0.03,
+  liftRun: 0.006,
+  liftMax: 0.05,
+  swingFrac: 0.8,
+};
 
 /** 歩行の周期の組（0 = 右 1・右 3・左 2・左 4、1 = その逆） */
 const groupOf = (k: number) => ((k % 4) + (k < 4 ? 0 : 1)) % 2;
@@ -294,7 +303,7 @@ export class CrabFeet {
     // ハイブリッド：歩いている間は、従来の足運び A の歩幅・位相に合わせる（A と B を混ぜても、同じ組の脚が同じ時に上がる）
     const synced = !!sync && speed > GAIT.moveV;
     if (synced) S = sync!.stride;
-    const dur = Math.max(GAIT.swingMin, Math.min(GAIT.swingMax, veff > 1e-3 ? (S / veff) * 0.92 : GAIT.swingMax));
+    const dur = Math.max(GAIT.swingMin, Math.min(GAIT.swingMax, veff > 1e-3 ? (S / veff) * GAIT.swingFrac : GAIT.swingMax));
     // 先読み：踏み替えを始める時に探す所は、理想の位置（休みの位置）より、踏み替えの間に胴体が進む分 + 接地の間に進む分の半分だけ前
     // （= 接地の間、足先が理想の位置の前後に同じだけ振れる）。止まっている間は 0
     const T = veff > 1e-3 ? (2 * S) / veff : 1;
@@ -302,7 +311,7 @@ export class CrabFeet {
     const vlL = Math.hypot(vl[0], vl[1]) || 1;
     const leadW: V3 = [0, 0, 0];
     for (let j = 0; j < 3; j++) leadW[j] = (side[j] * vl[0] + fwd[j] * vl[1]) / vlL * lead;
-    const lift = 0.04 + Math.min(0.035, speed * 0.008);
+    const lift = Math.min(GAIT.liftMax, GAIT.lift + speed * GAIT.liftRun);
     // 付け根・理想の位置（休みの位置。先読みは探すときだけ足す）
     for (const sx of [1, -1] as const) {
       legs.forEach((L, i) => {
