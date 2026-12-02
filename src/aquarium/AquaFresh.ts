@@ -46,6 +46,7 @@ export const SPECIES = {
   mayfly: { name: 'カゲロウの幼虫', model: '石の下の平たいカゲロウ（ヒラタカゲロウなど）', habitat: ['fresh'] },
   snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'] },
   planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'] },
+  crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'] },
 } as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[] }>;
 export type SpeciesId = keyof typeof SPECIES;
 

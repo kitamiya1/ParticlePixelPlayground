@@ -28,6 +28,8 @@ export interface PadActions {
   focusDash?: () => void;
   /** 通常モードのハサミの方式 A ↔ B */
   toggleClawStyle?: () => void;
+  /** 自切：外敵に挟まれている脚・ハサミを切り離す */
+  autotomy?: () => void;
 }
 
 /** ハサミ集中モードでのパッドの値（main の focusCtls が読む） */
@@ -217,6 +219,7 @@ export class AquaGamepad {
     if (on('zoomOut')) I.wheel += 4 * dt;
     if (fired('camReset')) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
+    if (fired('autotomy')) this.act.autotomy?.();
     if (fired('help')) this.act.toggleHelp();
     if (fired('gripLockL')) {
       this.lockL = !this.lockL;

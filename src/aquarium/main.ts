@@ -66,6 +66,9 @@ import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FallErosion } from './AquaFall';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
+import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
+import { EnemySystem } from './AquaEnemy';
+import { LIMB_IDS, LIMB_LABEL, LIMB_TUNE } from './AquaLimbs';
 
 /** いまの水槽の id（保存データの tanks の鍵。将来の隣の水槽は別の id） */
 const HOME_TANK = 'home';
@@ -362,8 +365,9 @@ async function boot() {
   const sheds: Prop[] = [];
   let shedN = 0;
   // （描くのは AquariumRenderer の抜け殻の描画：操作しているカニのメッシュ・脱皮したときの姿勢。読み込んだ殻は立ち止まった姿勢）
-  const addShed = (x: number, y: number, z: number, scale: number, yaw: number, q?: readonly number[]): Prop => {
+  const addShed = (x: number, y: number, z: number, scale: number, yaw: number, q?: readonly number[], miss = 0): Prop => {
     const pr = props.add(`molt${shedN++}`, 'molt', x, z, y + 0.3, scale, yaw);
+    pr.miss = miss;
     if (q) props.place(pr, [x, y, z], q);
     sheds.push(pr);
     const max = Math.max(1, Math.round(GROWTH_TUNE.shedMax));
@@ -392,6 +396,29 @@ async function boot() {
       if (k2 >= 0) G.creatures[k2] = to.grip2;
     }
   };
+  // ---------------- 外敵（アメリカザリガニ）と部位欠損（AquaEnemy・AquaCrayfish・AquaLimbs） ----------------
+  // 淡水の水槽の柱の岩の根元に住処。スタート地点・巣穴・発見物・積み木の検証エリアからは離す
+  const enemy = new EnemySystem({
+    world, view, crab, rig, props, grabR: grab, grabL,
+    shape: () => shape,
+    soft: () => growth.soft,
+    size: () => growth.size * model.legacyScale,
+    toast: (m) => toast(m),
+    sound: (k, pan) => {
+      if (k === 'grab') audio.clawShut(pan, true);
+      else if (k === 'slip') audio.slip();
+      else if (k === 'tear' || k === 'cut') audio.tear();
+      else if (k === 'threat') audio.clawTouch('shell', pan, 0.35);
+      else audio.bubble(undefined, 0.2);
+    },
+    vibrate: (ms) => vibrate(ms),
+  }, [
+    { x: world.spawn.x, z: world.spawn.z, r: 4 },
+    { x: BURROW_XZ[0], z: BURROW_XZ[1], r: 2.5 },
+    { x: BLOCKS_XZ[0], z: BLOCKS_XZ[1], r: 2.5 },
+    ...finds.map((f) => ({ x: f.pos[0], z: f.pos[2], r: 0.9 })),
+  ]);
+  const limbs = enemy.limbs;
   // ---------------- 食事（AquaEat）：挟んだ物を口元へ運んで食べる・栄養 ----------------
   // 岩・流木の水中の苔（藻）は、岩をつかんだまま「食べる」でむしり取れる（むしった跡はしばらくして生え戻る）
   const algae = new AlgaeBeds(view.surfel, plants.set.pos, plants.tag, weeds);
@@ -581,8 +608,8 @@ async function boot() {
     ? `<p>左のスティックで歩く。右のボタンは絵のとおり：跳ぶ・ダッシュ・掘る（切り替えで盛る。何かを挟んでいる間は 食べる）・ハサミ（たたくと閉じる / もう一度で開く。スティックの上の小さい方は左のハサミ）・視点（長押しで一覧）。右上の「集中」で左右の腕を自由に動かすハサミ集中モード。画面をドラッグで見回す。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`
     : `<p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 歩く・<kbd>Shift</kbd> 走る・<kbd>Space</kbd> 跳ぶ・<kbd>F</kbd> 掘る・<kbd>E</kbd> / <kbd>Q</kbd> 押している間 右 / 左のハサミで挟む（挟んだまま <kbd>F</kbd> 食べる）・<kbd>Tab</kbd> ハサミ集中モード・<kbd>V</kbd> 視点（長押しで一覧）。ドラッグで見回し、ホイールでズーム。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`;
   const helpFull = touch
-    ? `<ul><li>ボタンの絵：地面から上への矢印 ジャンプ、流れる線と » ダッシュ、くぼみへ↓と砂粒 掘る（砂山へ↓ は盛る。水草を挟んでいる間は 切れ目 = ちぎる・根と↑ = 抜く）、カニのハサミ 挟む（閉じた絵 = 挟んでいる）、いまの視点の絵 視点の切り替え、小さな横長 掘る ↔ 盛る。「🔊」の欄の「ボタンの名前を表示」で名前も出せる</li><li>左スティック：移動。ダッシュ：押している間</li><li>ジャンプ：水中で跳ぶ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li>脱皮：栄養がたまると右上に「脱皮する」が出る。押すと脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>壁登り：岩・流木・土の壁へスティックを倒し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（張り出しへはその向きへ押し続けると回り込む。跳んで天井に触れるとつかまる。ジャンプで離れる。「案内を出す」にすると、逆さの間はカニの横の矢印がスティック↑の向き）</li><li>掘る：押している間 前の砂を掘る。押したまま指をずらすと、その向き（上・下・左右・斜め）を掘る。掘りながらスティックで好きな向きへ動ける</li><li>盛る：「掘る」ボタンの上の切り替えで「盛る」にすると、同じボタンで手持ちの砂を置ける（押している間 少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>画面ドラッグ：視点の回転。2 本指：カメラのズーム</li><li>視点：短く押すと 三人称 → 肩越し → 自由追従 → ガラス越し（水槽の外から地下の穴を観察）→ 箱庭 → 三人称 の順に切り替わり、切り替えた視点の名前が少しだけ出る。長押しで視点の一覧（いまの視点に印。押したまま指を滑らせて離すか、たたいて選ぶ。「従来」も一覧から）</li><li>挟む：1 回たたくと右の大きなハサミを閉じ（ボタンが明るく「離す」になる）、もう一度たたくと開く。閉じたままジャンプ・ダッシュ・移動・視点の操作ができる。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほど大きくしなって抵抗し、カニが引き戻される。離すとビヨーンと戻る。引くだけでは抜けない：引っ張りすぎるとハサミが滑る。挟んだまま「掘る」ボタン（ちぎる / 抜くの絵になる）を押すと、高い所を挟んだテープ状の葉・有茎草はちぎれ、それ以外は引っ張っている間だけ根元から抜ける。抜いた・ちぎった草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる（暴れて逃げることもある）。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。閉じたまま近くの物へ寄ると、ハサミがそちらを向いて挟む。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>左のハサミ：スティックの上の小さい「挟む」（たたくと閉じる / もう一度で開く）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li>ハサミ集中モード：右上の「集中」で入る（「通常へ」で戻る）。カニはその場に留まり、左のスティック = 左の腕・右のスティック = 右の腕。それぞれのスティックの上の外側のボタンを押している間 そのハサミを閉じる（人差し指で押せる。「🔊」の欄でたたいて切り替える方式にもできる）。スティックの内側の細いつまみを上下にずらすと高さ。「動かし方」で腕の動かし方を切り替え。「視点」で 見下ろす ↔ 一人称（カニの目線）。画面のドラッグ 視点・2 本指 ズーム。挟んでいる物は切り替えても落とさない。たたいて切り替える方式では、スティックを素早くたたくとその側のハサミを開閉できる（2 本の親指だけで遊べる）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る（逆で反時計回り）。挟んでいる間はボタンとスティックの輪が太くなる</li><li>引っこ抜く：巣穴から見えている触角を「挟む」で挟み（閉じたまま穴へ近づくと、ハサミが触角を向く）、スティックで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎるとハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく</li><li>食べる：ハサミで挟んだまま「掘る」ボタン（食べるの絵になる）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。「挟む」を開くと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに「挟む」を開けば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>仲間：右上のボタンで「呼ぶ（同行）/ 自由に暮らす」を切り替え</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li>右上の「？」：この説明</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li>左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録など（× で閉じる）</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`
-    : `<ul><li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Shift</kbd> 走る</li><li><kbd>Space</kbd> 水中でジャンプ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li><kbd>N</kbd> または右上の「脱皮する」：栄養がたまると脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>壁登り：岩・流木・土の壁へ押し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（跳んで・泳いで天井に触れても張り付く。<kbd>Space</kbd> で離れる）</li><li><kbd>F</kbd> 長押し：掘る（押したままマウスを動かすと上下左右・斜めを狙う。掘りながら <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で好きな向きへ動ける）</li><li>右ボタンを押したままドラッグ：その向きを掘る</li><li><kbd>G</kbd> 掘る ↔ 盛る の切り替え。盛るのときは <kbd>F</kbd> 長押しで手持ちの砂を置く（少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>ドラッグ：視点回転　ホイール：ズーム</li><li><kbd>V</kbd> 次の視点（三人称 → 肩越し → 自由追従 → ガラス越し → 箱庭。ガラス越しはガラス際まで掘った穴を外から観察）。<kbd>V</kbd> 長押しで視点の一覧（<kbd>1</kbd>〜<kbd>6</kbd> かクリックで選ぶ・<kbd>Esc</kbd> で閉じる）　<kbd>C</kbd> 肩越し ↔ 三人称　<kbd>R</kbd> スタート地点へ</li><li><kbd>E</kbd> 押している間：右の大きなハサミを閉じて、届く所の小石・貝殻を挟む（離すと放す）。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほどしなって抵抗し、離すとビヨーンと戻る。引くだけでは抜けない。挟んだまま <kbd>F</kbd> で、高い所を挟んだ葉はちぎれ、それ以外は引っ張りながらなら根元から抜ける。抜いた草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる。押したままマウスを動かすと腕（ハサミ）の向きを右・左・上・下へ変えられる。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>引っこ抜く：巣穴から見えている触角を <kbd>E</kbd> で挟み、押したまま <kbd>S</kbd> などで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎる（<kbd>Shift</kbd> で急に引く等）とハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく　<kbd>B</kbd> 仲間を呼ぶ / 自由に暮らす（右上のボタンでも。以前の <kbd>Q</kbd> は左のハサミになった）</li><li><kbd>Q</kbd> 押している間：左の小さなハサミで挟む（<kbd>E</kbd> の右と同じ。押したままマウスを動かすと左の腕だけ向きを変える）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li><kbd>Tab</kbd> ハサミ集中モード（右上の「集中」でも。<kbd>Tab</kbd> / <kbd>Esc</kbd> で戻る）：カニはその場に留まり、左右の腕を別々に動かす。<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 左の腕・<kbd>Q</kbd> / <kbd>E</kbd> 左の高さ・<kbd>Z</kbd> / <kbd>X</kbd> 左の手首・左 <kbd>Shift</kbd> 押している間 左を閉じる。マウス 右の腕（方向キーでも）・左ボタン 押している間 右を閉じる・右ボタンを押したまま上下 右の高さ（左右で手首）。中ボタンのドラッグ 視点・ホイール ズーム・<kbd>M</kbd> 腕の動かし方（面に沿う / 床に沿う＋高さ / 画面に沿う）・<kbd>V</kbd> 視点（見下ろす ↔ 一人称）。挟んでいる物は切り替えても落とさない（押し直すまで持っている）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る</li><li>食べる：<kbd>E</kbd> で挟んだまま <kbd>F</kbd>（またはマウスの右ボタン）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。<kbd>E</kbd> を離すと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに <kbd>E</kbd> を離せば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li><kbd>H</kbd> または右上の「？」：この説明の表示 / 非表示</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li><kbd>I</kbd> または左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録などの表示 / 非表示</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。見晴らしの良い所で立ち止まると景色を眺めます。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`;
+    ? `<ul><li>ボタンの絵：地面から上への矢印 ジャンプ、流れる線と » ダッシュ、くぼみへ↓と砂粒 掘る（砂山へ↓ は盛る。水草を挟んでいる間は 切れ目 = ちぎる・根と↑ = 抜く）、カニのハサミ 挟む（閉じた絵 = 挟んでいる）、いまの視点の絵 視点の切り替え、小さな横長 掘る ↔ 盛る。「🔊」の欄の「ボタンの名前を表示」で名前も出せる</li><li>左スティック：移動。ダッシュ：押している間</li><li>ジャンプ：水中で跳ぶ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li>脱皮：栄養がたまると右上に「脱皮する」が出る。押すと脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>壁登り：岩・流木・土の壁へスティックを倒し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（張り出しへはその向きへ押し続けると回り込む。跳んで天井に触れるとつかまる。ジャンプで離れる。「案内を出す」にすると、逆さの間はカニの横の矢印がスティック↑の向き）</li><li>掘る：押している間 前の砂を掘る。押したまま指をずらすと、その向き（上・下・左右・斜め）を掘る。掘りながらスティックで好きな向きへ動ける</li><li>盛る：「掘る」ボタンの上の切り替えで「盛る」にすると、同じボタンで手持ちの砂を置ける（押している間 少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>画面ドラッグ：視点の回転。2 本指：カメラのズーム</li><li>視点：短く押すと 三人称 → 肩越し → 自由追従 → ガラス越し（水槽の外から地下の穴を観察）→ 箱庭 → 三人称 の順に切り替わり、切り替えた視点の名前が少しだけ出る。長押しで視点の一覧（いまの視点に印。押したまま指を滑らせて離すか、たたいて選ぶ。「従来」も一覧から）</li><li>挟む：1 回たたくと右の大きなハサミを閉じ（ボタンが明るく「離す」になる）、もう一度たたくと開く。閉じたままジャンプ・ダッシュ・移動・視点の操作ができる。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほど大きくしなって抵抗し、カニが引き戻される。離すとビヨーンと戻る。引くだけでは抜けない：引っ張りすぎるとハサミが滑る。挟んだまま「掘る」ボタン（ちぎる / 抜くの絵になる）を押すと、高い所を挟んだテープ状の葉・有茎草はちぎれ、それ以外は引っ張っている間だけ根元から抜ける。抜いた・ちぎった草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる（暴れて逃げることもある）。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。閉じたまま近くの物へ寄ると、ハサミがそちらを向いて挟む。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>左のハサミ：スティックの上の小さい「挟む」（たたくと閉じる / もう一度で開く）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li>ハサミ集中モード：右上の「集中」で入る（「通常へ」で戻る）。カニはその場に留まり、左のスティック = 左の腕・右のスティック = 右の腕。それぞれのスティックの上の外側のボタンを押している間 そのハサミを閉じる（人差し指で押せる。「🔊」の欄でたたいて切り替える方式にもできる）。スティックの内側の細いつまみを上下にずらすと高さ。「動かし方」で腕の動かし方を切り替え。「視点」で 見下ろす ↔ 一人称（カニの目線）。画面のドラッグ 視点・2 本指 ズーム。挟んでいる物は切り替えても落とさない。たたいて切り替える方式では、スティックを素早くたたくとその側のハサミを開閉できる（2 本の親指だけで遊べる）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る（逆で反時計回り）。挟んでいる間はボタンとスティックの輪が太くなる</li><li>引っこ抜く：巣穴から見えている触角を「挟む」で挟み（閉じたまま穴へ近づくと、ハサミが触角を向く）、スティックで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎるとハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく</li><li>食べる：ハサミで挟んだまま「掘る」ボタン（食べるの絵になる）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。「挟む」を開くと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに「挟む」を開けば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>仲間：右上のボタンで「呼ぶ（同行）/ 自由に暮らす」を切り替え</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li>右上の「？」：この説明</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li>左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録など（× で閉じる）</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`
+    : `<ul><li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Shift</kbd> 走る</li><li><kbd>Space</kbd> 水中でジャンプ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li><kbd>N</kbd> または右上の「脱皮する」：栄養がたまると脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>壁登り：岩・流木・土の壁へ押し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（跳んで・泳いで天井に触れても張り付く。<kbd>Space</kbd> で離れる）</li><li><kbd>F</kbd> 長押し：掘る（押したままマウスを動かすと上下左右・斜めを狙う。掘りながら <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で好きな向きへ動ける）</li><li>右ボタンを押したままドラッグ：その向きを掘る</li><li><kbd>G</kbd> 掘る ↔ 盛る の切り替え。盛るのときは <kbd>F</kbd> 長押しで手持ちの砂を置く（少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>ドラッグ：視点回転　ホイール：ズーム</li><li><kbd>V</kbd> 次の視点（三人称 → 肩越し → 自由追従 → ガラス越し → 箱庭。ガラス越しはガラス際まで掘った穴を外から観察）。<kbd>V</kbd> 長押しで視点の一覧（<kbd>1</kbd>〜<kbd>6</kbd> かクリックで選ぶ・<kbd>Esc</kbd> で閉じる）　<kbd>C</kbd> 肩越し ↔ 三人称　<kbd>R</kbd> スタート地点へ</li><li><kbd>E</kbd> 押している間：右の大きなハサミを閉じて、届く所の小石・貝殻を挟む（離すと放す）。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほどしなって抵抗し、離すとビヨーンと戻る。引くだけでは抜けない。挟んだまま <kbd>F</kbd> で、高い所を挟んだ葉はちぎれ、それ以外は引っ張りながらなら根元から抜ける。抜いた草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる。押したままマウスを動かすと腕（ハサミ）の向きを右・左・上・下へ変えられる。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>引っこ抜く：巣穴から見えている触角を <kbd>E</kbd> で挟み、押したまま <kbd>S</kbd> などで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎる（<kbd>Shift</kbd> で急に引く等）とハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく　<kbd>B</kbd> 仲間を呼ぶ / 自由に暮らす（右上のボタンでも。以前の <kbd>Q</kbd> は左のハサミになった）</li><li><kbd>Q</kbd> 押している間：左の小さなハサミで挟む（<kbd>E</kbd> の右と同じ。押したままマウスを動かすと左の腕だけ向きを変える）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li><kbd>Tab</kbd> ハサミ集中モード（右上の「集中」でも。<kbd>Tab</kbd> / <kbd>Esc</kbd> で戻る）：カニはその場に留まり、左右の腕を別々に動かす。<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 左の腕・<kbd>Q</kbd> / <kbd>E</kbd> 左の高さ・<kbd>Z</kbd> / <kbd>X</kbd> 左の手首・左 <kbd>Shift</kbd> 押している間 左を閉じる。マウス 右の腕（方向キーでも）・左ボタン 押している間 右を閉じる・右ボタンを押したまま上下 右の高さ（左右で手首）。中ボタンのドラッグ 視点・ホイール ズーム・<kbd>M</kbd> 腕の動かし方（面に沿う / 床に沿う＋高さ / 画面に沿う）・<kbd>V</kbd> 視点（見下ろす ↔ 一人称）。挟んでいる物は切り替えても落とさない（押し直すまで持っている）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る</li><li>食べる：<kbd>E</kbd> で挟んだまま <kbd>F</kbd>（またはマウスの右ボタン）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。<kbd>E</kbd> を離すと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに <kbd>E</kbd> を離せば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li><kbd>H</kbd> または右上の「？」：この説明の表示 / 非表示</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li><kbd>I</kbd> または左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録などの表示 / 非表示</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。見晴らしの良い所で立ち止まると景色を眺めます。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`;
   let help: HelpPanel | null = null;
   const marker = document.createElement('div');
   marker.id = 'crab-marker';
@@ -661,6 +688,8 @@ async function boot() {
   const toggleClose = () => setView(camera.view === 'close' ? camera.style : 'close');
   input.onPress('KeyC', toggleClose);
   input.onPress('KeyH', () => help?.toggle());
+  // 自切（外敵に挟まれた脚・ハサミを切り離す）
+  input.onPress('KeyT', () => enemy.autotomy());
   input.onPress('KeyI', () => hud.toggle());
   input.onPress('KeyR', () => {
     setFocus(false);
@@ -860,8 +889,11 @@ async function boot() {
     // 脱皮・成長（版 5）：段階・ソフトシェル・能力・抜け殻
     if (d.player.growth) {
       growth.restore(d.player.growth);
-      for (const sh of d.player.growth.sheds) addShed(sh.x, sh.y, sh.z, sh.s, 0, sh.q);
+      for (const sh of d.player.growth.sheds) addShed(sh.x, sh.y, sh.z, sh.s, 0, sh.q, sh.miss ?? 0);
     }
+    // 部位欠損（版 6）：失っている歩脚・ハサミ
+    limbs.restoreSave(d.player.limbs, eat.nutrition.total);
+    enemy.applyLimbs();
     setGrowthScale(growth.size);
     if (tank) life.restoreEaten(tank.food.critters);
     // 積み木の検証エリア（版 4）：置いた・組み立てた位置と向き
@@ -905,7 +937,7 @@ async function boot() {
   if (bootToast && !noSave) setTimeout(() => toast(bootToast), 600);
   // 掘った・盛った砂の量を測っている途中なら測り終えてから集める（保存する地形と手持ちの砂が食い違わない）
   // 脱皮の演出の途中で保存するときは、脱皮を終えた後の状態として書く（抜け殻は置いた所）
-  const growthSave = (): GrowthSave => growth.toSave(sheds.map((p) => ({ x: p.p[0], y: p.p[1], z: p.p[2], q: [p.q[0], p.q[1], p.q[2], p.q[3]] as [number, number, number, number], s: p.scale })));
+  const growthSave = (): GrowthSave => growth.toSave(sheds.map((p) => ({ x: p.p[0], y: p.p[1], z: p.p[2], q: [p.q[0], p.q[1], p.q[2], p.q[3]] as [number, number, number, number], s: p.scale, ...(p.miss ? { miss: p.miss } : {}) })));
   const gather = (): SaveData => (world.dig.measureStep(Infinity), {
     format: SAVE_FORMAT,
     version: SAVE_VERSION,
@@ -915,7 +947,7 @@ async function boot() {
     // 世代と識別子は SaveStore が書くときに付ける
     rev: 0,
     saveId: '',
-    player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave() },
+    player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
     tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: blocksToSave(blocks) } },
     buddies: [buddy.saveData().save, ...worms.toSave()],
@@ -976,16 +1008,28 @@ async function boot() {
   moltBtn.textContent = '脱皮する';
   moltBtn.style.display = 'none';
   menu.insertBefore(moltBtn, menu.firstChild);
-  /** 脱皮の演出：進み（0..1、-1 = していない）・前後の大きさ・残した殻 */
-  const molt = { t: -1, from: 1, to: 1, shed: null as Prop | null };
+  // 自切（外敵に挟まれている間だけ出る。PC は T キー・パッドは LB+Y）
+  const cutBtn = document.createElement('button');
+  cutBtn.type = 'button';
+  cutBtn.className = 'menu-btn molt cut';
+  cutBtn.textContent = '自切';
+  cutBtn.style.display = 'none';
+  menu.insertBefore(cutBtn, menu.firstChild);
+  cutBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  cutBtn.addEventListener('click', () => enemy.autotomy());
+  /** 再生のための脱皮（部位が欠けていて、大きくなる脱皮はまだ・もうできない）ができるか */
+  const canRegenMolt = () => limbs.canRegen(eat.nutrition.total) && growth.soft <= 0 && growth.molting < 0;
+  /** 脱皮の演出：進み（0..1、-1 = していない）・前後の大きさ・残した殻・再生だけの脱皮か・戻った部位 */
+  const molt = { t: -1, from: 1, to: 1, shed: null as Prop | null, regenOnly: false, regen: [] as string[] };
   const startMolt = (force = false) => {
     if (molt.t >= 0) return;
-    if (!force && !growth.canMolt(eat.nutrition.total)) {
+    const grow = growth.canMolt(eat.nutrition.total) || (force && growth.molts < MOLT_AT.length);
+    if (!force && !grow && !canRegenMolt()) {
       const why = growth.whyNot(eat.nutrition.total);
-      if (why) toast(`まだ脱皮できない（${why}）`);
+      if (why) toast(`まだ脱皮できない（${limbs.anyLost && why === 'これ以上は大きくなれない' ? `再生の脱皮には、前の脱皮から栄養 ${Math.floor(eat.nutrition.total - limbs.regenFrom)} / ${LIMB_TUNE.regenNutrition}` : why}）`);
       return;
     }
-    if (growth.molts >= MOLT_AT.length) return;
+    if (!grow && !limbs.anyLost && !force) return;
     if (crab.climbing || (!crab.grounded && crab.submerged < 0.5) || crab.region === 'drain' || crab.region === 'return') {
       toast('足元の落ち着いた所で脱皮しよう');
       return;
@@ -997,7 +1041,8 @@ async function boot() {
     touchUi?.setGrabLatched(false);
     touchUi?.setGrabLatched(false, 'L');
     molt.from = growth.size;
-    growth.molts++;
+    molt.regenOnly = !grow;
+    if (grow) growth.molts++;
     molt.to = growth.size;
     growth.molting = 0;
     growth.soft = 0;
@@ -1022,8 +1067,10 @@ async function boot() {
       //    （殻と同じ形の体は殻の内側に隠れて見える：殻を手前に描く。AquariumRenderer の抜け殻の描画）
       const scale = molt.from * model.legacyScale;
       const snap = view.snapshotShed(crab.y, scale);
-      molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat);
+      // （脱皮の前に失っていた部位は、殻にも無い。新しい体では戻る）
+      molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat, view.crabMiss);
       molt.shed.fixed = true;
+      molt.regen = enemy.regenerate(eat.nutrition.total);
       view.setShedPose(molt.shed, snap.pose, 0);
       growth.soft = 1;
     }
@@ -1044,7 +1091,9 @@ async function boot() {
       molt.shed = null;
       growth.applyMul();
       saver.markImportant();
-      toast(`脱皮して大きくなった（${growth.molts} 回目）。殻が柔らかい間は、狭い所を通れる`);
+      const back = molt.regen.length ? `失っていた${molt.regen.map((id) => LIMB_LABEL[id as keyof typeof LIMB_LABEL]).join('・')}が戻った。` : '';
+      toast(molt.regenOnly ? `脱皮した。${back}殻が柔らかい間は抵抗が弱い` : `脱皮して大きくなった（${growth.molts} 回目）。${back}殻が柔らかい間は、狭い所を通れる`);
+      molt.regen = [];
     }
     return true;
   };
@@ -1097,6 +1146,7 @@ async function boot() {
       padDashReady = time + T.dashCool + T.dashDist / T.dashSpeed;
       crab.dash(Math.sin(crab.heading), Math.cos(crab.heading), T.dashSpeed, T.dashDist / T.dashSpeed);
     },
+    autotomy: () => enemy.autotomy(),
     toggleClawStyle: () => {
       const v = PAD_TUNE.clawStyle ? 0 : 1;
       if (dev.defs.has('pad.clawStyle')) dev.set('pad.clawStyle', v, 'ハサミの方式');
@@ -1954,6 +2004,7 @@ async function boot() {
     life.fishOn = livesHere('fish');
     life.shrimpOn = livesHere('shrimp');
     fresh.on = livesHere('caddis');
+    enemy.envOn = livesHere('crayfish');
     for (const G of [grab, grabL]) {
       const c = G.holdingCreature;
       if ((c === buddy.tug && buddy.absent) || worms.worms.some((w) => w === c && w.absent)) G.release();
@@ -1962,6 +2013,27 @@ async function boot() {
   };
   registerFreshTunables(dev, applyEnv, AquaLife.RESPAWN);
   applyEnv();
+  // 外敵（ザリガニの体・行動・捕獲と脱出）と部位欠損の調整（形を変えたら次のフレームでメッシュを作り直す：CrayView.sync）
+  registerCrayTunables(dev, () => {});
+  const LC = '部位欠損と再生';
+  dev.bind(LIMB_TUNE, 'limb', {
+    breakForce: { label: '部位が傷み始める力', cat: LC, min: 1, max: 60, step: 0.5, unit: 'N', desc: 'ザリガニに挟まれて引かれる力がこれを越えると傷みが溜まり、取れる（ソフトシェルの間は下の倍率）' },
+    breakTime: { label: '取れるまでの時間（越えた量が同じとき）', cat: LC, min: 0.1, max: 10, step: 0.1, unit: '秒' },
+    softMul: { label: 'ソフトシェルの傷み始める力の倍率', cat: LC, min: 0.1, max: 1, step: 0.05, unit: '倍' },
+    heal: { label: '力が抜けている間に傷みが戻る速さ', cat: LC, min: 0, max: 2, step: 0.05, unit: '/秒' },
+    legSpeed: { label: '歩脚 1 本ごとの速さの低下', cat: LC, min: 0, max: 0.2, step: 0.01, apply: () => limbs.applyMul() },
+    sideSpeed: { label: '片側が 2 本以下のときの追加の低下', cat: LC, min: 0, max: 0.4, step: 0.01, apply: () => limbs.applyMul() },
+    minSpeed: { label: '速さの下限', cat: LC, min: 0.1, max: 1, step: 0.05, apply: () => limbs.applyMul() },
+    legStep: { label: '歩脚 1 本ごとの段を越える高さの低下', cat: LC, min: 0, max: 0.2, step: 0.01, apply: () => limbs.applyMul() },
+    climbSide: { label: '壁に張り付くのに要る片側の脚の数', cat: LC, min: 0, max: 4, step: 1, kind: 'int', apply: () => limbs.applyMul() },
+    climbPerLeg: { label: '歩脚 1 本ごとの登る速さの低下', cat: LC, min: 0, max: 0.3, step: 0.01, apply: () => limbs.applyMul() },
+    tilt: { label: '左右の脚の差 1 本あたりの傾き', cat: LC, min: 0, max: 0.2, step: 0.01, unit: 'rad', apply: () => limbs.applyMul() },
+    pullPerLeg: { label: '歩脚 1 本ごとの引く力の低下', cat: LC, min: 0, max: 0.2, step: 0.01, apply: () => limbs.applyMul() },
+    pieceMax: { label: '切れた部位の物の数の上限', cat: LC, min: 1, max: 20, step: 1, kind: 'int' },
+    pieceLife: { label: '切れた部位の物が残る時間', cat: LC, min: 5, max: 600, step: 5, unit: '秒' },
+    regenNutrition: { label: '再生の脱皮に要る栄養（前の脱皮から）', cat: LC, min: 0, max: 100, step: 1 },
+    grazeRate: { label: '両方のハサミが無いときについばむ栄養', cat: LC, min: 0, max: 3, step: 0.05, unit: '/秒' },
+  });
   // 画質の段階：開発用設定ボードの「標準」を差し替える（ボードで変えた値はそのまま）
   uiPrefs.onChange((p) => {
     dev.rebase(QUALITY_PROFILE[p.quality]);
@@ -1989,6 +2061,7 @@ async function boot() {
         if (i >= 0) G.creatures.splice(i, 1);
       }
     },
+    enemyDraw: (D) => enemy.drawDebug(D),
     buddyTest: (on) => {
       if (on && buddy.absent) {
         buddy.saveSnap ??= buddy.saveData();
@@ -2102,6 +2175,51 @@ async function boot() {
       `能力：${(Object.keys(ABILITY) as AbilityKey[]).map((k) => `${ABILITY_LABEL[k]} ${ABILITY[k] ? '有' : '無'}`).join('・')}・抜け殻 ${sheds.length}・頂上 ${flags[FLAG_SUMMIT] ? '到達' : '未到達'}`,
     ].join(String.fromCharCode(10));
   };
+  // 開発用設定ボードの「外敵」の欄：ザリガニの出す / 消す・住処へ戻す・近くへ移す・空腹、部位の欠損 / 再生のテスト、状態の表示
+  let enemyInfo: HTMLElement | null = null;
+  const enemyTest = (fn: () => void) => () => {
+    fn();
+    dbgCtx.stopSave('外敵・部位欠損のテスト操作');
+  };
+  const mountEnemyTab = (el: HTMLElement) => {
+    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。調整値は「調整」の「外敵：…」「部位欠損と再生」、図は「デバッグ表示」の「外敵（ザリガニ）…」。一時停止・コマ送りは「テスト」の欄。</p><pre class="db-growth"></pre><div class="db-bar db-ebtns"></div><div class="db-bar db-lbtns"></div>`;
+    enemyInfo = el.querySelector('.db-growth');
+    const btn = (bar: Element, label: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      bar.appendChild(b);
+    };
+    const eb = el.querySelector('.db-ebtns')!, lb = el.querySelector('.db-lbtns')!;
+    btn(eb, 'ザリガニを出す', enemyTest(() => (enemy.testOn = true)));
+    btn(eb, 'ザリガニを消す', enemyTest(() => (enemy.testOn = false)));
+    btn(eb, '環境に任せる', () => (enemy.testOn = null));
+    btn(eb, '住処へ戻す（リセット）', enemyTest(() => enemy.reset()));
+    btn(eb, 'カニの前へ移す', enemyTest(() => {
+      const cf = enemy.cf, h = crab.heading, d = 1.3;
+      cf.x = crab.x + Math.sin(h) * d;
+      cf.z = crab.z + Math.cos(h) * d;
+      cf.y = world.surfaceBelow(cf.x, crab.y + 1, cf.z);
+      cf.heading = h + Math.PI;
+      cf.cooldown = 0;
+    }));
+    btn(eb, '空腹にする', enemyTest(() => {
+      enemy.cf.hunger = 1;
+      enemy.cf.cooldown = 0;
+    }));
+    btn(eb, '放させる', enemyTest(() => enemy.cf.releaseAll('debug')));
+    btn(eb, '自切', enemyTest(() => enemy.autotomy() || toast('挟まれている脚・ハサミがありません')));
+    for (const id of LIMB_IDS) btn(lb, `${LIMB_LABEL[id]}：失う / 戻す`, enemyTest(() => (limbs.has(id) ? enemy.debugLose(id) : enemy.debugRestore(id))));
+    btn(lb, '全部戻す', enemyTest(() => enemy.debugRestore('all')));
+    btn(lb, '再生の脱皮の栄養を満たす', enemyTest(() => (eat.nutrition.total = Math.max(eat.nutrition.total, limbs.regenFrom + LIMB_TUNE.regenNutrition))));
+    btn(lb, 'ソフトシェルにする', enemyTest(() => (growth.soft = 1)));
+    btn(lb, '硬くする', enemyTest(() => (growth.soft = 0)));
+    btn(lb, '保存せずに読み込み直す', () => dbgCtx.reloadNoSave());
+  };
+  const enemyTabTick = () => {
+    if (enemyInfo) enemyInfo.textContent = `${enemy.debugText()}\nザリガニの大きさ ${CRAY_TUNE.size.toFixed(2)} 倍・三角形 ${enemy.view.triCount.toLocaleString('ja-JP')}`;
+  };
   const dbgTools = devOn ? new DebugTools(dbgCtx) : null;
   const dbgOverlay = devOn ? new DebugOverlay(dbgCtx) : null;
   if (dbgTools) dbgTools.time = () => time;
@@ -2116,6 +2234,7 @@ async function boot() {
           crab: { x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, state: crab.state, region: crab.region, climbing: crab.climbing },
           focus: focus.snapshot(), camera: { view: camera.view, mode: camera.mode, fp: camera.fpW, yaw: camera.yaw },
           grab: { R: { state: grab.state, held: grab.held?.name ?? null, warn: grab.warn }, L: { state: grabL.state, held: grabL.held?.name ?? null, warn: grabL.warn } },
+          enemy: { state: enemy.cf.state, present: enemy.cf.present, x: enemy.cf.x, z: enemy.cf.z, hold: enemy.cf.claws.map((k) => k.hold), force: enemy.tug.force }, limbsLost: limbs.lost,
           eat: eat.phase, nutrition: eat.nutrition.total, sand: crab.sandHeld, holes: world.dig.count, save: saver.state, prefs: uiPrefs.prefs, autoQuality: { ...autoQ },
           debug: { paused: dbgPaused, saveStopped: dbgSaveStop, spawned: dbgTools?.spawned.map((s) => s.label) ?? [] },
           // 直近の操作入力と内部状態（10 回 / 秒・30 秒分。cols の順の配列）とボードの操作
@@ -2145,7 +2264,7 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }],
+        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
@@ -2297,6 +2416,12 @@ async function boot() {
       digWas = digNow;
       // 食事（前のフレームの食べる動き）を姿勢・鋏へ
       syncFeed();
+      // 両方のハサミが無い：掘るボタンを押している間、口で底・岩の表面の餌をついばむ（少しずつ栄養。詰まない）
+      if (enemy.clawless && digNow && crab.grounded && crab.region === 'tank' && molt.t < 0 && dt > 0) {
+        eat.nutrition.add('algae', LIMB_TUNE.grazeRate * dt);
+        rig.feed.mouth = 0.5 + 0.5 * Math.sin(time * 9);
+        rig.feed.palp = 1;
+      }
       // （水草を挟んでいる間は、正面（鋏の側）を挟んだ所へ向けたまま下がる・回り込む：背を向けて鋏が届かなくならない）
       // 切り替えた直後の移動の基準：倒したままなら前の視点の向き（離す・大きく倒し直すまで）
       // 集中モード：カニはその場に留まる（移動・走る・跳ぶ・掘るは使わない。物の反作用・水流では少し動く）
@@ -2358,12 +2483,16 @@ async function boot() {
       // 鋏が挟む方に使われている間は掘れない（掘るのも鋏を使うので）
       // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
-      const tow = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
+      const tow0 = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
+      // 外敵に挟まれている：その力は集中モードでも横へ効く（踏ん張れるのはカニの引く力まで：driveCap）
+      const foe = enemy.step(dt, !inFocus && input.isRunning(), Math.hypot(mv.x, mv.y) > 0.2);
+      const tow = mergeTow(tow0, foe.tow);
       // （カニ自身の体・脚の当たりは、挟んでいる箱を数えない：自分の持つ板に乗って浮かない）
       props.skipHeld = true;
       const moltOn = moltStep(dt);
       view.shedCapture = molt.t < 0;
-      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: !moltOn && !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: !moltOn && !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      enemy.after(dt);
       dbgTools?.log.tick(dt, time, () => [mv.x, mv.y, !inFocus && input.isRunning(), !inFocus && input.isJumpHeld(), grabHeld, grabHeldL, digNow, inFocus, crab.x, crab.y, crab.z, crab.vx, crab.vy, crab.vz, crab.heading, crab.state, crab.grounded, crab.climbing, grab.state, grabL.state, props.stats.awake]);
       camera.yawLock = lockYaw ? crab.heading + Math.PI : null;
       // （左右のドラッグはカニの向きへ渡したので、カメラ自身は回さない：camera.update が引く分を先に足しておく。触った判定は残す）
@@ -2384,8 +2513,10 @@ async function boot() {
         S.gate.fall = pr > S.fall.inner && crab.region !== 'return';
         const sc = GROWTH_TUNE.softColor;
         view.crabSoftU.value.set(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, growth.soft * GROWTH_TUNE.softTint);
-        const can = growth.canMolt(eat.nutrition.total);
-        moltBtn.style.display = can ? '' : 'none';
+        const can = growth.canMolt(eat.nutrition.total) || canRegenMolt();
+        moltBtn.style.display = can && molt.t < 0 ? '' : 'none';
+        moltBtn.textContent = growth.canMolt(eat.nutrition.total) ? '脱皮する' : '再生の脱皮';
+        cutBtn.style.display = enemy.heldLimb() ? '' : 'none';
         if (can && growth.notified < growth.molts) {
           growth.notified = growth.molts;
           toast(`体がむずむずする…脱皮できそうだ（${touch ? '右上の「脱皮する」' : 'N キー / 右上の「脱皮する」'}）`);
@@ -2399,12 +2530,12 @@ async function boot() {
             toast('砂がいっぱいで掘れない。穴から出て、別の場所に盛って減らそう');
           }
         }
-        view.extraProps = sheds.length ? [...fresh.shells, ...sheds] : fresh.shells;
+        view.extraProps = sheds.length || enemy.pieces.list.length ? [...fresh.shells, ...sheds, ...enemy.pieceProps] : fresh.shells;
       }
       camera.update(dt, input, crab);
       // 挟む：鋏の構え → 体と鋏の姿勢 → 左右の鋏の状態 → 物・生き物を進める（ばね。2 本で 1 回）→ 動いた物へ鋏を伸ばし直す・生き物の体を置き直す
       // 壁のノック：手で鋏を使っている（挟む・狙う・食べる・集中モード）間はやめる。挟んでいる鋏は使わない
-      knock.update(dt, crab, Math.atan2(mv.x, mv.y), inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle', L: grabL.state === 'idle' }, { anchorR: rig.anchor, anchorL: rig.anchorL, pinchR: rig.pinch, pinchL: rig.pinchL });
+      knock.update(dt, crab, Math.atan2(mv.x, mv.y), inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle' && limbs.has('clawR'), L: grabL.state === 'idle' && limbs.has('clawL') }, { anchorR: rig.anchor, anchorL: rig.anchorL, pinchR: rig.pinch, pinchL: rig.pinchL });
       Object.assign(rig.grip, grab.rigGrip());
       Object.assign(rig.gripL, grabL.rigGrip());
       applyAssist();
@@ -2422,7 +2553,7 @@ async function boot() {
         // （目標は物の面から 1.2 cm 離すので、それより小さく：触れて止まっているだけの物は押さない。さらに押し込むと押す）
         { p: rig.pinch, r: shape.pressRadius.R, skip: grab.holding ?? (grab.state === 'closing' ? grab.target : null) ?? grab.justReleased },
         { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
-      ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding') : [];
+      ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding' && limbs.has(i === 0 ? 'clawR' : 'clawL')) : [];
       const res = props.updateMany(dt, crab, reqs, tips);
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
@@ -2754,7 +2885,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, enemy, limbs });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

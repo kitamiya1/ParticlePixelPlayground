@@ -62,6 +62,7 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { ABILITY, GROWTH_MUL, GROWTH_TUNE } from './AquaGrowth';
+import { LIMB_MUL } from './AquaLimbs';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { ROOM, type Flow, type Region } from './AquariumStand';
 import { DIG, diggable, FILL, SAND, type DigMaterial, type FillEnv, type FillMaxR } from './AquariumDig';
@@ -166,6 +167,11 @@ export interface CrabInput {
    * ときだけ効く（重い物を挟んで泳ぐと沈みやすい。立っているカニは持ち上げない）。壁・天井に張り付いている間は使わない
    */
   tow?: { ax: number; ay: number; az: number; slow: number } | null;
+  /**
+   * 外敵に挟まれている間の、自分の脚で出せる加速度の上限（m/秒²。AquaCrayfish：カニの引く力 ÷ 体の重さ）。歩く・止まる・踏ん張るの
+   * 速さの変わり方をこれで頭打ちにする（相手の把持力より弱ければ引きずられ、強ければ振りほどける）。null = 制限なし
+   */
+  driveCap?: number | null;
   /**
    * 接地 IK の支え（第 4 段階。CrabFeet.support）：speed = 速さの上限に掛ける割合（伸びきった脚が踏み替えられない間・接地している脚が
    * 少ない間は遅く。脚が届かない所へ胴体だけが先へ行かない）、lost = 壁・天井で掛かっている脚が少ない状態が続いた（離れて落ちる）
@@ -315,10 +321,10 @@ export class CrabController {
   get radius(): number { return this.shape.radius; }
   // （成長：脱皮した回数に応じた速さの倍率 GROWTH_MUL.speed）
   get walkSpeed(): number {
-    return CRAB_TUNE.walk * GROWTH_MUL.speed;
+    return CRAB_TUNE.walk * GROWTH_MUL.speed * LIMB_MUL.speed;
   }
   get runSpeed(): number {
-    return CRAB_TUNE.run * GROWTH_MUL.speed;
+    return CRAB_TUNE.run * GROWTH_MUL.speed * LIMB_MUL.speed;
   }
   /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
   get swimDuration(): number {
@@ -1010,8 +1016,16 @@ export class CrabController {
       if (this.hopT > 0 && !this.grounded) this.hopT -= dt;
       else {
         this.hopT = 0;
-        this.vx += (tvx - this.vx) * k;
-        this.vz += (tvz - this.vz) * k;
+        let dvx = (tvx - this.vx) * k, dvz = (tvz - this.vz) * k;
+        if (inp.driveCap != null) {
+          const m = Math.hypot(dvx, dvz), cap = inp.driveCap * dt;
+          if (m > cap) {
+            dvx *= cap / m;
+            dvz *= cap / m;
+          }
+        }
+        this.vx += dvx;
+        this.vz += dvz;
       }
       // 接地主導：縁へ向かう速さを、脚が下の足場に掛かるまで抑える
       if (this.ledge) this.ledgeGate(inp);
@@ -1115,7 +1129,7 @@ export class CrabController {
       // 越えられる段の高さ（STEP_TUNE.height）より上でも切り立っているなら（越えられない段・壁）、壁へは水平にだけ押し戻す
       // （越えられる低い段・坂は従来どおり斜めに押し上げる）。越えられない段に当たったら、震えずにその場で止まる
       const wallWalk = wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && !stepped;
-      const stepH = ST.height * this.radius * GROWTH_MUL.step;
+      const stepH = ST.height * this.radius * GROWTH_MUL.step * LIMB_MUL.step;
       for (let it = 0; it < 4; it++) {
         const d = w.contactSolid(px, py, pz);
         if (d >= this.radius) break;
@@ -1658,7 +1672,7 @@ export class CrabController {
     const hn = Math.hypot(n[0], n[2]);
     // （前から当たっている：床に載っているだけ・横をかすっているだけは越えない）
     if (hn < 0.2 || -(n[0] * ux + n[2] * uz) / hn < 0.5) return 0;
-    const feet = py - r, H = ST.height * r * GROWTH_MUL.step;
+    const feet = py - r, H = ST.height * r * GROWTH_MUL.step * LIMB_MUL.step;
     // 段の上面：進む向きへ前から順に見て、上面が急に上がる所（坂ではなく段の角）。当たった所を法線から求めると、
     // 段の角と足元の砂が同じくらいの距離のとき（石の床の縁など）法線が混ざって砂の上を見てしまい、越えられなかった
     const at = (s: number) => w.contactSurfaceBelow(px + ux * s, feet + H + 0.01, pz + uz * s);
@@ -1831,6 +1845,8 @@ export class CrabController {
    */
   private beginClimb(n: readonly number[], cameraYaw: number) {
     this.grabT = 0;
+    // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
+    if (!LIMB_MUL.canClimb) return;
     this.stuckT = 0;
     const from = this.frameMode ? this.groundN : null;
     const f = from ? rotateMin(this.bodyF, from, n) : rotateMin([Math.sin(this.heading), 0, Math.cos(this.heading)], UP3, n);
@@ -2252,7 +2268,7 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * LIMB_MUL.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);
     this.vx += (Dx * sp - this.vx) * k;
     this.vy += (Dy * sp - this.vy) * k;

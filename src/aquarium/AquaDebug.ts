@@ -23,7 +23,16 @@ import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
 
 /** デバッグ表示の入 / 切（標準はすべて切 = 描かない） */
-export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, ik: false, crabInfo: false, life: false };
+export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, ik: false, crabInfo: false, life: false, enemy: false };
+
+/** デバッグ表示の描き方（外敵など、main 側の物を描くとき） */
+export interface DebugDraw {
+  poly(pts: readonly (readonly number[])[], color: string, close?: boolean): void;
+  ring(x: number, y: number, z: number, r: number, color: string, axis?: 'x' | 'y' | 'z', n?: number): void;
+  sphere(p: readonly number[], r: number, color: string): void;
+  label(p: readonly number[], text: string, color?: string): void;
+  dot(p: readonly number[], color: string, r?: number): void;
+}
 
 export function registerDebugViews(P: DevParams) {
   const DB = 'デバッグ表示';
@@ -33,6 +42,7 @@ export function registerDebugViews(P: DevParams) {
     dig: { label: '掘削・盛り土の範囲', cat: DB, desc: '掘れる距離・盛れる距離（体の中心から）と照準の先の最初の半径' },
     ik: { label: 'IK の目標・可動範囲', cat: DB, desc: '鋏の付け根 → 構えた先（白）・いまの先（水色）・付け根から届く範囲・集中モードの目標（橙）。足先は「接地の診断」' },
     crabInfo: { label: 'カニの座標・速度・向き・状態', cat: DB },
+    enemy: { label: '外敵（ザリガニ）の視野・縄張り・把持', cat: DB, desc: '状態・見える距離と視野（黄）・縄張り（橙）・追跡の範囲（赤）・住処・体の球・ハサミの先と挟んだ所（線と力）・部位の傷み' },
     life: { label: '生き物の警戒範囲・行動状態', cat: DB, desc: '近くの小魚・エビ（逃げ始める距離）・ゴカイ（警戒 / 必ず引っ込む距離）・スナモグリ（顔を出す / 案内の距離）・淡水の生き物（状態。カワニナは引っ込む距離）' },
   });
 }
@@ -71,6 +81,8 @@ export interface DebugCtx {
   dropCreature: (cr: GrabCreature) => void;
   /** テストのスナモグリ：巣穴に出す / 消す（出す前の保存の内容を保つ）。返り値 = いま出ているか */
   buddyTest: (on: boolean) => boolean;
+  /** 外敵のデバッグ表示（DEBUG_VIEW.enemy） */
+  enemyDraw?: (d: DebugDraw) => void;
 }
 
 interface Spawned {
@@ -420,7 +432,7 @@ export class DebugOverlay {
 
   draw() {
     const V = DEBUG_VIEW;
-    const show = V.colliders || V.claw || V.dig || V.ik || V.crabInfo || V.life;
+    const show = V.colliders || V.claw || V.dig || V.ik || V.crabInfo || V.life || V.enemy;
     if (show !== this.shown) {
       this.cv.style.display = show ? 'block' : 'none';
       this.shown = show;
@@ -441,7 +453,16 @@ export class DebugOverlay {
     if (V.ik) this.ik();
     if (V.life) this.life();
     if (V.crabInfo) this.crabInfo();
+    if (V.enemy && this.c.enemyDraw) this.c.enemyDraw(this.drawer);
   }
+
+  private readonly drawer: DebugDraw = {
+    poly: (pts, color, close) => this.poly(pts, color, close),
+    ring: (x, y, z, r, color, axis, n) => this.ring(x, y, z, r, color, axis, n),
+    sphere: (p, r, color) => this.sphere(p, r, color),
+    label: (p, text, color) => this.label(p, text, color),
+    dot: (p, color, r) => this.dot(p, color, r),
+  };
 
   // 投影した点を線でつなぐ（後ろに回った点で切る）
   private poly(pts: readonly (readonly number[])[], color: string, close = false) {
