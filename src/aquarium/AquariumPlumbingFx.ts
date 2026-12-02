@@ -212,7 +212,7 @@ export class AquariumPlumbingFx {
     uniforms: Record<string, THREE.IUniform>,
     scenes: { fx: THREE.Scene; alpha: THREE.Scene },
     /** 水面（AquariumRenderer と同じ作り）のユニフォーム：時間・照明・霞の色・カニの位置は共有 */
-    shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform },
+    shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform; uWaveAmp?: THREE.IUniform },
   ) {
     const S = world.stand;
     const tankU = { uWaterY: { value: TANK.waterY }, uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) }, uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) } };
@@ -382,13 +382,13 @@ export class AquariumPlumbingFx {
     return m;
   }
 
-  private waterMaterial(shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform }, level: number, drain: [number, number, number], fall: [number, number, number], funnel: boolean, rim: number): THREE.ShaderMaterial {
+  private waterMaterial(shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform; uWaveAmp?: THREE.IUniform }, level: number, drain: [number, number, number], fall: [number, number, number], funnel: boolean, rim: number): THREE.ShaderMaterial {
     const m = new THREE.ShaderMaterial({
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
       defines: funnel ? { FUNNEL: '' } : {},
       uniforms: {
-        uTime: shared.uTime, uSunDir: shared.uSunDir, uWaterFog: shared.uWaterFog, uCharPos: shared.uCharPos,
+        uTime: shared.uTime, uSunDir: shared.uSunDir, uWaterFog: shared.uWaterFog, uCharPos: shared.uCharPos, uWaveAmp: shared.uWaveAmp ?? { value: 1 },
         uWaterY: { value: level },
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
         uFall: { value: new THREE.Vector3(...fall) },

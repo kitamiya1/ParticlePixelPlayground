@@ -53,6 +53,12 @@ export class PixelPipeline {
         uSkyTop: { value: new THREE.Color('#6fa8dc') },
         uSkyHorizon: { value: new THREE.Color('#d4e8f4') },
         uMaskOut: { value: 0 },
+        // 見た目の調整（水槽探検の AquariumRenderer が書く。既定 = 切）
+        uGradeOn: { value: 0 },
+        uGrade: { value: new THREE.Vector4(1, 1, 1, 0) },
+        uTint: { value: new THREE.Vector3(1, 1, 1) },
+        uBloom: { value: new THREE.Vector3(0, 0.65, 2) },
+        uVignette: { value: new THREE.Vector2(0, 0.5) },
       },
     });
     const tri = new THREE.BufferGeometry();
@@ -119,7 +125,7 @@ export class PixelPipeline {
    * 後処理して画面へ描く。target / raw は解析用（ちらつき計測）：
    * raw=true なら低解像度画素 1 つを 1 画素として、ずらし補正なしで target に描く。
    */
-  composite(renderer: THREE.WebGLRenderer, s: RenderSettings, camera: THREE.OrthographicCamera | THREE.PerspectiveCamera, offset: THREE.Vector2, target: THREE.WebGLRenderTarget | null = null, raw = false, mask = false) {
+  composite(renderer: THREE.WebGLRenderer, s: Pick<RenderSettings, 'palette' | 'outline' | 'outlineThresh' | 'outlineDarken' | 'dither' | 'ditherMatrix' | 'colorLevels'>, camera: THREE.OrthographicCamera | THREE.PerspectiveCamera, offset: THREE.Vector2, target: THREE.WebGLRenderTarget | null = null, raw = false, mask = false) {
     this.updatePalette(s.palette);
     const u = this.post.uniforms;
     u.tColor.value = this.rt!.texture;

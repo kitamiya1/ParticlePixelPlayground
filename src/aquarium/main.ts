@@ -53,6 +53,7 @@ import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from '
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
+import { LOOK_CATS, registerLookTunables } from './AquaLook';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
@@ -1669,6 +1670,8 @@ async function boot() {
       return uiPrefs.prefs[k];
     },
   });
+  // 見た目（ピクセル・後処理・ライティング・水中）の調整
+  registerLookTunables(dev, settings);
   // 画質の段階：開発用設定ボードの「標準」を差し替える（ボードで変えた値はそのまま）
   uiPrefs.onChange((p) => {
     dev.rebase(QUALITY_PROFILE[p.quality]);
@@ -1683,6 +1686,7 @@ async function boot() {
   const board = devOn
     ? new DevBoard(dev, perf, {
         tuneNote: (cat) => {
+          if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
           if (!Object.values(CRAB_MODEL_CATEGORIES).includes(cat)) return '';
           const legacy = readLegacyMesh().triCount.toLocaleString('ja-JP');
           const lowPoly = readSawaganiMesh().triCount.toLocaleString('ja-JP');
