@@ -136,7 +136,11 @@ export class AquariumWorld {
    * 滝：崖の上の流れの始まり（source。x, z）→ 落ち口（top）→ 滝壺（bottom。水面）。
    * 落ち口は崖の西の肩、落ちる弧は崖の面から 0.4 以上離れる（崖の SDF で確認した値）
    */
-  readonly waterfall = { source: [7.9, -8.3] as [number, number], top: [5.9, 10.3, -8.3] as [number, number, number], bottom: [3.9, TANK.waterY, -8.0] as [number, number, number], width: 1.2 };
+  // （2026-12-02：崖の上に頂上の岩を足して高くした。水は濾過槽から戻る管（AquaStand.fall）の口から頂上へ落ち、岩を伝って西の落ち口へ。
+  //   outlet = 管の口（ここから source へ落ちる））
+  readonly waterfall = { outlet: [8.6, 12.85, -9.25] as [number, number, number], source: [8.6, -9.25] as [number, number], top: [5.9, 10.3, -8.3] as [number, number, number], bottom: [3.9, TANK.waterY, -8.0] as [number, number, number], width: 1.2 };
+  /** 滝の頂上（最初の探索の目的地）：見晴らしの平らな所の中心と、着いたとみなす半径 */
+  readonly summit = { c: [9.4, 12.2, -8.6] as [number, number, number], r: 1.6 };
   /** エアストーン（泡が出る所） */
   readonly airStone: [number, number, number];
   /**
@@ -245,13 +249,16 @@ export class AquariumWorld {
     const tin: [number, number, number] = [16.9, gin + 0.3, -8.9];
     const tbend: [number, number, number] = [14.2, gin + 0.38, -8.9];
     const tmid: [number, number, number] = [12.0, 9.0, -8.9];
-    const tout: [number, number, number] = [10.0, 11.1, -8.7];
+    const tout0: [number, number, number] = [10.0, 11.1, -8.7];
+    // （頂上の岩を足したので、抜け道はその中を登って頂上の東の肩へ抜ける）
+    const tout: [number, number, number] = [10.9, 12.35, -8.1];
     this.landmarks.tunnelIn = [15.5, gin, -8.9];
     this.landmarks.tunnelOut = tout;
     const cliffHoles: RockFormation['holes'] = [
       { a: tin, b: tbend, r: 0.55 },
       { a: tbend, b: tmid, r: 0.55 },
-      { a: tmid, b: tout, r: 0.55 },
+      { a: tmid, b: tout0, r: 0.55 },
+      { a: tout0, b: tout, r: 0.55 },
     ];
     this.rocks.push(
       makeRock(
@@ -265,6 +272,23 @@ export class AquariumWorld {
         101,
         0.5,
         cliffHoles,
+      ),
+    );
+    // 滝の頂上（2026-12-02）：崖の上に重ねた岩。上面は平らな見晴らし（cap）で、水槽の外の棚・別の水槽を見渡せる。
+    // 岩なので脚を掛けて登れる（初期能力でも、崖の面・段々の岩・盛った砂・運んだ物を工夫して登れる）
+    this.rocks.push(
+      makeRock(
+        'summit',
+        'land',
+        [
+          { c: [9.4, 10.9, -8.6], r: [2.3, 1.6, 1.45] },
+          { c: [8.0, 10.3, -8.4], r: [1.3, 1.4, 1.3] },
+          { c: [11.0, 10.2, -8.3], r: [1.4, 1.3, 1.4] },
+        ],
+        107,
+        0.32,
+        cliffHoles,
+        12.2,
       ),
     );
     // 浅瀬の高台：汀線の水中から立ち上がる上の平らな岩（上面は水面より少し上。西の水中を見渡せる）

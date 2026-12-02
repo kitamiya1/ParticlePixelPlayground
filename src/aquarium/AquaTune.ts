@@ -17,6 +17,7 @@ import { LIFE_TUNE } from './AquaLife';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
+import { GROWTH_TUNE } from './AquaGrowth';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -148,6 +149,28 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     ahead: { label: '段の上面を見る距離', cat: MV, min: 0.01, max: 0.15, step: 0.005, unit: 'm', desc: '当たった所からこれだけ先も低くて平らなら段（違えば坂・壁）' },
     flat: { label: '段の上面の平らさ', cat: MV, min: 0.002, max: 0.08, step: 0.002, unit: 'm', desc: '当たった所と先の上面の高さの差の上限' },
     noBounce: { label: '段・積み木の角で跳ねない', cat: MV, desc: '歩いていて角に当たった押し戻しで上向きの速さを持たない' },
+  });
+  // ---------------- 初期能力・成長・脱皮（AquaGrowth。2026-12-02） ----------------
+  // （地上ジャンプ・砂の固化の能力の入 / 切、脱皮・ソフトシェルのテスト、身体の段階は「成長」の欄）
+  const AB = '初期能力', GW = '成長・脱皮';
+  P.bind(GROWTH_TUNE, 'growth', {
+    waterJump: { label: '水中ジャンプの強さ', cat: AB, min: 0.3, max: 1.2, desc: '従来（1）に対する割合。跳ぶ高さ・届く距離が短くなる' },
+    swimTime: { label: '泳げる時間', cat: AB, min: 0.5, max: 4, unit: '秒', desc: '長押しの遊泳を続けられる時間（従来 2.6）。地上で回復' },
+    swimSpeed: { label: '泳ぐ速さ', cat: AB, min: 0.4, max: 1.3, desc: '従来に対する割合' },
+    sandCap0: { label: '砂の所持上限（初期）', cat: AB, min: 0.5, max: 10, step: 0.1, desc: '体積（1 杯 = 0.05。2.5 で 50 杯）。上限に届くと掘れない' },
+    sandRate: { label: '砂の所持上限の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 2.5, step: 0.01, unit: '倍' },
+    sizeStep: { label: '体の大きさの増加率', cat: GW, min: 0, max: 0.4, step: 0.01, desc: '脱皮 1 回あたり（0.12 = 12%）。当たり判定・脚・ハサミ・IK・接地・カメラが追従する' },
+    speedRate: { label: '移動の速さの成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 0.9, max: 1.3, step: 0.01, unit: '倍' },
+    gripRate: { label: '握る力・運ぶ力の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 1.6, step: 0.01, unit: '倍' },
+    digRate: { label: '掘る・盛る届く距離の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 1.4, step: 0.01, unit: '倍' },
+    stepRate: { label: '段を越える高さの成長倍率（体の大きさの分に追加）', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 0.8, max: 1.4, step: 0.01, unit: '倍', desc: '段を越える高さは体の半径に比例して大きくなる。これはその上に掛ける追加分' },
+    moltTime: { label: '脱皮の時間', cat: GW, min: 1.5, max: 12, unit: '秒' },
+    softTime: { label: 'ソフトシェルの硬化時間', cat: GW, min: 10, max: 900, step: 5, unit: '秒', desc: '濾過槽の中・管の中では止まる' },
+    squeeze: { label: 'ソフトシェルの柔らかさ', cat: GW, min: 0, max: 0.4, step: 0.01, desc: '狭い所で体を縮められる割合（壁・天井への押し戻しの半径に掛ける。床へは縮めない）' },
+    pipeR: { label: '管を通れる体の半径', cat: GW, min: 0.2, max: 0.45, step: 0.005, unit: 'm', desc: '体の半径 ×（1 − 柔らかさ × 硬化の残り）がこれ以下なら排水管・給水管を通れる（標準：脱皮 2 回まで。柔らかければ 4 回目まで）' },
+    softColor: { label: 'ソフトシェルの色', cat: GW, kind: 'color', min: 0, max: 0xffffff },
+    softTint: { label: 'ソフトシェルの色の強さ', cat: GW, min: 0, max: 1 },
+    shedMax: { label: '残す抜け殻の数', cat: GW, kind: 'int', min: 1, max: 8 },
   });
   // ---------------- カニの脚・歩行 ----------------
   // （接地 IK の可視化・接地診断は「表示」の欄の「接地の診断」。足運びの切り替えは表示の設定の「歩き方」）

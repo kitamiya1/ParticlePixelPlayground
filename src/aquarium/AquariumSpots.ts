@@ -77,7 +77,9 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
     { id: 'hut', name: '流木の小屋', kind: 'hidden', desc: '流木を立てかけた小さな部屋。誰かの隠れ家だろうか', c: [hx, g(hx, hz) + 0.6, hz], r: [1.3, 0.9, 1.3] },
     { id: 'pillarTop', name: '柱のてっぺん', kind: 'hidden', desc: 'ジャンプと遊泳でたどり着ける頂上。見上げると水面がきらめく', c: [-3.3, 5.45, -6.6], r: [1.5, 0.6, 1.4], vista: { yaw: 0.7, pitch: -0.14, zoom: 4.6 } },
     { id: 'tunnel', name: '崖の抜け道', kind: 'hidden', desc: '段々の岩の裏から崖の中を登る細い道', c: [14.6, 8.3, -8.9], r: [3.2, 1.9, 1.0] },
-    { id: 'overlook', name: '滝の上の見晴らし台', kind: 'hidden', desc: '水槽でいちばん高い場所。滝の落ち口から全体を見下ろせる', c: [L.tunnelOut[0] - 0.6, L.tunnelOut[1] + 0.4, L.tunnelOut[2] + 0.2], r: [2.4, 1.0, 1.4], vista: { yaw: Math.PI / 2 + 0.28, pitch: 0.85, zoom: 5.5 } },
+    // 最初の探索の目的地（2026-12-02）：崖の上に足した頂上。ガラスの向こうの棚（エサの袋）と、部屋の奥の別の水槽が見える
+    // （id は保存データとの互換のため以前の「滝の上の見晴らし台」のまま）
+    { id: 'overlook', name: '滝の頂上', kind: 'area', desc: '水槽でいちばん高い岩の上。管から落ちる水の向こうに、水槽の外の棚と、もうひとつの水槽が見える', c: [world.summit.c[0], world.summit.c[1] + 0.45, world.summit.c[2]], r: [2.2, 0.9, 1.5], vista: { yaw: 0.75, pitch: 0.22, zoom: 5.8 } },
   ];
 
   // ---- 水槽の外：排水口 → 排水管 → 濾過槽 → 水槽台の中 → 部屋（AquariumStand の定義から） ----
@@ -91,7 +93,8 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
   };
   const C = CABINET;
   const ret = S.ret;
-  const b4 = S.opaque.find((p) => p.name === 'basket4')!;
+  // （水面から顔を出したかご：上縁までの小さな段の 3 段目。2026-12-02 に段を足した）
+  const b4 = S.opaque.find((p) => p.name === 'basket3_3')!;
   const nook = S.opaque.find((p) => p.name === 'spongeWall')!;
   spots.push(
     { id: 'drainMouth', name: '縦穴の排水口', kind: 'area', desc: '水面にぽっかり開いた丸い穴。水が渦を巻いて吸い込まれていく', c: [dax, TANK.waterY - 0.45, daz], r: [2.3, 1.1, 2.3] },
@@ -137,7 +140,7 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
   put('spiral', hx - 0.3, hz - 0.1, 1.2, 0, g(hx, hz) + 0.6);
   put('glow', hx + 0.05, hz + 0.45, 0.6, 1, g(hx, hz) + 0.6);
   put('shell', -3.2, -6.5, 1.2, 2, 6);
-  put('glow', L.tunnelOut[0] - 0.9, L.tunnelOut[2] + 0.5, 0.9, 1, 12.5);
+  put('glow', L.tunnelOut[0] - 0.9, L.tunnelOut[2] + 0.5, 0.9, 1, 13.2);
   put('spiral', L.tunnelIn[0] + 0.6, L.tunnelIn[2] + 0.5, 1, 2);
   // 景色の中に点在する貝殻・泡（ふつうの場所）
   put('shell', -6.4, 7.8, 0.9, 1);

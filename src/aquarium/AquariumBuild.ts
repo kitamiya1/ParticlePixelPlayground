@@ -1503,6 +1503,43 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       out[kind] = mb.finish();
       continue;
     }
+    if (kind === 'molt') {
+      // 脱皮の抜け殻（2026-12-02）：甲羅・8 本の脚・左右のハサミの形をそのまま残した、淡く透けたような色の殻
+      // （中心 = 甲羅の中心、+z が前。脱皮したときの体の大きさを Prop.scale で掛ける）
+      const legs: [number, number, number, number, number, number, number, number, number][] = [];
+      for (const sx of [-1, 1]) for (const [i, z0] of [0.1, 0.03, -0.05, -0.12].entries()) {
+        const sp = 1 + i * 0.08;
+        legs.push([sx * 0.2, -0.02, z0, sx * 0.36, 0.05, z0 * 1.35 + (i < 2 ? 0.03 : -0.03), sx * 0.47 * sp, -0.07, z0 * 1.6 + (i < 2 ? 0.05 : -0.05)]);
+      }
+      sdf = (x, y, z) => {
+        let d = sdEllipsoid(x, y, z, 0, 0.0, 0, 0.26, 0.08, 0.21);
+        // 甲羅の前縁の目の窪み・ふちのしわ
+        d += Math.max(0, Math.sin(Math.atan2(x, z) * 9)) * 0.004;
+        for (const L of legs) {
+          d = smin(d, sdCapsule(x, y, z, L[0], L[1], L[2], L[3], L[4], L[5], 0.026), 0.03);
+          d = Math.min(d, sdCapsule(x, y, z, L[3], L[4], L[5], L[6], L[7], L[8], 0.018));
+        }
+        for (const sx of [-1, 1]) {
+          const big = sx > 0 ? 1.2 : 1;
+          d = smin(d, sdCapsule(x, y, z, sx * 0.12, 0, 0.17, sx * 0.19, 0.01, 0.28, 0.03), 0.03);
+          d = smin(d, sdEllipsoid(x, y, z, sx * 0.2, 0.01, 0.34, 0.055 * big, 0.04 * big, 0.08 * big), 0.02);
+        }
+        return d;
+      };
+      color = (x, y, z, ny) => {
+        const m = noise3(x * 30, y * 30, z * 30, 77) * 0.5 + 0.5;
+        const body = Math.hypot(x / 0.26, z / 0.21) < 1;
+        const top = body && ny > 0.3 ? mixRGB(hex('#e3b48e'), hex('#efd9bf'), m) : mixRGB(hex('#f1e4cf'), hex('#dcc5a6'), m);
+        return top;
+      };
+      const mb2 = new MeshBuilder();
+      surfaceNets(sdf, { min: [-0.52, -0.12, -0.36], max: [0.52, 0.1, 0.46] }, 0.014, mb2, (x, y, z, nx, ny, nz) => {
+        const col = color(x, y, z, ny);
+        return mb2.vertex(x, y, z, nx, ny, nz, u8(col[0]), u8(col[1]), u8(col[2]), 1, 0);
+      });
+      out[kind] = mb2.finish();
+      continue;
+    }
     if (kind === 'snailShell') {
       // カワニナの空の殻（生きたカワニナと同じ塔の形。中心 = 原点、+z が殻の口）
       const sb = [0, -0.006, 0.07], sa = [0, 0.012, -0.1];
