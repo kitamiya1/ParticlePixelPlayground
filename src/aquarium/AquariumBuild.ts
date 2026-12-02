@@ -1503,7 +1503,7 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       out[kind] = mb.finish();
       continue;
     }
-    if (kind === 'molt') {
+    if (kind === 'molt' || kind === 'limb') {
       // 脱皮の抜け殻：描くのは AquariumRenderer の抜け殻の描画（操作しているカニのメッシュと脱皮のときの姿勢。2026-12-03）。
       // ここは使われない控えの小さな形だけ（当たり判定は AquaGrab の PROP_SPEC の楕円体）
       const mb2 = new MeshBuilder();

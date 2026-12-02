@@ -199,6 +199,8 @@ export class CrabFeet {
   /** 胴体の補正（根の座標：上へのずれ・傾きの回転） */
   readonly bodyOffset = { up: 0, q: new THREE.Quaternion() };
   /** CrabController へ返す支え：速さに掛ける割合・壁 / 天井で支えを失った（swing = 踏み替え中の脚の数） */
+  /** 部位欠損（AquaLimbs）：失った脚（左 0〜3・右 4〜7）。足場を探さず、支えに数えない */
+  readonly missing: boolean[] = [false, false, false, false, false, false, false, false];
   support = { speed: 1, lost: false, planted: 8, onClimb: 8, maxStretch: 0, down: 0, face: 0, next: 0, fn: [0, 1, 0] as V3, fnN: 0, swing: 0 };
   /**
    * 第 10 段階（ハイブリッド歩行）：足場の複雑さ（0..1。CrabRig が従来の足運び A と接地の足運び B の混ぜ具合を決める）。
@@ -327,6 +329,13 @@ export class CrabFeet {
     if (!this.active || jumped) {
       // 全部その場で置く（踏み替えなし）
       for (const f of this.feet) {
+        if (this.missing[this.feet.indexOf(f)]) {
+          f.swing = null;
+          f.valid = false;
+          f.hang = true;
+          f.want = false;
+          continue;
+        }
         const r = this.probe(f, f.home, up, side, fwd, vl, climbN);
         f.swing = null;
         f.pos.splice(0, 3, ...r.p);
@@ -373,6 +382,14 @@ export class CrabFeet {
     const faceSwings = () => this.feet.filter((g) => g.swing && g.onFace).length;
     for (let k = 0; k < 8; k++) {
       const f = this.feet[k];
+      if (this.missing[k]) {
+        // 失った脚：足場も支えも無い（宙に構えた扱い）
+        f.valid = false;
+        f.swing = null;
+        f.hang = true;
+        f.want = f.seek = f.down = f.onFace = false;
+        continue;
+      }
       f.cool = Math.max(0, f.cool - dt);
       f.failT = Math.max(0, f.failT - dt);
       if (f.swing) {
@@ -589,7 +606,7 @@ export class CrabFeet {
     }
     // 支え：脚が伸びきっているのに踏み替えられない間は速さを落とす（胴体だけ先へ行かない）
     const speedK = Math.max(0.5, Math.min(1, 1 - (maxStretch - 1.0) * 4));
-    const few = planted + this.feet.filter((f) => f.swing).length < 3 ? 0.6 : 1;
+    const few = planted + this.feet.filter((f) => f.swing).length < Math.min(3, 8 - this.missing.filter(Boolean).length) ? 0.6 : 1;
     // 壁・天井：掛かっている脚が 2 本未満の状態が続くと、支えを失う
     this.lostT = climbN && onClimb < 2 ? this.lostT + dt : 0;
     this.bodyPose(dt, root, up, side, fwd);

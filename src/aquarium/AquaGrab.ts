@@ -29,7 +29,7 @@ import { GROWTH_MUL } from './AquaGrowth';
  * block / slab / rod / pillar = 積み木・物理パズルの検証エリアの物（ハサミ集中モード。形は箱：剛体の回転と、箱どうしの積み重ね）
  */
 /** snailShell = 食べ終えたカワニナの空の殻（2026-12-02。AquaFresh が出す。数に上限がある・保存しない） */
-export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt';
+export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt' | 'limb';
 
 /** 箱の形の物（積み木の検証エリア）。semi は箱の半分の大きさ（x = 横, y = 厚み, z = 前後） */
 export const BOX_KINDS: readonly PropKind[] = ['block', 'slab', 'rod', 'pillar', 'floor'];
@@ -60,6 +60,9 @@ export const PROP_KIND: Record<PropKind, PropKindSpec> = {
   snailShell: { name: 'カワニナの殻', semi: [0.04, 0.038, 0.1], mass: 0.05, sinkG: 1.8, drag: 3.0, mu: 0.45, bounce: 0.12 },
   // 脱皮の抜け殻（AquaGrowth。大きさ 1 = 最初の体の大きさ。脱皮したときの大きさで置く）：中身が無いのでとても軽く、水中をゆっくり沈む
   molt: { name: '抜け殻', semi: [0.27, 0.085, 0.22], mass: 0.05, sinkG: 1.2, drag: 3.6, mu: 0.55, bounce: 0.05 },
+  // 切り離した歩脚・ハサミ（AquaLimbs。2026-12-03）：描くのはカニのメッシュの、その部位のボーンだけ（AquariumRenderer の部位の描画）。
+  // 大きさ（semi）は部位ごとに作るときに決める
+  limb: { name: '切れた脚', semi: [0.12, 0.03, 0.04], mass: 0.03, sinkG: 1.6, drag: 3.4, mu: 0.6, bounce: 0.05 },
   pebble: { name: '小石', semi: [0.078, 0.052, 0.068], mass: 0.22, sinkG: 3.8, drag: 1.5, mu: 0.5, bounce: 0.15 },
   // 重い石：水中ならやっと持ち上がる（重さ × 沈む強さ 0.8 × 6.4 = 5.1 < 握る力 8。ゆっくり）。砂の上なら引きずれる。陸では持ち上がらない
   stone: { name: '重い石', semi: [0.17, 0.115, 0.15], mass: 0.8, sinkG: 6.4, drag: 1.2, mu: 0.35, bounce: 0.05 },
@@ -210,6 +213,8 @@ export class Prop {
    * eating = 口元で食べている（カニの体から押し出さない：口に入っている）
    */
   food: { kind: 'algae' | 'plant'; size: number } | null = null;
+  /** 抜け殻・切り離した部位：描かないカニのボーンの印（ビット。AquariumRenderer） */
+  miss = 0;
   left = 1;
   eating = false;
   private readonly label: string;
@@ -1726,6 +1731,8 @@ export class GrabSystem {
   slid = 0;
   /** モードを切り替えた直後：押し直すまで挟んだまま（setCarry） */
   carry = false;
+  /** 部位欠損（AquaLimbs）：このハサミが無い。挟めない・挟んでいた物は離す・案内を出さない */
+  disabled = false;
 
   /** 離して 0.5 秒以内の物（開いた鋏の先で押さない：離した瞬間に鋏の先が物の中にあり、弾き飛ばしていた） */
   get justReleased(): Prop | null {
@@ -1835,7 +1842,7 @@ export class GrabSystem {
   /** 挟んだ物の接触の音の種類 */
   touchSound(): ClawTouchSound {
     const pr = this.target;
-    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' || pr.kind === 'molt' ? 'shell' : 'stone';
+    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' || pr.kind === 'molt' || pr.kind === 'limb' ? 'shell' : 'stone';
     const cr = this.creature;
     if (cr === this.fixed) return this.fixed.name === '流木' ? 'wood' : 'stone';
     return cr?.touchSound ?? 'soft';
@@ -2147,7 +2154,7 @@ export class GrabSystem {
     const jump = Math.hypot(crab.x - this.prevCrab[0], crab.y - this.prevCrab[1], crab.z - this.prevCrab[2]);
     this.prevCrab = [crab.x, crab.y, crab.z];
     const teleported = jump > 1.2;
-    const blocked = crab.state === 'ride' || crab.region !== 'tank';
+    const blocked = this.disabled || crab.state === 'ride' || crab.region !== 'tank';
     this.blockedNow = blocked;
     if (teleported) this.prevAnchor = null;
     if (this.lastRel && (this.lastRel.t -= dt) <= 0) this.lastRel = null;

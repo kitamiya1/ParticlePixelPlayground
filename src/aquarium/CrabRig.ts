@@ -20,6 +20,7 @@ import { clamp, lerp, smoothstep } from '../core/math';
 import { GAIT_TUNE, runBlend, strideLen, type CrabController } from './CrabController';
 import type { AquariumWorld } from './AquariumWorld';
 import { CrabFeet } from './CrabFeet';
+import { LIMB_MUL } from './AquaLimbs';
 import { CRAB_BONE, CRAB_BONE_COUNT, LEGACY_SHAPE, legBone, legTip, type CrabShape } from './crabModel';
 
 export type GaitStyleRig = 'cycle' | 'ik' | 'lead' | 'hybrid';
@@ -385,7 +386,8 @@ export class CrabRig {
     // 引っ張り：強く張っているほど体を後ろへ反らし、生き物が引き戻すたび（tugShake）に前へ揺すられる
     const pt = clamp(c.pullT, 0, 1), sh = this.tugShake;
     const tug = (Math.sin(t * 31) * 0.018 + Math.sin(t * 19.7) * 0.012) * W.pull * (0.35 + sh) + 0.07 * sh * W.pull;
-    const roll = Math.sin(ph) * (0.035 * W.walk + 0.05 * W.run) + Math.sin(c.swimPhase * 0.5) * 0.08 * W.swim + Math.sin(dph) * 0.045 * W.dig + Math.sin(t * 23) * 0.03 * sh * W.pull;
+    // （部位欠損：脚の少ない側へ少し傾き、歩くと揺れが大きい：LIMB_MUL.tilt）
+    const roll = LIMB_MUL.tilt * (1 + 0.6 * move) + Math.sin(ph) * (0.035 * W.walk + 0.05 * W.run) * (1 + Math.abs(LIMB_MUL.tilt) * 6) + Math.sin(c.swimPhase * 0.5) * 0.08 * W.swim + Math.sin(dph) * 0.045 * W.dig + Math.sin(t * 23) * 0.03 * sh * W.pull;
     // 穴掘り：掘る向きへ頭を下げる（上へ掘るときは上げる）。かき出すたびに小さく前へのめる（空振りではのめらず、少し伸び上がる）
     // 壁のノック：振りかぶると少し反り、叩くと前へ乗り出す（AquaKnock が grip.lean に書く）
     const knockLean = (this.grip.lean ?? 0) + (this.gripL.lean ?? 0);

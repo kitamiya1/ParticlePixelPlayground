@@ -67,7 +67,8 @@ export interface GrowthSave {
   soft: number;
   abilities: Record<string, boolean>;
   /** 抜け殻（位置・向き・大きさ） */
-  sheds: { x: number; y: number; z: number; q: [number, number, number, number]; s: number }[];
+  /** 抜け殻（miss = 脱皮の前に失っていた部位のボーンの印。版 6 から。無ければ全部そろった殻） */
+  sheds: { x: number; y: number; z: number; q: [number, number, number, number]; s: number; miss?: number }[];
 }
 
 export class Growth {

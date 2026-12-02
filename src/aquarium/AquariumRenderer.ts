@@ -56,6 +56,11 @@ function triGeometry(m: TriMesh): THREE.BufferGeometry {
   return g;
 }
 
+/** ボーンの組の写し（mask のビットのボーンは 0 にする） */
+function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[] {
+  return src.map((m, i) => (mask & (1 << i) ? new THREE.Matrix4().makeScale(0, 0, 0) : m.clone()));
+}
+
 /** E 側のメッシュ：aMisc = (日照, 細かな明暗の強さ)。光は画素ごと（方式 E と同じ考え方） */
 const meshVertex = /* glsl */ `
 attribute vec3 aColor;
@@ -542,6 +547,11 @@ export class AquariumRenderer {
   private idleShedT = 0;
   /** 脱皮の途中は立ち止まった姿勢を写さない（main が決める） */
   shedCapture = true;
+  /** 部位欠損（AquaLimbs）：描かないカニのボーンの印（ビット。main が毎フレーム書く） */
+  crabMiss = 0;
+  private readonly maskBones: THREE.Matrix4[] = [];
+  /** 切り離した部位（挟める物 'limb' ごと）：カニのメッシュの、その部位のボーンだけを描く。off = 物の中心（根の座標） */
+  private readonly limbViews = new Map<Prop, { mesh: THREE.Mesh; off: THREE.Vector3; bones: THREE.Matrix4[] }>();
   /** 開発・自動検証用のカメラの位置と注視点（null = 通常） */
   debugPose: { pos: [number, number, number]; target: [number, number, number] } | null = null;
   private readonly springs: { pos: [number, number, number]; scale: number; t: number }[] = [];
@@ -973,9 +983,10 @@ export class AquariumRenderer {
     }
     // 挟める物：位置・向き（四元数）・大きさ
     this.updateShedViews(crab);
+    this.updateLimbViews();
     for (const { mesh, list, kind } of this.propMeshes) {
       // 抜け殻はカニのメッシュで描く（updateShedViews）
-      if (kind === 'molt') {
+      if (kind === 'molt' || kind === 'limb') {
         mesh.count = 0;
         mesh.visible = false;
         continue;
@@ -1231,7 +1242,8 @@ export class AquariumRenderer {
     mat.polygonOffsetFactor = -1;
     mat.polygonOffsetUnits = -2;
     const sc = GROWTH_TUNE.shedColor;
-    mat.uniforms.uBones = { value: pose.bones };
+    // （脱皮の前に失っていた部位は、殻にも無い：prop.miss）
+    mat.uniforms.uBones = { value: prop.miss ? maskBones(pose.bones, prop.miss) : pose.bones };
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, GROWTH_TUNE.shedTint) };
     const open4 = new THREE.Vector4(open, 0, 0, 0);
@@ -1570,7 +1582,7 @@ export class AquariumRenderer {
     if (F.motes) F.motes.visible = this.fx >= 1;
     if (F.pollen) F.pollen.visible = this.fx >= 1;
     if (F.halos) F.halos.visible = this.fx >= 1;
-    this.bonesU.value = this.hideBody ? this.hiddenBones() : this.rig.bones;
+    this.bonesU.value = this.hideBody ? this.hiddenBones() : this.crabMiss ? this.masked() : this.rig.bones;
     const p = this.pipeline;
     p.ensureSize(cw, ch, scale);
 
@@ -1700,8 +1712,93 @@ export class AquariumRenderer {
       B.length = 0;
       for (let i = 0; i < src.length; i++) B.push(new THREE.Matrix4().makeScale(0, 0, 0));
     }
-    for (let i = 1; i <= 6; i++) B[i].copy(src[i]);
+    for (let i = 1; i <= 6; i++) if (this.crabMiss & (1 << i)) B[i].makeScale(0, 0, 0);
+    else B[i].copy(src[i]);
     return B;
+  }
+
+  /** 失った部位のボーンを 0 にした組 */
+  private masked(): THREE.Matrix4[] {
+    const B = this.maskBones, src = this.rig.bones;
+    while (B.length < src.length) B.push(new THREE.Matrix4());
+    for (let i = 0; i < src.length; i++) if (this.crabMiss & (1 << i)) B[i].makeScale(0, 0, 0);
+    else B[i].copy(src[i]);
+    return B;
+  }
+
+  /**
+   * ボーンで動かすメッシュ（外敵のザリガニなど）：カニと同じシェーダー・光。bones は CRAB_BONE_COUNT 個（足りない分は単位行列で埋める）。
+   * 位置・向きは mesh.matrix を呼ぶ側が毎フレーム書く
+   */
+  addBonedMesh(tri: TriMesh, bones: THREE.Matrix4[]): THREE.Mesh {
+    while (bones.length < CRAB_BONE_COUNT) bones.push(new THREE.Matrix4());
+    const mat = this.meshMaterial(true);
+    mat.uniforms.uBones = { value: bones };
+    mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
+    mat.uniforms.uCrabSoft = { value: new THREE.Vector4(1, 1, 1, 0) };
+    const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
+    mesh.userData.tri = tri;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    this.meshScene.add(mesh);
+    this.stats.tris += tri.triCount;
+    return mesh;
+  }
+
+  removeBonedMesh(mesh: THREE.Mesh) {
+    this.meshScene.remove(mesh);
+    const tri = mesh.userData.tri as TriMesh;
+    this.stats.tris -= tri.triCount;
+    this.releaseGeo(tri);
+    (mesh.material as THREE.Material).dispose();
+  }
+
+  /** いまのカニの姿勢（全部のボーン。失った部位も含む）と、根（世界）。切り離した部位を作るとき */
+  crabPose(): { bones: THREE.Matrix4[]; root: THREE.Matrix4; tri: TriMesh } {
+    return { bones: this.rig.bones.map((m) => m.clone()), root: this.rig.root.clone(), tri: this.crabTri };
+  }
+
+  /**
+   * 切り離した部位の描画を作る：keep のボーンだけを描く。off = 物の中心（根の座標）。物の位置・向きに合わせて動く
+   */
+  setLimbPose(prop: Prop, bones: THREE.Matrix4[], keep: number, off: readonly number[], tri: TriMesh = this.crabTri) {
+    this.dropLimbView(prop);
+    const B = maskBones(bones, ~keep);
+    const mat = this.meshMaterial(true);
+    mat.uniforms.uBones = { value: B };
+    mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
+    mat.uniforms.uCrabSoft = { value: new THREE.Vector4(1, 1, 1, 0) };
+    const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
+    mesh.userData.tri = tri;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    this.meshScene.add(mesh);
+    this.limbViews.set(prop, { mesh, off: new THREE.Vector3(off[0], off[1], off[2]), bones: B });
+  }
+
+  private dropLimbView(prop: Prop) {
+    const v = this.limbViews.get(prop);
+    if (!v) return;
+    this.meshScene.remove(v.mesh);
+    this.releaseGeo(v.mesh.userData.tri as TriMesh);
+    (v.mesh.material as THREE.Material).dispose();
+    this.limbViews.delete(prop);
+  }
+
+  private readonly limbSeen = new Set<Prop>();
+  private readonly limbOff = new THREE.Matrix4();
+  /** 切り離した部位の描画を物に合わせる（無くなった物の描画は消す） */
+  private updateLimbViews() {
+    const seen = this.limbSeen;
+    seen.clear();
+    for (const p of this.extraProps) if (p.kind === 'limb') seen.add(p);
+    for (const p of [...this.limbViews.keys()]) if (!seen.has(p)) this.dropLimbView(p);
+    for (const [p, v] of this.limbViews) {
+      this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
+      this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(1));
+      v.mesh.matrix.copy(this.m4).multiply(this.limbOff.makeTranslation(-v.off.x, -v.off.y, -v.off.z));
+      v.mesh.matrixWorld.copy(v.mesh.matrix);
+    }
   }
 
   /** 世界座標 → 画面（CSS px）。画面外・背後なら null */

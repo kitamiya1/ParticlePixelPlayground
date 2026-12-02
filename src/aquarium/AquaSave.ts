@@ -11,7 +11,7 @@
 //   書き込みは「current が正常と分かっているときだけ」current を backup へ写してから current を書く（1 つのトランザクション）。
 //   読み込みで current が壊れていたら、current は消さずに隔離し、backup を試す。どちらも読めなければ初期状態で始める
 //   （壊れたデータは隔離に残るので、自動保存が上書きしても失われない）。
-// - 形式：format = 'ppp-aquarium-save'、version（いまは 3。版 1・2 は migrate で 3 へ直して読む）。読み込みは migrate → validate の順で、validate を通った
+// - 形式：format = 'ppp-aquarium-save'、version（いまは 6。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
 //   データだけをゲームへ渡す。未知の場所・仲間の id は捨てる（警告）。形が合わない・数が有限でない・範囲外は全体を拒否する。
 // - 書き出し・読み込み（ファイル）：JSON。Float64Array は base64（リトルエンディアン）の文字列にする。
 // - 拡張：水槽ごとの tanks[id]（dig：掘った空洞と盛った砂を編集の順に 1 つの並びで持つ。food：食べられた生き物（版 3）。植物・繁殖個体は同じ所へ足す）、
@@ -19,14 +19,16 @@
 //   progress.flags（イベントの進み具合）。足すときは version を上げて migrate に変換を書く。
 
 import type { GrowthSave } from './AquaGrowth';
+import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
  * 版 3（2026-11-28）：栄養（player.nutrition）と、食べられた生き物（tanks[id].food）を足した。
  * 版 4（2026-11-28）：積み木の検証エリアの物の位置・向き（tanks[id].props）を足した
  * 版 5（2026-12-02）：脱皮・成長（player.growth：段階・ソフトシェルの柔らかさ・能力・抜け殻）を足した
+ * 版 6（2026-12-03）：部位欠損（player.limbs：失っている歩脚・ハサミと、前の脱皮の時の栄養）と、抜け殻の欠損（growth.sheds[].miss）を足した
  */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -97,6 +99,8 @@ export interface PlayerSave {
   nutrition: NutritionSave;
   /** 脱皮・成長（版 5 から。版 4 までのデータは migrate で初期状態） */
   growth: GrowthSave;
+  /** 部位欠損（版 6 から。版 5 までのデータは migrate で全部そろった状態） */
+  limbs: LimbSave;
 }
 
 export interface BuddySave {
@@ -261,6 +265,12 @@ export function migrate(raw: unknown): unknown {
     // 版 4 → 5：脱皮・成長の初期状態（脱皮していない・硬い殻・能力なし・抜け殻なし）。地形・砂・栄養はそのまま
     d = { ...d, version: 5, player: isObj(d.player) ? { ...d.player, growth: { molts: 0, soft: 0, abilities: {}, sheds: [] } } : d.player };
   }
+  if (d.version === 5) {
+    // 版 5 → 6：部位はすべてそろっている。再生の脱皮の基準は、いまの栄養の合計（すぐには再生の脱皮をしない）
+    const P = d.player;
+    const total = isObj(P) && isObj(P.nutrition) && typeof P.nutrition.total === 'number' ? P.nutrition.total : 0;
+    d = { ...d, version: 6, player: isObj(P) ? { ...P, limbs: { lost: [], regenFrom: total } } : P };
+  }
   return d;
 }
 
@@ -314,9 +324,18 @@ function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
     if (!Array.isArray(sh.q) || sh.q.length !== 4) fail('抜け殻の向きの形が違います');
     const q = sh.q.map((c, i) => num(c, `shed.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail('抜け殻の向きが正しくありません');
-    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.3, 5) });
+    const miss = sh.miss === undefined ? 0 : num(sh.miss, 'shed.miss', 0, 2 ** 25);
+    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.3, 5), ...(miss ? { miss: Math.floor(miss) } : {}) });
   }
   return { molts, soft, abilities, sheds };
+}
+
+/** 部位欠損の検証（知らない部位の名前は捨てる・重複はまとめる。基準の栄養は 0 以上） */
+function readLimbs(v: unknown): LimbSave {
+  if (!isObj(v) || !Array.isArray(v.lost)) fail('部位欠損の情報の形が違います');
+  const ids = LIMB_IDS as readonly string[];
+  const lost = [...new Set(v.lost.filter((x): x is string => typeof x === 'string' && ids.includes(x)))];
+  return { lost, regenFrom: num(v.regenFrom, 'player.limbs.regenFrom', 0, 1e9) };
 }
 
 /** 食べられた生き物の一覧の検証（番号は整数 0〜9999・残り 0..1・位置は水槽の中。同じ個体の重複は拒否） */
@@ -367,6 +386,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
     const tool: SaveTool = P.tool === 'fill' ? 'fill' : 'dig';
     const nutrition = readNutrition(P.nutrition);
     const growth = readGrowth(P.growth, ctx);
+    const limbs = readLimbs(P.limbs);
 
     const G = raw.progress;
     if (!isObj(G)) fail('進捗の情報がありません');
@@ -418,7 +438,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
       buddies.push({ id, species: str(b.species, 'buddy.species'), found: b.found, mode: b.mode === 'follow' ? 'follow' : 'free', tank: btank, x: bx, y: by, z: bz, home, traits });
     }
 
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth }, progress: { visited, flags }, tanks, buddies } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };
