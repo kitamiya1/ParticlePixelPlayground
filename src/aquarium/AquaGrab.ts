@@ -74,8 +74,6 @@ export function gripFriction(s: number): number {
   return 0.12 + 1.1 * Math.pow(clamp(s, 0, 1), 1.4);
 }
 
-/** 空気中の重力（カニと同じ） */
-const G_AIR = 24;
 /** 刻み（秒） */
 const SUB = 1 / 120;
 /** つかみ点 ↔ 鋏の構えのばね（強さ・減衰の割合）と、握る力の上限（ばねの力の頭打ち） */
@@ -125,6 +123,16 @@ export const CLAW_TUNE = {
   pebblePenalty: 0.04,
   assistR: 0.8,
 };
+/**
+ * 物（小石・貝殻・重い石・積み木…）の物理の全体の調整値（開発用設定ボード「物の物理」。ここの値が標準 = これまでの挙動）。
+ * - gAir：空気中の重力（m/秒²。カニの空気中の重力と同じ 24）
+ * - sink / drag / mu / bounce：種類ごとの値（PROP_KIND）に掛ける倍率（水中で沈む強さ・水の抵抗・摩擦・はね返り）
+ * - mass：重さの倍率（rescaleMass で今ある物にも掛け直す。腕で持ち上がるか・押せるかが変わる）
+ * - restSpeed / restSpin / restT：止まったとみなす速さ（m/秒）・回る速さ（rad/秒）と、その状態が続いたら眠らせる時間（秒）
+ * - boxIter：箱（積み木）の当たりの押し戻しの回数（多いほど積み重ねが安定するが重い）
+ */
+export const PROP_TUNE = { gAir: 24, sink: 1, drag: 1, mu: 1, bounce: 1, mass: 1, restSpeed: 0.04, restSpin: 0.15, restT: 0.5, boxIter: 2 };
+
 /** 地面の近くで調べる支点の向き（真下・横 4 方向・斜め下 4 方向） */
 const PROBE_DIRS: readonly (readonly [number, number, number])[] = [
   [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
@@ -157,7 +165,9 @@ export class Prop {
   readonly spec: PropKindSpec;
   /** 楕円体の半径（大きさを掛けた後） */
   readonly semi: V3;
-  readonly mass: number;
+  /** 重さ（PROP_TUNE.mass を掛けた値。baseMass = 掛ける前） */
+  mass: number;
+  readonly baseMass: number;
   /** 外接球・平均の半径（物どうし・カニの体との当たり） */
   readonly rb: number;
   readonly rm: number;
@@ -204,7 +214,8 @@ export class Prop {
   constructor(readonly id: string, readonly kind: PropKind, readonly scale: number, p: V3, yaw: number, opts: { semi?: V3; mass?: number; name?: string; q?: Q4 } = {}) {
     this.spec = PROP_KIND[kind];
     this.semi = opts.semi ? [...opts.semi] : [this.spec.semi[0] * scale, this.spec.semi[1] * scale, this.spec.semi[2] * scale];
-    this.mass = opts.mass ?? this.spec.mass * scale * scale * scale;
+    this.baseMass = opts.mass ?? this.spec.mass * scale * scale * scale;
+    this.mass = this.baseMass * PROP_TUNE.mass;
     this.rb = Math.max(...this.semi);
     this.rm = (this.semi[0] + this.semi[1] + this.semi[2]) / 3;
     this.p = [...p];
@@ -214,11 +225,7 @@ export class Prop {
     this.label = opts.name ?? this.spec.name;
     this.box = this.spec.shape === 'box';
     if (this.box) {
-      const [a, b, c] = this.semi, m = this.mass;
-      // 箱の慣性モーメント（半分の大きさ a, b, c）：I = m / 3 · (b² + c², a² + c², a² + b²)
-      this.invI[0] = 3 / (m * (b * b + c * c));
-      this.invI[1] = 3 / (m * (a * a + c * c));
-      this.invI[2] = 3 / (m * (a * a + b * b));
+      this.setInertia();
       // 表面の点：6 つの面ごとに、面の中の格子（約 5 cm ごと）。面の縁からは少し内側（ins：角の丸みより内側）に置く
       // （同じ大きさの箱をぴったり重ねたとき、上の箱の点が下の箱の丸い縁に乗ると、押し戻す向きが斜めになって横へ揺れ、
       // 回り始めて崩れた。面の内側の点なら下の箱の平らな面に乗る）
@@ -242,6 +249,22 @@ export class Prop {
 
   get name() {
     return this.label;
+  }
+
+  /** 箱の慣性モーメント（半分の大きさ a, b, c）：I = m / 3 · (b² + c², a² + c², a² + b²) */
+  private setInertia() {
+    const [a, b, c] = this.semi, m = this.mass;
+    this.invI[0] = 3 / (m * (b * b + c * c));
+    this.invI[1] = 3 / (m * (a * a + c * c));
+    this.invI[2] = 3 / (m * (a * a + b * b));
+  }
+
+  /** 重さを PROP_TUNE.mass で掛け直す（開発用設定ボード） */
+  rescaleMass() {
+    if (this.fixed) return;
+    this.mass = this.baseMass * PROP_TUNE.mass;
+    if (this.box) this.setInertia();
+    this.wake();
   }
 
   wake() {
@@ -761,9 +784,9 @@ export class PropSystem {
       awake++;
       const sp = Math.hypot(pr.v[0], pr.v[1], pr.v[2]);
       this.stats.maxSpeed = Math.max(this.stats.maxSpeed, sp);
-      if (!pr.held && pr.contact && sp < 0.04 && Math.hypot(pr.w[0], pr.w[1], pr.w[2]) < 0.15) pr.restT += dt;
+      if (!pr.held && pr.contact && sp < PROP_TUNE.restSpeed && Math.hypot(pr.w[0], pr.w[1], pr.w[2]) < PROP_TUNE.restSpin) pr.restT += dt;
       else pr.restT = 0;
-      if (pr.restT > 0.5) {
+      if (pr.restT > PROP_TUNE.restT) {
         pr.awake = false;
         pr.v.fill(0);
         pr.w.fill(0);
@@ -789,10 +812,10 @@ export class PropSystem {
     // 水中かどうか（中心と水面の高さで連続的に）
     const level = w.waterLevelAt(p[0], p[1], p[2]);
     const s = smoothstep(level + pr.rm, level - pr.rm, p[1]);
-    const g = lerp(G_AIR, S.sinkG, s);
+    const g = lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s);
     v[1] -= g * dt;
     // 水の抵抗（空気中は弱い）
-    const kd = Math.exp(-dt * lerp(0.15, S.drag, s));
+    const kd = Math.exp(-dt * lerp(0.15, S.drag * PROP_TUNE.drag, s));
     v[0] *= kd; v[1] *= kd; v[2] *= kd;
     if (hs && hs.length) {
       // 向きの目標の角速度（ぶら下がる・引きずる + 1 本で強く握っている間は鋏と一緒に回る）
@@ -907,11 +930,11 @@ export class PropSystem {
       // 面へ向かう速さを消す（速くぶつかったときだけ少しはね返る）。摩擦：消した速さに比例して横滑りを止める（静止摩擦のしきい値）
       const vn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
       if (vn < 0) {
-        const e = -vn > 0.6 ? S.bounce : 0;
+        const e = -vn > 0.6 ? S.bounce * PROP_TUNE.bounce : 0;
         const tx = v[0] - n[0] * vn, ty = v[1] - n[1] * vn, tz = v[2] - n[2] * vn;
         const tl = Math.hypot(tx, ty, tz);
         // 床では、この刻みで足した重力の速さが vn に入っているので、重さの分の押し付けの摩擦（静止摩擦のしきい値 μg）になる
-        const fr = S.mu * -vn;
+        const fr = S.mu * PROP_TUNE.mu * -vn;
         const kt = tl > fr ? (tl - fr) / tl : 0;
         v[0] = tx * kt - n[0] * vn * e;
         v[1] = ty * kt - n[1] * vn * e;
@@ -1130,8 +1153,8 @@ export class PropSystem {
     for (let sub = 0; sub < N; sub++) {
       const level = this.world.waterLevelAt(p[0], p[1], p[2]);
       const s = smoothstep(level + pr.rm, level - pr.rm, p[1]);
-      v[1] -= lerp(G_AIR, S.sinkG, s) * h;
-      const kd = Math.exp(-h * lerp(0.15, S.drag, s));
+      v[1] -= lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s) * h;
+      const kd = Math.exp(-h * lerp(0.15, S.drag * PROP_TUNE.drag, s));
       v[0] *= kd; v[1] *= kd; v[2] *= kd;
       const kwd = Math.exp(-h * lerp(0.6, 2.4, s));
       wv[0] *= kwd; wv[1] *= kwd; wv[2] *= kwd;
@@ -1198,7 +1221,7 @@ export class PropSystem {
       const far = this.contact(p[0], p[1], p[2], null) > pr.rb + 0.02;
       if (!far) {
         const SM = pr.samples;
-        for (let it = 0; it < 2; it++) {
+        for (let it = 0; it < PROP_TUNE.boxIter; it++) {
           // 押し戻しは同じ姿勢で全部の点の分を求めてから、平均して掛ける（ヤコビ法。1 点ずつ順に直すと、平らな面で着地しただけで
           // 先に直した角の側へ傾いてしまい、積み重ねが崩れた）
           let m = 0;
@@ -1288,8 +1311,8 @@ export class PropSystem {
           const tx = dx - c.n[0] * dn, ty = dy - c.n[1] * dn, tz = dz - c.n[2] * dn;
           const tl = Math.hypot(tx, ty, tz);
           if (tl < 1e-9) continue;
-          const lim = S.mu * Math.abs(c.lam) / pr.mass;
-          const corr = tl < lim * 1.2 ? tl : tl * Math.min(1, (S.mu * 0.8 * Math.abs(c.lam) / pr.mass) / tl);
+          const lim = S.mu * PROP_TUNE.mu * Math.abs(c.lam) / pr.mass;
+          const corr = tl < lim * 1.2 ? tl : tl * Math.min(1, (S.mu * PROP_TUNE.mu * 0.8 * Math.abs(c.lam) / pr.mass) / tl);
           if (corr > 0) this.correct(pr, r, -tx / tl, -ty / tl, -tz / tl, corr);
         }
         if (nc > 0) contactAny = true;
@@ -1341,7 +1364,7 @@ export class PropSystem {
         const pv = this.boxPrevV, pw = this.boxPrevW;
         const vn0 = (pv[0] + pw[1] * r[2] - pw[2] * r[1]) * n0 + (pv[1] + pw[2] * r[0] - pw[0] * r[2]) * n1 + (pv[2] + pw[0] * r[1] - pw[1] * r[0]) * n2;
         // （押し戻す前から離れていく速さ＝倒れ始めた角が浮く・転がる、は残す。押し戻しで生まれた分だけ消す）
-        const want = vn0 < -0.6 ? -S.bounce * vn0 : Math.max(vn0, 0);
+        const want = vn0 < -0.6 ? -S.bounce * PROP_TUNE.bounce * vn0 : Math.max(vn0, 0);
         const dvn = want - vn;
         if (Math.abs(dvn) < 1e-6) continue;
         const cx = r[1] * n2 - r[2] * n1, cy = r[2] * n0 - r[0] * n2, cz = r[0] * n1 - r[1] * n0;

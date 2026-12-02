@@ -27,6 +27,8 @@ export interface Fish {
   alertT?: number;
   /** 食べられている（AquaEat）：動かない・残り（0..1。小さくなる）・食べ終えて消えた */
   eat?: Eaten;
+  /** 開発用設定ボードで生成した個体（保存しない） */
+  debug?: boolean;
 }
 
 /** 食べられた生き物の状態（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
@@ -68,6 +70,8 @@ export interface Shrimp {
   alertT?: number;
   /** 食べられている（AquaEat） */
   eat?: Eaten;
+  /** 開発用設定ボードで生成した個体（保存しない） */
+  debug?: boolean;
 }
 
 /** カニの位置（体の中心） */
@@ -83,14 +87,17 @@ export interface Threat {
  * 第 5 段階：気づくまでの間（秒。近くに来てもすぐには逃げない。その間にハサミが届けば捕まえられる）と、忍び寄る速さ・
  * そのときの逃げ始める距離
  */
-const NOTICE_FISH = 0.35;
-const NOTICE_SHRIMP = 0.28;
-const SNEAK_SPEED = 0.7;
-const SNEAK_FISH = 0.9;
-const SNEAK_SHRIMP = 0.55;
-
-const FLEE_FISH = 1.9;
-const FLEE_SHRIMP = 1.15;
+/**
+ * 小さな生き物の調整値（開発用設定ボード「生き物の挙動」。ここの値が標準 = これまでの挙動）
+ * - noticeFish / noticeShrimp：気づくまでの間（秒）・sneakSpeed：これより遅いカニは忍び寄っている（m/秒）
+ * - fleeFish / fleeShrimp：逃げ始める距離（m）・sneakFish / sneakShrimp：忍び寄られたときの逃げ始める距離（m）
+ * - fishSpeed：群れの回る速さの倍率・fishFear：小魚の逃げる強さ（加速度の係数）
+ * - shrimpWalk：エビの歩く速さ（m/秒）・shrimpDart：跳ねて逃げる速さ（m/秒）・shrimpRest：止まって休む時間の倍率（小さいほどよく動く）
+ */
+export const LIFE_TUNE = {
+  noticeFish: 0.35, noticeShrimp: 0.28, sneakSpeed: 0.7, sneakFish: 0.9, sneakShrimp: 0.55, fleeFish: 1.9, fleeShrimp: 1.15,
+  fishSpeed: 1, fishFear: 9, shrimpWalk: 0.32, shrimpDart: 3.2, shrimpRest: 1,
+};
 
 export class AquaLife {
   readonly fish: Fish[] = [];
@@ -173,9 +180,38 @@ export class AquaLife {
   /** 食べられた生き物の一覧（保存用） */
   eatenList(): AquaLifeEaten[] {
     const out: AquaLifeEaten[] = [];
-    this.fish.forEach((f, i) => f.eat && out.push({ kind: 'fish', i, left: f.eat.left, gone: f.eat.gone, x: f.x, y: f.y, z: f.z }));
-    this.shrimp.forEach((s, i) => s.eat && out.push({ kind: 'shrimp', i, left: s.eat.left, gone: s.eat.gone, x: s.x, y: s.y, z: s.z }));
+    this.fish.forEach((f, i) => f.eat && !f.debug && out.push({ kind: 'fish', i, left: f.eat.left, gone: f.eat.gone, x: f.x, y: f.y, z: f.z }));
+    this.shrimp.forEach((s, i) => s.eat && !s.debug && out.push({ kind: 'shrimp', i, left: s.eat.left, gone: s.eat.gone, x: s.x, y: s.y, z: s.z }));
     return out;
+  }
+
+  /** 開発用設定ボード：エビを (x, z) に置く（巣 = その場所、歩き回る範囲 range）。保存しない */
+  spawnShrimp(x: number, z: number, range = 0.8): Shrimp {
+    const y = this.floorAt(x, z, this.innerStart(x, z));
+    const s: Shrimp = { x, y, z, vx: 0, vy: 0, vz: 0, heading: this.rng() * 6.28, state: 'idle', timer: this.rng() * 2, home: [x, z], range, phase: this.rng() * 6.28, tx: x, tz: z, airborne: false, debug: true };
+    this.shrimp.push(s);
+    return s;
+  }
+
+  /** 開発用設定ボード：小魚を (x, y, z) に置く（いちばん近い群れに入る。保存しない） */
+  spawnFish(x: number, y: number, z: number): Fish {
+    let si = 0, bd = Infinity;
+    this.schools.forEach((sc, i) => {
+      const d = Math.hypot(sc.c[0] - x, sc.c[2] - z);
+      if (d < bd) [bd, si] = [d, i];
+    });
+    const r = this.rng;
+    const f: Fish = { x, y, z, vx: 0, vy: 0, vz: 0, heading: r() * 6.28, pitch: 0, phase: r() * 6.28, school: si, off: [(r() - 0.5) * 1.2, (r() - 0.5) * 0.5, (r() - 0.5) * 1.2], fear: 0, debug: true };
+    this.fish.push(f);
+    return f;
+  }
+
+  /** 開発用設定ボードで置いた個体を取り除く（挟まれている・食べられている個体も） */
+  removeCritter(b: Fish | Shrimp) {
+    this.caught.delete(b);
+    const list = (this.fish as (Fish | Shrimp)[]).includes(b) ? (this.fish as (Fish | Shrimp)[]) : (this.shrimp as (Fish | Shrimp)[]);
+    const i = list.indexOf(b);
+    if (i >= 0) list.splice(i, 1);
   }
 
   /** 保存から戻す（番号が範囲外の物は捨てる）。戻した数 */
@@ -197,7 +233,7 @@ export class AquaLife {
 
   private updateFish(dt: number, t: Threat) {
     const w = this.world;
-    for (const s of this.schools) s.a += (dt * s.speed * s.dir) / Math.max(1, (s.rx + s.rz) * 0.5);
+    for (const s of this.schools) s.a += (dt * s.speed * LIFE_TUNE.fishSpeed * s.dir) / Math.max(1, (s.rx + s.rz) * 0.5);
     this.frameNo++;
     let fi = 0;
     for (const f of this.fish) {
@@ -228,11 +264,11 @@ export class AquaLife {
       const ex = f.x - t.x, ey = f.y - t.y, ez = f.z - t.z;
       const ed = Math.hypot(ex, ey, ez);
       let fear = 0;
-      const fr = (t.speed ?? 9) < SNEAK_SPEED ? SNEAK_FISH : FLEE_FISH;
+      const fr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish;
       f.alertT = ed < fr ? (f.alertT ?? 0) + dtF : 0;
-      if (ed < fr && f.alertT > NOTICE_FISH) {
-        fear = 1 - ed / FLEE_FISH;
-        const k = (fear * 9) / Math.max(ed, 0.1);
+      if (ed < fr && f.alertT > LIFE_TUNE.noticeFish) {
+        fear = 1 - ed / LIFE_TUNE.fleeFish;
+        const k = (fear * LIFE_TUNE.fishFear) / Math.max(ed, 0.1);
         dx += ex * k;
         dy += ey * k * 0.5;
         dz += ez * k;
@@ -293,14 +329,14 @@ export class AquaLife {
       s.phase += dt * (s.state === 'walk' ? 9 : s.state === 'dart' ? 18 : 2.5);
       const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
       const ed = Math.hypot(ex, ey, ez);
-      const sr = (t.speed ?? 9) < SNEAK_SPEED ? SNEAK_SHRIMP : FLEE_SHRIMP;
+      const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
       s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
-      if (ed < sr && s.alertT > NOTICE_SHRIMP && s.state !== 'dart') {
+      if (ed < sr && s.alertT > LIFE_TUNE.noticeShrimp && s.state !== 'dart') {
         // 頭をカニへ向けたまま、尾の方（後ろ）へ跳ねて逃げる
         const l = Math.hypot(ex, ez) || 1;
         s.heading = Math.atan2(-ex, -ez);
-        s.vx = (ex / l) * 3.2;
-        s.vz = (ez / l) * 3.2;
+        s.vx = (ex / l) * LIFE_TUNE.shrimpDart;
+        s.vz = (ez / l) * LIFE_TUNE.shrimpDart;
         s.vy = 1.3;
         s.airborne = true;
         s.state = 'dart';
@@ -320,11 +356,11 @@ export class AquaLife {
         const dl = Math.hypot(dx, dz);
         if (dl < 0.05 || s.timer <= 0) {
           s.state = 'idle';
-          s.timer = 0.8 + rng() * 2.5;
+          s.timer = (0.8 + rng() * 2.5) * LIFE_TUNE.shrimpRest;
         } else {
           const h = Math.atan2(dx, dz);
           s.heading += wrap(h - s.heading) * (1 - Math.exp(-dt * 5));
-          const v = 0.32;
+          const v = LIFE_TUNE.shrimpWalk;
           nx += Math.sin(s.heading) * v * dt;
           nz += Math.cos(s.heading) * v * dt;
         }
@@ -335,7 +371,7 @@ export class AquaLife {
         nz += s.vz * dt;
         if (s.timer <= 0 && !s.airborne) {
           s.state = 'idle';
-          s.timer = 1.5 + rng() * 2;
+          s.timer = (1.5 + rng() * 2) * LIFE_TUNE.shrimpRest;
         }
       }
       // 住みかから離れすぎない

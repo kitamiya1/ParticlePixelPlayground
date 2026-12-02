@@ -375,6 +375,9 @@ interface Bubble {
   top: number;
 }
 
+/** 開発用設定ボードで生成する物・生き物の、種類ごとの描く数の余裕 */
+export const DEBUG_EXTRA = 32;
+
 export class AquariumRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly pipeline = new PixelPipeline();
@@ -438,7 +441,9 @@ export class AquariumRenderer {
   readonly worms: WormView | null = null;
   /** 挟める物（AquaGrab）と、種類ごとのインスタンスの束 */
   private readonly props: PropSystem | null = null;
-  private readonly propMeshes: { mesh: THREE.InstancedMesh; list: Prop[] }[] = [];
+  private readonly propMeshes: { mesh: THREE.InstancedMesh; list: Prop[]; kind: PropKind }[] = [];
+  /** 開発用設定ボードで生成した物（種類ごとの束の後ろに足して描く。DEBUG_EXTRA 個まで） */
+  debugProps: readonly Prop[] = [];
   private readonly springs: { pos: [number, number, number]; scale: number; t: number }[] = [];
   private pearlT = 0;
   private readonly m4 = new THREE.Matrix4();
@@ -546,8 +551,11 @@ export class AquariumRenderer {
     const glow = new THREE.Mesh(triGeometry(explore.glowMesh), new THREE.ShaderMaterial({ uniforms: { ...this.uniforms }, defines: { PPP_WATER: '' }, vertexShader: meshVertex, fragmentShader: glowFragment }));
     glow.frustumCulled = false;
     this.meshScene.add(glow);
-    this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length, true);
-    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length, false);
+    // （開発用設定ボードで生成する分の余裕 DEBUG_EXTRA を足して作り、描く数 count は毎フレーム今の数にする）
+    this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length + DEBUG_EXTRA, true);
+    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false);
+    this.fishMesh.count = explore.life.fish.length;
+    this.shrimpMesh.count = explore.life.shrimp.length;
     this.stats.tris += explore.glowMesh.triCount + explore.fishMesh.triCount * explore.life.fish.length + explore.shrimpMesh.triCount * explore.life.shrimp.length;
     if (explore.buddy) {
       this.buddy = explore.buddy.sys;
@@ -563,15 +571,17 @@ export class AquariumRenderer {
       this.props = explore.props.sys;
       for (const kind of Object.keys(explore.props.meshes) as PropKind[]) {
         const list = this.props.props.filter((p) => p.kind === kind);
-        if (!list.length) continue;
         const m = explore.props.meshes[kind];
-        const im = this.creatureMesh(m, list.length, false);
+        // （開発用設定ボードで生成する物の余裕 DEBUG_EXTRA。最初に無い種類も束を作り、数が 0 の間は描かない）
+        const im = this.creatureMesh(m, list.length + DEBUG_EXTRA, false);
+        im.count = list.length;
+        im.visible = list.length > 0;
         // 浮かせる強さは小さな生き物より弱く（景色の小石と見分けられる程度）
         (im.material as THREE.ShaderMaterial).uniforms.uCharLift.value = 0.12;
         // iAnim = (位相 0, 動き 1)：creatureVertex の上下の揺れを止める（物は揺れない）
         const ia = im.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
-        for (let i = 0; i < list.length; i++) ia.setXY(i, 0, 1);
-        this.propMeshes.push({ mesh: im, list });
+        for (let i = 0; i < list.length + DEBUG_EXTRA; i++) ia.setXY(i, 0, 1);
+        this.propMeshes.push({ mesh: im, list, kind });
         this.stats.tris += m.triCount * list.length;
       }
     }
@@ -739,6 +749,8 @@ export class AquariumRenderer {
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
   private updateCreatures() {
     const L = this.life;
+    this.fishMesh.count = Math.min(L.fish.length, this.fishMesh.instanceMatrix.count);
+    this.shrimpMesh.count = Math.min(L.shrimp.length, this.shrimpMesh.instanceMatrix.count);
     const fa = this.fishMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     // 食べられている生き物（AquaEat）：残りの体積に合わせて小さく、食べ終えたら消す（大きさ 0）。小魚は横に倒れる
     const eatScale = (e: { left: number; gone: boolean } | undefined) => (!e ? 1 : e.gone ? 0 : Math.max(0.18, Math.cbrt(e.left)));
@@ -775,12 +787,17 @@ export class AquariumRenderer {
       bm.instanceMatrix.needsUpdate = ba.needsUpdate = bt.needsUpdate = true;
     }
     // 挟める物：位置・向き（四元数）・大きさ
-    for (const { mesh, list } of this.propMeshes) {
-      list.forEach((p, i) => {
+    for (const { mesh, list, kind } of this.propMeshes) {
+      const put = (p: Prop, i: number) => {
         this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
         this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(p.scale));
         mesh.setMatrixAt(i, this.m4);
-      });
+      };
+      list.forEach(put);
+      let n = list.length;
+      if (this.debugProps.length) for (const p of this.debugProps) if (p.kind === kind && n < list.length + DEBUG_EXTRA) put(p, n++);
+      mesh.count = n;
+      mesh.visible = n > 0;
       this.s4.setScalar(1);
       mesh.instanceMatrix.needsUpdate = true;
     }

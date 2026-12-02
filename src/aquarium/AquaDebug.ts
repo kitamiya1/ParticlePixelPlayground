@@ -1,0 +1,589 @@
+// 開発用設定ボードの「テスト」の欄とデバッグ表示（2026-12-02）。開発者モードのときだけ作る。
+//
+// - 任意生成・削除：SPAWN_DEFS（種類の一覧）から、個数・大きさ・場所（カニの前 / 指定地点）を決めて既存の生成処理で置く。
+//   生成した物は保存しない：物は検証エリアの一覧（blocks）に入れない（保存は blocks だけ）・生き物は debug の印で保存から外す・
+//   砂山（地形）は保存してしまうので、置いたら自動保存を止める（「地形を最後の保存へ戻す」で読み込み直して消す）。
+//   新しい物・生き物を足すとき：SPAWN_DEFS に { id, label, make } を 1 行足す（make が既存の生成処理を呼んで Spawned を返す）。
+// - 一時停止・再開・コマ送り（一時停止中もカメラとボードは動く）・カニの位置 / 物 / 地形のリセット（確認つき）
+// - 直近の操作入力と内部状態の記録（10 回 / 秒・30 秒分）：不具合報告の JSON（state.debugLog）に入れる
+// - デバッグ表示（DEBUG_VIEW。開発用設定ボード「デバッグ表示」で個別に入 / 切）：画面全体の透明な Canvas に描く。全部切なら Canvas を隠して何もしない
+
+import type { DevParams } from '../dev/DevParams';
+import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
+import { ARM_REACH, CLAW_TUNE, PROP_KIND, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
+import { LIFE_TUNE, type AquaLife, type Fish, type Shrimp } from './AquaLife';
+import { WORM_TUNE, type WormSystem } from './AquaWorm';
+import { TANK } from './aquaConst';
+import { DIG, FILL } from './AquariumDig';
+import { DEBUG_EXTRA } from './AquariumRenderer';
+import type { AquariumWorld } from './AquariumWorld';
+import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
+import type { CrabRig } from './CrabRig';
+
+/** デバッグ表示の入 / 切（標準はすべて切 = 描かない） */
+export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, ik: false, crabInfo: false, life: false };
+
+export function registerDebugViews(P: DevParams) {
+  const DB = 'デバッグ表示';
+  P.bind(DEBUG_VIEW, 'dview', {
+    colliders: { label: '当たり判定の形', cat: DB, desc: 'カニの体の球・近くの物の箱 / 楕円体（黄 = 動いている・灰 = 眠っている・緑 = 挟んでいる）' },
+    claw: { label: 'ハサミの把持・捕獲範囲', cat: DB, desc: '構えた鋏の先から挟める距離（集中モードは鋏の口から）・狙いの補助の範囲' },
+    dig: { label: '掘削・盛り土の範囲', cat: DB, desc: '掘れる距離・盛れる距離（体の中心から）と照準の先の最初の半径' },
+    ik: { label: 'IK の目標・可動範囲', cat: DB, desc: '鋏の付け根 → 構えた先（白）・いまの先（水色）・付け根から届く範囲・集中モードの目標（橙）。足先は「接地の診断」' },
+    crabInfo: { label: 'カニの座標・速度・向き・状態', cat: DB },
+    life: { label: '生き物の警戒範囲・行動状態', cat: DB, desc: '近くの小魚・エビ（逃げ始める距離）・ゴカイ（警戒 / 必ず引っ込む距離）・スナモグリ（顔を出す / 案内の距離）' },
+  });
+}
+
+/** ボードが使うゲームの物（main が渡す） */
+export interface DebugCtx {
+  world: AquariumWorld;
+  props: PropSystem;
+  life: AquaLife;
+  worms: WormSystem;
+  buddy: BuddySystem;
+  crab: CrabController;
+  rig: CrabRig;
+  grabs: readonly GrabSystem[];
+  /** 生成した物の描画（AquariumRenderer.debugProps） */
+  setDebugProps: (list: readonly Prop[]) => void;
+  /** 集中モードか */
+  focusOn: () => boolean;
+  project: (x: number, y: number, z: number) => { x: number; y: number } | null;
+  /** 一時停止（main の debug.freeze）・1 コマ進める */
+  paused: () => boolean;
+  setPaused: (on: boolean) => void;
+  step: (n: number) => void;
+  /** リセット：カニを開始地点へ・物を置いた所へ（検証エリアの並べ直しを含む） */
+  resetCrab: () => void;
+  resetProps: () => void;
+  /** 自動保存を止める（理由）・止めているか・保存せずに読み込み直す */
+  stopSave: (why: string) => void;
+  saveStopped: () => string | null;
+  reloadNoSave: () => void;
+  toast: (msg: string) => void;
+}
+
+interface Spawned {
+  label: string;
+  /** 描く数の余裕を数える組（物 = 種類、生き物 = fish / shrimp） */
+  group?: string;
+  prop?: Prop;
+  critter?: Fish | Shrimp;
+  /** 地形（砂山）：1 つずつは消せない */
+  terrain?: boolean;
+}
+
+export interface SpawnDef {
+  id: string;
+  label: string;
+  /** 描く数の余裕（DEBUG_EXTRA）を数える組（物 = PropKind・生き物 = fish / shrimp・地形 = なし） */
+  group?: string;
+  /** 置く物の水平の半径（ほかの物と重ならない所を探す） */
+  radius: (size: number) => number;
+  /** (x, z) に 1 つ置く（y0 = 探し始める高さ、size = 大きさの倍率、k = 通し番号）。置けなければ null */
+  make: (c: DebugCtx, x: number, y0: number, z: number, size: number, k: number) => Spawned | null;
+}
+
+const propDef = (id: string, label: string, kind: PropKind, base = 1): SpawnDef => ({
+  id, label, group: kind, radius: (size) => Math.max(...PROP_KIND[kind].semi) * base * size,
+  make: (c, x, y0, z, size, k) => {
+    const pr = c.props.add(`dbg-${id}-${k}`, kind, x, z, y0, base * size, Math.random() * Math.PI * 2);
+    return { label, prop: pr };
+  },
+});
+
+let sandClock = -1e6;
+
+/** 生成できる物・生き物（既存の生成処理を呼ぶ。足すときはここへ 1 行） */
+export const SPAWN_DEFS: SpawnDef[] = [
+  propDef('block', '積み木', 'block'),
+  propDef('slab', '平たい石', 'slab'),
+  propDef('rod', '細長い棒', 'rod'),
+  propDef('pillar', '石の台（重い）', 'pillar'),
+  propDef('pebble', '小石', 'pebble'),
+  propDef('shell', '貝殻', 'shell'),
+  propDef('stone', '重い石', 'stone'),
+  propDef('rock', '岩（大きな石 ×2.2）', 'stone', 2.2),
+  propDef('drift', '流木（太い棒 ×2.5）', 'rod', 2.5),
+  { id: 'shrimp', label: '生き物：エビ', group: 'shrimp', radius: () => 0.08, make: (c, x, _y, z) => ({ label: 'エビ', critter: c.life.spawnShrimp(x, z) }) },
+  {
+    id: 'fish', label: '生き物：小魚', group: 'fish', radius: () => 0.08,
+    make: (c, x, y0, z) => {
+      const g = c.world.contactSurfaceBelow(x, y0, z);
+      return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
+    },
+  },
+  {
+    id: 'sand', label: '砂山（地形・保存を止める）', radius: (size) => FILL.rMin * size * 1.4,
+    make: (c, x, y0, z, size) => {
+      const D = c.world.dig;
+      const g = c.world.contactSurfaceBelow(x, y0, z);
+      const r = Math.min(FILL.rMax, Math.max(0.1, FILL.rMin * size));
+      D.beginEdit();
+      sandClock += 10;
+      const res = D.place([x, g, z], [0, 1, 0], sandClock, () => r);
+      D.endEdit();
+      if (!res.changed) return null;
+      c.stopSave('テスト用の砂山（地形）を置いた');
+      return { label: '砂山', terrain: true };
+    },
+  },
+];
+
+/** 直近の操作入力と内部状態（10 回 / 秒・最大 300 件 = 30 秒） */
+export class DebugLog {
+  private readonly buf: unknown[][] = [];
+  private t = 0;
+  static readonly MAX = 300;
+  readonly events: { t: number; e: string }[] = [];
+  static readonly COLS = ['t', 'moveX', 'moveY', 'run', 'jump', 'grabR', 'grabL', 'dig', 'focus', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'heading', 'state', 'grounded', 'climbing', 'clawR', 'clawL', 'awakeProps'];
+
+  /** 毎刻み（dt 秒）。0.1 秒ごとに 1 件 */
+  tick(dt: number, time: number, row: () => unknown[]) {
+    this.t += dt;
+    if (this.t < 0.1) return;
+    this.t = 0;
+    const r = row();
+    this.buf.push([+time.toFixed(2), ...r.map((v) => (typeof v === 'number' ? +v.toFixed(3) : typeof v === 'boolean' ? (v ? 1 : 0) : v))]);
+    if (this.buf.length > DebugLog.MAX) this.buf.shift();
+  }
+
+  event(time: number, e: string) {
+    this.events.push({ t: +time.toFixed(2), e });
+    if (this.events.length > 50) this.events.shift();
+  }
+
+  dump() {
+    return { cols: DebugLog.COLS, rows: [...this.buf], events: [...this.events] };
+  }
+}
+
+/** 「テスト」の欄（生成・削除・一時停止・リセット） */
+export class DebugTools {
+  readonly spawned: Spawned[] = [];
+  private seq = 0;
+  private el: HTMLElement | null = null;
+  readonly log = new DebugLog();
+  /** ゲームの時刻（記録の時刻） */
+  time = () => 0;
+
+  constructor(private readonly c: DebugCtx) {}
+
+  private syncProps() {
+    this.c.setDebugProps(this.spawned.filter((s) => s.prop).map((s) => s.prop!));
+  }
+
+  /** (x, z) から渦巻き状に、半径 r の物がカニ・ほかの物と重ならない所を探す（見つからなければ最後の候補） */
+  private findFree(x: number, z: number, y: number, r: number): [number, number] {
+    const C = this.c, cr = C.crab;
+    let px = x, pz = z;
+    for (let k = 0; k < 60; k++) {
+      const ring = Math.ceil(Math.sqrt(k)), a = k * 2.4;
+      px = clamp(x + Math.cos(a) * ring * r * 1.2, TANK.minX + 0.4, TANK.maxX - 0.4);
+      pz = clamp(z + Math.sin(a) * ring * r * 1.2, TANK.minZ + 0.4, TANK.maxZ - 0.4);
+      if (Math.hypot(px - cr.x, pz - cr.z) < r + cr.radius + 0.05) continue;
+      let hit = false;
+      for (const pr of C.props.props) {
+        if (pr.fixed || Math.abs(pr.p[1] - y) > 1.5) continue;
+        if (Math.hypot(px - pr.p[0], pz - pr.p[2]) < r + pr.rb + 0.03) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) break;
+    }
+    return [px, pz];
+  }
+
+  /** 生成：def を n 個。場所 = (x, z) のまわりの空いた所 */
+  spawn(def: SpawnDef, n: number, size: number, at: { x: number; z: number } | null): number {
+    const C = this.c, cr = C.crab;
+    const ax = at ? at.x : cr.x + Math.sin(cr.heading) * 0.8;
+    const az = at ? at.z : cr.z + Math.cos(cr.heading) * 0.8;
+    const y0 = at ? Math.max(C.world.groundAt(ax, az), cr.y) + 0.8 : cr.y + 0.8;
+    const r = def.radius(size);
+    let made = 0;
+    for (let i = 0; i < n; i++) {
+      // （描く数の余裕を越えない：物は種類ごと、生き物は小魚・エビごと）
+      if (def.group && this.spawned.filter((s) => s.group === def.group).length >= DEBUG_EXTRA) {
+        C.toast(`${def.label} は同じ種類の物と合わせて ${DEBUG_EXTRA} 個までです`);
+        break;
+      }
+      const [x, z] = def.group === 'fish' ? [ax, az] : this.findFree(ax, az, y0 - 0.8, r);
+      const s = def.make(C, x, y0, z, size, this.seq++);
+      if (!s) continue;
+      s.label = def.label;
+      s.group = def.group;
+      this.spawned.push(s);
+      made++;
+    }
+    this.syncProps();
+    this.log.event(this.time(), `spawn ${def.id} ×${made} size ${size}`);
+    this.render();
+    return made;
+  }
+
+  /** 1 つ取り除く（挟んでいる鋏は先に空にする） */
+  remove(s: Spawned) {
+    const C = this.c;
+    if (s.terrain) {
+      C.toast('砂山（地形）は「地形を最後の保存へ戻す」で消します');
+      return;
+    }
+    if (s.prop) {
+      for (const G of C.grabs) if (G.holding === s.prop) G.consume();
+      C.props.remove(s.prop);
+    }
+    if (s.critter) {
+      for (const G of C.grabs) if ((G.holdingCreature as { held?: unknown } | null)?.held === s.critter) G.consume();
+      C.life.removeCritter(s.critter);
+    }
+    const i = this.spawned.indexOf(s);
+    if (i >= 0) this.spawned.splice(i, 1);
+    this.syncProps();
+    this.render();
+  }
+
+  removeAll() {
+    for (const s of [...this.spawned]) if (!s.terrain) this.remove(s);
+    this.log.event(this.time(), 'removeAll');
+    this.render();
+  }
+
+  // ---------------- 画面 ----------------
+
+  mount(el: HTMLElement) {
+    this.el = el;
+    const opts = SPAWN_DEFS.map((d) => `<option value="${d.id}">${d.label}</option>`).join('');
+    el.innerHTML = `
+      <div class="db-bar"><button type="button" data-d="pause">一時停止</button><button type="button" data-d="step1">1 コマ</button><button type="button" data-d="step10">10 コマ</button><span class="dbg-run"></span></div>
+      <h4 class="dbg-h">生成</h4>
+      <div class="db-bar"><select class="dbg-kind">${opts}</select></div>
+      <div class="db-bar"><label>個数 <input type="number" class="dbg-n" value="1" min="1" max="20" step="1" style="width:4em"></label>
+        <label>大きさ <input type="number" class="dbg-size" value="1" min="0.3" max="3" step="0.1" style="width:4.5em"> 倍</label></div>
+      <div class="db-bar"><label><input type="radio" name="dbg-at" value="crab" checked> カニの前</label>
+        <label><input type="radio" name="dbg-at" value="pt"> 指定地点</label>
+        x <input type="number" class="dbg-x" step="0.1" style="width:4.5em"> z <input type="number" class="dbg-z" step="0.1" style="width:4.5em">
+        <button type="button" data-d="here">今の位置</button></div>
+      <div class="db-bar"><button type="button" data-d="spawn">生成</button><button type="button" data-d="clear">生成した物をすべて削除</button></div>
+      <div class="dbg-list"></div>
+      <h4 class="dbg-h">リセット（確認あり）</h4>
+      <div class="db-bar"><button type="button" data-d="rcrab">カニを開始地点へ</button><button type="button" data-d="rprops">物を置いた所へ戻す</button><button type="button" data-d="rterrain">地形を最後の保存へ戻す</button></div>
+      <div class="dbg-save db-note"></div>
+      <p class="db-note">大きさは物・砂山だけ（生き物は標準の大きさ）。生成した物・生き物は保存しない。砂山は地形を変えるので、置くと自動保存を止める。
+      直近 30 秒の操作と状態は「入出力」の不具合報告に入る。デバッグ表示の入 / 切は「調整」の「デバッグ表示」。</p>`;
+    const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
+    const num = (s: string, d: number) => {
+      const v = Number(q<HTMLInputElement>(s).value);
+      return Number.isFinite(v) ? v : d;
+    };
+    const C = this.c;
+    const confirmDo = (msg: string, f: () => void) => {
+      if (window.confirm(msg)) f();
+    };
+    el.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-d]')?.dataset.d;
+      if (!a) return;
+      if (a === 'pause') {
+        C.setPaused(!C.paused());
+        this.log.event(this.time(), C.paused() ? 'pause' : 'resume');
+      } else if (a === 'step1' || a === 'step10') {
+        if (!C.paused()) C.setPaused(true);
+        C.step(a === 'step1' ? 1 : 10);
+      } else if (a === 'here') {
+        q<HTMLInputElement>('.dbg-x').value = C.crab.x.toFixed(2);
+        q<HTMLInputElement>('.dbg-z').value = C.crab.z.toFixed(2);
+        q<HTMLInputElement>('input[value="pt"]').checked = true;
+      } else if (a === 'spawn') {
+        const def = SPAWN_DEFS.find((d) => d.id === q<HTMLSelectElement>('.dbg-kind').value)!;
+        const n = clamp(Math.round(num('.dbg-n', 1)), 1, 20);
+        const size = clamp(num('.dbg-size', 1), 0.3, 3);
+        const pt = q<HTMLInputElement>('input[value="pt"]').checked;
+        const at = pt ? { x: num('.dbg-x', C.crab.x), z: num('.dbg-z', C.crab.z) } : null;
+        const go = () => {
+          const m = this.spawn(def, n, size, at);
+          C.toast(m ? `${def.label} を ${m} 個生成しました` : `${def.label} を置けませんでした`);
+        };
+        if (def.id === 'sand' && !C.saveStopped()) confirmDo('砂山は地形を変えます。置くと自動保存を止めます（「地形を最後の保存へ戻す」で消せます）。置きますか？', go);
+        else go();
+      } else if (a === 'clear') {
+        if (this.spawned.length) confirmDo(`生成した物・生き物 ${this.spawned.filter((s) => !s.terrain).length} 個をすべて削除しますか？`, () => this.removeAll());
+      } else if (a === 'rcrab') confirmDo('カニを開始地点へ戻しますか？', () => {
+        C.resetCrab();
+        this.log.event(this.time(), 'resetCrab');
+      });
+      else if (a === 'rprops') confirmDo('挟める物・積み木を置いた所へ戻しますか？（積み木の位置は保存されます。生成した物はそのまま）', () => {
+        C.resetProps();
+        this.log.event(this.time(), 'resetProps');
+      });
+      else if (a === 'rterrain') confirmDo('保存せずに読み込み直し、地形（と最後の保存より後の進捗すべて）を最後の保存の状態へ戻しますか？', () => C.reloadNoSave());
+      else if (a.startsWith('rm')) {
+        const s = this.spawned[Number(a.slice(2))];
+        if (s) this.remove(s);
+      }
+      this.render();
+    });
+    this.render();
+  }
+
+  /** 欄の書き直し（開いている間 0.25 秒ごと・生成 / 削除のとき） */
+  render() {
+    const el = this.el;
+    if (!el) return;
+    const run = el.querySelector('.dbg-run')!;
+    const p = this.c.paused();
+    run.textContent = p ? '停止中（カメラ・ボードは操作できる）' : '動作中';
+    el.querySelector<HTMLButtonElement>('[data-d="pause"]')!.textContent = p ? '再開' : '一時停止';
+    const list = el.querySelector('.dbg-list')!;
+    const html = this.spawned.length
+      ? `<div class="db-note">生成した物 ${this.spawned.length} 個</div>` + this.spawned.map((s, i) => {
+        const at = s.prop ? s.prop.p : s.critter ? [s.critter.x, s.critter.y, s.critter.z] : null;
+        return `<div class="db-bar">${s.label}${at ? `（${at[0].toFixed(1)}, ${at[2].toFixed(1)}）` : ''}${s.terrain ? '' : ` <button type="button" data-d="rm${i}" title="削除">×</button>`}</div>`;
+      }).join('')
+      : '';
+    if (list.innerHTML !== html) list.innerHTML = html;
+    const sv = this.c.saveStopped();
+    el.querySelector('.dbg-save')!.textContent = sv ? `自動保存を停止中：${sv}` : '';
+  }
+}
+
+// ---------------- デバッグ表示 ----------------
+
+const C_AWAKE = 'rgba(255,220,80,0.9)', C_SLEEP = 'rgba(170,170,170,0.6)', C_HELD = 'rgba(110,255,140,0.95)';
+
+export class DebugOverlay {
+  private readonly cv: HTMLCanvasElement;
+  private readonly g: CanvasRenderingContext2D;
+  private shown = false;
+
+  constructor(private readonly c: DebugCtx) {
+    this.cv = document.createElement('canvas');
+    this.cv.id = 'debug-overlay';
+    this.cv.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2;display:none';
+    document.body.appendChild(this.cv);
+    this.g = this.cv.getContext('2d')!;
+  }
+
+  draw() {
+    const V = DEBUG_VIEW;
+    const show = V.colliders || V.claw || V.dig || V.ik || V.crabInfo || V.life;
+    if (show !== this.shown) {
+      this.cv.style.display = show ? 'block' : 'none';
+      this.shown = show;
+    }
+    if (!show) return;
+    const W = this.cv.clientWidth, H = this.cv.clientHeight;
+    if (this.cv.width !== W || this.cv.height !== H) {
+      this.cv.width = W;
+      this.cv.height = H;
+    }
+    const g = this.g;
+    g.clearRect(0, 0, W, H);
+    g.lineWidth = 1.2;
+    g.font = '11px system-ui, sans-serif';
+    if (V.colliders) this.colliders();
+    if (V.claw) this.claw();
+    if (V.dig) this.dig();
+    if (V.ik) this.ik();
+    if (V.life) this.life();
+    if (V.crabInfo) this.crabInfo();
+  }
+
+  // 投影した点を線でつなぐ（後ろに回った点で切る）
+  private poly(pts: readonly (readonly number[])[], color: string, close = false) {
+    const g = this.g, P = this.c.project;
+    g.strokeStyle = color;
+    g.beginPath();
+    let pen = false;
+    const list = close ? [...pts, pts[0]] : pts;
+    for (const p of list) {
+      const s = P(p[0], p[1], p[2]);
+      if (!s) {
+        pen = false;
+        continue;
+      }
+      if (pen) g.lineTo(s.x, s.y);
+      else g.moveTo(s.x, s.y);
+      pen = true;
+    }
+    g.stroke();
+  }
+
+  /** 水平の輪（axis = 'y'）・縦の輪 */
+  private ring(x: number, y: number, z: number, r: number, color: string, axis: 'x' | 'y' | 'z' = 'y', n = 28) {
+    const pts: number[][] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, u = Math.cos(a) * r, v = Math.sin(a) * r;
+      pts.push(axis === 'y' ? [x + u, y, z + v] : axis === 'x' ? [x, y + u, z + v] : [x + u, y + v, z]);
+    }
+    this.poly(pts, color, true);
+  }
+
+  /** 球（3 つの輪） */
+  private sphere(p: readonly number[], r: number, color: string) {
+    this.ring(p[0], p[1], p[2], r, color, 'y', 20);
+    this.ring(p[0], p[1], p[2], r, color, 'x', 20);
+    this.ring(p[0], p[1], p[2], r, color, 'z', 20);
+  }
+
+  private label(p: readonly number[], text: string, color = 'rgba(255,255,255,0.9)') {
+    const s = this.c.project(p[0], p[1], p[2]);
+    if (!s) return;
+    const g = this.g;
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    const w = g.measureText(text).width;
+    g.fillRect(s.x + 4, s.y - 12, w + 6, 14);
+    g.fillStyle = color;
+    g.fillText(text, s.x + 7, s.y - 1);
+  }
+
+  private dot(p: readonly number[], color: string, r = 3.5) {
+    const s = this.c.project(p[0], p[1], p[2]);
+    if (!s) return;
+    this.g.fillStyle = color;
+    this.g.beginPath();
+    this.g.arc(s.x, s.y, r, 0, Math.PI * 2);
+    this.g.fill();
+  }
+
+  private near(x: number, z: number, r: number) {
+    const cr = this.c.crab;
+    return Math.hypot(x - cr.x, z - cr.z) < r;
+  }
+
+  private colliders() {
+    const C = this.c, cr = C.crab;
+    this.sphere([cr.x, cr.y + cr.radius, cr.z], cr.radius, 'rgba(120,200,255,0.9)');
+    for (const pr of C.props.props) {
+      if (!this.near(pr.p[0], pr.p[2], pr.fixed ? 12 : 6)) continue;
+      const col = pr.held ? C_HELD : pr.awake ? C_AWAKE : C_SLEEP;
+      const [a, b, c] = pr.semi, q = pr.q;
+      const w = (lx: number, ly: number, lz: number) => {
+        const r = qrot(q, lx, ly, lz);
+        return [pr.p[0] + r[0], pr.p[1] + r[1], pr.p[2] + r[2]];
+      };
+      if (pr.box) {
+        const k = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(([i, j, l]) => w(i * a, j * b, l * c));
+        this.poly([k[0], k[1], k[2], k[3]], col, true);
+        this.poly([k[4], k[5], k[6], k[7]], col, true);
+        for (let i = 0; i < 4; i++) this.poly([k[i], k[i + 4]], col);
+      } else {
+        // 楕円体：体の座標の 3 つの輪
+        for (const ax of [0, 1, 2]) {
+          const pts: number[][] = [];
+          for (let i = 0; i < 16; i++) {
+            const t = (i / 16) * Math.PI * 2, u = Math.cos(t), v = Math.sin(t);
+            pts.push(ax === 0 ? w(0, u * b, v * c) : ax === 1 ? w(u * a, 0, v * c) : w(u * a, v * b, 0));
+          }
+          this.poly(pts, col, true);
+        }
+      }
+    }
+  }
+
+  private claw() {
+    const C = this.c, rig = C.rig, cr = C.crab, focus = C.focusOn();
+    const reach = focus ? CLAW_TUNE.focusReach : CLAW_TUNE.grabReach;
+    for (const [tip, name] of [[rig.anchor, 'R'], [rig.anchorL, 'L']] as const) {
+      this.sphere(tip, reach, 'rgba(110,255,170,0.7)');
+      this.dot(tip, 'rgba(110,255,170,0.95)');
+      this.label(tip, `${name} 挟める ${reach.toFixed(2)}m${focus ? '（集中）' : ''}`);
+    }
+    this.ring(cr.x, cr.y + 0.05, cr.z, CLAW_TUNE.assistR, 'rgba(110,255,170,0.35)');
+    C.grabs.forEach((G, i) => {
+      const h = G.held;
+      if (h) this.label(i ? rig.anchorL : rig.anchor, `  挟んでいる：${(h as { name?: string }).name ?? '生き物'}`, C_HELD);
+    });
+  }
+
+  private dig() {
+    const C = this.c, cr = C.crab, A = cr.digAim;
+    const cy = cr.y + cr.radius;
+    this.ring(cr.x, cy, cr.z, DIG.reach, 'rgba(255,170,80,0.8)');
+    this.ring(cr.x, cy, cr.z, FILL.reach, 'rgba(255,230,120,0.5)');
+    this.label([cr.x + DIG.reach, cy, cr.z], `掘る ${DIG.reach.toFixed(2)}m / 盛る ${FILL.reach.toFixed(2)}m`);
+    if (A.active) {
+      const r = A.tool === 'fill' ? (A.fillR || FILL.rMin) : DIG.rMin;
+      this.sphere(A.p, r, A.tool === 'fill' ? (A.fillOk ? 'rgba(255,230,120,0.9)' : 'rgba(255,90,80,0.9)') : A.hit ? 'rgba(255,170,80,0.9)' : 'rgba(200,200,200,0.6)');
+      this.label(A.p, `${A.tool === 'fill' ? `盛る r ${r.toFixed(2)}${A.fillWhy ? ` ×${A.fillWhy}` : ''}` : `掘る ${A.material}${A.hit ? '' : '（届かない）'}`}`);
+    }
+  }
+
+  private ik() {
+    const C = this.c, rig = C.rig;
+    const sides = [
+      { sh: rig.shoulder, an: rig.anchor, pi: rig.pinch, f: rig.focusR, err: rig.reachErr, n: 'R' },
+      { sh: rig.shoulderL, an: rig.anchorL, pi: rig.pinchL, f: rig.focusL, err: rig.reachErrL, n: 'L' },
+    ];
+    for (const s of sides) {
+      this.poly([s.sh, s.an], 'rgba(255,255,255,0.85)');
+      this.poly([s.sh, s.pi], 'rgba(120,220,255,0.85)');
+      this.dot(s.sh, 'rgba(255,255,255,0.9)', 3);
+      this.dot(s.an, 'rgba(255,255,255,0.95)');
+      this.dot(s.pi, 'rgba(120,220,255,0.95)');
+      this.sphere(s.sh, ARM_REACH, 'rgba(180,220,255,0.3)');
+      if (s.f.w > 0.01) {
+        this.dot(s.f.p, 'rgba(255,160,60,0.95)', 4.5);
+        this.poly([s.pi, s.f.p], 'rgba(255,160,60,0.7)');
+      }
+      this.label(s.sh, `${s.n} 届かない ${s.err.toFixed(3)}m`);
+    }
+  }
+
+  private life() {
+    const C = this.c, L = C.life, cr = C.crab, R = 7;
+    for (const f of L.fish) {
+      if (!this.near(f.x, f.z, R) || f.eat?.gone) continue;
+      this.ring(f.x, f.y, f.z, LIFE_TUNE.fleeFish, f.fear > 0.05 ? 'rgba(255,110,90,0.55)' : 'rgba(150,200,255,0.25)', 'y', 20);
+      if (f.fear > 0.05) this.label([f.x, f.y, f.z], `逃げる ${f.fear.toFixed(2)}`, 'rgba(255,150,130,1)');
+    }
+    for (const s of L.shrimp) {
+      if (!this.near(s.x, s.z, R) || s.eat?.gone) continue;
+      this.ring(s.x, s.y + 0.03, s.z, LIFE_TUNE.fleeShrimp, s.state === 'dart' ? 'rgba(255,110,90,0.7)' : 'rgba(150,200,255,0.4)', 'y', 20);
+      this.label([s.x, s.y + 0.1, s.z], `エビ ${s.state}${(s.alertT ?? 0) > 0 ? ` 気づき ${(s.alertT ?? 0).toFixed(1)}s` : ''}`);
+    }
+    for (const w of C.worms.worms) {
+      if (w.gone) continue;
+      const m = w.nb > 0 ? w.mouth : w.head();
+      if (!this.near(m[0], m[2], 9)) continue;
+      this.ring(m[0], m[1] + 0.03, m[2], WORM_TUNE.alertR, 'rgba(255,200,120,0.55)');
+      this.ring(m[0], m[1] + 0.03, m[2], WORM_TUNE.touchR, 'rgba(255,110,90,0.7)');
+      this.label([m[0], m[1] + 0.15, m[2]], `ゴカイ ${w.life}${w.held ? '（挟まれている）' : ''}`);
+    }
+    const B = C.buddy;
+    if (B && this.near(B.burrow[0], B.burrow[2], 12)) {
+      this.ring(B.burrow[0], B.burrow[1] + 0.05, B.burrow[2], BUDDY_TUNE.peekR, 'rgba(200,160,255,0.35)', 'y', 40);
+      this.ring(B.burrow[0], B.burrow[1] + 0.05, B.burrow[2], BUDDY_TUNE.actR, 'rgba(200,160,255,0.7)');
+      this.label([B.burrow[0], B.burrow[1] + 0.3, B.burrow[2]], `スナモグリ ${B.found ? B.mode : '巣穴'}`);
+    }
+    void cr;
+  }
+
+  private crabInfo() {
+    const cr = this.c.crab, g = this.g;
+    const sp = Math.hypot(cr.vx, cr.vz);
+    const lines = [
+      `位置 ${cr.x.toFixed(2)}, ${cr.y.toFixed(2)}, ${cr.z.toFixed(2)}（${cr.region}）`,
+      `速度 ${cr.vx.toFixed(2)}, ${cr.vy.toFixed(2)}, ${cr.vz.toFixed(2)}（水平 ${sp.toFixed(2)} m/秒）`,
+      `向き ${((cr.heading * 180) / Math.PI).toFixed(0)}°`,
+      `状態 ${CRAB_STATE_LABEL[cr.state] ?? cr.state}${cr.grounded ? '・接地' : '・空中'}${cr.climbing ? '・壁 / 天井' : ''}${this.c.focusOn() ? '・集中モード' : ''}`,
+      `道具 ${cr.tool === 'fill' ? '盛る' : '掘る'}・手持ちの砂 ${cr.sandHeld.toFixed(2)}${this.c.paused() ? '・一時停止中' : ''}`,
+    ];
+    g.font = '12px ui-monospace, monospace';
+    const w = Math.max(...lines.map((l) => g.measureText(l).width)) + 14;
+    const x = 8, y = Math.round(this.cv.clientHeight * 0.32);
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillRect(x, y, w, lines.length * 16 + 8);
+    g.fillStyle = 'rgba(230,255,240,0.95)';
+    lines.forEach((l, i) => g.fillText(l, x + 7, y + 17 + i * 16));
+    // 向きの矢印（足元）
+    this.poly([[cr.x, cr.y + 0.02, cr.z], [cr.x + Math.sin(cr.heading) * 0.5, cr.y + 0.02, cr.z + Math.cos(cr.heading) * 0.5]], 'rgba(230,255,240,0.95)');
+    this.poly([[cr.x, cr.y + 0.04, cr.z], [cr.x + cr.vx * 0.3, cr.y + 0.04 + cr.vy * 0.3, cr.z + cr.vz * 0.3]], 'rgba(255,120,200,0.95)');
+  }
+}
+
+function clamp(v: number, a: number, b: number) {
+  return Math.min(b, Math.max(a, v));
+}
+

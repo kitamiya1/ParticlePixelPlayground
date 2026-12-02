@@ -54,6 +54,7 @@ import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
 import { LOOK_CATS, registerLookTunables } from './AquaLook';
+import { DebugOverlay, DebugTools, registerDebugViews, type DebugCtx } from './AquaDebug';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
@@ -1665,6 +1666,10 @@ async function boot() {
     camera,
     onRender: applyRender,
     onPebbles: applyPebbles,
+    onMass: () => {
+      for (const pr of props.props) pr.rescaleMass();
+    },
+    onWorm: () => worms.setFeel(worms.feel),
     pref: (k, v) => {
       if (v !== undefined && uiPrefs.prefs[k] !== v) uiPrefs.set({ [k]: v });
       return uiPrefs.prefs[k];
@@ -1672,6 +1677,8 @@ async function boot() {
   });
   // 見た目（ピクセル・後処理・ライティング・水中）の調整
   registerLookTunables(dev, settings);
+  // デバッグ表示（当たり判定・鋏の範囲・掘る範囲・IK・カニの状態・生き物の警戒）の入 / 切
+  registerDebugViews(dev);
   // 画質の段階：開発用設定ボードの「標準」を差し替える（ボードで変えた値はそのまま）
   uiPrefs.onChange((p) => {
     dev.rebase(QUALITY_PROFILE[p.quality]);
@@ -1683,6 +1690,48 @@ async function boot() {
   perfHud.id = 'perf-hud';
   document.body.appendChild(perfHud);
   let perfHudT = 0;
+  // 開発用設定ボードの「テスト」の欄（任意生成・削除・一時停止・コマ送り・リセット・直近の記録）とデバッグ表示。開発者モードのときだけ
+  let dbgSaveStop: string | null = null;
+  let dbgPaused = false;
+  const dbgCtx: DebugCtx = {
+    world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL],
+    setDebugProps: (l) => (view.debugProps = l),
+    focusOn: () => focus.on,
+    project: (x, y, z) => view.project(x, y, z),
+    paused: () => dbgPaused,
+    setPaused: (on) => {
+      dbgPaused = debug.freeze = on;
+    },
+    // （一時停止中に n 刻みだけ進める。最後の刻みだけ描く）
+    step: (n) => {
+      debug.freeze = false;
+      for (let i = 0; i < n; i++) tick(1 / 60, i === n - 1);
+      debug.freeze = dbgPaused;
+    },
+    resetCrab: () => {
+      crab.teleport(world.spawn.x, world.spawn.z);
+      camera.placeBehind(crab);
+    },
+    resetProps: () => {
+      for (const G of [grab, grabL]) if (G.holding) G.consume();
+      const gen = new Set(dbgTools?.spawned.map((s) => s.prop));
+      for (const pr of props.props) if (!pr.fixed && pr.kind !== 'weed' && !gen.has(pr)) props.reset(pr);
+      saver.markDirty();
+    },
+    stopSave: (why) => {
+      dbgSaveStop = why;
+      saver.suspended = true;
+    },
+    saveStopped: () => dbgSaveStop,
+    reloadNoSave: () => {
+      saver.suspended = true;
+      location.reload();
+    },
+    toast,
+  };
+  const dbgTools = devOn ? new DebugTools(dbgCtx) : null;
+  const dbgOverlay = devOn ? new DebugOverlay(dbgCtx) : null;
+  if (dbgTools) dbgTools.time = () => time;
   const board = devOn
     ? new DevBoard(dev, perf, {
         tuneNote: (cat) => {
@@ -1697,6 +1746,9 @@ async function boot() {
           focus: focus.snapshot(), camera: { view: camera.view, mode: camera.mode, fp: camera.fpW, yaw: camera.yaw },
           grab: { R: { state: grab.state, held: grab.held?.name ?? null, warn: grab.warn }, L: { state: grabL.state, held: grabL.held?.name ?? null, warn: grabL.warn } },
           eat: eat.phase, nutrition: eat.nutrition.total, sand: crab.sandHeld, holes: world.dig.count, save: saver.state, prefs: uiPrefs.prefs, autoQuality: { ...autoQ },
+          debug: { paused: dbgPaused, saveStopped: dbgSaveStop, spawned: dbgTools?.spawned.map((s) => s.label) ?? [] },
+          // 直近の操作入力と内部状態（10 回 / 秒・30 秒分。cols の順の配列）とボードの操作
+          debugLog: dbgTools?.log.dump() ?? null,
         }),
         perfInfo: () => {
           const c = view.renderer.domElement, P = view.pipeline;
@@ -1721,7 +1773,7 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [padConfigTab(dev, pad, toast, ['視点'])],
+        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
@@ -1932,6 +1984,7 @@ async function boot() {
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
       crab.update(dt, { move: mv, run: !inFocus && input.isRunning(), jumpHeld: !inFocus && input.isJumpHeld(), cameraYaw: moveLatch?.yaw ?? camera.yaw, dig: !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      dbgTools?.log.tick(dt, time, () => [mv.x, mv.y, !inFocus && input.isRunning(), !inFocus && input.isJumpHeld(), grabHeld, grabHeldL, digNow, inFocus, crab.x, crab.y, crab.z, crab.vx, crab.vy, crab.vz, crab.heading, crab.state, crab.grounded, crab.climbing, grab.state, grabL.state, props.stats.awake]);
       camera.yawLock = lockYaw ? crab.heading + Math.PI : null;
       // （左右のドラッグはカニの向きへ渡したので、カメラ自身は回さない：camera.update が引く分を先に足しておく。触った判定は残す）
       if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
@@ -2050,6 +2103,8 @@ async function boot() {
       }
       saver.update(dt);
     }
+    // 開発用設定ボードの一時停止中もカメラは動かせる
+    if (debug.freeze && dbgPaused) camera.update(Math.min(dtRaw, 0.05), input, crab);
     if (bannerT > 0) {
       bannerT -= dtRaw;
       if (bannerT <= 0) banner.classList.remove('show');
@@ -2070,6 +2125,7 @@ async function boot() {
     drawStats.points = R.info.render.points;
     renderDt = 0;
     footDiag.draw(rig.feet, (x, y, z) => view.project(x, y, z), rig.gait !== 'cycle' && rig.ikW > 0.05, rig.gait === 'lead' || rig.gait === 'hybrid' ? crab : null);
+    dbgOverlay?.draw();
 
     // 箱庭カメラ・ガラス越しで砂に隠れているときは、カニの位置に印を出す
     if (camera.mode === 'diorama' || (camera.mode === 'observe' && camera.crabHidden)) {
@@ -2273,7 +2329,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

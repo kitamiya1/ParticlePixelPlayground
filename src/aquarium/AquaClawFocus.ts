@@ -71,7 +71,7 @@ export const emptyCtl = (): ClawCtl => ({ mx: 0, my: 0, dx: 0, dy: 0, lift: 0, l
 export const FOCUS_TUNE = {
   speed: 0.6,
   accel: 45,
-  decel: 70,
+  decel: 60,
   curve: 1.35,
   mouseK: 0.0013,
   rollSpeed: 2.2,

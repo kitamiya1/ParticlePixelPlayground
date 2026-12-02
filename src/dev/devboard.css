@@ -74,3 +74,7 @@
 #dev-board .pc-cell input { width: 6.2em; font-size: 12px; }
 #dev-board .pc-cell select { font-size: 11px; width: 5em; min-width: 5em; }
 #dev-board .pc-cell button { padding: 0 4px; }
+/* 水槽探検の「テスト」の欄（AquaDebug.ts） */
+#dev-board .dbg-h { margin: 8px 0 3px; font-size: 12px; color: #9fc9c0; }
+#dev-board .dbg-list { max-height: 150px; overflow: auto; }
+#dev-board .dbg-list .db-bar button { min-height: 22px; padding: 0 6px; }

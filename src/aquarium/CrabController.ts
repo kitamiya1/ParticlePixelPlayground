@@ -190,9 +190,10 @@ const AUDIT_MS = 1.2;
 /**
  * 移動の調整値（開発用設定ボードで変える。ここの値が標準）：歩く・走る速さ（m / 秒）・地上の加速（1 / 秒：目標の速さへ寄る速さ）・
  * 入力を離したときの止まる速さ（地面の摩擦に当たる）・横歩きで向きを変える速さ・
- * climb：壁・天井を歩く速さ（歩く・走る速さに対する割合。坂道は地上と同じ速さ）
+ * climb：壁・天井を歩く速さ（歩く・走る速さに対する割合。坂道は地上と同じ速さ）・
+ * gAir / gWater：空気中・水中で落ちる加速度（m/秒²。泳ぎ・ジャンプの後の落ち方）
  */
-export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75 };
+export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75, gAir: 24, gWater: 5.2 };
 /**
  * 低速の歩き方（地上・通常モード。開発用設定ボード「カニの移動」）：スティックを少しだけ倒している間は、前歩き・体の向きを保った後退・
  * 細かな横の位置合わせ。大きく倒す・走ると従来の横歩き。
@@ -984,7 +985,7 @@ export class CrabController {
       } else if (ride) {
         // 管の中：重力の代わりに下の流れが縦の速さを決める
       } else {
-        const g = lerp(-24, -5.2, s);
+        const g = lerp(-CRAB_TUNE.gAir, -CRAB_TUNE.gWater, s);
         if (!this.grounded) this.vy += g * dt;
         // 水の抵抗（上りは弱く、沈むときは強い = ふわっと高く上がり、ゆっくり沈む）
         this.vy *= Math.exp(-dt * s * (this.sinking ? 2.6 : this.vy > 0 ? 0.45 : 1.5));
