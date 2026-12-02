@@ -319,6 +319,8 @@ export class CrabController {
   /** 空中・水中にいる時間 */
   airTime = 0;
   get radius(): number { return this.shape.radius; }
+  /** 操作していない個体（AquaLineage.NpcCrab）：砂の測定・見直しを進めない */
+  npc = false;
   // （成長：脱皮した回数に応じた速さの倍率 GROWTH_MUL.speed）
   get walkSpeed(): number {
     return CRAB_TUNE.walk * GROWTH_MUL.speed * LIMB_MUL.speed;
@@ -598,7 +600,9 @@ export class CrabController {
     if (!this.hintSeen) this.faceHint = null;
     else if (this.faceHint) this.faceHint.t += dt;
     // 掘った・盛った砂の量を測る処理を少し進める（1 フレームに MEASURE_MS まで。スマホでも画面を止めない）
-    if (this.world.dig.measuring) {
+    if (this.npc) {
+      // （操作していない個体：砂の量の測定・見直しは操作している個体だけが進める）
+    } else if (this.world.dig.measuring) {
       const t0 = performance.now();
       this.world.dig.measureStep(MEASURE_MS);
       const ms = performance.now() - t0;
