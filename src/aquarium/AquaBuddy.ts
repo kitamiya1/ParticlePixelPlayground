@@ -1,7 +1,7 @@
 // 最初の仲間：スナモグリ（ゲームロジック側。Three.js に依存しない）。見た目は AquariumRenderer（buildBuddyMesh・巣穴の縁）。
 //
 // 発見と引っこ抜き（BuddySystem。引っこ抜き 2.0：鋏で直接挟んで引っ張る）
-// - 砂の広場の端の砂に巣穴がある。カニが近づく（PEEK_R）と、穴から触角と鋏の先が出てきて動く。遠いと引っ込む。
+// - 砂の広場の端の砂に巣穴がある。カニが近づく（BUDDY_TUNE.peekR）と、穴から触角と鋏の先が出てきて動く。遠いと引っ込む。
 // - 見えている部分（触角・鋏の付け根）は、小石と同じく右の大きな鋏で挟める（AquaGrab.GrabSystem の creatures に
 //   BurrowTug を入れる。PC：E、スマホ：「挟む」）。初めて挟んだら「調べた」ことになる（progress.flags['burrow.examined']）。
 // - 挟んだまま（pulling）カニが動くと引っ張る。引き出し・抵抗・体の伸び・滑りは AquaTug.BurrowTug と GrabSystem が決める
@@ -29,9 +29,7 @@ export const BUDDY_ID = 'sunamogri';
 export const BUDDY_NAME = 'スナモグリ';
 export const BUDDY_DESC = '砂に深い巣穴を掘って暮らすエビのなかま。大きな鋏で砂をかき出す';
 
-/** 触角が見え始める距離・案内を出す距離（巣穴の中心からカニの体の中心まで、水平） */
-const PEEK_R = 4.5;
-const ACT_R = 1.3;
+/** （触角が見え始める距離・案内を出す距離は BUDDY_TUNE.peekR / actR。巣穴の中心からカニの体の中心まで、水平） */
 /** 体の中心からつかみ点（鋏の付け根・触角の根元。buildBuddyMesh の体の座標の z）まで */
 const GRIP_Z = 0.33;
 /** 引っ張っている間、カニの体の中心が穴の口へ近づけない距離（水平） */
@@ -40,7 +38,8 @@ export const PULL_KEEP = 0.4;
 const BODY_R = 0.1;
 const GLASS_GAP = 0.3;
 const FREE_RANGE = 1.8;
-const WALK = 0.55;
+/** スナモグリの調整値（開発用設定ボード「生き物の挙動」）：peekR = 顔を出す距離・actR = 鋏で挟める距離（m）・walk = 自由生活の歩く速さ（m/秒） */
+export const BUDDY_TUNE = { peekR: 4.5, actR: 1.3, walk: 0.55 };
 const FOLLOW_MAX = 3.6;
 /** 同行で離れすぎたら移る距離・進めない時間の上限 */
 const FAR = 9;
@@ -258,8 +257,8 @@ export class BuddySystem {
     const dy = crab.y - by;
     if (dist > 0.05) this.pullDir = [dx / dist, dz / dist];
     // 触角を出す（近いほど・カニが止まっているほど大きく出す）
-    const near = crab.region === 'tank' && dist < PEEK_R && Math.abs(dy) < 2.5;
-    const peekT = near ? clamp((PEEK_R - dist) / 2, 0.35, 1) * (crab.speed > 1.5 ? 0.6 : 1) : 0;
+    const near = crab.region === 'tank' && dist < BUDDY_TUNE.peekR && Math.abs(dy) < 2.5;
+    const peekT = near ? clamp((BUDDY_TUNE.peekR - dist) / 2, 0.35, 1) * (crab.speed > 1.5 ? 0.6 : 1) : 0;
     // 挟んだ・離した・滑った・抜けた（GrabSystem が前のフレームで決めた）
     for (const e of T.drainEvents()) {
       if (e.kind === 'grab') {
@@ -285,7 +284,7 @@ export class BuddySystem {
     this.pull = clamp(T.ext, 0, 1);
     this.state = T.held ? 'pulling' : 'burrow';
     // 案内：挟んでいる間・見えていて近い間
-    const inRange = crab.region === 'tank' && dist < ACT_R && Math.abs(dy) < 0.7;
+    const inRange = crab.region === 'tank' && dist < BUDDY_TUNE.actR && Math.abs(dy) < 0.7;
     const prompt: BuddyPrompt | null = T.held || (inRange && T.grabbable()) ? { kind: T.held ? 'tug' : 'peek', examined: this.examined, at: [bx, by, bz] } : null;
     this.act = T.held ? 0.45 + 0.55 * T.env : this.peek * 0.25;
     this.placeInBurrow();
@@ -443,7 +442,7 @@ export class BuddySystem {
     const cdx = crab.x - this.x, cdz = crab.z - this.z;
     const cd = Math.hypot(cdx, cdz);
     if (this.state === 'walk') {
-      const moved = this.walkToward(this.tx, this.tz, WALK, dt, 0.35);
+      const moved = this.walkToward(this.tx, this.tz, BUDDY_TUNE.walk, dt, 0.35);
       if (!moved) this.stuckT += dt;
       if (Math.hypot(this.tx - this.x, this.tz - this.z) < 0.08 || this.timer <= 0 || this.stuckT > 0.8) {
         this.state = r() < 0.3 ? 'rest' : 'idle';

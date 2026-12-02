@@ -184,8 +184,29 @@ const FEEL_OVERRIDE: Record<WormFeel, Partial<WormSpec>> = {
   },
 };
 
+/**
+ * ゴカイの調整値（開発用設定ボード「柔らかい生き物」。ここの値が標準 = これまでの挙動）。手応えの設定（WormFeel）の値に掛ける倍率と、警戒の距離
+ * - stretch：伸びやすさ（節の伸びのやわらかさ compliance の倍率）・maxStrain / minStrain：伸びの上限・縮みの下限の倍率
+ * - bend：曲がりにくさ（bendK の倍率）・bendMin：曲がりの限界（bendMin の倍率。小さいほど深く曲がる）
+ * - hold：引き抜きの踏ん張りの倍率・rimMu：穴の縁の摩擦の倍率・grip：挟まれたときの滑りにくさの倍率・crawl：這う速さの倍率
+ * - alertR：近くを速く動くと警戒する距離（m）・fast：警戒する速さ（m/秒）・touchR：必ず逃げる距離（m）
+ * 値を変えたら WormSystem.setFeel(feel) で個体の値を作り直す
+ */
+export const WORM_TUNE = { stretch: 1, maxStrain: 1, minStrain: 1, bend: 1, bendMin: 1, hold: 1, rimMu: 1, grip: 1, crawl: 1, alertR: 1.6, fast: 0.9, touchR: 0.3 };
+
 export function wormSpec(feel: WormFeel, base: WormSpec = WORM_SPEC_BASE): WormSpec {
-  return { ...base, ...FEEL_OVERRIDE[feel] };
+  const s = { ...base, ...FEEL_OVERRIDE[feel] };
+  const T = WORM_TUNE;
+  s.compliance *= T.stretch;
+  s.maxStrain = 1 + (s.maxStrain - 1) * T.maxStrain;
+  s.minStrain = 1 - (1 - s.minStrain) * T.minStrain;
+  s.bendK = Math.min(1, s.bendK * T.bend);
+  s.bendMin *= T.bendMin;
+  s.hold = s.hold.map((v) => v * T.hold) as WormSpec['hold'];
+  s.rimMu *= T.rimMu;
+  s.grip *= T.grip;
+  s.crawlSpeed *= T.crawl;
+  return s;
 }
 
 /** 個体差（保存する） */
@@ -239,10 +260,7 @@ const CACHE_R = 0.015;
 const HIDE_DEPTH = 0.05;
 /** 口のまわりの当たりを除く半径（穴なので） */
 const MOUTH_R = 0.09;
-/** 警戒する距離・すぐ引っ込む距離（口からカニの体の中心まで、水平） */
-const ALERT_R = 1.6;
-const TOUCH_R = 0.3;
-const FAST = 0.9;
+/** （警戒する距離・すぐ引っ込む距離は WORM_TUNE.alertR / touchR。口からカニの体の中心まで、水平） */
 /** 巣穴を作る刻み */
 const TUN_STEP = 0.035;
 /** 石の隙間：巣穴が岩・流木の面に沿ってよい幅（面から体の半径 + これまで）・口にする縁（砂の上で岩・流木の面からこの範囲） */
@@ -1741,8 +1759,8 @@ export class Worm implements GrabCreature {
     const landed = s.grounded && !this.prevGrounded && this.prevVy < -1.6;
     this.prevGrounded = s.grounded;
     this.prevVy = s.vy;
-    const danger = near && ((dist < ALERT_R && s.speed > FAST) || dist < TOUCH_R || (landed && dist < 2.2) || (s.dug && dist < 1.3));
-    const close = near && dist < ALERT_R;
+    const danger = near && ((dist < WORM_TUNE.alertR && s.speed > WORM_TUNE.fast) || dist < WORM_TUNE.touchR || (landed && dist < 2.2) || (s.dug && dist < 1.3));
+    const close = near && dist < WORM_TUNE.alertR;
     this.alertK += ((close && (this.life === 'peek' || this.life === 'alert') ? 1 : 0) - this.alertK) * (1 - Math.exp(-dt * 4));
     const peekLen = (k: number) => this.Lb * k + 0.02;
     switch (this.life) {

@@ -11,7 +11,10 @@ import type { DevParams, ParamSpec } from '../dev/DevParams';
 import { TOUCH_TUNE } from '../ui/TouchControls';
 import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
 import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
-import { CLAW_TUNE } from './AquaGrab';
+import { CLAW_TUNE, PROP_TUNE } from './AquaGrab';
+import { BUDDY_TUNE } from './AquaBuddy';
+import { LIFE_TUNE } from './AquaLife';
+import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { CRAB_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { RIG_TUNE } from './CrabRig';
@@ -111,6 +114,9 @@ export interface TuneHooks {
   onPebbles: (d: number) => void;
   /** 表示の設定（鋏の印・接地の診断・案内）の読み書き */
   pref: (k: 'clawMarks' | 'footDiag' | 'guides', v?: boolean) => boolean;
+  /** 物の重さの倍率を今ある物へ掛け直す・ゴカイの値を作り直す */
+  onMass: () => void;
+  onWorm: () => void;
 }
 
 export function registerAquaTunables(P: DevParams, h: TuneHooks) {
@@ -137,7 +143,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   });
   P.bind(STEP_TUNE, 'stepup', {
     on: { label: '小さな段・積み木を乗り越える', cat: MV, desc: '歩いて当たった低い物の上へ持ち上げて乗る（切 = 従来の押し戻しだけ）' },
-    height: { label: '乗り越える段の高さ', cat: MV, min: 0.1, max: 1, desc: '体の半径に対する割合。上面が足元からこれより低い物を乗り越える' },
+    height: { label: '乗り越える段の高さ', cat: MV, min: 0.1, max: 1, unit: '× 体の半径', desc: '足元から上面までの高さの上限 = この値 × 体の半径（標準のモデルは半径 0.24 m。0.75 で約 0.18 m）。m ではない' },
     ahead: { label: '段の上面を見る距離', cat: MV, min: 0.01, max: 0.15, step: 0.005, unit: 'm', desc: '当たった所からこれだけ先も低くて平らなら段（違えば坂・壁）' },
     flat: { label: '段の上面の平らさ', cat: MV, min: 0.002, max: 0.08, step: 0.002, unit: 'm', desc: '当たった所と先の上面の高さの差の上限' },
     noBounce: { label: '段・積み木の角で跳ねない', cat: MV, desc: '歩いていて角に当たった押し戻しで上向きの速さを持たない' },
@@ -157,7 +163,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   P.bind(FOCUS_TUNE, 'focus', {
     speed: { label: '集中：腕の速さ', cat: CR, min: 0.1, max: 1.5, unit: 'm/秒', desc: 'スティックを倒しきったときの鋏の速さ' },
     accel: { label: '集中：腕の加速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '60 = すぐ（加速しない）' },
-    decel: { label: '集中：腕の減速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '離したとき・向きを変えたときに止まる速さ（60 = すぐ止まる）' },
+    decel: { label: '集中：腕の減速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '離したとき・向きを変えたときに止まる速さ（60 以上 = すぐ止まる。以前の標準値 70 と同じ挙動）' },
     curve: { label: '集中：倒し量の曲線', cat: CR, min: 1, max: 3, desc: '1 = 比例。大きいほど小さく倒したときにゆっくり（細かい作業向き）' },
     mouseK: { label: '集中：マウスの感度', cat: CR, min: 0.0003, max: 0.004, step: 0.0001, unit: 'm/px' },
     rollSpeed: { label: '集中：手首のひねりの速さ', cat: CR, min: 0.5, max: 6, unit: 'rad/秒' },
@@ -227,6 +233,69 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     rMax: { label: '盛る：最大の半径', cat: DG, min: 0.3, max: 0.58, unit: 'm', desc: '保存の検証の上限（0.58）まで' },
     grow: { label: '盛る：1 回ごとの広がり', cat: DG, min: 0.02, max: 0.15, unit: 'm' },
     reach: { label: '盛れる距離', cat: DG, min: 0.8, max: 2.2, unit: 'm' },
+  });
+  // 砂：これから掘る・盛るときだけに効く値（今ある穴・砂山の形は変えない。形を決める値（床の深さ・なじませ）は保存した地形と食い違うので出さない）
+  P.bind(DIG, 'dig', { tunnelDepth: { label: '掘る：斜め下へ掘る深さの目標', cat: DG, min: 0.4, max: 2, unit: 'm', desc: '地表から足元までこれより深くなったら水平に掘る' } });
+  P.bind(FILL, 'fill', {
+    sink: { label: '盛る：砂山の埋まり具合', cat: DG, min: 0.2, max: 0.8, desc: '置いた面から 半径 × この値 だけ内側に中心（大きいほど低くなだらか）' },
+    rStack: { label: '盛る：上へ積むときの半径', cat: DG, min: 0.2, max: 0.5, unit: 'm' },
+    clearance: { label: '盛る：体から空ける距離', cat: DG, min: 0.05, max: 0.4, unit: 'm', desc: '小さいと砂山に囲まれて動けなくなることがある' },
+  });
+  P.bind(CRAB_TUNE, 'crab', {
+    gAir: { label: 'カニ：空気中の重力', cat: '物の物理', min: 8, max: 40, unit: 'm/秒²', desc: 'ジャンプ・落ちるときの加速度' },
+    gWater: { label: 'カニ：水中の沈む強さ', cat: '物の物理', min: 1, max: 12, unit: 'm/秒²', desc: '小さいほど水中でふわっと浮く（浮力が大きい）' },
+  });
+  // ---------------- 物の物理 ----------------
+  const PH = '物の物理';
+  P.bind(PROP_TUNE, 'phys', {
+    gAir: { label: '物：空気中の重力', cat: PH, min: 8, max: 40, unit: 'm/秒²' },
+    sink: { label: '物：水中で沈む強さ（浮力の逆）', cat: PH, min: 0.2, max: 2.5, unit: '倍', desc: '種類ごとの値に掛ける。小さいほど浮力が大きく、ゆっくり沈む' },
+    drag: { label: '物：水の抵抗', cat: PH, min: 0.2, max: 3, unit: '倍' },
+    mu: { label: '物：摩擦', cat: PH, min: 0.1, max: 2, unit: '倍', desc: '小さいほど滑る（積み木が崩れやすい）' },
+    bounce: { label: '物：反発', cat: PH, min: 0, max: 5, unit: '倍', desc: '速くぶつかったときのはね返り（種類ごとの値は 0〜0.15）' },
+    mass: { label: '物：重さ', cat: PH, min: 0.3, max: 3, unit: '倍', desc: '今ある物にも掛け直す。重いほど持ち上げにくく、押しにくい', apply: h.onMass },
+    restSpeed: { label: '静止：止まったとみなす速さ', cat: PH, min: 0.005, max: 0.15, step: 0.005, unit: 'm/秒', desc: '小さいほど眠りにくい（揺れが残る）' },
+    restSpin: { label: '静止：止まったとみなす回る速さ', cat: PH, min: 0.02, max: 0.6, unit: 'rad/秒' },
+    restT: { label: '静止：眠るまでの時間', cat: PH, min: 0.1, max: 2, unit: '秒' },
+    boxIter: { label: '積み上げ：押し戻しの回数', cat: PH, kind: 'int', min: 1, max: 6, unit: '回', desc: '箱（積み木）の当たりを解く回数。多いほど積み重ねが安定するが重い' },
+  });
+  // ---------------- 生き物の挙動 ----------------
+  const LF = '生き物の挙動';
+  P.bind(LIFE_TUNE, 'life', {
+    fishSpeed: { label: '小魚：泳ぐ速さ（群れ）', cat: LF, min: 0.2, max: 3, unit: '倍' },
+    fleeFish: { label: '小魚：逃げ始める距離', cat: LF, min: 0.3, max: 4, unit: 'm' },
+    sneakFish: { label: '小魚：忍び寄られたときの距離', cat: LF, min: 0.2, max: 3, unit: 'm' },
+    noticeFish: { label: '小魚：気づくまでの間', cat: LF, min: 0, max: 2, unit: '秒' },
+    fishFear: { label: '小魚：逃げる強さ', cat: LF, min: 1, max: 30, desc: '逃げる加速度の係数' },
+    shrimpWalk: { label: 'エビ：歩く速さ', cat: LF, min: 0.05, max: 1.2, unit: 'm/秒' },
+    shrimpDart: { label: 'エビ：逃げる速さ', cat: LF, min: 0.5, max: 8, unit: 'm/秒' },
+    fleeShrimp: { label: 'エビ：逃げ始める距離', cat: LF, min: 0.2, max: 3, unit: 'm' },
+    sneakShrimp: { label: 'エビ：忍び寄られたときの距離', cat: LF, min: 0.1, max: 2, unit: 'm' },
+    noticeShrimp: { label: 'エビ：気づくまでの間', cat: LF, min: 0, max: 2, unit: '秒' },
+    shrimpRest: { label: 'エビ：休む時間（行動頻度）', cat: LF, min: 0.1, max: 4, unit: '倍', desc: '小さいほど頻繁に歩き出す' },
+    sneakSpeed: { label: '忍び寄りとみなすカニの速さ', cat: LF, min: 0, max: 2, unit: 'm/秒', desc: 'これより遅く近づくと、逃げ始める距離が短くなる' },
+  });
+  P.bind(BUDDY_TUNE, 'buddy', {
+    peekR: { label: 'スナモグリ：顔を出す距離', cat: LF, min: 1, max: 10, unit: 'm' },
+    actR: { label: 'スナモグリ：案内を出す距離', cat: LF, min: 0.5, max: 3, unit: 'm' },
+    walk: { label: 'スナモグリ：歩く速さ', cat: LF, min: 0.1, max: 2, unit: 'm/秒' },
+  });
+  // ---------------- 柔らかい生き物（ゴカイ） ----------------
+  const SF = '柔らかい生き物';
+  const wa = { apply: h.onWorm };
+  P.bind(WORM_TUNE, 'worm', {
+    stretch: { label: '伸びやすさ', cat: SF, min: 0.3, max: 3, unit: '倍', desc: '節のばねのやわらかさ（手応えの設定の値に掛ける）', ...wa },
+    maxStrain: { label: '伸びの上限', cat: SF, min: 0.3, max: 2, unit: '倍', desc: '自然な長さを超えて伸びる分の倍率', ...wa },
+    minStrain: { label: '縮みの限度', cat: SF, min: 0.3, max: 1.5, unit: '倍', desc: '自然な長さより縮む分の倍率', ...wa },
+    bend: { label: '曲がりにくさ', cat: SF, min: 0, max: 5, unit: '倍', ...wa },
+    bendMin: { label: '曲がりの限界', cat: SF, min: 0.5, max: 1.8, unit: '倍', desc: '小さいほど深く折れ曲がる', ...wa },
+    hold: { label: '引き抜きの抵抗（踏ん張り）', cat: SF, min: 0.3, max: 3, unit: '倍', ...wa },
+    rimMu: { label: '穴の縁の摩擦', cat: SF, min: 0, max: 3, unit: '倍', ...wa },
+    grip: { label: '挟まれたときの滑りにくさ', cat: SF, min: 0.3, max: 2, unit: '倍', ...wa },
+    crawl: { label: '這う速さ', cat: SF, min: 0.2, max: 4, unit: '倍', ...wa },
+    alertR: { label: '警戒する距離', cat: SF, min: 0.3, max: 4, unit: 'm', desc: 'これより近くをカニが速く動くと引っ込む' },
+    fast: { label: '警戒するカニの速さ', cat: SF, min: 0.1, max: 3, unit: 'm/秒' },
+    touchR: { label: '必ず引っ込む距離', cat: SF, min: 0.05, max: 1, unit: 'm' },
   });
   // ---------------- カメラ ----------------
   const CM = 'カメラ';
