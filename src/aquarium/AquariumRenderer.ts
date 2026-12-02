@@ -121,6 +121,8 @@ uniform float uCap;
 #ifdef USE_BONES
 // カメラがカニのすぐ近く（地下の近い視点・狭い所）にあるとき、体と脚をディザで透かす（x = 体・脚, y = 鋏。視界を塞がない）
 uniform vec2 uCrabFade;
+// ソフトシェル（脱皮の直後）：rgb = 寄せる色、w = 強さ（硬化につれて 0 へ）
+uniform vec4 uCrabSoft;
 varying float vBone;
 #endif
 ${OCCLUDER_CUT_CHUNK}
@@ -147,6 +149,9 @@ void main() {
 #endif
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
+#ifdef USE_BONES
+  if (uCrabSoft.w > 0.001) base = mix(base, uCrabSoft.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), uCrabSoft.w);
+#endif
   // 画素ごとの細かな 3 段の明暗（砂粒・岩肌・甲羅の粒）。画素より細かくなる遠景では消す（ちらつき防止）
   vec3 fw = fwidth(vWorld);
   float px = max(max(fw.x, fw.y), fw.z);
@@ -466,6 +471,8 @@ export class AquariumRenderer {
   private readonly lift = { uCharLift: { value: 0.22 } };
   /** カニを透かす量（AquaCamera.crabFade。x = 体・脚, y = 鋏） */
   private readonly crabFadeU = { value: new THREE.Vector2() };
+  /** ソフトシェルの色（rgb）と強さ（w）。main が毎フレーム決める */
+  readonly crabSoftU = { value: new THREE.Vector4(1, 1, 1, 0) };
   /** ガラスの映り込みを弱める量（ガラス越しのカメラで 1。なめらかに切り替える） */
   private readonly glassClearU = { value: 0 };
   private readonly waterMat: THREE.ShaderMaterial;
@@ -788,6 +795,7 @@ export class AquariumRenderer {
     if (bones) {
       uniforms.uBones = this.bonesU;
       uniforms.uCrabFade = this.crabFadeU;
+      uniforms.uCrabSoft = this.crabSoftU;
       defines.USE_BONES = '';
     }
     return new THREE.ShaderMaterial({ uniforms, defines, vertexShader: meshVertex, fragmentShader: meshFragment, side: THREE.FrontSide });
@@ -1003,9 +1011,16 @@ export class AquariumRenderer {
       for (let y = TANK.topY; y > TANK.waterY; y -= 0.02) if (w.solid(x, y, z) < 0) return y + 0.04;
       return ty;
     };
-    const streamN = 8;
-    for (let i = 0; i < streamN; i++) {
-      const t = i / streamN;
+    // 管の口から頂上の岩へ落ちる短い水（2026-12-02）。帯の「流れ」の扱い（幅 0.7）のまま
+    const o = wf.outlet;
+    const lead = 4;
+    for (let i = 0; i < lead; i++) {
+      const t = i / lead;
+      center.push([o[0] + (sx - o[0]) * t, o[1] + (topAt(sx, sz) - o[1]) * t, o[2] + (sz - o[2]) * t]);
+    }
+    const streamN = 8 + lead;
+    for (let i = 0; i < 8; i++) {
+      const t = i / 8;
       const x = sx + (tx - sx) * t, z = sz + (tz - sz) * t;
       center.push([x, Math.max(topAt(x, z), ty), z]);
     }

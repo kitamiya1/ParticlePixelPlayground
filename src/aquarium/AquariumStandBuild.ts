@@ -295,6 +295,27 @@ function standColor(p: BoxPart): ColorFn {
       return (x, y) => [hex('#5c3a3a'), hex('#3a4a5c'), hex('#5c5a3a'), hex('#3a5c46')][Math.floor((y + 12) / 0.28 + tint) % 4];
     case 'door':
       return () => (tint ? WOOD.door2 : WOOD.door);
+    // 水槽の外の物（2026-12-02）：棚（明るい木）・エサの袋（黄色の袋に赤い帯と魚の絵の白い窓）・電源タップ（白）とスイッチ（赤 = 入）・
+    // コード・別の水槽の砂と岩
+    case 'rack':
+      return (x, y, z, nx, ny) => mixRGB(hex('#b48a5e'), hex('#7a5a3c'), ny > 0.5 ? (noise3(x * 3, 0, z * 0.6, 81) * 0.5 + 0.5) * 0.25 : 0.35);
+    case 'bag':
+      return tint ? () => hex('#d8c070') : (x, y, z, nx) => {
+        const h = (y - p.min[1]) / (p.max[1] - p.min[1]);
+        if (h > 0.55 && h < 0.72) return hex('#c83a2a');
+        if (Math.abs(nx) < 0.5 && h > 0.2 && h < 0.5 && Math.abs(x - (p.min[0] + p.max[0]) / 2) < 0.9) return hex('#f2eee2');
+        return hex('#e8b830');
+      };
+    case 'strip':
+      return (_x, _y, _z, _nx, ny) => (ny > 0.5 ? hex('#efece4') : hex('#cfcac0'));
+    case 'switch':
+      return () => (tint ? hex('#3a3c40') : hex('#e04a32'));
+    case 'cord':
+      return () => hex('#2a2c30');
+    case 'sand2':
+      return (x, y, z) => mixRGB(hex('#c9b48a'), hex('#a8936c'), noise3(x * 4, y * 4, z * 4, 83) * 0.5 + 0.5);
+    case 'rock2':
+      return (x, y, z) => mixRGB(tint ? hex('#5f5a52') : hex('#6e6a62'), hex('#3e3a34'), noise3(x * 2.5, y * 2.5, z * 2.5, 84) * 0.5 + 0.5);
     default:
       return (_x, _y, _z, _nx, ny) => (ny > 0.5 ? WOOD.top : WOOD.side);
   }
@@ -354,6 +375,8 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
       gridBox(mb, p, 0.8, col, sun, 0.5, (f) => f === 'top');
     } else if (p.look === 'book') {
       gridBox(mb, p, 0.14, col, sun, 0.3, noBottom);
+    } else if (p.look === 'bag' || p.look === 'sand2' || p.look === 'rock2') {
+      gridBox(mb, p, p.look === 'bag' ? 0.2 : 0.5, col, sun, p.look === 'bag' ? 0.2 : 0.6, noBottom);
     } else {
       flatBox(mb, p, (f) => col(0, 0, 0, 0, f === 'top' ? 1 : 0, 0), sun);
     }
@@ -378,6 +401,10 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   const de = S.drain.pts[1];
   collar(mb, [de[0], de[1] + 0.12, de[2]], [0, 1, 0], S.drain.outer, S.drain.outer + 0.1, 0.24, black, 0.6);
 
+  // 滝の水を戻す管（不透明・つるつるの灰色）：岩と違う、なめらかで明るい筋のある管（登れないことが見て分かる）
+  smoothTube(mb, S.fall.pts, S.fall.outer, (u) => mixRGB(hex('#9aa3a8'), hex('#e4eaec'), Math.pow(Math.max(0, u), 6)), 0.75);
+  collar(mb, [S.fall.pts[S.fall.pts.length - 1][0], S.fall.pts[S.fall.pts.length - 1][1] + 0.1, S.fall.pts[S.fall.pts.length - 1][2]], [0, -1, 0], S.fall.inner, S.fall.outer + 0.06, 0.2, hex('#6c757a'), 0.7);
+
   // 管が砂を貫く所：管の内側から見える砂の層（内向きの円筒。外からは裏面で見えない）
   for (const c of S.columns) sandSleeve(mb, world, c.x, c.z, c.r + SLEEVE_PAD);
 
@@ -386,6 +413,37 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   flatBox(mb, { min: [SUMP.minX + 0.3, DECK.y0 - 0.06, -0.5], max: [SUMP.maxX - 0.3, DECK.y0, 0.5] }, () => hex('#9a9da0'), 0.5, (f) => f !== 'top');
 
   return { stand: mb.finish(), cabinetOuter: outer.finish(), emissive: emissive.finish() };
+}
+
+/**
+ * 折れ線に沿った不透明な管（外面だけ）。色は面の上向きの度合い u（−1..1）で決める（上側に明るい光沢の筋）
+ */
+function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[], r: number, color: (u: number) => RGB, sun: number, seg = 16) {
+  let prev: number[] | null = null;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    // 断面の基準（管の向きに垂直）：水平の向きを優先
+    let ux = -tz, uy = 0, uz = tx;
+    let ul = Math.hypot(ux, uy, uz);
+    if (ul < 1e-3) { ux = -1; uy = 0; uz = 0; ul = 1; }
+    ux /= ul; uz /= ul;
+    const vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
+    const ids: number[] = [];
+    for (let k = 0; k <= seg; k++) {
+      const t = (k / seg) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+      const nx = ux * c + vx * s, ny = uy * c + vy * s, nz = uz * c + vz * s;
+      const col = color(ny);
+      ids.push(mb.vertex(pts[i][0] + nx * r, pts[i][1] + ny * r, pts[i][2] + nz * r, nx, ny, nz, u8(col[0]), u8(col[1]), u8(col[2]), sun, 0.05));
+    }
+    if (prev) for (let k = 0; k < seg; k++) {
+      mb.triByNormals(prev[k], ids[k], ids[k + 1]);
+      mb.triByNormals(prev[k], ids[k + 1], prev[k + 1]);
+    }
+    prev = ids;
+  }
 }
 
 /** 管が砂を貫く所の穴の半径の、管の外径からの余白（砂の網の丸い穴と砂の断面の円筒が同じ円になるように共有する） */

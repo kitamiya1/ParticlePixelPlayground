@@ -22,13 +22,14 @@ import { ROOM } from './AquariumStand';
 import { TANK, type AquariumWorld, type SurfaceMaterial } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
+import { GROWTH_MUL } from './AquaGrowth';
 
 /**
  * weed = ちぎった・抜いた水草（第 5 段階。形は円盤の集まり：AquaCatch.ts。静的なメッシュは持たない）。
  * block / slab / rod / pillar = 積み木・物理パズルの検証エリアの物（ハサミ集中モード。形は箱：剛体の回転と、箱どうしの積み重ね）
  */
 /** snailShell = 食べ終えたカワニナの空の殻（2026-12-02。AquaFresh が出す。数に上限がある・保存しない） */
-export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor';
+export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt';
 
 /** 箱の形の物（積み木の検証エリア）。semi は箱の半分の大きさ（x = 横, y = 厚み, z = 前後） */
 export const BOX_KINDS: readonly PropKind[] = ['block', 'slab', 'rod', 'pillar', 'floor'];
@@ -57,6 +58,8 @@ export const PROP_KIND: Record<PropKind, PropKindSpec> = {
   shell: { name: '貝殻', semi: [0.092, 0.024, 0.084], mass: 0.08, sinkG: 2.0, drag: 3.2, mu: 0.4, bounce: 0.1 },
   // カワニナの空の殻：細長い巻貝の殻（中身が無いので軽く、水中をゆっくり沈む）
   snailShell: { name: 'カワニナの殻', semi: [0.04, 0.038, 0.1], mass: 0.05, sinkG: 1.8, drag: 3.0, mu: 0.45, bounce: 0.12 },
+  // 脱皮の抜け殻（AquaGrowth。大きさ 1 = 最初の体の大きさ。脱皮したときの大きさで置く）：中身が無いのでとても軽く、水中をゆっくり沈む
+  molt: { name: '抜け殻', semi: [0.27, 0.085, 0.22], mass: 0.05, sinkG: 1.2, drag: 3.6, mu: 0.55, bounce: 0.05 },
   pebble: { name: '小石', semi: [0.078, 0.052, 0.068], mass: 0.22, sinkG: 3.8, drag: 1.5, mu: 0.5, bounce: 0.15 },
   // 重い石：水中ならやっと持ち上がる（重さ × 沈む強さ 0.8 × 6.4 = 5.1 < 握る力 8。ゆっくり）。砂の上なら引きずれる。陸では持ち上がらない
   stone: { name: '重い石', semi: [0.17, 0.115, 0.15], mass: 0.8, sinkG: 6.4, drag: 1.2, mu: 0.35, bounce: 0.05 },
@@ -734,7 +737,8 @@ export class PropSystem {
     const a = h.a, gx = pr.p[0] + r[0], gy = pr.p[1] + r[1], gz = pr.p[2] + r[2];
     const ex = a[0] - gx, ey = a[1] - gy, ez = a[2] - gz;
     // 腕の力：軽い物（小石・貝殻）は小さく持てるので余裕がある（跳んだ瞬間に引っ張られても落とさない）。重い石（0.8 以上）は GRIP_FORCE のまま
-    const arm = GRIP_FORCE * CLAW_TUNE.arm * (1 + 1.5 * Math.max(0, 1 - pr.mass / 0.8));
+    // （成長：握る力・運ぶ力の倍率 GROWTH_MUL.grip）
+    const arm = GRIP_FORCE * CLAW_TUNE.arm * GROWTH_MUL.grip * (1 + 1.5 * Math.max(0, 1 - pr.mass / 0.8));
     clawSpring(ex, ey, ez, h.av[0] - vp[0], h.av[1] - vp[1], h.av[2] - vp[2], mEff, arm, f);
     const fl = Math.hypot(f[0], f[1], f[2]);
     const cap = arm * Math.min(1.6, gripFriction(h.req.grip ?? 1) * CLAW_TUNE.grip);
@@ -1831,7 +1835,7 @@ export class GrabSystem {
   /** 挟んだ物の接触の音の種類 */
   touchSound(): ClawTouchSound {
     const pr = this.target;
-    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' ? 'shell' : 'stone';
+    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' || pr.kind === 'molt' ? 'shell' : 'stone';
     const cr = this.creature;
     if (cr === this.fixed) return this.fixed.name === '流木' ? 'wood' : 'stone';
     return cr?.touchSound ?? 'soft';

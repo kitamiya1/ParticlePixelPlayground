@@ -18,12 +18,15 @@
 //   プレイヤーの栄養（player.nutrition。版 3）、仲間の traits（遺伝的特徴）、
 //   progress.flags（イベントの進み具合）。足すときは version を上げて migrate に変換を書く。
 
+import type { GrowthSave } from './AquaGrowth';
+
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
  * 版 3（2026-11-28）：栄養（player.nutrition）と、食べられた生き物（tanks[id].food）を足した。
  * 版 4（2026-11-28）：積み木の検証エリアの物の位置・向き（tanks[id].props）を足した
+ * 版 5（2026-12-02）：脱皮・成長（player.growth：段階・ソフトシェルの柔らかさ・能力・抜け殻）を足した
  */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -92,6 +95,8 @@ export interface PlayerSave {
   tool: SaveTool;
   /** 栄養（版 3 から） */
   nutrition: NutritionSave;
+  /** 脱皮・成長（版 5 から。版 4 までのデータは migrate で初期状態） */
+  growth: GrowthSave;
 }
 
 export interface BuddySave {
@@ -252,6 +257,10 @@ export function migrate(raw: unknown): unknown {
     if (isObj(d.tanks)) for (const [id, t] of Object.entries(d.tanks)) tanks[id] = isObj(t) ? { ...t, props: [] } : t;
     d = { ...d, version: 4, tanks: isObj(d.tanks) ? tanks : d.tanks };
   }
+  if (d.version === 4) {
+    // 版 4 → 5：脱皮・成長の初期状態（脱皮していない・硬い殻・能力なし・抜け殻なし）。地形・砂・栄養はそのまま
+    d = { ...d, version: 5, player: isObj(d.player) ? { ...d.player, growth: { molts: 0, soft: 0, abilities: {}, sheds: [] } } : d.player };
+  }
   return d;
 }
 
@@ -286,6 +295,28 @@ function readNutrition(v: unknown): NutritionSave {
     return out;
   };
   return { total, byKind: rec(v.byKind, 'player.nutrition.byKind'), eaten: rec(v.eaten, 'player.nutrition.eaten') };
+}
+
+/** 脱皮・成長の検証（段階は整数 0〜10・柔らかさ 0..1・能力は真偽値・抜け殻は 20 個まで、位置は ctx.worldBox の外なら捨てる） */
+function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
+  if (!isObj(v)) fail('成長の情報がありません');
+  const molts = num(v.molts, 'player.growth.molts', 0, 10);
+  if (!Number.isInteger(molts)) fail('player.growth.molts が整数ではありません');
+  const soft = num(v.soft, 'player.growth.soft', 0, 1);
+  const abilities: Record<string, boolean> = {};
+  if (isObj(v.abilities)) for (const [k, x] of Object.entries(v.abilities).slice(0, 16)) if (typeof x === 'boolean' && k.length <= 32) abilities[k] = x;
+  if (!Array.isArray(v.sheds)) fail('抜け殻の一覧の形が違います');
+  const sheds: GrowthSave['sheds'] = [];
+  for (const sh of v.sheds.slice(0, 20)) {
+    if (!isObj(sh)) fail('抜け殻の形が違います');
+    const x = num(sh.x, 'shed.x'), y = num(sh.y, 'shed.y'), z = num(sh.z, 'shed.z');
+    if (!inBox(x, y, z, ctx.worldBox)) continue;
+    if (!Array.isArray(sh.q) || sh.q.length !== 4) fail('抜け殻の向きの形が違います');
+    const q = sh.q.map((c, i) => num(c, `shed.q[${i}]`, -2, 2)) as [number, number, number, number];
+    if (Math.hypot(...q) < 0.5) fail('抜け殻の向きが正しくありません');
+    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.3, 5) });
+  }
+  return { molts, soft, abilities, sheds };
 }
 
 /** 食べられた生き物の一覧の検証（番号は整数 0〜9999・残り 0..1・位置は水槽の中。同じ個体の重複は拒否） */
@@ -335,6 +366,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
     const sand = Math.min(num(P.sand, 'player.sand', 0, ctx.sandCap * 4), ctx.sandCap);
     const tool: SaveTool = P.tool === 'fill' ? 'fill' : 'dig';
     const nutrition = readNutrition(P.nutrition);
+    const growth = readGrowth(P.growth, ctx);
 
     const G = raw.progress;
     if (!isObj(G)) fail('進捗の情報がありません');
@@ -386,7 +418,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
       buddies.push({ id, species: str(b.species, 'buddy.species'), found: b.found, mode: b.mode === 'follow' ? 'follow' : 'free', tank: btank, x: bx, y: by, z: bz, home, traits });
     }
 
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition }, progress: { visited, flags }, tanks, buddies } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth }, progress: { visited, flags }, tanks, buddies } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };

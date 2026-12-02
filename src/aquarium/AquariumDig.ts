@@ -136,6 +136,11 @@ export type FillMaxR = (a: V3, b: V3, r: number) => number;
 /** 盛る所のまわり（呼ぶ側が決める）：積む砂山の上の端の上限（カニの足元 + 登れる高さ）・(x, y, z) から真下の面の高さ */
 export interface FillEnv {
   topMax?: number;
+  /**
+   * 砂山の中心の候補を、下から支えられる所へ直す（支えが無ければ真下の面まで落とす。置けなければ null）。
+   * 無ければ候補のまま（砂の固化・橋づくりの能力：宙へ伸ばした砂山も固定する）
+   */
+  settle?: (c: V3, r: number, n: readonly number[]) => V3 | null;
   /** いまの地形の距離（負 = 固体の中）。もう砂の中になる所には新しい砂山を置かない */
   solid?: (x: number, y: number, z: number) => number;
   surf?: (x: number, y: number, z: number) => number;
@@ -912,6 +917,15 @@ export class DigField {
         const x = at[0] + fw[0] * k, z = at[2] + fw[2] * k;
         return [x, Math.max(surf(x, at[1] + 0.8, z), at[1] - 2.5) - r0 * FILL.sink, z] as V3;
       });
+    }
+    if (env.settle) {
+      const st: V3[] = [];
+      for (const cc of cands) {
+        const q = env.settle(cc, r0, n);
+        if (q) st.push(q);
+      }
+      if (!st.length) return { a: cands[0], b: cands[0], c: cands[0], r: 0, grow: -1, add: 0, why: 'near' };
+      cands = st;
     }
     if (this.prims.length >= DIG.maxPrims) return { a: cands[0], b: cands[0], c: cands[0], r: 0, grow: -1, add: 0, why: 'none' };
     let c = cands[0], w = 0, a: V3 = c, b: V3 = c, r = 0;

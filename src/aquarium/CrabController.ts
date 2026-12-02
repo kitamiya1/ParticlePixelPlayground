@@ -61,6 +61,7 @@
 
 import { clamp, lerp, smoothstep } from '../core/math';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
+import { ABILITY, GROWTH_MUL, GROWTH_TUNE } from './AquaGrowth';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { ROOM, type Flow, type Region } from './AquariumStand';
 import { DIG, diggable, FILL, SAND, type DigMaterial, type FillEnv, type FillMaxR } from './AquariumDig';
@@ -101,7 +102,7 @@ export const CRAB_STATE_LABEL: Record<CrabState, string> = {
 
 /** 見た目側（泡・水しぶき・波紋）に知らせる出来事 */
 export type CrabEvent = {
-  kind: 'jump' | 'land' | 'enterWater' | 'exitWater' | 'swimStart' | 'stroke' | 'dig' | 'digBlocked' | 'fill';
+  kind: 'jump' | 'land' | 'enterWater' | 'exitWater' | 'swimStart' | 'stroke' | 'dig' | 'digBlocked' | 'fill' | 'digFull';
   x: number; y: number; z: number; power: number;
   /** 穴掘り：かき出した向き（体から掘った所へ）と、当たった物 */
   dir?: [number, number, number];
@@ -312,21 +313,35 @@ export class CrabController {
   /** 空中・水中にいる時間 */
   airTime = 0;
   get radius(): number { return this.shape.radius; }
+  // （成長：脱皮した回数に応じた速さの倍率 GROWTH_MUL.speed）
   get walkSpeed(): number {
-    return CRAB_TUNE.walk;
+    return CRAB_TUNE.walk * GROWTH_MUL.speed;
   }
   get runSpeed(): number {
-    return CRAB_TUNE.run;
+    return CRAB_TUNE.run * GROWTH_MUL.speed;
   }
-  readonly swimDuration = 2.6;
+  /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
+  get swimDuration(): number {
+    return Math.max(0.3, GROWTH_TUNE.swimTime);
+  }
   readonly events: CrabEvent[] = [];
   /** 穴掘り：照準・かき出しの位相（1 回で π 進む。左右の鋏が交互にかく）・掘る向きの仰角・かき出した回数 */
   readonly digAim: DigAim = { active: false, p: [0, 0, 0], dir: [0, 0, 1], material: 'none', hit: false, face: false, tool: 'dig', fillOk: false, fillWhy: null, fillR: 0, n: [0, 1, 0] };
   /** 道具（掘る / 盛る）と手持ちの砂（体積。上限なし。盛った量の測り違いで少しだけ負になることがある＝表示は 0） */
   tool: SandTool = 'dig';
   sandHeld = 0;
+  /**
+   * 砂の所持上限（体積。成長で増える：GROWTH_MUL.sandCap）。上限に届いたら掘れない（盛って減らす）。
+   * 掘った量は測った体積をそのまま足すので、最後の 1 回で上限を少し越えることはある（越えた分も捨てない＝砂は消えない）
+   */
+  get sandCap(): number {
+    return GROWTH_MUL.sandCap;
+  }
+  get sandFull(): boolean {
+    return this.sandHeld >= this.sandCap - 1e-6;
+  }
   /** 砂の出入りの記録（自動検証・表示用）：掘って得た・容量を超えて捨てた（第 9 段階まで。もう増えない）・盛って使った量、空振り・盛れなかった回数、見直し（救済）の回数・戻した量・最後に見直した「手元にあるはずの量」 */
-  readonly sandStats = { gained: 0, overflow: 0, spent: 0, places: 0, placeFails: 0, lastGain: 0, lastSpend: 0, measureMs: 0, maxMeasureMs: 0, audits: 0, rescued: 0, lastAudit: 0, auditMs: 0 };
+  readonly sandStats = { gained: 0, overflow: 0, spent: 0, places: 0, placeFails: 0, lastGain: 0, lastSpend: 0, measureMs: 0, maxMeasureMs: 0, audits: 0, rescued: 0, lastAudit: 0, auditMs: 0, fullBlocks: 0 };
   /** 盛った砂で埋めてはいけない物（仲間など。中心と半径）。main が決める */
   fillBlockers: () => { x: number; y: number; z: number; r: number }[] = () => [];
 
@@ -628,7 +643,8 @@ export class CrabController {
     const reachDelta = (this.shape.armLength + this.shape.pinchZ) * Math.max(this.shape.palm.R, this.shape.palm.L)
       - (LEGACY_SHAPE.armLength + LEGACY_SHAPE.pinchZ) * LEGACY_SHAPE.palm.R;
     const digReach = DIG.reach + reachDelta;
-    const reach = fillMode ? FILL.reach + reachDelta : digReach + 0.45 * Math.max(0, this.digPitch);
+    // （成長：掘る / 盛る届く距離の倍率 GROWTH_MUL.dig）
+    const reach = (fillMode ? FILL.reach + reachDelta : digReach + 0.45 * Math.max(0, this.digPitch)) * GROWTH_MUL.dig;
     // 届く距離の少し先（FACE_AHEAD）まで探る：届く距離の中で当たればかき出す。その先で当たった（掘り進めた穴の突き当たりが
     // 少し先にある）なら、かき出さずに照準だけ出す（掘りながら進むと交互に起こるので、空振りの動きにはしない）
     let pr = w.digProbe(o[0], o[1], o[2], dir, reach + (fillMode ? 0 : FACE_AHEAD));
@@ -659,6 +675,16 @@ export class CrabController {
     const budget = Math.max(0, this.sandHeld);
     // （積む高さの目安：カニの足元から 0.3 まで＝歩いて越えられる段。それより高くは、奥・横へ広げてから積む：目の前に壁を作って進めなくならない）
     const env: FillEnv = { topMax: this.y + 0.3, surf: (x, y, z) => w.contactSurfaceBelow(x, y, z), solid: (x, y, z) => w.sandSolid(x, y, z, 'latest') };
+    // 初期能力の制限：下から支えられていない砂山は宙に固定しない（真下の面まで落とす）。砂の固化の能力 ABILITY.sandBridge があれば従来どおり
+    // （壁・崖の縁の外・天井へ向けて盛っても、砂は下へ落ちて積もる）
+    if (!ABILITY.sandBridge) env.settle = (c, r, n) => {
+      const hn = Math.hypot(n[0], n[2]);
+      const bx = c[0] + (hn > 0.3 ? (n[0] / hn) * r * 0.5 : 0), bz = c[2] + (hn > 0.3 ? (n[2] / hn) * r * 0.5 : 0);
+      if (w.contactSolid(bx, c[1] - r * 0.95, bz) < 0.05) return c;
+      const g = w.contactSurfaceBelow(bx, c[1], bz);
+      if (c[1] - g > 4) return null;
+      return [bx, g - r * FILL.sink, bz];
+    };
     if (fillMode) {
       const blockers = [{ x: this.x, y: this.y + this.radius, z: this.z, r: this.radius }, ...this.fillBlockers()];
       // （砂山はカプセル：保護する物の中心から砂山の軸までの距離で決める）
@@ -731,6 +757,13 @@ export class CrabController {
       // 届かないときも、直前に掘った空洞を太らせる（その場で掘り続けると穴が広がる）。そのときの砂粒は
       // 太らせた空洞の先（res.at）から少しだけ（空振りの鋏の先からは出さない）
       w.dig.beginEdit();
+      // 砂の所持上限（前の 1 回の量を測り終えてから比べる：beginEdit が測り終える）：いっぱいなら掘らない
+      if (this.sandFull && (diggable(material) || A.face)) {
+        w.dig.endEdit();
+        this.sandStats.fullBlocks++;
+        this.events.push({ kind: 'digFull', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.3, dir, material: pr.material });
+        return;
+      }
       const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach);
       // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0。第 10 段階から上限なし）
       // （測り終えたとき＝数フレーム後に足す）
@@ -849,10 +882,13 @@ export class CrabController {
     let wallJump = false;
     if (this.climbing && pressed) {
       const n = this.climbN;
-      const up = lerp(4.6, 3.8, s) * smoothstep(-0.45, 0.1, n[1]);
-      this.vx = n[0] * 3.2;
-      this.vy = n[1] * 3.2 + up;
-      this.vz = n[2] * 3.2;
+      // 初期能力の制限：地上（水の外）では跳べない（壁から手を離して落ちるだけ。地上ジャンプの能力 ABILITY.landJump で従来どおり）
+      const jumpK = s > 0.5 ? GROWTH_TUNE.waterJump : ABILITY.landJump ? 1 : 0;
+      const up = lerp(4.6, 3.8, s) * smoothstep(-0.45, 0.1, n[1]) * jumpK;
+      const push = jumpK > 0 ? 3.2 * Math.max(jumpK, 0.5) : 0.8;
+      this.vx = n[0] * push;
+      this.vy = n[1] * push + up;
+      this.vz = n[2] * push;
       // 張り出し・天井から離れた直後は張り付かない（ジャンプを押したまま遊泳へ移っても、同じ天井へ戻らない）
       if (n[1] < CEIL_GRAB_NY) this.grabWait = GRAB_COOLDOWN;
       this.releaseClimb('jumps');
@@ -864,9 +900,10 @@ export class CrabController {
 
     if (ride || wallJump) {
       // 管の中ではジャンプ・遊泳を受け付けない（壁から跳んだときは上で済ませた）
-    } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming) {
+    } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming && (s > 0.5 || ABILITY.landJump)) {
       // 水中では浮力で、陸上よりゆっくり高く跳ぶ（初速は小さいが重力も小さい）
-      this.vy = lerp(7.0, 5.3, s);
+      // （初期能力の制限：地上ジャンプは能力 ABILITY.landJump が要る。水中ジャンプは GROWTH_TUNE.waterJump の割合で弱い）
+      this.vy = s > 0.5 ? 5.3 * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : lerp(7.0, 5.3, s);
       this.grounded = false;
       this.coyote = 0;
       this.holdT = 0;
@@ -907,7 +944,7 @@ export class CrabController {
       let maxSpeed = (inp.run ? this.runSpeed : this.walkSpeed) * lerp(1, 0.72, s);
       let accel = this.grounded ? CRAB_TUNE.accel : lerp(3.0, 4.0, s);
       if (this.swimming) {
-        maxSpeed = inp.run ? 4.2 : 3.3;
+        maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * GROWTH_MUL.speed;
         accel = 5.5;
       }
       if (ride) {
@@ -1074,7 +1111,11 @@ export class CrabController {
         const d = w.contactSolid(px, py, pz);
         if (d >= this.radius) break;
         const n = w.contactNormal(px, py, pz);
-        const push = this.radius - d;
+        // ソフトシェル（GROWTH_MUL.squeeze）：壁・天井へは体を縮めて押し付けられる（狭い隙間・管を通れる）。床へは縮めない
+        // （体全体を小さくするのではなく、狭い所を通る許容の幅を広げる）
+        const R = GROWTH_MUL.squeeze > 0 && n[1] < 0.5 ? this.radius * (1 - GROWTH_MUL.squeeze) : this.radius;
+        if (d >= R) break;
+        const push = R - d;
         px += n[0] * push;
         py += n[1] * push;
         pz += n[2] * push;
@@ -1592,7 +1633,7 @@ export class CrabController {
     const hn = Math.hypot(n[0], n[2]);
     // （前から当たっている：床に載っているだけ・横をかすっているだけは越えない）
     if (hn < 0.2 || -(n[0] * ux + n[2] * uz) / hn < 0.5) return 0;
-    const feet = py - r, H = ST.height * r;
+    const feet = py - r, H = ST.height * r * GROWTH_MUL.step;
     // 段の上面：進む向きへ前から順に見て、上面が急に上がる所（坂ではなく段の角）。当たった所を法線から求めると、
     // 段の角と足元の砂が同じくらいの距離のとき（石の床の縁など）法線が混ざって砂の上を見てしまい、越えられなかった
     const at = (s: number) => w.contactSurfaceBelow(px + ux * s, feet + H + 0.01, pz + uz * s);
