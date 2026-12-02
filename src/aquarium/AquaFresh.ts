@@ -8,15 +8,21 @@
 //   （スポッ）。抜けた幼虫は鋏に挟まれたまま（そのまま食べる・落とす）、巣は空のまま残る。空の巣には時間が経つと別の幼虫が入る。
 // - カゲロウの幼虫（mayfly）：隠れ石（重い石・平たい石）の下に隠れている（尾の先だけ見える）。石を持ち上げる・ずらすと見つかり、
 //   カニから離れる向きへ素早く逃げ、しばらくすると近くの別の石の下へ潜り込む。逃げている間は鋏で捕まえられる。
+//   個体ごとの間合い（pace）で、ときどき石の下から出て、石のまわりの底を止まっては歩いて餌を探し（forage。頭を振って藻を
+//   かじる）、しばらくすると石の下へ戻る。カニが近くで動くと逃げる。
 // - カワニナ（snail）：岩・流木・ガラス・底の面に付いて、面に沿ってゆっくり這う。カニが近くで動く・鋏が触れると殻に体を引っ込める。
 //   挟んで引き続けると面から剥がれ（ペリッ）、持ち運べる。落とすと底でしばらく引っ込んだ後、また這い出す。
+//   食べると中身だけを食べ、空の殻（挟める物 snailShell）を捨てる。殻は物理の物として残り、また持ち運べる（数の上限 shellMax。
+//   越えたら古い殻から消える）。
 // - プラナリア（planaria）：底・岩の面を、体をくねらせて滑るように這う。挟んだまま「掘る」で体を 2 つに切れる。切れた 2 匹は
-//   時間とともに元の大きさへ再生する（増える）。数の上限（FRESH_TUNE.planMax）を越えた切れ端は再生せずに溶けて消える。
+//   切れ端（頭の側 = 尾が無い、尾の側 = 頭が無い）として残り、再生の時間（planRegen）をかけて失った側が少しずつ伸びて
+//   元の体に戻る（増える）。頭の無い切れ端は、頭が戻るまでゆっくりしか動かない。再生しきるまでは切れない。
+//   数の上限（FRESH_TUNE.planMax）を越えた切れ端は再生せずに溶けて消える。
 // - 管理：種類ごとの目標の数（FRESH_TUNE）を下回ると、再出現の時間ごとに 1 匹ずつ、カニから離れたすみかに出る（捕り尽くしても
 //   いなくならない）。食べかけ・落とした幼虫はしばらくすると消える。状態は保存しない（読み込むと初めの配置から）。
 // 挟む・暴れる・剥がす・引き抜く（FreshGrab）は既存の GrabSystem の窓口（GrabCreature）として左右の鋏に 1 つずつ入れる。
 
-import { clamp, lerp, mulberry32, type Rng } from '../core/math';
+import { clamp, lerp, mulberry32, smoothstep, type Rng } from '../core/math';
 import type { DevParams } from '../dev/DevParams';
 import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
 import type { Eaten } from './AquaLife';
@@ -59,19 +65,25 @@ export function livesHere(id: SpeciesId): boolean {
  */
 export const FRESH_TUNE = {
   caddisHold: 1, caddisPeek: 1, caddisRespawn: 25, caddisStray: 25, caddisKick: 3,
+  // 引き抜き（2026-12-02）：抜けるまでに引き出す長さ・踏ん張りが抜ける所（引き出し量の割合）・抜けた瞬間の反動（幼虫が鋏の側へ
+  // 飛ぶ速さ）・演出（砂粒・泡・カメラ）と効果音の強さ
+  caddisPull: 0.12, caddisGive: 0.8, caddisRecoil: 1.3, caddisFx: 1, caddisSnd: 1,
   mayflyN: 8, mayflySpeed: 1.5, mayflyFlee: 2.2, mayflyMove: 0.06, mayflyAlertR: 0.45, mayflyKick: 6, mayflyRespawn: 35,
-  snailN: 12, snailSpeed: 0.05, snailAlertR: 0.7, snailHide: 4, snailHold: 3.8, snailRespawn: 50,
-  planN: 6, planMax: 16, planSpeed: 0.12, planRegen: 30, planCutMin: 0.55, planKick: 2.5, planRespawn: 40,
+  // 餌探し（2026-12-02）：石の下から出てくる間隔（秒。個体ごとに間合いが違う）・出ている時間・歩く速さ・石から離れる距離
+  mayflyOutEvery: 22, mayflyOutTime: 10, mayflyForageSpeed: 0.12, mayflyForageR: 0.9,
+  snailN: 12, snailSpeed: 0.05, snailAlertR: 0.7, snailHide: 4, snailHold: 3.8, snailRespawn: 50, shellMax: 6,
+  // （planRegen：切れ端が元の体に戻るまで。2026-12-02 に 30 → 150 秒：増えるのが早すぎた）
+  planN: 6, planMax: 16, planSpeed: 0.12, planRegen: 150, planCutMin: 0.55, planKick: 2.5, planRespawn: 40,
 };
 
 // ---------------- 個体 ----------------
 
 export type FreshKind = 'caddis' | 'mayfly' | 'snail' | 'planaria';
 /**
- * 状態：case = 巣の中（トビケラ）・hidden = 石の下（カゲロウ）・flee = 逃げている・seek = 隠れる石へ向かう・crawl = 這っている・
+ * 状態：case = 巣の中（トビケラ）・hidden = 石の下（カゲロウ）・forage = 石のまわりで餌を探している（カゲロウ）・flee = 逃げている・seek = 隠れる石へ向かう・crawl = 這っている・
  * hide = 殻に引っ込んでいる（付いたまま）・held = 鋏に挟まれている・fall = 落ちている / 底で動かない
  */
-export type FreshState = 'case' | 'hidden' | 'flee' | 'seek' | 'crawl' | 'hide' | 'held' | 'fall';
+export type FreshState = 'case' | 'hidden' | 'forage' | 'flee' | 'seek' | 'crawl' | 'hide' | 'held' | 'fall';
 
 export interface Critter {
   kind: FreshKind;
@@ -95,6 +107,15 @@ export interface Critter {
   alive: boolean;
   /** 曲がる速さ（rad/秒。這う向きのゆらぎ） */
   turn: number;
+  /** 残りの向きを変える角（rad。水槽の端・水面で引き返すとき、瞬間に反転せずなめらかに回る） */
+  veer?: number;
+  /** 個体ごとの間合い（0.6〜1.6。行動の間隔・速さに掛ける：画一的に動かない） */
+  pace: number;
+  /** カゲロウ：次に石の下から餌を探しに出るまでの秒 */
+  outT?: number;
+  /** プラナリアの切れ端：失った側（head = 頭が無い尾の側・tail = 尾が無い頭の側）と、再生の進み（0..1） */
+  lost?: 'head' | 'tail';
+  regen?: number;
   eat?: Eaten;
   debug?: boolean;
   /** トビケラ：いま入っている巣・初めに入った巣（テストの巣を消す） */
@@ -120,7 +141,7 @@ export interface CaddisCase {
 }
 
 export type FreshEvent =
-  | { kind: 'pop'; c: Critter; at: V3 }
+  | { kind: 'pop'; c: Critter; at: V3; dir: V3 }
   | { kind: 'peel'; c: Critter; at: V3 }
   | { kind: 'cut'; c: Critter; piece: Critter; at: V3; capped: boolean }
   | { kind: 'reveal'; c: Critter; at: V3 }
@@ -145,8 +166,15 @@ export const CASE_R = 0.034;
 export const FRESH_CAP = { case: 48, caddis: 48, mayfly: 40, snail: 48, planaria: 48 };
 /** 隠れ石になる物の種類 */
 const SHELTER_KINDS: ReadonlySet<PropKind> = new Set(['stone', 'slab', 'shell', 'pillar']);
+/** プラナリアの切れ端の大きさ（切る前の大きさに対して。幅はほぼそのまま、長さは失った側が縮んで半分ほどに見える） */
+const PLAN_PIECE = 0.8;
 
-/** トビケラの引き抜き（スナモグリの引き抜きを軽く短く：挟んで少し引けば、ほんの一瞬抵抗してスポッと抜ける） */
+/**
+ * トビケラの引き抜き（スナモグリの引き抜きを軽く短く）。角栓を押し出すような手応え（2026-12-02）：引くにつれて幼虫が少しずつ
+ * 巣から出てくるが、出るほど踏ん張りが強くなって進みが鈍る（張りがたまる）。踏ん張りが抜ける所（give = caddisGive）を越えると
+ * 踏ん張りがほぼ 0 になり、たまった張りで一気に抜ける（スポッ）。引き戻し（tug）は短く少なめ（連続して抜くテンポを損なわない）。
+ * extLen（抜けるまでの長さ）・give・踏ん張りの倍率は開発用設定ボードの値（caddisSpec）
+ */
 const CADDIS_TUG: TugSpec = {
   name: 'トビケラの幼虫',
   grip: GRIP_FORCE * 0.8,
@@ -156,29 +184,38 @@ const CADDIS_TUG: TugSpec = {
   extLen: 0.12,
   extMin: -0.05,
   bodyK: 90,
-  bodyMax: 0.05,
+  bodyMax: 0.06,
   bodyZeta: 0.8,
-  hold: [1.3, 1.5, 1.7, 1.8],
-  slide: 2.6,
+  hold: [1.1, 1.7, 2.5, 3.1],
+  slide: 1.7,
   holdRef: 1.5,
-  drive: 0.25,
+  drive: 0.2,
   rimMu: 0.15,
   leanMin: 1.5,
   leanMax: 1.5,
   bendRate: 6,
   stages: [
-    { until: 0.35, tremorA: 0.15, tremorF: 10, tugP: 1.3, tugDur: 0.12, tugGap: [0.35, 0.6], tugDrive: 2.5, restK: 1, restT: 0 },
-    { until: 0.75, tremorA: 0.1, tremorF: 8, tugP: 1.4, tugDur: 0.15, tugGap: [0.4, 0.7], tugDrive: 2.5, restK: 0.7, restT: 0.25 },
-    { until: 1, tremorA: 0.2, tremorF: 12, tugP: 1.3, tugDur: 0.1, tugGap: [0.3, 0.5], tugDrive: 2, restK: 0.8, restT: 0.2 },
+    { until: 0.3, tremorA: 0.12, tremorF: 10, tugP: 1.25, tugDur: 0.1, tugGap: [0.5, 0.8], tugDrive: 2.2, restK: 1, restT: 0 },
+    { until: 0.64, tremorA: 0.08, tremorF: 8, tugP: 1.3, tugDur: 0.12, tugGap: [0.5, 0.9], tugDrive: 2.2, restK: 0.8, restT: 0.2 },
+    { until: 1, tremorA: 0.18, tremorF: 13, tugP: 1.2, tugDur: 0.08, tugGap: [0.4, 0.7], tugDrive: 1.8, restK: 0.85, restT: 0.15 },
   ],
-  give: 0.7,
-  giveW: 0.1,
-  giveK: 0.3,
-  tire: 0.2,
+  give: 0.8,
+  giveW: 0.035,
+  giveK: 0.04,
+  tire: 0.25,
   tireMin: 0.6,
   recover: 0.1,
   releaseRetract: 0.6,
 };
+
+/** いまの開発用設定ボードの値を入れた引き抜きの仕様（抜けるまでの長さ・踏ん張りが抜ける所・踏ん張りの倍率） */
+function caddisSpec(): TugSpec {
+  const T = FRESH_TUNE, S = CADDIS_TUG;
+  const give = clamp(T.caddisGive, 0.3, 0.97);
+  // （中盤の終わりは give の 8 割より先にしない：段階の順を保つ）
+  const stages = S.stages.map((st, i) => (i === 1 ? { ...st, until: Math.min(st.until, give * 0.8) } : { ...st }));
+  return { ...S, extLen: Math.max(0.02, T.caddisPull), give, hold: S.hold.map((h) => h * T.caddisHold) as [number, number, number, number], stages };
+}
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function normalize(v: V3): V3 {
@@ -428,7 +465,7 @@ export class FreshLife {
     const r = this.rng;
     const f: V3 = [Math.sin(r() * 6.28), 0, Math.cos(r() * 6.28)];
     normalize(f);
-    return { kind, state: 'crawl', x, y, z, n: [0, 1, 0], f, vy: 0, phase: r() * 6.28, act: 0, out: 1, t: r() * 2, size: 1, alive: true, turn: (r() - 0.5) * 0.6 };
+    return { kind, state: 'crawl', x, y, z, n: [0, 1, 0], f, vy: 0, phase: r() * 6.28, act: 0, out: 1, t: r() * 2, size: 1, alive: true, turn: (r() - 0.5) * 0.6, pace: 0.6 + r() };
   }
 
   private placeOn(c: Critter, s: Site): Critter {
@@ -461,6 +498,8 @@ export class FreshLife {
     c.act = 0;
     // 潜り込んだ直後（石が落ち着くまで）は、石の小さな動きを見つかったことにしない
     c.t = 2.5;
+    // 次に餌を探しに出るまで（個体ごとの間合いと、毎回のばらつき）
+    c.outT = FRESH_TUNE.mayflyOutEvery * c.pace * (0.5 + this.rng());
     this.syncHidden(c);
   }
 
@@ -594,6 +633,14 @@ export class FreshLife {
     c.turn += (this.rng() - 0.5) * dt * 1.2;
     c.turn = clamp(c.turn, -0.7, 0.7);
     rotate(c.f, c.n, c.turn * dt);
+    // 引き返す途中：残りの角をなめらかに回る（1.6 rad/秒。回っている間はゆっくり進む）
+    if (c.veer) {
+      const a = Math.sign(c.veer) * Math.min(Math.abs(c.veer), 1.6 * dt);
+      rotate(c.f, c.n, a);
+      c.veer -= a;
+      if (Math.abs(c.veer) < 1e-3) c.veer = 0;
+      v *= 0.5;
+    }
     // 水面・水槽の端へ近づいたら下へ・内へ向ける
     if (c.y > TANK.waterY - 0.5) {
       c.f[1] -= dt * 2;
@@ -617,12 +664,14 @@ export class FreshLife {
     c.n[0] += (n[0] - c.n[0]) * 0.6; c.n[1] += (n[1] - c.n[1]) * 0.6; c.n[2] += (n[2] - c.n[2]) * 0.6;
     normalize(c.n);
     tangent(c.f, c.n);
-    if (!W.insideTank(c.x, c.z, 0.05) || W.regionAt(c.x, c.y, c.z) !== 'tank' || c.y > TANK.waterY - 0.2) {
-      // 水槽の外・水の外へ出かけた：向きを反対に
+    // 水槽の外・水の外へ出かけた：少し戻って、なめらかに引き返す。ガラスに付いた個体はガラスの面から gap しか離れないので、
+    // 端の余白は内側へ取らない（以前は余白 0.05 の外 = ガラスに付いている間ずっと「外へ出かけた」になり、寄せ直すたびに
+    // 向きを π 反転していた：ガラスの上で高速に反転して見えた。2026-12-02）
+    if (!W.insideTank(c.x, c.z, -0.03) || W.regionAt(c.x, c.y, c.z) !== 'tank' || c.y > TANK.waterY - 0.2) {
       c.x -= c.f[0] * v * dt * 2;
       c.y -= c.f[1] * v * dt * 2;
       c.z -= c.f[2] * v * dt * 2;
-      rotate(c.f, c.n, Math.PI);
+      if (!c.veer) c.veer = (this.rng() < 0.5 ? -1 : 1) * Math.PI * (0.7 + 0.3 * this.rng());
     }
   }
 
@@ -672,6 +721,21 @@ export class FreshLife {
         return;
       }
       this.syncHidden(c);
+      // 餌を探しに出る（カニが近くにいる間は出ない）
+      c.outT = (c.outT ?? 0) - dt;
+      if (c.outT <= 0 && c.t <= 0 && pr && ed > 1.6) {
+        c.state = 'forage';
+        c.t = FRESH_TUNE.mayflyOutTime * (0.6 + 0.8 * this.rng()) / Math.sqrt(c.pace);
+        c.spot = undefined;
+        c.act = 0;
+        // 石の縁から外へ向いて出る
+        const a = (c.sa ?? 0) + (this.rng() - 0.5) * 0.8;
+        c.f[0] = Math.sin(a); c.f[1] = 0; c.f[2] = Math.cos(a);
+      }
+      return;
+    }
+    if (c.state === 'forage') {
+      this.forage(c, dt, t, ed);
       return;
     }
     c.t -= dt;
@@ -724,6 +788,40 @@ export class FreshLife {
     }
   }
 
+  /**
+   * 餌探し：石のまわりの底を、止まっては短く歩く（止まっている間は頭を振って藻をかじる）。石から離れすぎたら石の方へ戻り、
+   * 時間が来たら石の下へ戻る（seek）。カニが近くで動く・鋏が来ると逃げる
+   */
+  private forage(c: Critter, dt: number, t: FreshThreat, ed: number) {
+    const T = FRESH_TUNE;
+    let near = ed < T.mayflyAlertR * 1.6 && t.speed > 0.3;
+    for (const p of t.tips) if (Math.hypot(c.x - p[0], c.y - p[1], c.z - p[2]) < 0.2) near = true;
+    if (near) {
+      this.flee(c, t, T.mayflyFlee * 0.8);
+      return;
+    }
+    c.t -= dt;
+    const pr = c.shelter;
+    if (c.t <= 0 || !pr || pr.held || !this.props.props.includes(pr)) {
+      c.state = 'seek';
+      c.t = 2;
+      return;
+    }
+    // 歩く ↔ 止まる（間合いで周期が違う）。止まっている間は体を小さく振る
+    c.phase += dt * (3 + 3 * c.pace);
+    const go = Math.sin(c.phase * 0.45 / c.pace + c.pace * 7) > 0.1;
+    c.act = go ? 0.5 : 0.15 + 0.1 * Math.sin(c.phase * 3);
+    if (!go) return;
+    // 石から離れすぎない（石の方へ少しずつ向ける）。ときどき向きを変える
+    const dx = pr.p[0] - c.x, dz = pr.p[2] - c.z, dl = Math.hypot(dx, dz);
+    if (dl > T.mayflyForageR) {
+      c.f[0] += (dx / dl - c.f[0]) * (1 - Math.exp(-dt * 2));
+      c.f[2] += (dz / dl - c.f[2]) * (1 - Math.exp(-dt * 2));
+      tangent(c.f, c.n);
+    } else rotate(c.f, c.n, Math.sin(c.phase * 0.31 + c.pace * 3) * dt * 1.5);
+    this.walkFloor(c, T.mayflyForageSpeed * (0.7 + 0.3 * c.pace), dt);
+  }
+
   private reveal(c: Critter, t: FreshThreat) {
     c.shelter = null;
     this.stats.reveals++;
@@ -767,11 +865,22 @@ export class FreshLife {
     if (c.state === 'hide') {
       c.out += (0 - c.out) * (1 - Math.exp(-dt * 10));
       c.t -= dt;
+      // 付いている面が無い（空中で引っ込んだ・付いていた物が動いた）：落ちる
+      if (snap && !this.onSurface(c)) {
+        c.state = 'fall';
+        c.t = 0;
+        return;
+      }
       if (c.t <= 0) c.state = 'crawl';
       return;
     }
     c.out += (1 - c.out) * (1 - Math.exp(-dt * 1.5));
     if (c.out > 0.8) this.crawl(c, FRESH_TUNE.snailSpeed, dt, snap, 0.004);
+  }
+
+  /** 面（砂・岩・流木・ガラス・箱）に付いているか（足の裏から面まで 3 cm 以内） */
+  onSurface(c: Critter): boolean {
+    return this.world.contactSolid(c.x, c.y, c.z) < 0.03;
   }
 
   private updatePlanaria(c: Critter, dt: number, snap: boolean) {
@@ -782,16 +891,63 @@ export class FreshLife {
     if (c.fade !== undefined) {
       c.fade -= dt;
       if (c.fade <= 0) c.alive = false;
+    } else if (c.lost) {
+      // 再生：失った側が少しずつ伸び、体も元の大きさへ（切った直後の大きさ PLAN_PIECE 倍 → 1）
+      const k = dt / Math.max(1, FRESH_TUNE.planRegen);
+      c.regen = Math.min(1, (c.regen ?? 0) + k);
+      c.size = Math.min(1, c.size + k * (1 - PLAN_PIECE));
+      if (c.regen >= 1) {
+        c.lost = undefined;
+        c.regen = undefined;
+        c.size = 1;
+      }
     } else if (c.size < 1) c.size = Math.min(1, c.size + (dt * 0.5) / Math.max(1, FRESH_TUNE.planRegen));
-    c.phase += dt * 6;
+    // （頭の無い切れ端は、頭が戻るまでゆっくり：伸び縮みも弱い）
+    const headless = c.lost === 'head' ? 0.25 + 0.75 * smoothstep(0.3, 0.8, c.regen ?? 0) : 1;
+    c.phase += dt * 6 * (0.5 + 0.5 * headless);
     // 伸び縮み（act：−1 縮む … 1 伸びる）
-    c.act = Math.sin(c.phase * 0.25) * 0.6;
+    c.act = Math.sin(c.phase * 0.25) * 0.6 * headless;
     if (c.state === 'fall') {
       if (this.fall(c, dt)) c.state = 'crawl';
       return;
     }
-    const v = FRESH_TUNE.planSpeed * (0.6 + 0.4 * Math.max(0, c.act + 0.4)) * Math.sqrt(c.size);
+    const v = FRESH_TUNE.planSpeed * (0.6 + 0.4 * Math.max(0, c.act + 0.4)) * Math.sqrt(c.size) * headless;
     this.crawl(c, c.fade !== undefined ? v * 0.2 : v, dt, snap, 0.004);
+  }
+
+  // ---------------- カワニナの空の殻 ----------------
+
+  /** 食べ終えたカワニナの空の殻（挟める物。古い順。描画は AquariumRenderer.extraProps） */
+  readonly shells: Prop[] = [];
+  private shellN = 0;
+
+  /**
+   * 空の殻を捨てる：at（鋏の先）に置き、away（捨てる向き。水平）へ軽く放る。上限（shellMax）を越えたら、挟まれていない
+   * いちばん古い殻を消す（増え続けて重くならない）
+   */
+  dropShell(at: readonly number[], away: readonly number[], f: readonly number[]): Prop {
+    const pr = this.props.add(`fresh-shell${this.shellN++}`, 'snailShell', at[0], at[2], at[1] + 0.05, 1, Math.atan2(f[0], f[2]));
+    pr.p[0] = at[0];
+    pr.p[1] = Math.max(pr.p[1], at[1]);
+    pr.p[2] = at[2];
+    pr.v[0] = away[0] * 0.9;
+    pr.v[1] = 0.6;
+    pr.v[2] = away[2] * 0.9;
+    pr.w[0] = (this.rng() - 0.5) * 6;
+    pr.w[2] = (this.rng() - 0.5) * 6;
+    pr.awake = true;
+    this.shells.push(pr);
+    const max = Math.max(1, Math.round(FRESH_TUNE.shellMax));
+    for (let i = 0; i < this.shells.length && this.shells.length > max; ) {
+      const old = this.shells[i];
+      if (old.held || old === pr) {
+        i++;
+        continue;
+      }
+      this.props.remove(old);
+      this.shells.splice(i, 1);
+    }
+    return pr;
   }
 
   // ---------------- 数の管理 ----------------
@@ -852,13 +1008,14 @@ export class FreshLife {
   // ---------------- 鋏から（FreshGrab） ----------------
 
   /** トビケラが巣から抜けた */
-  popLarva(c: Critter) {
+  popLarva(c: Critter, dir?: readonly number[]) {
     const cs = c.home;
     if (cs) {
       cs.larva = null;
       cs.refillT = FRESH_TUNE.caddisRespawn * (0.8 + 0.4 * this.rng());
       const m = this.mouth(cs);
-      this.events.push({ kind: 'pop', c, at: m });
+      const d = dir ?? cs.axis;
+      this.events.push({ kind: 'pop', c, at: m, dir: [d[0], d[1], d[2]] });
     }
     c.home = null;
     c.state = 'held';
@@ -898,18 +1055,27 @@ export class FreshLife {
    * プラナリアを切る：挟んでいる側（頭の側）が半分の大きさで残り、尾の側が新しい個体になる。上限を越えたら切れ端は溶けて消える
    */
   cut(c: Critter): Critter | null {
-    if (c.kind !== 'planaria' || c.size < FRESH_TUNE.planCutMin || c.eat) return null;
-    const half = c.size * 0.5;
-    c.size = half;
-    const back = 0.15 * half;
+    // （再生しきっていない切れ端は切れない）
+    if (c.kind !== 'planaria' || c.size < FRESH_TUNE.planCutMin || c.eat || c.lost) return null;
+    const piece = c.size * PLAN_PIECE;
+    // 挟んでいる側（頭の側）は尾を失い、切れた尾の側は頭を失う。どちらも切れ端から再生する
+    c.size = piece;
+    c.lost = 'tail';
+    c.regen = 0;
+    const back = 0.12 * piece;
     const p = this.make('planaria', c.x - c.f[0] * back, c.y - c.f[1] * back + 0.02, c.z - c.f[2] * back);
     p.f[0] = c.f[0]; p.f[1] = c.f[1]; p.f[2] = c.f[2];
-    p.size = half;
+    p.size = piece;
+    p.lost = 'head';
+    p.regen = 0;
     p.state = 'fall';
     p.debug = c.debug;
     const n = this.planaria.filter((q) => q.alive && q.fade === undefined).length;
     const capped = n >= Math.min(FRESH_TUNE.planMax, FRESH_CAP.planaria) || this.planaria.length >= FRESH_CAP.planaria;
-    if (capped) p.fade = 6;
+    if (capped) {
+      p.fade = 6;
+      p.lost = undefined;
+    }
     if (this.planaria.length < FRESH_CAP.planaria) this.planaria.push(p);
     this.stats.cuts++;
     this.events.push({ kind: 'cut', c, piece: p, at: [c.x, c.y, c.z], capped });
@@ -1028,6 +1194,8 @@ export class FreshGrab implements GrabCreature {
   private readonly kd: V3 = [0, 0, 0];
   private kickT = 0;
   private nextT = 0.3;
+  /** 巣から抜けた直後の身をよじる残り時間 */
+  private popT = 0;
   private tt = 0;
   private readonly rng = mulberry32(31);
   /** 口元へ運ばれている（AquaEat。main が毎フレーム書く）：暴れない */
@@ -1054,6 +1222,13 @@ export class FreshGrab implements GrabCreature {
   }
 
   grabbable(): boolean {
+    // もう一方の鋏が先に挟んだ個体を狙っていた（閉じ終える前に取られた）：挟めない。左右の鋏は別の窓口なので、GrabSystem の
+    // 「もう 1 本が挟んでいる生き物」の判定では分からない。以前は同じ個体を左右で挟めてしまい、空中のカワニナが「面に付いている」
+    // 扱いで剥がす前の状態になり、離すと空中に付いたまま残った（2026-12-02）
+    if (!this.held && this.cand && this.sys.caught.has(this.cand)) {
+      this.cand = null;
+      return false;
+    }
     return true;
   }
 
@@ -1098,7 +1273,7 @@ export class FreshGrab implements GrabCreature {
 
   onGrab() {
     const c = this.cand;
-    if (!c) return;
+    if (!c || this.sys.caught.has(c)) return;
     this.held = c;
     this.sys.caught.add(c);
     const H = HELD[c.kind];
@@ -1109,11 +1284,12 @@ export class FreshGrab implements GrabCreature {
     this.nextT = 0.15;
     this.tug = null;
     this.anchor = null;
+    this.popT = 0;
     this.stats.grabs++;
     if (c.kind === 'caddis' && c.home && c.state === 'case') {
       // 巣から引き抜く：スナモグリの引き抜き（BurrowTug）を軽く・短くした手応え
       const cs = c.home;
-      const spec: TugSpec = { ...CADDIS_TUG, hold: CADDIS_TUG.hold.map((h) => h * FRESH_TUNE.caddisHold) as [number, number, number, number] };
+      const spec = caddisSpec();
       const T = new BurrowTug(this.sys.mouth(cs), spec, this.rng);
       T.dir[0] = cs.axis[0]; T.dir[1] = cs.axis[1]; T.dir[2] = cs.axis[2];
       T.peek = 1;
@@ -1121,8 +1297,8 @@ export class FreshGrab implements GrabCreature {
       T.onGrab();
       this.tug = T;
       this.grip = spec.grip;
-    } else if (c.kind === 'snail' && c.state !== 'fall') {
-      // 面に付いている：殻に引っ込み、剥がすまで動かない
+    } else if (c.kind === 'snail' && (c.state === 'crawl' || c.state === 'hide') && this.sys.onSurface(c)) {
+      // 面に付いている（付ける面が本当にある時だけ）：殻に引っ込み、剥がすまで動かない
       this.anchor = [c.x, c.y, c.z];
       c.peel = 0;
       c.out = 0;
@@ -1167,16 +1343,23 @@ export class FreshGrab implements GrabCreature {
   }
 
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]): { force: V3; over: number; tugOver: number; stretch: number; done: boolean } {
-    const c = this.held!;
+    const c = this.held;
+    if (!c) return { force: [0, 0, 0], over: 0, tugOver: 0, stretch: 0, done: true };
     this.tt += dt;
     if (this.tug) {
-      const r = this.tug.stepHeld(dt, a0, a1);
+      const T = this.tug;
+      const r = T.stepHeld(dt, a0, a1);
       this.syncTug(c);
       if (r.done) {
-        // スポッ：抜けた幼虫は鋏に挟まれたまま（巣は空のまま残る）
+        // スポッ：抜けた幼虫は鋏に挟まれたまま（巣は空のまま残る）。たまっていた張りが一気に抜け、幼虫は勢いで鋏の側へ飛ぶ
+        // （鋏がばねで受け止めて小さく反動する）。しばらく激しく身をよじる
         this.tug = null;
-        this.sys.popLarva(c);
-        this.v[0] = this.v[1] = this.v[2] = 0;
+        this.sys.popLarva(c, T.dir);
+        const k = FRESH_TUNE.caddisRecoil * clamp(T.tension / 2.5, 0.5, 1.3);
+        this.v[0] = T.dir[0] * k;
+        this.v[1] = T.dir[1] * k;
+        this.v[2] = T.dir[2] * k;
+        this.popT = 0.7;
         this.grip = HELD.caddis.grip;
       }
       return { ...r, done: false };
@@ -1222,7 +1405,10 @@ export class FreshGrab implements GrabCreature {
       this.kickT -= dt;
       kick = kickOf(c.kind);
     }
-    const wig = dead || c.kind === 'snail' ? 0 : Math.sin(this.tt * (c.kind === 'planaria' ? 9 : 24)) * (c.kind === 'planaria' ? 0.5 : 0.8);
+    // 抜けた直後（トビケラ）：激しく身をよじる（力は小さく：鋏から逃げるほどではない）
+    const popW = this.popT > 0 ? this.popT / 0.7 : 0;
+    this.popT = Math.max(0, this.popT - dt);
+    const wig = dead || c.kind === 'snail' ? 0 : Math.sin(this.tt * (c.kind === 'planaria' ? 9 : 24 + 16 * popW)) * (c.kind === 'planaria' ? 0.5 : 0.8 + 0.6 * popW);
     const gp = this.point(c);
     const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
     const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], H.mass, this.grip, out);
@@ -1246,8 +1432,8 @@ export class FreshGrab implements GrabCreature {
     c.n[0] += (0 - c.n[0]) * 0.1; c.n[1] += (1 - c.n[1]) * 0.1; c.n[2] += (0 - c.n[2]) * 0.1;
     normalize(c.n);
     if (!dead && c.kind !== 'snail') {
-      rotate(c.f, c.n, Math.sin(this.tt * 11) * 0.06 + (kick > 0 ? 0.15 : 0));
-      c.phase += dt * (c.kind === 'planaria' ? 10 : 22);
+      rotate(c.f, c.n, Math.sin(this.tt * (11 + 14 * popW)) * (0.06 + 0.12 * popW) + (kick > 0 ? 0.15 : 0));
+      c.phase += dt * (c.kind === 'planaria' ? 10 : 22 + 20 * popW);
       c.act = c.kind === 'planaria' ? Math.sin(this.tt * 5) : 1;
     } else if (c.kind !== 'planaria') c.act = 0;
     tangent(c.f, c.n);
@@ -1286,13 +1472,22 @@ export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespa
     caddisHold: { label: 'トビケラ：引き抜きの抵抗', cat: FW, min: 0.2, max: 4, unit: '倍', desc: '巣に踏ん張る強さ（小さいほど軽くスポッと抜ける）' },
     caddisPeek: { label: 'トビケラ：巣から出ている量', cat: FW, min: 0.3, max: 2, unit: '倍' },
     caddisKick: { label: 'トビケラ：挟まれて暴れる強さ', cat: FW, min: 0, max: 10 },
+    caddisPull: { label: 'トビケラ：抜けるまでに引き出す長さ', cat: FW, min: 0.03, max: 0.3, unit: 'm', desc: '引くにつれて幼虫がこの長さだけ巣から出てきて抜ける（長いほどじわじわ）' },
+    caddisGive: { label: 'トビケラ：踏ん張りが抜ける所', cat: FW, min: 0.3, max: 0.97, unit: '割', desc: '引き出した量がここを越えると踏ん張りが急に抜けて一気に抜ける（大きいほど最後まで抵抗が続く）' },
+    caddisRecoil: { label: 'トビケラ：抜けた瞬間の反動', cat: FW, min: 0, max: 4, unit: 'm/秒', desc: '抜けた幼虫が鋏の側へ飛ぶ勢い（鋏が受け止めて小さく反動する）' },
+    caddisFx: { label: 'トビケラ：抜けた瞬間の演出の強さ', cat: FW, min: 0, max: 3, unit: '倍', desc: '砂粒・泡・カメラの揺れ・振動' },
+    caddisSnd: { label: 'トビケラ：抜けた瞬間の効果音', cat: FW, min: 0, max: 3, unit: '倍' },
     caddisRespawn: { label: 'トビケラ：空の巣に次が入るまで', cat: FW, min: 2, max: 300, unit: '秒' },
     caddisStray: { label: 'トビケラ：落とした幼虫が潜るまで', cat: FW, min: 3, max: 120, unit: '秒' },
     mayflyN: { label: 'カゲロウ：数', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹', desc: '減ったら再出現の時間ごとに隠れ石の下へ戻る' },
     mayflySpeed: { label: 'カゲロウ：逃げる速さ', cat: FW, min: 0.2, max: 4, unit: 'm/秒' },
     mayflyFlee: { label: 'カゲロウ：逃げ続ける時間', cat: FW, min: 0.3, max: 8, unit: '秒' },
     mayflyMove: { label: 'カゲロウ：見つかる石のずれ', cat: FW, min: 0.01, max: 0.4, unit: 'm', desc: '隠れ石がこれだけ動く（または持ち上がる）と逃げ出す' },
-    mayflyKick: { label: 'カゲロウ：挟まれて暴れる強さ（捕獲の抵抗）', cat: FW, min: 0, max: 15 },
+    mayflyKick: { label: 'カゲロウ：挟まれて暴れる強さ（捕獲の抵抗）', cat: FW, min: 0, max: 15, desc: '握る力（3.6）を越えて暴れると鋏から逃げる。0 にすると挟まれても逃げない' },
+    mayflyOutEvery: { label: 'カゲロウ：餌を探しに出る間隔', cat: FW, min: 3, max: 120, unit: '秒', desc: '石の下からときどき出てくる（個体ごとに 0.6〜1.6 倍の間合いと、毎回のばらつき）' },
+    mayflyOutTime: { label: 'カゲロウ：餌を探している時間', cat: FW, min: 1, max: 60, unit: '秒' },
+    mayflyForageSpeed: { label: 'カゲロウ：餌を探す歩きの速さ', cat: FW, min: 0.02, max: 0.6, unit: 'm/秒' },
+    mayflyForageR: { label: 'カゲロウ：餌を探す範囲（石から）', cat: FW, min: 0.3, max: 3, unit: 'm' },
     mayflyRespawn: { label: 'カゲロウ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
     snailN: { label: 'カワニナ：数', cat: FW, kind: 'int', min: 0, max: 40, unit: '匹' },
     snailSpeed: { label: 'カワニナ：這う速さ', cat: FW, min: 0.005, max: 0.3, unit: 'm/秒' },
@@ -1300,10 +1495,11 @@ export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespa
     snailHide: { label: 'カワニナ：引っ込んでいる時間', cat: FW, min: 0.5, max: 20, unit: '秒' },
     snailHold: { label: 'カワニナ：剥がす力（捕獲の抵抗）', cat: FW, min: 0.5, max: 7.5, unit: 'N', desc: '鋏の張りがこれを越えている間だけ剥がれていく（握る力 7.6 を越えると鋏が滑る）' },
     snailRespawn: { label: 'カワニナ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    shellMax: { label: 'カワニナ：空の殻の数の上限', cat: FW, kind: 'int', min: 1, max: 30, unit: '個', desc: '食べた後に捨てた殻。越えたら古い殻から消える' },
     planN: { label: 'プラナリア：数（初めと再出現の目標）', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹' },
     planMax: { label: 'プラナリア：増える上限', cat: FW, kind: 'int', min: 1, max: 48, unit: '匹', desc: '切って増えるのはここまで（越えた切れ端は溶けて消える）' },
     planSpeed: { label: 'プラナリア：這う速さ', cat: FW, min: 0.01, max: 0.6, unit: 'm/秒' },
-    planRegen: { label: 'プラナリア：再生の時間', cat: FW, min: 2, max: 300, unit: '秒', desc: '半分の大きさから元の大きさに戻るまで' },
+    planRegen: { label: 'プラナリア：再生の時間', cat: FW, min: 2, max: 900, unit: '秒', desc: '切れ端が、失った頭・尾を少しずつ伸ばして元の体に戻るまで（戻るまでは切れない）' },
     planCutMin: { label: 'プラナリア：切れる大きさの下限', cat: FW, min: 0.2, max: 1, unit: '倍', desc: 'これより小さい個体は「掘る」で切らずに食べる' },
     planKick: { label: 'プラナリア：挟まれて暴れる強さ', cat: FW, min: 0, max: 10 },
     planRespawn: { label: 'プラナリア：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
