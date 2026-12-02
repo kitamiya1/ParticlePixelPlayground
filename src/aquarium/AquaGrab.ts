@@ -27,7 +27,8 @@ import { LEGACY_SHAPE, type CrabShape } from './crabModel';
  * weed = ちぎった・抜いた水草（第 5 段階。形は円盤の集まり：AquaCatch.ts。静的なメッシュは持たない）。
  * block / slab / rod / pillar = 積み木・物理パズルの検証エリアの物（ハサミ集中モード。形は箱：剛体の回転と、箱どうしの積み重ね）
  */
-export type PropKind = 'pebble' | 'shell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor';
+/** snailShell = 食べ終えたカワニナの空の殻（2026-12-02。AquaFresh が出す。数に上限がある・保存しない） */
+export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor';
 
 /** 箱の形の物（積み木の検証エリア）。semi は箱の半分の大きさ（x = 横, y = 厚み, z = 前後） */
 export const BOX_KINDS: readonly PropKind[] = ['block', 'slab', 'rod', 'pillar', 'floor'];
@@ -54,6 +55,8 @@ export const PROP_KIND: Record<PropKind, PropKindSpec> = {
   // 第 5 段階：全体に軽く（小石・貝殻を軽快に持ち運べる。重さの順は変えない）。以前：貝殻 0.12 / 2.4 / 3.0、小石 0.35 / 4.6 / 1.3 / 0.6、
   // 重い石 1.2 / 7.0 / 1.0 / 0.4（重さ / 沈む強さ / 水の抵抗 / 摩擦）
   shell: { name: '貝殻', semi: [0.092, 0.024, 0.084], mass: 0.08, sinkG: 2.0, drag: 3.2, mu: 0.4, bounce: 0.1 },
+  // カワニナの空の殻：細長い巻貝の殻（中身が無いので軽く、水中をゆっくり沈む）
+  snailShell: { name: 'カワニナの殻', semi: [0.04, 0.038, 0.1], mass: 0.05, sinkG: 1.8, drag: 3.0, mu: 0.45, bounce: 0.12 },
   pebble: { name: '小石', semi: [0.078, 0.052, 0.068], mass: 0.22, sinkG: 3.8, drag: 1.5, mu: 0.5, bounce: 0.15 },
   // 重い石：水中ならやっと持ち上がる（重さ × 沈む強さ 0.8 × 6.4 = 5.1 < 握る力 8。ゆっくり）。砂の上なら引きずれる。陸では持ち上がらない
   stone: { name: '重い石', semi: [0.17, 0.115, 0.15], mass: 0.8, sinkG: 6.4, drag: 1.2, mu: 0.35, bounce: 0.05 },
@@ -445,6 +448,11 @@ export class PropSystem {
   /** 箱の物（積み木）：世界の当たり判定（AquariumWorld.dyn）に入れる。いま進めている箱は自分を含めない（exclude） */
   private readonly boxes: Prop[] = [];
   private exclude: Prop | null = null;
+  /**
+   * カニ自身の当たり判定（体・脚）を進めている間 true（main が立てる）：鋏で挟んでいる箱を数えない。挟んだ板が体の下へ入り、
+   * 自分の持つ板の上へ段差のように乗って浮いたまま歩けた（2026-12-02）。物どうし・物と地形の当たりは変えない
+   */
+  skipHeld = false;
   /** 箱の全体の外接箱（遠い点は箱を調べない） */
   private readonly bmin: V3 = [0, 0, 0];
   private readonly bmax: V3 = [0, 0, 0];
@@ -511,7 +519,7 @@ export class PropSystem {
     if (x < this.bmin[0] - 0.5 || x > this.bmax[0] + 0.5 || y < this.bmin[1] - 0.5 || y > this.bmax[1] + 0.5 || z < this.bmin[2] - 0.5 || z > this.bmax[2] + 0.5) return 1e3;
     let d = 1e3;
     for (const b of this.boxes) {
-      if (b === this.exclude) continue;
+      if (b === this.exclude || (this.skipHeld && b.held)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
       const c = Math.hypot(dx, dy, dz) - b.rb * 1.75;
       if (c > d) continue;
@@ -1823,7 +1831,7 @@ export class GrabSystem {
   /** 挟んだ物の接触の音の種類 */
   touchSound(): ClawTouchSound {
     const pr = this.target;
-    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' ? 'shell' : 'stone';
+    if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' ? 'shell' : 'stone';
     const cr = this.creature;
     if (cr === this.fixed) return this.fixed.name === '流木' ? 'wood' : 'stone';
     return cr?.touchSound ?? 'soft';

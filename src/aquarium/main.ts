@@ -12,7 +12,7 @@ import { AquaCamera, type CamView } from './AquaCamera';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
 import { buildAquariumMeshes, buildAquariumSurfels, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
-import { FRESH_CAP, FreshGrab, FreshLife, livesHere, registerFreshTunables, SPECIES, type Critter } from './AquaFresh';
+import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, livesHere, registerFreshTunables, SPECIES, type Critter } from './AquaFresh';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
@@ -341,6 +341,8 @@ async function boot() {
   grabL.creatures.push(lifeGrabL, plantGrabL);
   // 淡水の小さな生き物：巣のトビケラは引き抜く・付いているカワニナは剥がす・ほかは捕まえる（左右の鋏とも）
   const freshGrabR = new FreshGrab(fresh), freshGrabL = new FreshGrab(fresh);
+  // 食べ終えたカワニナの空の殻（挟める物。後から出る物の描画）
+  view.extraProps = fresh.shells;
   grab.creatures.push(freshGrabR);
   grabL.creatures.push(freshGrabL);
   // ゴカイ：外に出ている体のどこでも、左右どちらの鋏でも挟める（1 匹を 2 本で同時には挟まない）。
@@ -466,6 +468,20 @@ async function boot() {
           c.eat.gone = true;
           clawHolding(FG)?.consume();
           fresh.eaten(c);
+          // カワニナ：中身だけ食べて、空の殻を体の外側へ捨てる（殻は挟める物として残る）
+          if (c.kind === 'snail') {
+            let ax = c.x - crab.x, az = c.z - crab.z;
+            const al = Math.hypot(ax, az);
+            if (al < 0.02) {
+              ax = Math.cos(crab.heading);
+              az = -Math.sin(crab.heading);
+            } else {
+              ax /= al;
+              az /= al;
+            }
+            fresh.dropShell([c.x + ax * 0.06, c.y + 0.03, c.z + az * 0.06], [ax, 0, az], c.f);
+            audio.clawTouch('shell', 0, 0.5);
+          }
         },
         at: () => [c.x, c.y + 0.02, c.z],
       };
@@ -1517,12 +1533,21 @@ async function boot() {
       const [x, y, z] = e.at;
       const near = Math.hypot(crab.x - x, crab.z - z) < 4;
       if (e.kind === 'pop') {
-        view.tugFx('crumble', x, y, z, 3, null);
-        view.tugFx('bubble', x, y, z, 4);
-        audio.pop(0.28);
-        audio.click(false);
-        vibrate([10, 20, 14]);
-        camera.kick(0, 0.06, 0);
+        // トビケラが巣から抜けた（スポッ）：巣の口から砂粒が少し舞い、泡が出る。短く軽い音と、鋏の引いた向きへの小さな揺れ
+        // （強さは開発用設定ボード「淡水の生き物」の演出・効果音の倍率）
+        const fx = FRESH_TUNE.caddisFx, snd = FRESH_TUNE.caddisSnd;
+        const ax = e.dir[0], az = e.dir[2];
+        if (fx > 0) {
+          view.tugFx('crumble', x, y, z, Math.round(4 * fx), [ax, az]);
+          view.tugFx('kick', x, y, z, 1.2 * fx, [ax, az]);
+          view.tugFx('bubble', x, y, z, Math.round(5 * fx));
+          vibrate([8, 16, 22].map((v) => Math.round(v * Math.min(fx, 2))));
+          camera.kick(ax * 0.08 * fx, 0.05 * fx, az * 0.08 * fx);
+        }
+        if (snd > 0) {
+          audio.pop(0.3 * snd);
+          audio.click(false);
+        }
         saver.markDirty();
       } else if (e.kind === 'peel') {
         view.tugFx('bubble', x, y, z, 3);
@@ -2125,6 +2150,8 @@ async function boot() {
       // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
+      // （カニ自身の体・脚の当たりは、挟んでいる箱を数えない：自分の持つ板に乗って浮かない）
+      props.skipHeld = true;
       crab.update(dt, { move: mv, run: !inFocus && input.isRunning(), jumpHeld: !inFocus && input.isJumpHeld(), cameraYaw: moveLatch?.yaw ?? camera.yaw, dig: !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       dbgTools?.log.tick(dt, time, () => [mv.x, mv.y, !inFocus && input.isRunning(), !inFocus && input.isJumpHeld(), grabHeld, grabHeldL, digNow, inFocus, crab.x, crab.y, crab.z, crab.vx, crab.vy, crab.vz, crab.heading, crab.state, crab.grounded, crab.climbing, grab.state, grabL.state, props.stats.awake]);
       camera.yawLock = lockYaw ? crab.heading + Math.PI : null;
@@ -2139,6 +2166,7 @@ async function boot() {
       applyAssist();
       knock.apply({ R: rig.grip, L: rig.gripL });
       rig.update(dt, crab);
+      props.skipHeld = false;
       const reqR = grab.pre(dt, grabHeld, crab, rig);
       const reqL = grabL.pre(dt, grabHeldL, crab, rig.left);
       const reqs = [reqR, reqL].filter((r) => r !== null);

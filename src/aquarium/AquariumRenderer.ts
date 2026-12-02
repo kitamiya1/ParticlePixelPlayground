@@ -183,6 +183,10 @@ const creatureVertex = /* glsl */ `
 attribute vec3 aColor;
 attribute vec2 aMisc;
 attribute vec2 iAnim;
+#ifdef REGEN
+// プラナリアの再生：x = 失った側（1 = 頭・−1 = 尾・0 = 全身）、y = 再生の進み（0..1）
+attribute vec2 iRegen;
+#endif
 #ifdef BUDDY
 // 引っこ抜き：x = 節の間の伸び、y = 穴の口（体の座標の z）、z = そこから後ろを真下へ曲げる角
 attribute vec3 iTug;
@@ -211,6 +215,19 @@ void main() {
   p.x += sin(iAnim.x + p.z * 30.0) * 0.004 * aMisc.x * iAnim.y * step(0.1, p.z);
 #elif defined(SOFTBODY)
   // トビケラ・カゲロウの幼虫・プラナリア：頭から尾へ伝わる横のくねり（尾ほど大きい）。STRETCH は伸び縮み（iAnim.y：−1 … 1）
+#ifdef REGEN
+  // 切れ端（2026-12-02）：失った側（切り口 z = 0 から先）を切り口へ縮めておき、再生が進むにつれて伸ばす（頭なら矢じりの頭と眼点が
+  // だんだん出てくる）。体の見える所の中ほどが原点に来るよう、残った側へ寄せる。再生中の所は淡い色（再生芽）
+  float rg = 0.0;
+  if (iRegen.x != 0.0) {
+    if (p.z * iRegen.x > 0.0) {
+      p.z *= mix(0.06, 1.0, iRegen.y);
+      p.x *= mix(0.55, 1.0, iRegen.y);
+      rg = 1.0 - iRegen.y;
+    }
+    p.z += iRegen.x * 0.07 * (1.0 - iRegen.y);
+  }
+#endif
 #ifdef STRETCH
   float amp = 0.003 + tail * 0.014;
   p.z *= 1.0 + iAnim.y * 0.14;
@@ -218,12 +235,15 @@ void main() {
 #else
   float amp = (0.002 + tail * 0.016) * (0.4 + iAnim.y);
 #endif
-  p.x += sin(iAnim.x - p.z * 18.0) * amp;
-  n.x -= cos(iAnim.x - p.z * 18.0) * tail * 0.3;
+  // （波は頭 +z から尾 −z へ伝わる：位相は時間とともに増えるので、山の位置 z = (π/2 − 位相) / 18 が尾の側へ動く。
+  //   以前は sin(位相 − z × 18) で山が尾から頭へ進み、逆向きにくねって見えた。2026-12-02）
+  p.x += sin(iAnim.x + p.z * 18.0) * amp;
+  n.x += cos(iAnim.x + p.z * 18.0) * tail * 0.3;
 #elif defined(FISH)
-  float sw = sin(iAnim.x - p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
+  // （小魚も頭から尾へ伝わる波：SOFTBODY と同じ向き）
+  float sw = sin(iAnim.x + p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
   p.x += sw;
-  n.x -= cos(iAnim.x - p.z * 16.0) * tail * 0.6;
+  n.x += cos(iAnim.x + p.z * 16.0) * tail * 0.6;
 #else
 #ifdef BUDDY
   // 触角（aMisc.x = 先ほど 1）：左右・上下にゆっくり揺らす（もがいている間は速く大きく）
@@ -249,6 +269,11 @@ void main() {
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   vColor = aColor;
+#ifdef REGEN
+  vColor = mix(vColor, vec3(0.7, 0.62, 0.53), rg * 0.7);
+  // 眼点（aMisc.x = 2）：頭の再生が 6 割を越えるまで出ない
+  if (aMisc.x > 1.5 && iRegen.x > 0.5) vColor = mix(vec3(0.6, 0.52, 0.44), aColor, smoothstep(0.55, 0.8, iRegen.y));
+#endif
   vMisc = vec2(1.0, 0.25);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -464,6 +489,8 @@ export class AquariumRenderer {
   private readonly propMeshes: { mesh: THREE.InstancedMesh; list: Prop[]; kind: PropKind }[] = [];
   /** 開発用設定ボードで生成した物（種類ごとの束の後ろに足して描く。DEBUG_EXTRA 個まで） */
   debugProps: readonly Prop[] = [];
+  /** 遊びの中で後から出る物（食べ終えたカワニナの空の殻。AquaFresh.shells）。数は出す側が抑える */
+  extraProps: readonly Prop[] = [];
   private readonly springs: { pos: [number, number, number]; scale: number; t: number }[] = [];
   private pearlT = 0;
   private readonly m4 = new THREE.Matrix4();
@@ -625,8 +652,9 @@ export class AquariumRenderer {
         larva: this.creatureMesh(M.caddis, cap.caddis, false, { SOFTBODY: '' }),
         mayfly: this.creatureMesh(M.mayfly, cap.mayfly, false, { SOFTBODY: '' }),
         snail: this.creatureMesh(M.snail, cap.snail, false, { SNAIL: '' }),
-        plan: this.creatureMesh(M.planaria, cap.planaria, false, { SOFTBODY: '', STRETCH: '' }),
+        plan: this.creatureMesh(M.planaria, cap.planaria, false, { SOFTBODY: '', STRETCH: '', REGEN: '' }),
       };
+      this.fresh.plan.geometry.setAttribute('iRegen', new THREE.InstancedBufferAttribute(new Float32Array(cap.planaria * 2), 2).setUsage(THREE.DynamicDrawUsage));
       for (const m of [caseM, this.fresh.larva, this.fresh.mayfly, this.fresh.snail, this.fresh.plan]) m.count = 0;
     }
     for (const f of explore.finds) if (f.kind === 'spring') this.springs.push({ pos: f.pos, scale: f.scale, t: Math.random() });
@@ -810,7 +838,8 @@ export class AquariumRenderer {
       let k = 0;
       for (const c of list) {
         if (!S.active(c) || k >= m.instanceMatrix.count) continue;
-        const s = eatS(c) * scale(c);
+        // （カワニナは中身だけ食べる：殻は小さくならない。食べ終えたら空の殻が物として出る）
+        const s = (m === F.snail ? (c.eat?.gone ? 0 : 1) : eatS(c)) * scale(c);
         if (s <= 0) continue;
         this.putBasis(m, k++, c.x, c.y, c.z, c.n, c.f, s, c.phase, act(c));
       }
@@ -824,8 +853,17 @@ export class AquariumRenderer {
     (F.caseM.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute).needsUpdate = true;
     fill(F.larva, S.larvae, (c) => (c.eat ? 0 : c.act));
     fill(F.mayfly, S.mayflies, (c) => (c.eat ? 0 : c.act));
-    fill(F.snail, S.snails, (c) => c.out);
+    // （食べられている間は、出ている体が食べた分だけ引っ込んで見える）
+    fill(F.snail, S.snails, (c) => (c.eat ? c.eat.left * 0.8 : c.out));
     fill(F.plan, S.planaria, (c) => (c.eat ? 0 : c.act), (c) => c.size * (c.fade !== undefined ? clamp(c.fade / 6, 0.3, 1) : 1));
+    // 切れ端の再生（失った側・進み。fill と同じ順に詰める）
+    const rgA = F.plan.geometry.getAttribute('iRegen') as THREE.InstancedBufferAttribute;
+    let k = 0;
+    for (const c of S.planaria) {
+      if (!S.active(c) || k >= F.plan.instanceMatrix.count || eatS(c) * c.size <= 0) continue;
+      rgA.setXY(k++, c.lost === 'head' ? 1 : c.lost === 'tail' ? -1 : 0, c.regen ?? 1);
+    }
+    rgA.needsUpdate = true;
   }
 
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
@@ -881,6 +919,7 @@ export class AquariumRenderer {
       list.forEach(put);
       let n = list.length;
       if (this.debugProps.length) for (const p of this.debugProps) if (p.kind === kind && n < list.length + DEBUG_EXTRA) put(p, n++);
+      for (const p of this.extraProps) if (p.kind === kind && n < list.length + DEBUG_EXTRA) put(p, n++);
       mesh.count = n;
       mesh.visible = n > 0;
       this.s4.setScalar(1);

@@ -1359,6 +1359,30 @@ export function buildMayflyMesh(): TriMesh {
   return mb.finish();
 }
 
+/** カワニナの殻（口 base から殻頂 apex へ細くなる塔）。生きたカワニナと空の殻（挟める物 snailShell）で同じ形 */
+function snailShellSdf(base: readonly number[], apex: readonly number[]): Sdf {
+  return (x, y, z) => {
+    let d = Infinity;
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7, r = 0.037 * Math.pow(1 - t * 0.9, 1.05) + 0.004;
+      d = smin(d, sdEllipsoid(x, y, z, lerp(base[0], apex[0], t), lerp(base[1], apex[1], t), lerp(base[2], apex[2], t), r, r * 0.95, r * 0.9), 0.006);
+    }
+    return d;
+  };
+}
+
+/** カワニナの殻の色：巻きの境の溝・すり減った淡い殻頂・暗い殻の口 */
+function snailShellColor(base: readonly number[], apex: readonly number[], x: number, y: number, z: number): RGB {
+  const ax = apex[0] - base[0], ay = apex[1] - base[1], az = apex[2] - base[2], al2 = ax * ax + ay * ay + az * az;
+  // 殻の軸に沿った位置（0 = 口 … 1 = 殻頂）
+  const t = clamp(((x - base[0]) * ax + (y - base[1]) * ay + (z - base[2]) * az) / al2, 0, 1);
+  let c: RGB = Math.sin(t * Math.PI * 14) > 0.75 ? SNAIL_RIB : SNAIL_SHELL;
+  if (t > 0.78) c = mixRGB(c, SNAIL_WORN, 0.75);
+  if (t < 0.06 && (z - base[2]) * az < 0) c = SNAIL_LIP;
+  return c;
+}
+const SNAIL_SHELL = hex('#3b3424'), SNAIL_RIB = hex('#6b5e3e'), SNAIL_WORN = hex('#b0a48a'), SNAIL_LIP = hex('#1e1a12');
+
 /** カワニナの殻の口（体を引っ込める先。creatureVertex の SNAIL と合わせる） */
 export const SNAIL_APERTURE: [number, number, number] = [0, 0.035, 0.02];
 
@@ -1369,14 +1393,7 @@ export const SNAIL_APERTURE: [number, number, number] = [0, 0.035, 0.02];
 export function buildSnailMesh(): TriMesh {
   const mb = new MeshBuilder();
   const base: [number, number, number] = [0, 0.04, 0.005], apex: [number, number, number] = [0, 0.085, -0.17];
-  const shell: Sdf = (x, y, z) => {
-    let d = Infinity;
-    for (let i = 0; i <= 7; i++) {
-      const t = i / 7, r = 0.037 * Math.pow(1 - t * 0.9, 1.05) + 0.004;
-      d = smin(d, sdEllipsoid(x, y, z, lerp(base[0], apex[0], t), lerp(base[1], apex[1], t), lerp(base[2], apex[2], t), r, r * 0.95, r * 0.9), 0.006);
-    }
-    return d;
-  };
+  const shell = snailShellSdf(base, apex);
   const body: Sdf = (x, y, z) => {
     let d = sdEllipsoid(x, y, z, 0, 0.012, 0.035, 0.028, 0.011, 0.06); // 足
     d = smin(d, sdEllipsoid(x, y, z, 0, 0.02, 0.085, 0.016, 0.014, 0.018), 0.01); // 頭
@@ -1384,45 +1401,55 @@ export function buildSnailMesh(): TriMesh {
     return d;
   };
   const sdf: Sdf = (x, y, z) => Math.min(shell(x, y, z), body(x, y, z));
-  const sh = hex('#3b3424'), rib = hex('#6b5e3e'), worn = hex('#b0a48a'), grey = hex('#5c5852'), spot = hex('#8a8478'), lip = hex('#1e1a12');
-  const ax = apex[1] - base[1], az = apex[2] - base[2], al2 = ax * ax + az * az;
+  const grey = hex('#5c5852'), spot = hex('#8a8478');
   surfaceNets(sdf, { min: [-0.06, -0.005, -0.2], max: [0.06, 0.13, 0.15] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
     const soft = body(x, y, z) < shell(x, y, z) ? 1 : 0;
     let c: RGB;
     if (soft) c = noise3(x * 120, y * 120, z * 120, 4) > 0.6 ? spot : grey;
-    else {
-      // 殻の軸に沿った位置（0 = 口 … 1 = 殻頂）
-      const t = clamp(((y - base[1]) * ax + (z - base[2]) * az) / al2, 0, 1);
-      c = Math.sin(t * Math.PI * 14) > 0.75 ? rib : sh;
-      if (t > 0.78) c = mixRGB(c, worn, 0.75);
-      if (t < 0.06 && z > 0.02) c = lip;
-    }
+    else c = snailShellColor(base, apex, x, y, z);
     return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), soft, 0);
   });
   return mb.finish();
 }
 
-/** プラナリア（薄く平たい体・耳のように張り出した三角の頭・寄り目の 2 つの眼）。原点 = 底 */
+/**
+ * プラナリア（ナミウズムシ）：薄く平たい柔らかい体（縁ほど薄く、縁がゆるく波打つ）・耳（耳葉）が横へ尖った矢じりの形の頭・
+ * 頭の中ほどに寄った小さな黒い眼点 2 つ。原点 = 底、+z が頭。aMisc.x = 2 が眼点（再生中の頭では消す：creatureVertex の REGEN）。
+ * 2026-12-02：以前は丸い頭に白い目玉で、プラナリアに見えにくかった
+ */
+const PLAN_HALF_W = (z: number): number => {
+  // 体の幅の半分（z の関数）：尾の先 → 胴（いちばん広い）→ 首（くびれ）→ 耳の先（横へ尖る）→ 頭の先（三角に尖る）
+  if (z < -0.155 || z > 0.158) return 0;
+  let w: number;
+  if (z < -0.01) w = 0.034 * Math.sqrt(smoothstep(-0.158, -0.01, z)) + 0.002;
+  else if (z < 0.072) w = lerp(0.036, 0.024, smoothstep(-0.01, 0.072, z));
+  else if (z < 0.1) w = lerp(0.024, 0.043, smoothstep(0.072, 0.1, z));
+  else w = lerp(0.043, 0.0, Math.pow((z - 0.1) / 0.058, 0.8));
+  return w * (1 + 0.05 * Math.sin(z * 95));
+};
 export function buildPlanariaMesh(): TriMesh {
   const mb = new MeshBuilder();
+  const Y0 = 0.007;
   const sdf: Sdf = (x, y, z) => {
-    let d = sdCapsule(x, y, z, 0, 0.008, -0.13, 0, 0.008, 0.08, 0.016, 0.03);
-    d = Math.max(d, Math.abs(y - 0.008) - 0.0085); // 薄く
-    d = smin(d, sdEllipsoid(x, y, z, 0, 0.009, 0.115, 0.022, 0.009, 0.042), 0.012); // 頭
-    for (const sx of [-1, 1]) d = smin(d, sdEllipsoid(x, y, z, sx * 0.03, 0.009, 0.11, 0.018, 0.0075, 0.011), 0.008); // 耳
-    return d;
+    const w = PLAN_HALF_W(z);
+    // 平面の形（|x| < w(z)）と、縁ほど薄い厚み（中央 0.0072・縁 0.0022）
+    const d2 = Math.max(Math.abs(x) - w, -0.155 - z, z - 0.158) * 0.85;
+    const r = w > 1e-4 ? clamp(Math.abs(x) / w, 0, 1) : 1;
+    const h = 0.0022 + 0.005 * Math.sqrt(1 - r * r);
+    return Math.max(d2, Math.abs(y - Y0) - h);
   };
-  const body = hex('#4b3526'), mott = hex('#6e5038'), belly = hex('#8a7058'), headC = hex('#7a5a40'), white = hex('#f2eee2'), pupil = hex('#0c0c10');
-  surfaceNets(sdf, { min: [-0.065, -0.006, -0.16], max: [0.065, 0.026, 0.17] }, 0.005, mb, (x, y, z, nx, ny, nz) => {
-    let c: RGB = noise3(x * 70, y * 70, z * 70, 21) > 0.55 ? mott : body;
-    if (y < 0.004) c = belly;
-    else if (z > 0.09) c = headC;
-    // 眼（白い斑と、内側へ寄った黒い瞳）
-    for (const sx of [-1, 1]) {
-      const ex = x - sx * 0.012, ez = z - 0.112;
-      if (y > 0.01 && Math.hypot(ex, ez) < 0.011) c = Math.hypot(ex + sx * 0.004, ez) < 0.0055 ? pupil : white;
-    }
-    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, smoothstep(0.09, -0.14, z));
+  const body = hex('#4a3424'), mott = hex('#6a4c34'), edge = hex('#7c624a'), belly = hex('#8a7058'), headC = hex('#5a4030'), pupil = hex('#070708');
+  surfaceNets(sdf, { min: [-0.052, -0.004, -0.17], max: [0.052, 0.02, 0.172] }, 0.004, mb, (x, y, z, nx, ny, nz) => {
+    let c: RGB = noise3(x * 70, y * 70, z * 70, 21) > 0.5 ? mott : body;
+    const w = PLAN_HALF_W(z);
+    if (y < Y0 - 0.002) c = belly;
+    else if (w > 0 && Math.abs(x) > w * 0.78) c = edge;
+    else if (z > 0.085) c = headC;
+    // 眼点：頭の中ほど（耳の付け根の少し前）に寄った小さな黒い点
+    let eye = 0;
+    for (const sx of [-1, 1]) if (y > Y0 && Math.hypot(x - sx * 0.01, z - 0.114) < 0.0062) eye = 1;
+    if (eye) c = pupil;
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), eye ? 2 : 1, smoothstep(0.09, -0.14, z));
   });
   return mb.finish();
 }
@@ -1476,7 +1503,12 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       out[kind] = mb.finish();
       continue;
     }
-    if (kind === 'shell') {
+    if (kind === 'snailShell') {
+      // カワニナの空の殻（生きたカワニナと同じ塔の形。中心 = 原点、+z が殻の口）
+      const sb = [0, -0.006, 0.07], sa = [0, 0.012, -0.1];
+      sdf = snailShellSdf(sb, sa);
+      color = (x, y, z) => snailShellColor(sb, sa, x, y, z);
+    } else if (kind === 'shell') {
       // 二枚貝の殻：上は放射状の筋の入ったふくらみ、下は浅いお椀（伏せた殻）。付け根（−z）を少し尖らせる
       sdf = (x, y, z) => {
         const top = sdEllipsoid(x, y, z, 0, -b * 0.85, 0, a, b * 1.75, c);
