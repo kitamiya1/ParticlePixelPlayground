@@ -10,7 +10,7 @@
 // ガラスに接する区画は断面も）に差し替える。小石の範囲（pebbleList）と
 // 植物の円盤の根元（anchors）も記録し、根元の砂が無くなったものを描画側で消す。
 
-import { clamp, fbm2, hash2, hex, lerp, mixRGB, mulberry32, noise2, noise3, smoothstep, type RGB, type Rng } from '../core/math';
+import { clamp, fbm2, hash2, hash3, hex, lerp, mixRGB, mulberry32, noise2, noise3, smoothstep, type RGB, type Rng } from '../core/math';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { SplatPointSet } from '../render/shared/PointSet';
 import { sampleSdfSurface, sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual/sdf/sdf';
@@ -1269,6 +1269,160 @@ export function buildBuddyMesh(): TriMesh {
     // 目（黒い小さな点）
     if (z > 0.2 && z < 0.24 && Math.abs(x) > 0.02 && Math.abs(x) < 0.05 && y > 0.06 && y < 0.09) c = hex('#0c0d12');
     return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), antenna, smoothstep(0.02, -0.22, z));
+  });
+  return mb.finish();
+}
+
+// ---------------- 淡水の小さな生き物（AquaFresh。2026-12-02） ----------------
+// どれも体の軸は +z が頭・+y が付いている面の外向き（面の上に置く）。小さな画面でも分かるよう、特徴（筒の巣・黒い頭・3 本の尾・
+// 塔のような殻・三角の頭と寄り目）を大きめ・濃いめにしてある。aMisc.y = 尾の側ほど大きい（creatureVertex のくねり）。
+
+/** 砂粒の色（位置で決まる。粒ごとに明るさが違う） */
+function grainColor(x: number, y: number, z: number, pal: RGB[], cell: number): RGB {
+  const h = hash3(Math.floor(x / cell), Math.floor(y / cell) * 7 + 3, Math.floor(z / cell), 91);
+  return pal[Math.floor(h * pal.length) % pal.length];
+}
+
+/** トビケラの巣（砂粒・小石を綴った筒。+z の端が口：中が暗く見える）。中心 = 原点 */
+export function buildCaddisCaseMesh(): TriMesh {
+  const mb = new MeshBuilder();
+  const sdf: Sdf = (x, y, z) => {
+    let d = sdCapsule(x, y, z, 0, 0, -0.095, 0, 0, 0.1, 0.024, 0.034);
+    // 口（中を空ける）と、表面の粒の凸凹
+    d = Math.max(d, -Math.max(Math.hypot(x, y) - 0.021, 0.05 - z));
+    d -= (noise3(x * 70, y * 70, z * 70, 5) - 0.5) * 0.007;
+    return d;
+  };
+  const pal = ['#c9b48a', '#a8936a', '#8d8a80', '#6b6054', '#a5745a', '#ddd6c4', '#9a9c88'].map(hex);
+  const dark = hex('#21180f');
+  surfaceNets(sdf, { min: [-0.05, -0.05, -0.13], max: [0.05, 0.05, 0.13] }, 0.0065, mb, (x, y, z, nx, ny, nz) => {
+    const inside = Math.hypot(x, y) < 0.026 && z > 0.04;
+    const c = inside ? dark : grainColor(x, y, z, pal, 0.012);
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, 0);
+  });
+  return mb.finish();
+}
+
+/** トビケラの幼虫（淡い芋虫の体・黒褐色の硬い頭と胸・6 本の脚）。原点 = 胸のあたり（巣の口から頭と胸が出る） */
+export function buildCaddisLarvaMesh(): TriMesh {
+  const mb = new MeshBuilder();
+  const sdf: Sdf = (x, y, z) => {
+    let d = sdCapsule(x, y, z, 0, 0, -0.1, 0, 0.002, 0.0, 0.02, 0.024);
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.003, 0.018, 0.022, 0.02, 0.022), 0.01); // 胸
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.004, 0.047, 0.019, 0.017, 0.02), 0.006); // 頭
+    for (let k = 0; k < 3; k++) {
+      const zz = 0.008 + k * 0.012;
+      for (const sx of [-1, 1]) d = smin(d, sdCapsule(x, y, z, sx * 0.016, -0.004, zz, sx * 0.04, -0.016, zz + 0.022, 0.0065, 0.005), 0.005);
+    }
+    return d;
+  };
+  const cream = hex('#e9dfb4'), band = hex('#c9b985'), plate = hex('#5a3a1c'), head = hex('#2b1d10'), mark = hex('#8a6038'), leg = hex('#6e4a26');
+  surfaceNets(sdf, { min: [-0.06, -0.035, -0.13], max: [0.06, 0.035, 0.075] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
+    let c: RGB = Math.sin(z * 160) > 0.5 ? band : cream;
+    if (Math.abs(x) > 0.024 && z > 0.0) c = Math.sin(Math.hypot(x, z) * 300) > 0 ? leg : mark;
+    else if (z > 0.028) c = y > 0.012 && Math.abs(x) < 0.006 ? mark : head;
+    else if (z > 0.0 && y > 0.004) c = plate;
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, smoothstep(0.02, -0.1, z));
+  });
+  return mb.finish();
+}
+
+/** カゲロウの幼虫（平たい頭と体・背の翅芽・腹の鰓・横へ張り出す平たい脚・長い 3 本の尾）。原点 = 底 */
+export function buildMayflyMesh(): TriMesh {
+  const mb = new MeshBuilder();
+  const sdf: Sdf = (x, y, z) => {
+    let d = sdEllipsoid(x, y, z, 0, 0.014, 0.075, 0.046, 0.012, 0.03); // 平たい頭
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.016, 0.03, 0.034, 0.014, 0.034), 0.012); // 胸
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.022, 0.0, 0.026, 0.007, 0.03), 0.006); // 翅芽
+    d = smin(d, sdCapsule(x, y, z, 0, 0.013, 0.0, 0, 0.01, -0.09, 0.024, 0.01), 0.012); // 腹
+    for (let k = 0; k < 5; k++) {
+      const zz = -0.012 - k * 0.016;
+      for (const sx of [-1, 1]) d = smin(d, sdEllipsoid(x, y, z, sx * (0.026 - k * 0.002), 0.014, zz, 0.012, 0.003, 0.008), 0.004); // 鰓
+    }
+    for (let k = 0; k < 3; k++) {
+      const zz = 0.05 - k * 0.022;
+      for (const sx of [-1, 1]) d = smin(d, sdCapsule(x, y, z, sx * 0.028, 0.012, zz, sx * 0.078, 0.004, zz - 0.01 + k * 0.004, 0.0075, 0.0055), 0.005);
+    }
+    for (const sx of [-1, 0, 1]) d = Math.min(d, sdCapsule(x, y, z, sx * 0.004, 0.01, -0.088, sx * 0.04, 0.012, -0.195 + Math.abs(sx) * 0.01, 0.0055, 0.0042)); // 尾
+    return d;
+  };
+  const brown = hex('#80603c'), dark = hex('#3e2c1c'), light = hex('#b8996a'), gill = hex('#c9a88a'), eye = hex('#0c0d12');
+  surfaceNets(sdf, { min: [-0.095, -0.006, -0.21], max: [0.095, 0.04, 0.115] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
+    let c: RGB = noise3(x * 60, y * 60, z * 60, 13) > 0.55 ? dark : brown;
+    if (y < 0.008) c = light;
+    if (z < -0.09) c = Math.sin(z * 180) > 0.2 ? light : dark; // 尾の縞
+    else if (Math.abs(x) > 0.05) c = Math.sin(Math.abs(x) * 260) > 0 ? light : dark; // 脚の縞
+    else if (Math.abs(x) > 0.022 && z < -0.005 && z > -0.09 && y > 0.01) c = gill;
+    if (z > 0.068 && z < 0.09 && Math.abs(x) > 0.016 && Math.abs(x) < 0.034 && y > 0.018) c = eye;
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, smoothstep(-0.02, -0.19, z));
+  });
+  return mb.finish();
+}
+
+/** カワニナの殻の口（体を引っ込める先。creatureVertex の SNAIL と合わせる） */
+export const SNAIL_APERTURE: [number, number, number] = [0, 0.035, 0.02];
+
+/**
+ * カワニナ（細長い塔のような殻：巻きの境の溝・すり減った淡い殻頂。殻の口から灰色の足と頭・2 本の触角）。原点 = 足の裏。
+ * aMisc.x = 1 が柔らかい体（creatureVertex の SNAIL が殻の口へ引っ込める）
+ */
+export function buildSnailMesh(): TriMesh {
+  const mb = new MeshBuilder();
+  const base: [number, number, number] = [0, 0.04, 0.005], apex: [number, number, number] = [0, 0.085, -0.17];
+  const shell: Sdf = (x, y, z) => {
+    let d = Infinity;
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7, r = 0.037 * Math.pow(1 - t * 0.9, 1.05) + 0.004;
+      d = smin(d, sdEllipsoid(x, y, z, lerp(base[0], apex[0], t), lerp(base[1], apex[1], t), lerp(base[2], apex[2], t), r, r * 0.95, r * 0.9), 0.006);
+    }
+    return d;
+  };
+  const body: Sdf = (x, y, z) => {
+    let d = sdEllipsoid(x, y, z, 0, 0.012, 0.035, 0.028, 0.011, 0.06); // 足
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.02, 0.085, 0.016, 0.014, 0.018), 0.01); // 頭
+    for (const sx of [-1, 1]) d = Math.min(d, sdCapsule(x, y, z, sx * 0.01, 0.026, 0.09, sx * 0.03, 0.036, 0.135, 0.0055, 0.004)); // 触角
+    return d;
+  };
+  const sdf: Sdf = (x, y, z) => Math.min(shell(x, y, z), body(x, y, z));
+  const sh = hex('#3b3424'), rib = hex('#6b5e3e'), worn = hex('#b0a48a'), grey = hex('#5c5852'), spot = hex('#8a8478'), lip = hex('#1e1a12');
+  const ax = apex[1] - base[1], az = apex[2] - base[2], al2 = ax * ax + az * az;
+  surfaceNets(sdf, { min: [-0.06, -0.005, -0.2], max: [0.06, 0.13, 0.15] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
+    const soft = body(x, y, z) < shell(x, y, z) ? 1 : 0;
+    let c: RGB;
+    if (soft) c = noise3(x * 120, y * 120, z * 120, 4) > 0.6 ? spot : grey;
+    else {
+      // 殻の軸に沿った位置（0 = 口 … 1 = 殻頂）
+      const t = clamp(((y - base[1]) * ax + (z - base[2]) * az) / al2, 0, 1);
+      c = Math.sin(t * Math.PI * 14) > 0.75 ? rib : sh;
+      if (t > 0.78) c = mixRGB(c, worn, 0.75);
+      if (t < 0.06 && z > 0.02) c = lip;
+    }
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), soft, 0);
+  });
+  return mb.finish();
+}
+
+/** プラナリア（薄く平たい体・耳のように張り出した三角の頭・寄り目の 2 つの眼）。原点 = 底 */
+export function buildPlanariaMesh(): TriMesh {
+  const mb = new MeshBuilder();
+  const sdf: Sdf = (x, y, z) => {
+    let d = sdCapsule(x, y, z, 0, 0.008, -0.13, 0, 0.008, 0.08, 0.016, 0.03);
+    d = Math.max(d, Math.abs(y - 0.008) - 0.0085); // 薄く
+    d = smin(d, sdEllipsoid(x, y, z, 0, 0.009, 0.115, 0.022, 0.009, 0.042), 0.012); // 頭
+    for (const sx of [-1, 1]) d = smin(d, sdEllipsoid(x, y, z, sx * 0.03, 0.009, 0.11, 0.018, 0.0075, 0.011), 0.008); // 耳
+    return d;
+  };
+  const body = hex('#4b3526'), mott = hex('#6e5038'), belly = hex('#8a7058'), headC = hex('#7a5a40'), white = hex('#f2eee2'), pupil = hex('#0c0c10');
+  surfaceNets(sdf, { min: [-0.065, -0.006, -0.16], max: [0.065, 0.026, 0.17] }, 0.005, mb, (x, y, z, nx, ny, nz) => {
+    let c: RGB = noise3(x * 70, y * 70, z * 70, 21) > 0.55 ? mott : body;
+    if (y < 0.004) c = belly;
+    else if (z > 0.09) c = headC;
+    // 眼（白い斑と、内側へ寄った黒い瞳）
+    for (const sx of [-1, 1]) {
+      const ex = x - sx * 0.012, ez = z - 0.112;
+      if (y > 0.01 && Math.hypot(ex, ez) < 0.011) c = Math.hypot(ex + sx * 0.004, ez) < 0.0055 ? pupil : white;
+    }
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, smoothstep(0.09, -0.14, z));
   });
   return mb.finish();
 }

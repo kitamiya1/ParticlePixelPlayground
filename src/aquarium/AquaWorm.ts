@@ -402,6 +402,12 @@ export class Worm implements GrabCreature {
   /** 残り（0..1。体が短く・少し細くなる）・食べ終えて消えた */
   left = 1;
   gone = false;
+  /**
+   * 水槽の環境にすまない（淡水の水槽：ゴカイは汽水・海水の生き物）：動かさない・描かない・挟めない（保存の内容は読み込んだまま残す）。
+   * debug = 開発用設定ボードの「テスト」で出した個体（保存しない）
+   */
+  absent = false;
+  debug = false;
   readonly events: WormEvent[] = [];
   readonly stats = { grabs: 0, pops: 0, tugs: 0, rests: 0, heldT: 0, maxExt: 0, maxStrain: 0, maxTension: 0, digs: 0, diverge: 0, maxV: 0, pushMax: 0, stepMs: 0, steps: 0, hides: 0 };
 
@@ -1951,7 +1957,7 @@ export class Worm implements GrabCreature {
   // ---------------- 挟む（GrabCreature） ----------------
 
   grabbable(): boolean {
-    if (this.held || this.gone) return false;
+    if (this.held || this.gone || this.absent) return false;
     if (this.nb === 0) return true;
     // 口より上に体が見えている
     if (this.nb >= this.N) return false;
@@ -2257,7 +2263,7 @@ export class WormSystem {
     const dug = this.lastEdits >= 0 && edits !== this.lastEdits;
     this.lastEdits = edits;
     const sense: WormSense = { ...s, dug };
-    for (const w of this.worms) w.update(dt, sense);
+    for (const w of this.worms) if (!w.absent) w.update(dt, sense);
   }
 
   drainEvents(): { worm: Worm; e: WormEvent }[] {
@@ -2271,7 +2277,40 @@ export class WormSystem {
   }
 
   toSave(): BuddySave[] {
-    return this.worms.map((w) => w.toSave());
+    return this.worms.filter((w) => !w.debug).map((w) => w.toSave());
+  }
+
+  /** 水槽の環境にすむか（すまない間は通常の個体を止めて描かない。テストの個体は動く） */
+  setPresent(on: boolean) {
+    for (const w of this.worms) if (!w.debug) w.absent = !on;
+  }
+
+  /**
+   * 開発用設定ボード：(x, z) の近くの石の隙間の巣穴に 1 匹置く（隙間が無ければ砂の上を這わせる）。保存しない
+   */
+  spawnDebug(x: number, z: number, k: number): Worm {
+    const rng = mulberry32(9000 + k * 31);
+    const tr: WormTraits = { len: 0.72 + rng() * 0.3, thick: 0.85 + rng() * 0.3, tone: rng(), seed: Math.floor(rng() * 1e6) };
+    const W = this.world;
+    const w = new Worm(`gokai-dbg${k}`, W, tr, wormSpec(this.feel), [x, W.groundAt(x, z), z], mulberry32(tr.seed + 17));
+    w.debug = true;
+    let ok = false;
+    for (let i = 0; i < 12 && !ok; i++) {
+      const a = i * 2.4, r = 0.15 * i;
+      const cr = w.creviceAt(x + Math.sin(a) * r, z + Math.cos(a) * r);
+      if (cr && w.placeBuried(cr.m, cr.yaw)) {
+        w.home.splice(0, 3, cr.m[0], cr.m[1], cr.m[2]);
+        ok = true;
+      }
+    }
+    if (!ok) w.layFree(x, W.groundAt(x, z) + 0.2, z, rng() * 6.28);
+    this.worms.push(w);
+    return w;
+  }
+
+  removeDebug(w: Worm) {
+    const i = this.worms.indexOf(w);
+    if (i >= 0 && w.debug) this.worms.splice(i, 1);
   }
 
   /**

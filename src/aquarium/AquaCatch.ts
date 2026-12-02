@@ -685,8 +685,8 @@ export class LifeGrab implements GrabCreature {
       if (d > 0.35 || (best && d >= best.d)) return;
       best = { p: [b.x, y, b.z], d: Math.max(0, d), c };
     };
-    for (const f of L.fish) test({ kind: 'fish', c: f });
-    for (const s of L.shrimp) test({ kind: 'shrimp', c: s });
+    for (const f of L.fish) if (L.fishOn || f.debug) test({ kind: 'fish', c: f });
+    for (const s of L.shrimp) if (L.shrimpOn || s.debug) test({ kind: 'shrimp', c: s });
     if (!best) return null;
     const B = best as { p: V3; d: number; c: Critter };
     this.cand = B.c;

@@ -11,7 +11,8 @@ import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
-import { buildAquariumMeshes, buildAquariumSurfels, buildBuddyMesh, buildBurrowMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildPropMeshes, buildShrimpMesh } from './AquariumBuild';
+import { buildAquariumMeshes, buildAquariumSurfels, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
+import { FRESH_CAP, FreshGrab, FreshLife, livesHere, registerFreshTunables, SPECIES, type Critter } from './AquaFresh';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
@@ -221,6 +222,18 @@ async function boot() {
   // 積み木・物理パズルの検証エリア（箱の物。保存する：版 4）
   const blocksArea = addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
   const blocks = blocksArea.list;
+  // 淡水の小さな生き物（AquaFresh）：トビケラの巣（岩・流木）・隠れ石の下のカゲロウ・カワニナ・プラナリア。
+  // スナモグリの巣穴・発見物・挟める物・検証エリアからは離す（隠れ石は挟める物として足す）
+  const fresh = new FreshLife(world, props, {
+    near: world.spawn,
+    avoid: [
+      { x: BURROW_XZ[0], z: BURROW_XZ[1], r: 2.2 },
+      ...finds.map((f) => ({ x: f.pos[0], z: f.pos[2], r: 1.0 })),
+      ...PROPS.map(([x, z]) => ({ x, z, r: 0.6 })),
+      { x: BLOCKS_XZ[0], z: BLOCKS_XZ[1], r: 2.2 },
+      ...worms.worms.map((w) => ({ x: w.home[0], z: w.home[2], r: 0.8 })),
+    ],
+  });
   const grab = new GrabSystem(world, props);
   // 巣穴から見えているスナモグリの触角・鋏の付け根も、同じ鋏で挟める（引っこ抜き。抜けた後は挟めない）
   grab.creatures.push(buddy.tug);
@@ -236,6 +249,7 @@ async function boot() {
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
     props: { sys: props, meshes: buildPropMeshes() },
     worms,
+    fresh: { sys: fresh, meshes: { case: buildCaddisCaseMesh(), caddis: buildCaddisLarvaMesh(), mayfly: buildMayflyMesh(), snail: buildSnailMesh(), planaria: buildPlanariaMesh() }, cap: FRESH_CAP },
   }, { light: built.light, plantAnchors: plants.anchors });
   {
     const gl = view.renderer.getContext();
@@ -320,6 +334,10 @@ async function boot() {
   const lifeGrabR = new LifeGrab(life, world), lifeGrabL = new LifeGrab(life, world);
   grab.creatures.push(lifeGrabR, plantGrabR);
   grabL.creatures.push(lifeGrabL, plantGrabL);
+  // 淡水の小さな生き物：巣のトビケラは引き抜く・付いているカワニナは剥がす・ほかは捕まえる（左右の鋏とも）
+  const freshGrabR = new FreshGrab(fresh), freshGrabL = new FreshGrab(fresh);
+  grab.creatures.push(freshGrabR);
+  grabL.creatures.push(freshGrabL);
   // ゴカイ：外に出ている体のどこでも、左右どちらの鋏でも挟める（1 匹を 2 本で同時には挟まない）。
   // 保存から戻して個体を作り直したら入れ替える
   // （2 か所目の窓口 grip2：もう 1 本の鋏で同じゴカイの別の所を挟んで伸ばす）
@@ -414,6 +432,39 @@ async function boot() {
       },
       at: () => w.gripPoint(),
     }));
+  /** 捕まえた淡水の小さな生き物（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
+  const freshFood = (c: Critter, FG: FreshGrab): Food =>
+    cachedFood(c, () => {
+      const kind = c.kind === 'snail' ? 'snail' : c.kind === 'planaria' ? 'planaria' : 'bug';
+      return {
+        id: `fresh-${c.kind}`,
+        kind,
+        name: SPECIES[c.kind].name,
+        // （プラナリアは切ると小さくなる：いまの大きさ）
+        get size() {
+          return c.size;
+        },
+        get left() {
+          return c.eat?.left ?? 1;
+        },
+        begin() {
+          c.eat ??= { left: 1, gone: false, vy: 0 };
+          FG.grip = Math.max(FG.grip, 12);
+        },
+        setLeft(v: number) {
+          c.eat ??= { left: 1, gone: false, vy: 0 };
+          c.eat.left = v;
+        },
+        finish() {
+          c.eat ??= { left: 0, gone: true, vy: 0 };
+          c.eat.left = 0;
+          c.eat.gone = true;
+          clawHolding(FG)?.consume();
+          fresh.eaten(c);
+        },
+        at: () => [c.x, c.y + 0.02, c.z],
+      };
+    });
   /**
    * 仲間は食べない（いまはスナモグリ。将来の仲間は GrabCreature の companion で宣言する）。仲間になる前の巣穴の個体も
    * 巣穴に踏ん張っているので食べない
@@ -438,6 +489,8 @@ async function boot() {
       };
     }
     if (cr === LG && LG.held) return { kind: 'food', food: critterFood(LG.held.kind, LG.held.c, LG) };
+    const FG = cr === freshGrabR ? freshGrabR : cr === freshGrabL ? freshGrabL : null;
+    if (FG?.held) return FG.anchored ? { kind: 'refuse', why: 'anchored', bring: false, name: SPECIES[FG.held.kind].name } : { kind: 'food', food: freshFood(FG.held, FG) };
     const w = worms.worms.find((x) => x === cr);
     if (w) return w.anchored ? { kind: 'refuse', why: 'anchored', bring: false, name: w.name } : { kind: 'food', food: wormFood(w) };
     return null;
@@ -796,9 +849,9 @@ async function boot() {
     rev: 0,
     saveId: '',
     player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave() },
-    progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.examined } },
+    progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
     tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: blocksToSave(blocks) } },
-    buddies: [buddy.toSave(), ...worms.toSave()],
+    buddies: [buddy.saveData().save, ...worms.toSave()],
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
@@ -832,7 +885,7 @@ async function boot() {
   buddyBtn.className = 'menu-btn buddy';
   menu.insertBefore(buddyBtn, menu.firstChild);
   const showBuddyBtn = () => {
-    buddyBtn.style.display = buddy.found ? '' : 'none';
+    buddyBtn.style.display = buddy.found && !buddy.absent ? '' : 'none';
     // 縦長の画面では名前の代わりに「仲間」と短く出す（CSS で切り替え）
     buddyBtn.innerHTML = `<span class="nm">${BUDDY_NAME}</span><span class="nm2">仲間</span>：${buddy.mode === 'follow' ? '同行中' : '自由'}`;
     buddyBtn.classList.toggle('on', buddy.mode === 'follow');
@@ -1150,8 +1203,8 @@ async function boot() {
     F.palp = eat.palp;
     grab.feeding = s === 'R' && eat.feedW > 0.02;
     grabL.feeding = s === 'L' && eat.feedW > 0.02;
-    lifeGrabR.subdued = grab.feeding;
-    lifeGrabL.subdued = grabL.feeding;
+    lifeGrabR.subdued = freshGrabR.subdued = grab.feeding;
+    lifeGrabL.subdued = freshGrabL.subdued = grabL.feeding;
     for (const [G, sd] of [[grab, 'R'], [grabL, 'L']] as const) if (G.holding) G.holding.eating = eat.side === sd && eat.feedW > 0.3;
   };
   const assistAt: [number, number, number] = [0, 0, 0], mouthAt: [number, number, number] = [0, 0, 0];
@@ -1450,6 +1503,45 @@ async function boot() {
       }
     }
   };
+  /** 淡水の小さな生き物の出来事：抜けた（スポッ）・剥がれた（ペリッ）・切れた・見つかった（石の下から逃げ出した） */
+  const freshFirst = new Set<string>();
+  const onFreshEvents = () => {
+    for (const e of fresh.drainEvents()) {
+      const [x, y, z] = e.at;
+      const near = Math.hypot(crab.x - x, crab.z - z) < 4;
+      if (e.kind === 'pop') {
+        view.tugFx('crumble', x, y, z, 3, null);
+        view.tugFx('bubble', x, y, z, 4);
+        audio.pop(0.28);
+        audio.click(false);
+        vibrate([10, 20, 14]);
+        camera.kick(0, 0.06, 0);
+        saver.markDirty();
+      } else if (e.kind === 'peel') {
+        view.tugFx('bubble', x, y, z, 3);
+        audio.pop(0.18);
+        vibrate(14);
+      } else if (e.kind === 'cut') {
+        view.tugFx('bubble', x, y, z, 4);
+        audio.tear();
+        vibrate(10);
+        guideToast(e.capped ? 'プラナリアを切った（もう増えすぎ：切れ端は溶けて消える）' : 'プラナリアを切った！（切れた 2 匹はそれぞれ再生する）');
+      } else if (e.kind === 'reveal') {
+        if (near) {
+          view.tugFx('crumble', x, y, z, 2, null);
+          audio.bubble(undefined, 0.05);
+        }
+      } else if (e.kind === 'retract') {
+        if (near) audio.click(false);
+      } else if (e.kind === 'burrow') view.tugFx('crumble', x, y, z, 3, null);
+      // 初めての出会い：名前（1 回だけ）
+      const first = e.kind === 'pop' || e.kind === 'peel' || e.kind === 'reveal' ? e.c.kind : null;
+      if (first && !freshFirst.has(first)) {
+        freshFirst.add(first);
+        guideToast(first === 'caddis' ? 'トビケラの幼虫を巣から引っこ抜いた！（空の巣が残る）' : first === 'snail' ? 'カワニナを剥がした！（持ち運べる）' : '石の下からカゲロウの幼虫が逃げ出した！');
+      }
+    }
+  };
   const onBuddyEvents = () => {
     for (const e of buddy.drainEvents()) {
       if (e.kind === 'examined') {
@@ -1679,6 +1771,23 @@ async function boot() {
   registerLookTunables(dev, settings);
   // デバッグ表示（当たり判定・鋏の範囲・掘る範囲・IK・カニの状態・生き物の警戒）の入 / 切
   registerDebugViews(dev);
+  // 生き物の管理（水槽の環境・再出現）と淡水の小さな生き物の調整。環境に合わない種類は通常の出現から外す
+  /** テストで出したスナモグリ（開発用設定ボード）：環境に関係なく出す */
+  let buddyTestOn = false;
+  const applyEnv = () => {
+    buddy.absent = !livesHere('sunamogri') && !buddyTestOn;
+    worms.setPresent(livesHere('gokai'));
+    life.fishOn = livesHere('fish');
+    life.shrimpOn = livesHere('shrimp');
+    fresh.on = livesHere('caddis');
+    for (const G of [grab, grabL]) {
+      const c = G.holdingCreature;
+      if ((c === buddy.tug && buddy.absent) || worms.worms.some((w) => w === c && w.absent)) G.release();
+    }
+    showBuddyBtn();
+  };
+  registerFreshTunables(dev, applyEnv, AquaLife.RESPAWN);
+  applyEnv();
   // 画質の段階：開発用設定ボードの「標準」を差し替える（ボードで変えた値はそのまま）
   uiPrefs.onChange((p) => {
     dev.rebase(QUALITY_PROFILE[p.quality]);
@@ -1694,7 +1803,31 @@ async function boot() {
   let dbgSaveStop: string | null = null;
   let dbgPaused = false;
   const dbgCtx: DebugCtx = {
-    world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL],
+    world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
+    addCreature: (cr) => {
+      grab.creatures.push(cr);
+      grabL.creatures.push(cr);
+    },
+    dropCreature: (cr) => {
+      for (const G of [grab, grabL]) {
+        if (G.holdingCreature === cr) G.consume();
+        const i = G.creatures.indexOf(cr);
+        if (i >= 0) G.creatures.splice(i, 1);
+      }
+    },
+    buddyTest: (on) => {
+      if (on && buddy.absent) {
+        buddy.saveSnap ??= buddy.saveData();
+        buddy.absent = false;
+        buddyTestOn = true;
+      } else if (!on && buddyTestOn) {
+        for (const G of [grab, grabL]) if (G.holdingCreature === buddy.tug) G.release();
+        buddyTestOn = false;
+        buddy.absent = !livesHere('sunamogri');
+      }
+      showBuddyBtn();
+      return !buddy.absent;
+    },
     setDebugProps: (l) => (view.debugProps = l),
     focusOn: () => focus.on,
     project: (x, y, z) => view.project(x, y, z),
@@ -1758,7 +1891,7 @@ async function boot() {
             '描画の解像度': `画面 ${c.width}×${c.height}（倍率 ${view.renderer.getPixelRatio().toFixed(2)}）・ドット ${P.lowW}×${P.lowH}`,
             '描画の数': `${drawStats.calls} 回・三角形 ${(drawStats.tris / 1000).toFixed(0)}k・点 ${(drawStats.points / 1000).toFixed(1)}k・円盤 ${(view.stats.surfels / 1000).toFixed(0)}k`,
             '物理の数': `動いている物 ${awake} / ${props.props.length}・景色の小石 ${decor.count - decor.stats.thinned} / ${decor.count}・泡 ${view.stats.bubbles}`,
-            '生き物': `小魚 ${life.fish.length}（間引き ${life.lodSkipped}）・エビ ${life.shrimp.length}・ゴカイ ${worms.worms.length}`,
+            '生き物': `小魚 ${life.fish.length}（間引き ${life.lodSkipped}）・エビ ${life.shrimp.length}・ゴカイ ${worms.worms.filter((w) => !w.absent).length}${buddy.absent ? '' : '・スナモグリ 1'}・${fresh.counts()}`,
             '描画の上限': `${effectiveFpsCap() || '画面'}${autoQ.level ? `（自動で ${autoQ.level} 段下げ中）` : ''}・画質 ${uiPrefs.prefs.quality}`,
           };
         },
@@ -1917,6 +2050,9 @@ async function boot() {
         onTwist(pg.twist(), pg);
         twistLatch = true;
       }
+      // プラナリアを挟んでいる間の「掘る」：大きい個体は切る（小さい切れ端は食べる）。押した瞬間だけ
+      const fg = grab.holdingCreature === freshGrabR ? freshGrabR : grabL.holdingCreature === freshGrabL ? freshGrabL : null;
+      if (digNow && !digWas && !pg && fg?.held?.kind === 'planaria' && eat.phase === 'idle' && fg.cut()) twistLatch = true;
       if (!digNow) twistLatch = false;
       digWas = digNow;
       // 食事（前のフレームの食べる動き）を姿勢・鋏へ
@@ -2086,6 +2222,10 @@ async function boot() {
         if (popT <= 0) popWord.classList.remove('show');
       }
       life.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed });
+      freshGrabR.crab.x = freshGrabL.crab.x = crab.x;
+      freshGrabR.crab.z = freshGrabL.crab.z = crab.z;
+      fresh.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, tips: [rig.pinch, rig.pinchL] });
+      onFreshEvents();
       tracker.update(dt, crab.x, crab.y + crab.radius, crab.z);
       for (const e of tracker.drainEvents()) {
         showBanner(e.spot, e.first, e.parentFirst);
@@ -2329,7 +2469,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

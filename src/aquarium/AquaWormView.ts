@@ -125,7 +125,7 @@ export class WormView {
     const w = s.worm, N = w.N, X = w.x, P = this.pos, Nr = this.nrm, Cl = this.col;
     let o = s.v0;
     // 全身が砂の中・食べ終えて消えた：見えないので 1 点に潰す
-    if (w.nb >= N || w.gone) {
+    if (w.nb >= N || w.gone || w.absent) {
       const m = w.gone ? [X[0], X[1] - 50, X[2]] : w.mouth;
       for (let i = 0; i < s.nv; i++) {
         P[(o + i) * 3] = m[0];

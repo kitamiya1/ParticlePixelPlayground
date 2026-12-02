@@ -15,8 +15,8 @@
 
 import { clamp, smoothstep } from '../core/math';
 
-export type FoodKind = 'algae' | 'plant' | 'shrimp' | 'fish' | 'worm';
-export const FOOD_KINDS: FoodKind[] = ['algae', 'plant', 'shrimp', 'fish', 'worm'];
+export type FoodKind = 'algae' | 'plant' | 'shrimp' | 'fish' | 'worm' | 'bug' | 'snail' | 'planaria';
+export const FOOD_KINDS: FoodKind[] = ['algae', 'plant', 'shrimp', 'fish', 'worm', 'bug', 'snail', 'planaria'];
 
 /** 噛む音の種類（AquaAudio.munch） */
 export type MunchKind = 'leaf' | 'crunch' | 'soft' | 'squish';
@@ -44,6 +44,11 @@ export const FOOD_KIND: Record<FoodKind, FoodKindSpec> = {
   shrimp: { name: 'エビ', nutrition: 12, time: 6.0, bite: 0.6, sound: 'crunch', crumbs: ['#d9a78a', '#c98a6a', '#efd2bc'] },
   fish: { name: '小魚', nutrition: 15, time: 7.0, bite: 0.6, sound: 'soft', crumbs: ['#c9d3d6', '#9fb0b8', '#e6ecee'] },
   worm: { name: 'ゴカイ', nutrition: 20, time: 8.0, bite: 0.55, sound: 'squish', crumbs: ['#b0584a', '#d58a7c', '#8e3f36'] },
+  // 淡水の小さな生き物（AquaFresh。2026-12-02）：水生昆虫の幼虫（トビケラ・カゲロウ）は小さく早く食べ終わる（テンポよく捕って食べる）。
+  // カワニナは殻ごと噛み砕く（固い音・長め）。プラナリアは柔らかい（切ると大きさが半分）
+  bug: { name: '水生昆虫の幼虫', nutrition: 4, time: 2.2, bite: 0.45, sound: 'crunch', crumbs: ['#e9dfb4', '#5a3a1c', '#b8996a'] },
+  snail: { name: 'カワニナ', nutrition: 7, time: 4.5, bite: 0.6, sound: 'crunch', crumbs: ['#3b3424', '#6b5e3e', '#5c5852'] },
+  planaria: { name: 'プラナリア', nutrition: 5, time: 3.0, bite: 0.5, sound: 'squish', crumbs: ['#4b3526', '#6e5038', '#8a7058'] },
 };
 
 /** 食べ切るまでの時間（秒） */
@@ -125,8 +130,8 @@ const BITE_AT = 0.5;
 export class Nutrition {
   total = 0;
   /** 種類ごとに得た栄養・食べ終えた数 */
-  readonly byKind: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0 };
-  readonly eaten: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0 };
+  readonly byKind: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0 };
+  readonly eaten: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0 };
 
   add(kind: FoodKind, v: number) {
     if (!(v > 0)) return;

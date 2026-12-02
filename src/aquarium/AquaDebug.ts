@@ -12,7 +12,9 @@ import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
 import { ARM_REACH, CLAW_TUNE, PROP_KIND, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
 import { LIFE_TUNE, type AquaLife, type Fish, type Shrimp } from './AquaLife';
-import { WORM_TUNE, type WormSystem } from './AquaWorm';
+import { WORM_TUNE, type Worm, type WormSystem } from './AquaWorm';
+import { FRESH_CAP, FRESH_TUNE, SPECIES, type FreshKind, type FreshLife } from './AquaFresh';
+import type { GrabCreature } from './AquaGrab';
 import { TANK } from './aquaConst';
 import { DIG, FILL } from './AquariumDig';
 import { DEBUG_EXTRA } from './AquariumRenderer';
@@ -31,7 +33,7 @@ export function registerDebugViews(P: DevParams) {
     dig: { label: '掘削・盛り土の範囲', cat: DB, desc: '掘れる距離・盛れる距離（体の中心から）と照準の先の最初の半径' },
     ik: { label: 'IK の目標・可動範囲', cat: DB, desc: '鋏の付け根 → 構えた先（白）・いまの先（水色）・付け根から届く範囲・集中モードの目標（橙）。足先は「接地の診断」' },
     crabInfo: { label: 'カニの座標・速度・向き・状態', cat: DB },
-    life: { label: '生き物の警戒範囲・行動状態', cat: DB, desc: '近くの小魚・エビ（逃げ始める距離）・ゴカイ（警戒 / 必ず引っ込む距離）・スナモグリ（顔を出す / 案内の距離）' },
+    life: { label: '生き物の警戒範囲・行動状態', cat: DB, desc: '近くの小魚・エビ（逃げ始める距離）・ゴカイ（警戒 / 必ず引っ込む距離）・スナモグリ（顔を出す / 案内の距離）・淡水の生き物（状態。カワニナは引っ込む距離）' },
   });
 }
 
@@ -62,6 +64,13 @@ export interface DebugCtx {
   saveStopped: () => string | null;
   reloadNoSave: () => void;
   toast: (msg: string) => void;
+  /** 淡水の小さな生き物（AquaFresh） */
+  fresh: FreshLife;
+  /** 挟める生き物の窓口を左右の鋏へ足す・外す（テストのゴカイ） */
+  addCreature: (cr: GrabCreature) => void;
+  dropCreature: (cr: GrabCreature) => void;
+  /** テストのスナモグリ：巣穴に出す / 消す（出す前の保存の内容を保つ）。返り値 = いま出ているか */
+  buddyTest: (on: boolean) => boolean;
 }
 
 interface Spawned {
@@ -72,6 +81,11 @@ interface Spawned {
   critter?: Fish | Shrimp;
   /** 地形（砂山）：1 つずつは消せない */
   terrain?: boolean;
+  /** そのほかの生き物（淡水の生き物・ゴカイ・スナモグリ）：取り除く・いまの位置 */
+  drop?: () => void;
+  pos?: () => readonly number[];
+  /** 鋏の窓口が挟んでいる個体（取り除く前に鋏を空にする） */
+  obj?: unknown;
 }
 
 export interface SpawnDef {
@@ -112,6 +126,41 @@ export const SPAWN_DEFS: SpawnDef[] = [
     make: (c, x, y0, z) => {
       const g = c.world.contactSurfaceBelow(x, y0, z);
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
+    },
+  },
+  ...(Object.keys(FRESH_CAP).filter((k) => k !== 'case') as FreshKind[]).map((kind): SpawnDef => ({
+    id: kind, label: `生き物：${SPECIES[kind].name}`, radius: () => 0.12,
+    make: (c, x, _y, z) => {
+      const cr = c.fresh.spawn(kind, x, z);
+      return cr ? { label: SPECIES[kind].name, obj: cr, drop: () => c.fresh.remove(cr), pos: () => [cr.x, cr.y, cr.z] } : null;
+    },
+  })),
+  {
+    id: 'gokai', label: '生き物：ゴカイ（汽水・海水）', group: 'worm', radius: () => 0.3,
+    make: (c, x, _y, z, _s, k) => {
+      const w: Worm = c.worms.spawnDebug(x, z, k);
+      c.addCreature(w);
+      c.addCreature(w.grip2);
+      return {
+        label: 'ゴカイ',
+        drop: () => {
+          c.dropCreature(w);
+          c.dropCreature(w.grip2);
+          c.worms.removeDebug(w);
+        },
+        pos: () => [w.x[0], w.x[1], w.x[2]],
+      };
+    },
+  },
+  {
+    id: 'sunamogri', label: '生き物：スナモグリ（汽水・海水。決まった巣穴に 1 匹）', radius: () => 0.3,
+    make: (c) => {
+      if (!c.buddy.absent) {
+        c.toast('スナモグリはもう出ています（1 匹だけ）');
+        return null;
+      }
+      c.buddyTest(true);
+      return { label: 'スナモグリ', drop: () => c.buddyTest(false), pos: () => [c.buddy.x, c.buddy.y, c.buddy.z] };
     },
   },
   {
@@ -239,6 +288,10 @@ export class DebugTools {
       for (const G of C.grabs) if ((G.holdingCreature as { held?: unknown } | null)?.held === s.critter) G.consume();
       C.life.removeCritter(s.critter);
     }
+    if (s.drop) {
+      if (s.obj) for (const G of C.grabs) if ((G.holdingCreature as { held?: unknown } | null)?.held === s.obj) G.consume();
+      s.drop();
+    }
     const i = this.spawned.indexOf(s);
     if (i >= 0) this.spawned.splice(i, 1);
     this.syncProps();
@@ -271,7 +324,7 @@ export class DebugTools {
       <h4 class="dbg-h">リセット（確認あり）</h4>
       <div class="db-bar"><button type="button" data-d="rcrab">カニを開始地点へ</button><button type="button" data-d="rprops">物を置いた所へ戻す</button><button type="button" data-d="rterrain">地形を最後の保存へ戻す</button></div>
       <div class="dbg-save db-note"></div>
-      <p class="db-note">大きさは物・砂山だけ（生き物は標準の大きさ）。生成した物・生き物は保存しない。砂山は地形を変えるので、置くと自動保存を止める。
+      <p class="db-note">大きさは物・砂山だけ（生き物は標準の大きさ）。生成した物・生き物は保存しない（水槽の環境に合わない生き物も出せる）。砂山は地形を変えるので、置くと自動保存を止める。
       直近 30 秒の操作と状態は「入出力」の不具合報告に入る。デバッグ表示の入 / 切は「調整」の「デバッグ表示」。</p>`;
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
     const num = (s: string, d: number) => {
@@ -338,7 +391,7 @@ export class DebugTools {
     const list = el.querySelector('.dbg-list')!;
     const html = this.spawned.length
       ? `<div class="db-note">生成した物 ${this.spawned.length} 個</div>` + this.spawned.map((s, i) => {
-        const at = s.prop ? s.prop.p : s.critter ? [s.critter.x, s.critter.y, s.critter.z] : null;
+        const at = s.prop ? s.prop.p : s.critter ? [s.critter.x, s.critter.y, s.critter.z] : s.pos ? s.pos() : null;
         return `<div class="db-bar">${s.label}${at ? `（${at[0].toFixed(1)}, ${at[2].toFixed(1)}）` : ''}${s.terrain ? '' : ` <button type="button" data-d="rm${i}" title="削除">×</button>`}</div>`;
       }).join('')
       : '';
@@ -544,7 +597,7 @@ export class DebugOverlay {
       this.label([s.x, s.y + 0.1, s.z], `エビ ${s.state}${(s.alertT ?? 0) > 0 ? ` 気づき ${(s.alertT ?? 0).toFixed(1)}s` : ''}`);
     }
     for (const w of C.worms.worms) {
-      if (w.gone) continue;
+      if (w.gone || w.absent) continue;
       const m = w.nb > 0 ? w.mouth : w.head();
       if (!this.near(m[0], m[2], 9)) continue;
       this.ring(m[0], m[1] + 0.03, m[2], WORM_TUNE.alertR, 'rgba(255,200,120,0.55)');
@@ -552,10 +605,17 @@ export class DebugOverlay {
       this.label([m[0], m[1] + 0.15, m[2]], `ゴカイ ${w.life}${w.held ? '（挟まれている）' : ''}`);
     }
     const B = C.buddy;
-    if (B && this.near(B.burrow[0], B.burrow[2], 12)) {
+    if (B && !B.absent && this.near(B.burrow[0], B.burrow[2], 12)) {
       this.ring(B.burrow[0], B.burrow[1] + 0.05, B.burrow[2], BUDDY_TUNE.peekR, 'rgba(200,160,255,0.35)', 'y', 40);
       this.ring(B.burrow[0], B.burrow[1] + 0.05, B.burrow[2], BUDDY_TUNE.actR, 'rgba(200,160,255,0.7)');
       this.label([B.burrow[0], B.burrow[1] + 0.3, B.burrow[2]], `スナモグリ ${B.found ? B.mode : '巣穴'}`);
+    }
+    // 淡水の小さな生き物：状態と警戒の範囲（カワニナ = 引っ込む距離）
+    const F = C.fresh;
+    for (const c of F.all()) {
+      if (!F.active(c) || !this.near(c.x, c.z, R)) continue;
+      if (c.kind === 'snail') this.ring(c.x, c.y, c.z, FRESH_TUNE.snailAlertR, c.state === 'hide' ? 'rgba(255,110,90,0.6)' : 'rgba(150,220,180,0.35)', 'y', 16);
+      this.label([c.x, c.y + 0.12, c.z], `${SPECIES[c.kind].name} ${c.state}${c.kind === 'planaria' ? ` ${c.size.toFixed(2)}` : ''}`);
     }
     void cr;
   }
