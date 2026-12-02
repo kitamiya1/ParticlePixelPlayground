@@ -18,6 +18,7 @@ import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
+import { FALL_TUNE } from './AquaFall';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -167,10 +168,29 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     moltTime: { label: '脱皮の時間', cat: GW, min: 1.5, max: 12, unit: '秒' },
     softTime: { label: 'ソフトシェルの硬化時間', cat: GW, min: 10, max: 900, step: 5, unit: '秒', desc: '濾過槽の中・管の中では止まる' },
     squeeze: { label: 'ソフトシェルの柔らかさ', cat: GW, min: 0, max: 0.4, step: 0.01, desc: '狭い所で体を縮められる割合（壁・天井への押し戻しの半径に掛ける。床へは縮めない）' },
-    pipeR: { label: '管を通れる体の半径', cat: GW, min: 0.2, max: 0.45, step: 0.005, unit: 'm', desc: '体の半径 ×（1 − 柔らかさ × 硬化の残り）がこれ以下なら排水管・給水管を通れる（標準：脱皮 2 回まで。柔らかければ 4 回目まで）' },
     softColor: { label: 'ソフトシェルの色', cat: GW, kind: 'color', min: 0, max: 0xffffff },
     softTint: { label: 'ソフトシェルの色の強さ', cat: GW, min: 0, max: 1 },
     shedMax: { label: '残す抜け殻の数', cat: GW, kind: 'int', min: 1, max: 8 },
+    shedColor: { label: '抜け殻の色', cat: GW, group: '抜け殻・脱皮の動き', kind: 'color', min: 0, max: 0xffffff },
+    shedTint: { label: '抜け殻の色の強さ', cat: GW, group: '抜け殻・脱皮の動き', min: 0, max: 1, desc: '古い殻の色をどれだけ残すか（0 = 脱皮前の色のまま）' },
+    moltOpen: { label: '甲羅の開き方', cat: GW, group: '抜け殻・脱皮の動き', min: 0, max: 1.2, step: 0.01, unit: 'rad', desc: '甲羅の後ろが前を軸に持ち上がる角度（抜け殻にも残る）' },
+    moltPull: { label: '体・脚を抜く速さ', cat: GW, group: '抜け殻・脱皮の動き', min: 0.4, max: 2.5, step: 0.05, unit: '倍', desc: '古い殻から後ろへ抜け出す速さ（体の長さの分を、脱皮の時間の半分で抜ける = 1）' },
+  });
+  // ---------------- 滝・水流（AquaFall。2026-12-03） ----------------
+  const FW = '滝・水流';
+  P.bind(FALL_TUNE, 'fall', {
+    flow: { label: '水量', cat: FW, min: 0, max: 2, desc: '帯の濃さ・しぶき・泡・侵食の速さに掛ける（0 で止まる）' },
+    width: { label: '滝の幅', cat: FW, min: 0.5, max: 3, unit: '倍' },
+    speed: { label: '流れる速さ', cat: FW, min: 0.3, max: 3, unit: '倍' },
+    foam: { label: '白く泡立つ量', cat: FW, min: 0, max: 2 },
+    spray: { label: '着水点の水しぶき', cat: FW, min: 0, max: 3 },
+    bubbles: { label: '巻き込んだ泡', cat: FW, min: 0, max: 3 },
+    ripple: { label: '波紋・水面の乱れ', cat: FW, min: 0, max: 2 },
+    erode: { label: '砂の侵食', cat: FW, group: '着水点の砂', kind: 'enum', options: [[1, 'する'], [0, 'しない']] },
+    erodeR: { label: '1 回に削る半径', cat: FW, group: '着水点の砂', min: 0.15, max: 0.55, step: 0.01, unit: 'm' },
+    erodeDepth: { label: '削れる深さ（元の底床から）', cat: FW, group: '着水点の砂', min: 0, max: 1.5, step: 0.05, unit: 'm' },
+    erodeEvery: { label: '侵食の間隔', cat: FW, group: '着水点の砂', min: 0.5, max: 20, step: 0.5, unit: '秒', desc: '水量が多いほど早い。削った量だけ下流の周りへ砂を置く（砂は消えない）' },
+    pushOut: { label: '押しのける距離', cat: FW, group: '着水点の砂', min: 1.2, max: 4, step: 0.1, unit: '倍', desc: '削る半径に対する倍率' },
   });
   // ---------------- カニの脚・歩行 ----------------
   // （接地 IK の可視化・接地診断は「表示」の欄の「接地の診断」。足運びの切り替えは表示の設定の「歩き方」）

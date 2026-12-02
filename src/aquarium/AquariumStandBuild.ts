@@ -6,9 +6,9 @@
 // 透明な物（管・アクリル・水面）は AquariumPlumbingFx が Three.js で作る。
 
 import { clamp, hash2, hex, mixRGB, mulberry32, noise3, type RGB } from '../core/math';
-import { MeshBuilder, type TriMesh } from '../render/pixelmesh/MeshBuild';
+import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { TANK } from './aquaConst';
-import { CABINET, DECK, SUMP, type Box, type BoxPart, type OrientedPart } from './AquariumStand';
+import { CABINET, DECK, POWER_STRIP, ROOM, SUMP, type Box, type BoxPart, type OrientedPart } from './AquariumStand';
 import type { AquariumWorld } from './AquariumWorld';
 
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
@@ -299,19 +299,7 @@ function standColor(p: BoxPart): ColorFn {
     // コード・別の水槽の砂と岩
     case 'rack':
       return (x, y, z, nx, ny) => mixRGB(hex('#b48a5e'), hex('#7a5a3c'), ny > 0.5 ? (noise3(x * 3, 0, z * 0.6, 81) * 0.5 + 0.5) * 0.25 : 0.35);
-    case 'bag':
-      return tint ? () => hex('#d8c070') : (x, y, z, nx) => {
-        const h = (y - p.min[1]) / (p.max[1] - p.min[1]);
-        if (h > 0.55 && h < 0.72) return hex('#c83a2a');
-        if (Math.abs(nx) < 0.5 && h > 0.2 && h < 0.5 && Math.abs(x - (p.min[0] + p.max[0]) / 2) < 0.9) return hex('#f2eee2');
-        return hex('#e8b830');
-      };
-    case 'strip':
-      return (_x, _y, _z, _nx, ny) => (ny > 0.5 ? hex('#efece4') : hex('#cfcac0'));
-    case 'switch':
-      return () => (tint ? hex('#3a3c40') : hex('#e04a32'));
-    case 'cord':
-      return () => hex('#2a2c30');
+    // （エサの袋・電源タップ・スイッチ・プラグの形と色は foodBag / powerStrip が作る）
     case 'sand2':
       return (x, y, z) => mixRGB(hex('#c9b48a'), hex('#a8936c'), noise3(x * 4, y * 4, z * 4, 83) * 0.5 + 0.5);
     case 'rock2':
@@ -375,8 +363,12 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
       gridBox(mb, p, 0.8, col, sun, 0.5, (f) => f === 'top');
     } else if (p.look === 'book') {
       gridBox(mb, p, 0.14, col, sun, 0.3, noBottom);
-    } else if (p.look === 'bag' || p.look === 'sand2' || p.look === 'rock2') {
-      gridBox(mb, p, p.look === 'bag' ? 0.2 : 0.5, col, sun, p.look === 'bag' ? 0.2 : 0.6, noBottom);
+    } else if (p.look === 'bag') {
+      foodBag(mb, p, p.name === 'cabinetBag' ? [-1, 0, 0] : [0, 0, 1]);
+    } else if (p.look === 'strip' || p.look === 'switch' || p.look === 'plug') {
+      // （powerStrip がまとめて作る）
+    } else if (p.look === 'sand2' || p.look === 'rock2') {
+      gridBox(mb, p, 0.5, col, sun, 0.6, noBottom);
     } else {
       flatBox(mb, p, (f) => col(0, 0, 0, 0, f === 'top' ? 1 : 0, 0), sun);
     }
@@ -401,8 +393,11 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   const de = S.drain.pts[1];
   collar(mb, [de[0], de[1] + 0.12, de[2]], [0, 1, 0], S.drain.outer, S.drain.outer + 0.1, 0.24, black, 0.6);
 
-  // 滝の水を戻す管（不透明・つるつるの灰色）：岩と違う、なめらかで明るい筋のある管（登れないことが見て分かる）
-  smoothTube(mb, S.fall.pts, S.fall.outer, (u) => mixRGB(hex('#9aa3a8'), hex('#e4eaec'), Math.pow(Math.max(0, u), 6)), 0.75);
+  // 滝へ戻る管（管そのものは AquariumPlumbingFx の透明な管）：吸い込み口の縁と、頂上の口の灰色の縁
+  {
+    const q0 = S.fall.pts[0], v0 = S.fall.tangentAt(0);
+    collar(mb, [q0[0] + v0[0] * 0.12, q0[1] + v0[1] * 0.12, q0[2] + v0[2] * 0.12], v0, S.fall.outer, S.fall.outer + 0.14, 0.24, hex('#2f4a3a'), 0.75);
+  }
   collar(mb, [S.fall.pts[S.fall.pts.length - 1][0], S.fall.pts[S.fall.pts.length - 1][1] + 0.1, S.fall.pts[S.fall.pts.length - 1][2]], [0, -1, 0], S.fall.inner, S.fall.outer + 0.06, 0.2, hex('#6c757a'), 0.7);
 
   // 管が砂を貫く所：管の内側から見える砂の層（内向きの円筒。外からは裏面で見えない）
@@ -412,6 +407,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   flatBox(emissive, { min: [SUMP.minX + 0.5, DECK.y0 - 0.1, -0.35], max: [SUMP.maxX - 0.5, DECK.y0 - 0.01, 0.35] }, () => hex('#fff4dc'), 1);
   flatBox(mb, { min: [SUMP.minX + 0.3, DECK.y0 - 0.06, -0.5], max: [SUMP.maxX - 0.3, DECK.y0, 0.5] }, () => hex('#9a9da0'), 0.5, (f) => f !== 'top');
 
+  powerStrip(mb, emissive, S.opaque);
   return { stand: mb.finish(), cabinetOuter: outer.finish(), emissive: emissive.finish() };
 }
 
@@ -444,6 +440,129 @@ function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[], r: num
     }
     prev = ids;
   }
+}
+
+// ---------------- 水槽の外の物（2026-12-03 作り直し） ----------------
+
+/**
+ * 観賞魚のエサの袋：中身でふくらんだ袋（縁は薄く、真ん中が厚い）・上の熱で閉じた封（細かなギザギザの筋）・黄色の地に赤い帯と
+ * 白い文字の印・白い窓に描いた魚の絵（橙色の魚と水色の水）。face = 絵の面の向き（箱の薄い向き）。当たり判定は箱のまま
+ */
+function foodBag(mb: MeshBuilder, p: BoxPart, face: [number, number, number]) {
+  const cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2;
+  const alongX = Math.abs(face[2]) > 0.5;
+  // 袋の座標：u = 横（幅）、v = 上、w = 絵の面の向き（厚み）
+  const W = alongX ? p.max[0] - p.min[0] : p.max[2] - p.min[2];
+  const T = alongX ? p.max[2] - p.min[2] : p.max[0] - p.min[0];
+  const H = p.max[1] - p.min[1], seal = Math.min(0.5, H * 0.12);
+  const hw = W / 2, hb = (H - seal) / 2, vb = p.min[1] + hb;
+  const toLocal = (x: number, y: number, z: number): [number, number, number] => {
+    const dx = x - cx, dz = z - cz;
+    // u は絵の面を正面から見て右（face × 上）
+    const ux = -face[2], uz = face[0];
+    return [dx * ux + dz * uz, y, dx * face[0] + dz * face[2]];
+  };
+  const sdf = (x: number, y: number, z: number) => {
+    const [u, yy, w] = toLocal(x, y, z);
+    const v = yy - vb;
+    // ふくらみ：縁ほど薄い（横は 4 乗・縦は 6 乗の丸み）
+    const fu = Math.max(0, 1 - Math.pow(Math.abs(u) / hw, 4)), fv = Math.max(0, 1 - Math.pow(Math.abs(v) / hb, 6));
+    const half = 0.04 + (T / 2 - 0.04) * Math.sqrt(fu * fv);
+    const body = Math.max(Math.abs(w) - half, Math.abs(u) - hw, Math.abs(v) - hb);
+    // 上の封（薄い板。上の縁は細かなギザギザ）
+    const sv = yy - (p.min[1] + H - seal / 2);
+    const jag = 0.025 * Math.abs((((u * 9) % 1) + 1) % 1 - 0.5);
+    const sealD = Math.max(Math.abs(w) - 0.05, Math.abs(u) - hw * 0.98, Math.abs(sv) - seal / 2 + jag);
+    return Math.min(body, sealD);
+  };
+  const Y = hex('#ecbd2c'), Y2 = hex('#d9a41e'), RED = hex('#c8322a'), WHITE = hex('#f4f0e4'), INK = hex('#26334a');
+  const color = (x: number, y: number, z: number): RGB => {
+    const [u, yy, w] = toLocal(x, y, z);
+    const v = (yy - p.min[1]) / H; // 0 = 下, 1 = 上
+    const un = u / hw; // −1..1
+    if (v > 1 - seal / H - 0.01) return ((((u * 18) % 1) + 1) % 1) < 0.5 ? hex('#d8d2c2') : hex('#b9b2a2');
+    if (w < 0) {
+      // 裏：黄色の地に白い表示の欄と細い文字の行
+      if (Math.abs(un) < 0.62 && v > 0.25 && v < 0.62) return Math.floor(v * 40) % 3 === 0 && Math.abs(un) < 0.5 ? INK : WHITE;
+      return mixRGB(Y, Y2, noise3(x * 2, y * 2, z * 2, 91) * 0.5 + 0.5);
+    }
+    // 表：上寄りの赤い帯（白い太字の印）
+    if (v > 0.64 && v < 0.82) {
+      const lx = un * 3.2, ly = (v - 0.73) / 0.09;
+      const glyph = Math.abs(ly) < 0.55 && Math.abs(lx) < 2.6 && (Math.floor((lx + 3) * 2.2) % 2 === 0 || Math.abs(ly) < 0.15);
+      return glyph ? WHITE : RED;
+    }
+    // 白い窓の中の魚の絵：水色の水・橙の魚（胴・尾・背びれ・目）
+    const wx = un, wy = (v - 0.4) / 0.22;
+    if ((wx * wx) / 0.62 + wy * wy < 1) {
+      const bx = (wx + 0.08) / 0.42, by = wy / 0.5;
+      const bodyIn = bx * bx + by * by < 1;
+      const tailIn = wx > 0.3 && wx < 0.62 && Math.abs(wy) < (wx - 0.3) * 2.2;
+      const finIn = Math.abs(wx + 0.05) < 0.16 && wy > 0.4 && wy < 0.75 - Math.abs(wx + 0.05) * 1.6;
+      if (Math.hypot(wx + 0.32, wy - 0.12) < 0.06) return hex('#151515');
+      if (bodyIn || tailIn || finIn) return bx < -0.2 ? hex('#f08a2c') : by < -0.35 ? hex('#f6d0a0') : hex('#e8642a');
+      if (wy < -0.62) return hex('#58a8c8');
+      return mixRGB(WHITE, hex('#bfe4ee'), 0.5 + 0.5 * Math.sin((wx + wy) * 9));
+    }
+    // 下の小さな印（紺の帯）
+    if (v > 0.06 && v < 0.12 && Math.abs(un) < 0.7) return INK;
+    return mixRGB(Y, Y2, noise3(x * 2, y * 2, z * 2, 91) * 0.5 + 0.5);
+  };
+  const m = 0.08;
+  surfaceNets(sdf, { min: [p.min[0] - m, p.min[1] - m, p.min[2] - m], max: [p.max[0] + m, p.max[1] + m, p.max[2] + m] }, 0.06, mb, (x, y, z, nx, ny, nz) => {
+    const c = color(x, y, z);
+    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 0.75, 0.15);
+  });
+}
+
+/**
+ * スイッチ付きの電源タップ（日本で一般的な、口ごとにスイッチの付いた白いタップ）：白い本体・上面の差込口（少し盛り上がった枠と
+ * 縦の 2 本の穴）・口ごとの赤いスイッチ（入 = 赤く光る：emissive。切 = 暗い赤）・差したプラグとそのコード（台の中のポンプへ）・
+ * 本体の電源コード（部屋の壁の方へ）。部品の箱（当たり判定）は AquaStand.opaque の powerStrip / switchN / plug
+ */
+function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxPart[]) {
+  const P = POWER_STRIP, fl = P.y0, top = fl + P.h;
+  const body = parts.find((q) => q.name === 'powerStrip');
+  if (!body) return;
+  const WHITE = hex('#f1eee6'), SIDE = hex('#d9d4c8'), PLATE = hex('#e6e2d8'), HOLE = hex('#1c1c1e');
+  // 本体：上面は白、側面は少し影。下の縁に細い灰色の帯（滑り止め）
+  flatBox(mb, { min: [P.x0, fl + 0.06, P.z0], max: [P.x1, top, P.z1] }, (f) => (f === 'top' ? WHITE : SIDE), 0.8, (f) => f !== 'bottom', 0.05);
+  flatBox(mb, { min: [P.x0 + 0.05, fl, P.z0 + 0.05], max: [P.x1 - 0.05, fl + 0.06, P.z1 - 0.05] }, () => hex('#9a958a'), 0.7, (f) => f !== 'bottom' && f !== 'top', 0.05);
+  const zc = (P.z0 + P.z1) / 2;
+  for (let i = 0; i < P.n; i++) {
+    const cx = P.x0 + P.pitch * (i + 0.5) - 0.12;
+    // 差込口の枠と、縦（z 向き）の 2 本の穴（左が少し長い）
+    flatBox(mb, { min: [cx - 0.36, top, zc - 0.4], max: [cx + 0.36, top + 0.04, zc + 0.4] }, () => PLATE, 0.8, (f) => f !== 'bottom', 0.03);
+    flatBox(mb, { min: [cx - 0.2, top + 0.04, zc - 0.17], max: [cx - 0.14, top + 0.046, zc + 0.17] }, () => HOLE, 0.5, (f) => f === 'top');
+    flatBox(mb, { min: [cx + 0.14, top + 0.04, zc - 0.13], max: [cx + 0.2, top + 0.046, zc + 0.13] }, () => HOLE, 0.5, (f) => f === 'top');
+    // スイッチ（箱は switchN）：赤いシーソーの板。入は奥側が沈んで手前の上面が光る
+    const sw = parts.find((q) => q.name === `switch${i}`);
+    if (sw) {
+      const on = !(sw.tint ?? 0);
+      flatBox(mb, { min: [sw.min[0] - 0.04, top, sw.min[2] - 0.04], max: [sw.max[0] + 0.04, top + 0.05, sw.max[2] + 0.04] }, () => hex('#cfc9bd'), 0.8, (f) => f !== 'bottom', 0.03);
+      const hz = (sw.min[2] + sw.max[2]) / 2;
+      flatBox(mb, { min: [sw.min[0], top + 0.05, sw.min[2]], max: [sw.max[0], sw.max[1] - (on ? 0 : 0.04), hz] }, () => (on ? hex('#e83a28') : hex('#7a2a22')), 0.8, (f) => f !== 'bottom' && (!on || f !== 'top'), 0.03);
+      flatBox(mb, { min: [sw.min[0], top + 0.05, hz], max: [sw.max[0], sw.max[1] - (on ? 0.05 : 0), sw.max[2]] }, () => (on ? hex('#c42a1e') : hex('#8a3026')), 0.8, (f) => f !== 'bottom', 0.03);
+      if (on) flatBox(emissive, { min: [sw.min[0] + 0.02, sw.max[1] - 0.001, sw.min[2] + 0.02], max: [sw.max[0] - 0.02, sw.max[1] + 0.005, hz - 0.02] }, () => hex('#ff5a3c'), 1, (f) => f === 'top');
+    }
+  }
+  // 差したプラグ（灰色の箱・刃は口の中）とそのコード：プラグの奥から床へ下り、濾過槽の右の壁を上ってポンプ室のポンプへ
+  const pl = parts.find((q) => q.name === 'plug');
+  const CORD = hex('#2c2e32');
+  if (pl) {
+    flatBox(mb, pl, (f) => (f === 'top' ? hex('#5a5d62') : hex('#46494e')), 0.75, (f) => f !== 'bottom', 0.05);
+    const px = (pl.min[0] + pl.max[0]) / 2, py = pl.max[1] - 0.12;
+    const cord: number[][] = [
+      [px, py, pl.min[2] + 0.02], [px, py - 0.05, pl.min[2] - 0.35], [px - 0.2, fl + 0.07, pl.min[2] - 0.9],
+      [SUMP.maxX + 0.25, fl + 0.07, -4.6], [SUMP.maxX + 0.1, fl + 0.5, -5.2], [SUMP.maxX + 0.1, SUMP.rimY + 0.15, -5.3],
+      [SUMP.maxX - 0.7, SUMP.rimY + 0.2, -5.3], [7.6, -9.0, -5.1],
+    ];
+    smoothTube(mb, cord, 0.07, (u) => mixRGB(CORD, hex('#5a5e66'), Math.max(0, u) * 0.6), 0.7, 8);
+  }
+  // 本体の電源コード：右の端から台の床を手前へ → 開いた扉から部屋の床へ下り、壁の方へ
+  const rf = ROOM.floorY + 0.08;
+  const pc: number[][] = [[P.x1 + 0.02, fl + 0.3, zc], [P.x1 + 0.5, fl + 0.08, zc + 0.6], [17.3, fl + 0.08, 8.0], [16.8, fl + 0.08, CABINET.maxZ - 0.5], [16.4, rf, CABINET.maxZ + 0.6], [14.0, rf, 15.5], [8.0, rf, 19.0]];
+  smoothTube(mb, pc, 0.075, (u) => mixRGB(hex('#e8e4da'), hex('#ffffff'), Math.max(0, u) * 0.5), 0.75, 8);
 }
 
 /** 管が砂を貫く所の穴の半径の、管の外径からの余白（砂の網の丸い穴と砂の断面の円筒が同じ円になるように共有する） */

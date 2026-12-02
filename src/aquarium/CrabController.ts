@@ -342,6 +342,8 @@ export class CrabController {
   }
   /** 砂の出入りの記録（自動検証・表示用）：掘って得た・容量を超えて捨てた（第 9 段階まで。もう増えない）・盛って使った量、空振り・盛れなかった回数、見直し（救済）の回数・戻した量・最後に見直した「手元にあるはずの量」 */
   readonly sandStats = { gained: 0, overflow: 0, spent: 0, places: 0, placeFails: 0, lastGain: 0, lastSpend: 0, measureMs: 0, maxMeasureMs: 0, audits: 0, rescued: 0, lastAudit: 0, auditMs: 0, fullBlocks: 0 };
+  /** カニ以外が削って、まだ地形へ戻していない砂の体積（滝の侵食。砂の見直しで手持ちに数えない）。main が決める */
+  sandElsewhere: () => number = () => 0;
   /** 盛った砂で埋めてはいけない物（仲間など。中心と半径）。main が決める */
   fillBlockers: () => { x: number; y: number; z: number; r: number }[] = () => [];
 
@@ -815,7 +817,8 @@ export class CrabController {
     if (w.dig.count === 0) return;
     this.sandStats.audits++;
     w.startSandAudit((v) => {
-      const expect = -v;
+      // （カニ以外が動かした砂（滝の侵食で削って、まだ置いていない分）は手持ちに数えない）
+      const expect = -v - this.sandElsewhere();
       this.sandStats.lastAudit = expect;
       const credit = expect - Math.max(0, this.sandHeld);
       if (credit > SAND.unit) {
@@ -1107,13 +1110,30 @@ export class CrabController {
           this.stepUps++;
         }
       }
+      // 歩いていて床と高い壁の隅へ押し付けている（2026-12-03）：隅では距離の勾配（数値微分）が床と壁の間の斜め上を向き、
+      // 毎フレーム体を少し持ち上げ → 下の吸着で戻す、を繰り返して体がカタカタ震えていた（濾過槽のかご・アクリルの仕切り・ガラス）。
+      // 越えられる段の高さ（STEP_TUNE.height）より上でも切り立っているなら（越えられない段・壁）、壁へは水平にだけ押し戻す
+      // （越えられる低い段・坂は従来どおり斜めに押し上げる）。越えられない段に当たったら、震えずにその場で止まる
+      const wallWalk = wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && !stepped;
+      const stepH = ST.height * this.radius * GROWTH_MUL.step;
       for (let it = 0; it < 4; it++) {
         const d = w.contactSolid(px, py, pz);
         if (d >= this.radius) break;
-        const n = w.contactNormal(px, py, pz);
+        let n = w.contactNormal(px, py, pz);
+        const h0 = Math.hypot(n[0], n[2]);
+        if (wallWalk && n[1] > 0.05 && n[1] < 0.97 && h0 > 0.2) {
+          const ex = n[0] / h0, ez = n[2] / h0, k = this.radius * 0.5;
+          const nw = w.contactNormal(px - ex * k, py - this.radius + stepH + 0.02, pz - ez * k);
+          const hw = Math.hypot(nw[0], nw[2]);
+          if (Math.abs(nw[1]) < 0.3 && hw > 0.5 && nw[0] * n[0] + nw[2] * n[2] > 0) n = [nw[0] / hw, 0, nw[2] / hw];
+          // 低い縁の先がすぐ塞がっている（体より細い管の口の下の縁など）：越えられる高さまで持ち上げても前へ進めないなら、縁に乗せずに水平に止める
+          else if (w.contactSolid(px - ex * this.radius * 0.25, py + stepH, pz - ez * this.radius * 0.25) < this.radius * 0.95) n = [ex, 0, ez];
+        }
         // ソフトシェル（GROWTH_MUL.squeeze）：壁・天井へは体を縮めて押し付けられる（狭い隙間・管を通れる）。床へは縮めない
         // （体全体を小さくするのではなく、狭い所を通る許容の幅を広げる）
-        const R = GROWTH_MUL.squeeze > 0 && n[1] < 0.5 ? this.radius * (1 - GROWTH_MUL.squeeze) : this.radius;
+        // （管の中を水に乗って運ばれている間は、下の内壁へも縮める：横向きの管で床側だけ縮めないと、上下から押し合って震えた）
+        // （縦の管の口の上：輪の縁に全周で触れると押し戻しは真上を向くが、体の真下は穴＝床ではない。そこへも縮めて口へ入れる）
+        const R = GROWTH_MUL.squeeze > 0 && (n[1] < 0.5 || ride || w.contactSolid(px, py - this.radius * 0.9, pz) > 0.06) ? this.radius * (1 - GROWTH_MUL.squeeze) : this.radius;
         if (d >= R) break;
         const push = R - d;
         px += n[0] * push;
@@ -1136,9 +1156,12 @@ export class CrabController {
       // （坂道：直前の床に沿って登る分の上向きの速さは残す。消すと毎フレーム坂へ食い込んで押し戻され、登りが遅くなっていた）
       if (ST.noBounce && wasGrounded && vyIn <= 0.5 && !this.swimming && !ride) {
         const slopeVy = gy0 > floorNY ? -(this.vx * gx0 + this.vz * gz0) / gy0 : 0;
-        const cap = Math.max(0, vyIn, slopeVy);
+        // （床に載ったままなら前のフレームの上向きの速さは引き継がない：重力の掛からない接地中に小さな上向きの速さが残り続け、
+        //   体がじわじわ浮いては吸着で戻る震えになっていた。2026-12-03）
+        const cap = this.grounded ? Math.max(0, slopeVy) : Math.max(0, vyIn, slopeVy);
         if (this.vy > cap) this.vy = cap;
       }
+      const slopeCap = gy0 > floorNY ? Math.max(0, -(this.vx * gx0 + this.vz * gz0) / gy0) : 0;
       // 段へ持ち上げたフレームは接地のまま（下の吸着で元の高さへ戻さない。戻すと段の縁で持ち上げと吸着を繰り返して登れなかった）
       if (stepped && !this.grounded) this.grounded = true;
       // 下り坂・段差：直前まで接地していて上へ跳んでいなければ、少し下の地面へ吸着する
@@ -1181,6 +1204,8 @@ export class CrabController {
           }
         }
       }
+      // （吸着・隅の処理で接地にしたときも、前のフレームの上向きの速さを引き継がない）
+      if (ST.noBounce && this.grounded && wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && this.vy > slopeCap) this.vy = slopeCap;
       // 登れない高い壁（ガラス・管・アクリル・高い箱）との隅：押し戻しの向きが床と壁の間（約 45°）になり、それを床の向きにして
       // 体が壁へ起き上がっていた → 体の傾きは壁から少し離れた足元の床の向きにする（登れる面・段（STEP_TUNE.height より低い）は従来どおり）
       if (this.grounded && !this.swimming && !ride) {
@@ -1655,7 +1680,9 @@ export class CrabController {
     let t = 0;
     for (let i = 0; i < 6; i++) {
       const dd = w.contactSolid(px, py + t, pz);
-      if (dd >= r - 0.0001) return t;
+      // （段の上面の高さまで上がっても少し先へ進めない＝口の縁の下側だけ低い管の入り口など：越えない。越えると持ち上げ → 押し戻し →
+      //   吸着を繰り返して震えていた。2026-12-03）
+      if (dd >= r - 0.0001) return w.contactSolid(px + ux * r * 0.25, top + r + 0.005, pz + uz * r * 0.25) < r * 0.95 ? 0 : t;
       t += r - dd + 0.0003;
       if (t > H) return 0;
     }
