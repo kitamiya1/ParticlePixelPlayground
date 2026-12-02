@@ -30,7 +30,8 @@ import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
 import { WormView } from './AquaWormView';
 import type { FreshLife, Critter } from './AquaFresh';
-import type { Prop, PropKind, PropSystem } from './AquaGrab';
+import { PROP_KIND, type Prop, type PropKind, type PropSystem } from './AquaGrab';
+import { GROWTH_TUNE } from './AquaGrowth';
 import type { AquariumMeshes, LightGrid } from './AquariumBuild';
 import { AquariumDigFx } from './AquariumDigFx';
 import type { Find } from './AquariumSpots';
@@ -42,6 +43,7 @@ import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
 import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
+import { FALL_TUNE } from './AquaFall';
 
 function triGeometry(m: TriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -63,12 +65,29 @@ attribute float aBone;
 uniform mat4 uBones[${CRAB_BONE_COUNT}];
 varying float vBone;
 #endif
+#ifdef SHED
+// 抜け殻：x = 甲羅の開き角（rad）、y = 甲羅と胴の切れ目の高さ、z = 前の蝶番の位置（体の座標の z）
+uniform vec4 uShed;
+varying float vLid;
+#endif
 varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vMisc;
 void main() {
   vec3 p = position, n = normal;
+#ifdef SHED
+  // 甲羅（胴のボーンの切れ目より上）は前の蝶番を軸に後ろが持ち上がる（後ろの隙間から中が空なのが見える）
+  vLid = 0.0;
+  if (aBone < 0.5 && p.y > uShed.y) {
+    vLid = 1.0;
+    float c = cos(uShed.x), s = sin(uShed.x);
+    float qz = p.z - uShed.z, qy = p.y - uShed.y;
+    p.z = uShed.z + qz * c + qy * s;
+    p.y = uShed.y + qy * c - qz * s;
+    n = vec3(n.x, n.y * c - n.z * s, n.z * c + n.y * s);
+  }
+#endif
 #ifdef USE_BONES
   vBone = aBone;
   mat4 bm = uBones[int(aBone + 0.5)];
@@ -108,7 +127,7 @@ float pppBeamLight(vec3 p) {
   return k;
 }
 #endif
-#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES)
+#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED)
 ${BAYER}
 #endif
 #ifdef CUTAWAY
@@ -125,8 +144,17 @@ uniform vec2 uCrabFade;
 uniform vec4 uCrabSoft;
 varying float vBone;
 #endif
+#ifdef SHED
+varying float vLid;
+#endif
 ${OCCLUDER_CUT_CHUNK}
 void main() {
+#ifdef SHED
+  // 甲羅と胴の切れ目をまたぐ三角形（開くと引き伸ばされる）は描かない＝殻の縁が開いて見える
+  if (vLid > 0.02 && vLid < 0.98) discard;
+  // 薄く軽い殻：ところどころ透かす（ディザ）
+  if (bayer4(gl_FragCoord.xy) < 0.13) discard;
+#endif
 #ifdef USE_BONES
   if (uCrabFade.x > 0.01) {
     float f = vBone > 0.5 && vBone < ${CRAB_BONE.fingerR + 0.5} ? uCrabFade.y : uCrabFade.x;
@@ -151,6 +179,13 @@ void main() {
   vec3 base = vColor;
 #ifdef USE_BONES
   if (uCrabSoft.w > 0.001) base = mix(base, uCrabSoft.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), uCrabSoft.w);
+#endif
+#ifdef SHED
+  // 殻の内側（裏面）：中身の無い薄い殻の、暗い琥珀色の内壁
+  if (!gl_FrontFacing) {
+    n = -n;
+    base = mix(base, vec3(0.4, 0.28, 0.18), 0.65) * 0.6;
+  }
 #endif
   // 画素ごとの細かな 3 段の明暗（砂粒・岩肌・甲羅の粒）。画素より細かくなる遠景では消す（ちらつき防止）
   vec3 fw = fwidth(vWorld);
@@ -498,6 +533,17 @@ export class AquariumRenderer {
   debugProps: readonly Prop[] = [];
   /** 遊びの中で後から出る物（食べ終えたカワニナの空の殻。AquaFresh.shells）。数は出す側が抑える */
   extraProps: readonly Prop[] = [];
+  /** いまのカニのメッシュ（三角形）と、それを作った大きさ（抜け殻の描画に写す） */
+  private crabTri: TriMesh;
+  crabMeshScale = 1;
+  /** 抜け殻の描画（挟める物 'molt' ごと）と、読み込んだ殻に使う姿勢（カニが立ち止まっているときに写しておく） */
+  private readonly shedViews = new Map<Prop, { mesh: THREE.Mesh; gScale: number; off: number; open: THREE.Vector4 }>();
+  private idleShed: { bones: THREE.Matrix4[]; gScale: number; off: number; tri: TriMesh } | null = null;
+  private idleShedT = 0;
+  /** 脱皮の途中は立ち止まった姿勢を写さない（main が決める） */
+  shedCapture = true;
+  /** 開発・自動検証用のカメラの位置と注視点（null = 通常） */
+  debugPose: { pos: [number, number, number]; target: [number, number, number] } | null = null;
   private readonly springs: { pos: [number, number, number]; scale: number; t: number }[] = [];
   private pearlT = 0;
   private readonly m4 = new THREE.Matrix4();
@@ -509,6 +555,11 @@ export class AquariumRenderer {
   private airStoneT = 0;
   private mouthT = 2;
   private fallSprayT = 0;
+  private fallBubbleT = 0;
+  private summitSprayT = 0;
+  /** 滝の帯（幅を変えたら作り直す） */
+  private fallMesh: THREE.Mesh | null = null;
+  private fallBuiltW = -1;
   private rippleSlot = 0;
   private readonly zero = new THREE.Vector2();
   readonly stats = { tris: 0, surfels: 0, bubbles: 0 };
@@ -594,7 +645,8 @@ export class AquariumRenderer {
       this.meshScene.add(m);
     }
     this.stats.tris += meshes.cabinetOuter.triCount + meshes.emissive.triCount;
-    this.crabMesh = new THREE.Mesh(triGeometry(crab), this.meshMaterial(true));
+    this.crabTri = crab;
+    this.crabMesh = new THREE.Mesh(this.acquireGeo(crab), this.meshMaterial(true));
     this.crabMesh.frustumCulled = false;
     this.crabMesh.matrixAutoUpdate = false;
     this.meshScene.add(this.crabMesh);
@@ -701,8 +753,8 @@ export class AquariumRenderer {
     });
 
     // 不透明の効果：滝・浮遊粒子・泡
-    this.fallMat = new THREE.ShaderMaterial({ vertexShader: fallVertex, fragmentShader: fallFragment, uniforms: { uTime: u.uTime, uLen: { value: 4 } }, side: THREE.DoubleSide });
-    this.fxScene.add(this.buildWaterfall());
+    this.fallMat = new THREE.ShaderMaterial({ vertexShader: fallVertex, fragmentShader: fallFragment, uniforms: { uTime: u.uTime, uLen: { value: 4 }, uFallFx: { value: new THREE.Vector4(1, 1, 1, 0) } }, side: THREE.DoubleSide });
+    this.rebuildWaterfall();
     this.fxObjs.motes = this.buildMotes();
     this.fxScene.add(this.fxObjs.motes);
     this.bubbleGeo = new THREE.BufferGeometry();
@@ -742,6 +794,8 @@ export class AquariumRenderer {
         uTime: u.uTime, uSunDir: u.uSunDir, uWaterY: u.uWaterY, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp,
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
         uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], 0.8) },
+        // 滝の着水点の波紋・乱れの強さと、泡の広がり（AquaFall の FALL_TUNE。0 なら従来どおり）
+        uFallFx: { value: new THREE.Vector2(1, 0.4) },
         // 縦穴式の排水口：水面に丸い穴（この中は水面を描かない）
         uDrain: { value: new THREE.Vector3(world.stand.drainAxis[0], world.stand.drainAxis[1], world.stand.mouthR) },
         uDrainRim: { value: world.stand.drainRim },
@@ -875,7 +929,7 @@ export class AquariumRenderer {
   }
 
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
-  private updateCreatures() {
+  private updateCreatures(crab: CrabController) {
     const L = this.life;
     this.fishMesh.count = Math.min(L.fish.length, this.fishMesh.instanceMatrix.count);
     this.shrimpMesh.count = Math.min(L.shrimp.length, this.shrimpMesh.instanceMatrix.count);
@@ -918,7 +972,14 @@ export class AquariumRenderer {
       bm.instanceMatrix.needsUpdate = ba.needsUpdate = bt.needsUpdate = true;
     }
     // 挟める物：位置・向き（四元数）・大きさ
+    this.updateShedViews(crab);
     for (const { mesh, list, kind } of this.propMeshes) {
+      // 抜け殻はカニのメッシュで描く（updateShedViews）
+      if (kind === 'molt') {
+        mesh.count = 0;
+        mesh.visible = false;
+        continue;
+      }
       const put = (p: Prop, i: number) => {
         this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
         this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(p.scale));
@@ -998,8 +1059,24 @@ export class AquariumRenderer {
     return m;
   }
 
-  /** 滝：崖の上を流れる帯（岩の上面に沿う）→ 落ち口から前へ飛び出して落ちる弧、を 1 本の帯にする */
-  private buildWaterfall(): THREE.Mesh {
+  /** 滝の帯を（幅が変わったら）作り直す */
+  private rebuildWaterfall() {
+    const W = Math.round(FALL_TUNE.width * 20) / 20;
+    if (W === this.fallBuiltW) return;
+    this.fallBuiltW = W;
+    if (this.fallMesh) {
+      this.fxScene.remove(this.fallMesh);
+      this.fallMesh.geometry.dispose();
+    }
+    this.fallMesh = this.buildWaterfall(W);
+    this.fxScene.add(this.fallMesh);
+  }
+
+  /**
+   * 滝：管の口から頂上の岩へ落ちる水 → 崖の上を流れる帯（岩の上面に沿う）→ 落ち口から前へ飛び出して落ちる弧、を 1 本の帯にする。
+   * wm = 幅の倍率（FALL_TUNE.width）。uv.y = 流れに沿った位置（0 = 管の口、1 = 滝壺）
+   */
+  private buildWaterfall(wm: number): THREE.Mesh {
     const w = this.world;
     const wf = w.waterfall;
     const [tx, ty, tz] = wf.top;
@@ -1042,7 +1119,8 @@ export class AquariumRenderer {
       const dl = Math.hypot(dx, dz) || 1;
       const ux = -dz / dl, uz = dx / dl;
       const falling = i >= streamN;
-      const width = wf.width * (falling ? 0.85 + 0.35 * ((i - streamN) / fallN) : 0.7);
+      // （管の口では管の太さ、岩の上で広がり、落ちながらさらに広がる）
+      const width = i < lead ? 0.6 + (wf.width * 0.7 * wm - 0.6) * (i / lead) : wf.width * wm * (falling ? 0.85 + 0.45 * ((i - streamN) / fallN) : 0.7);
       for (let c = 0; c <= cols; c++) {
         const k = c / cols - 0.5;
         pos.push(p[0] + ux * k * width, p[1], p[2] + uz * k * width);
@@ -1114,10 +1192,134 @@ export class AquariumRenderer {
   }
 
   setCrabMesh(mesh: TriMesh) {
-    const old = this.crabMesh.geometry;
-    this.crabMesh.geometry = triGeometry(mesh);
+    const oldTri = this.crabTri, old = this.crabMesh.geometry;
+    this.crabTri = mesh;
+    this.crabMesh.geometry = this.acquireGeo(mesh);
     this.stats.tris += mesh.triCount - (old.index?.count ?? 0) / 3;
-    old.dispose();
+    // （抜け殻が同じ形を使っていれば、その殻が消えるまで残る）
+    this.releaseGeo(oldTri);
+  }
+
+  // ---------------- 抜け殻（2026-12-03） ----------------
+  // 操作しているカニのメッシュ（三角形・色・ボーン番号）を、脱皮したときの姿勢（ボーンの行列の写し）で描く。
+  // 甲羅は前を軸に後ろが開き（SHED）、裏面は暗い内壁＝中が空。色は古い殻の色を残して淡い琥珀色へ寄せる（新しい白っぽい体と見分ける）。
+  // 位置・向きは挟める物（Prop：当たり判定は簡単な楕円体）に従う。保存から読み込んだ殻は、カニが立ち止まっていたときの姿勢で描く
+
+  /**
+   * いまのカニの姿勢を抜け殻用に写す（脱皮の開始で main が呼ぶ）。feetY = 足元の高さ、scale = いまのメッシュの大きさ（Prop.scale と同じ単位）。
+   * 返り値の pos / quat は抜け殻（Prop）を置く中心と向き
+   */
+  snapshotShed(feetY: number, scale: number): { pose: { bones: THREE.Matrix4[]; gScale: number; off: number; tri: TriMesh }; pos: [number, number, number]; quat: [number, number, number, number] } {
+    const root = this.rig.root;
+    const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    root.decompose(pos, q, sc);
+    const semiY = PROP_KIND.molt.semi[1] * scale;
+    // （殻の中心 = 足元から楕円体の半分の高さ。メッシュの根元はそこから off だけ上）
+    const off = Math.max(0, pos.y - feetY) - semiY;
+    const pose = { bones: this.rig.bones.map((m) => m.clone()), gScale: scale, off, tri: this.crabTri };
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    return { pose, pos: [pos.x - up.x * off, pos.y - up.y * off, pos.z - up.z * off], quat: [q.x, q.y, q.z, q.w] };
+  }
+
+  /** 抜け殻の描画を作る（同じ殻があれば作り直す）。open = 甲羅の開き角 */
+  setShedPose(prop: Prop, pose: { bones: THREE.Matrix4[]; gScale: number; off: number; tri: TriMesh }, open = GROWTH_TUNE.moltOpen) {
+    this.dropShedView(prop);
+    const mat = this.meshMaterial(true, { SHED: '' });
+    mat.side = THREE.DoubleSide;
+    // （脱皮の途中、同じ形の新しい体と重なる所は殻を手前に描く：体は殻の中にいるように見える）
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -1;
+    mat.polygonOffsetUnits = -2;
+    const sc = GROWTH_TUNE.shedColor;
+    mat.uniforms.uBones = { value: pose.bones };
+    mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
+    mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, GROWTH_TUNE.shedTint) };
+    const open4 = new THREE.Vector4(open, 0, 0, 0);
+    // 切れ目の高さ・蝶番：胴のボーンの頂点の高さの範囲の 52% の所・前後の長さの前寄り
+    let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    const T = pose.tri;
+    if (T.bone) for (let i = 0; i < T.bone.length; i++) {
+      if (T.bone[i] > 0.5) continue;
+      const y = T.pos[i * 3 + 1], z = T.pos[i * 3 + 2];
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    if (Number.isFinite(y0)) open4.set(open, y0 + (y1 - y0) * 0.52, z0 + (z1 - z0) * 0.78, 0);
+    mat.uniforms.uShed = { value: open4 };
+    const mesh = new THREE.Mesh(this.acquireGeo(T), mat);
+    mesh.userData.tri = T;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    this.meshScene.add(mesh);
+    this.shedViews.set(prop, { mesh, gScale: pose.gScale, off: pose.off, open: open4 });
+  }
+
+  /** 抜け殻の甲羅の開き角（脱皮の演出で少しずつ開く） */
+  setShedOpen(prop: Prop, open: number) {
+    const v = this.shedViews.get(prop);
+    if (v) v.open.x = open;
+  }
+
+  private dropShedView(prop: Prop) {
+    const v = this.shedViews.get(prop);
+    if (!v) return;
+    this.meshScene.remove(v.mesh);
+    this.releaseGeo(v.mesh.userData.tri as TriMesh);
+    (v.mesh.material as THREE.Material).dispose();
+    this.shedViews.delete(prop);
+  }
+
+  private readonly shedSeen = new Set<Prop>();
+
+  /** 抜け殻の描画を、挟める物の位置・向き・大きさに合わせる（無くなった殻は消し、姿勢の無い殻は立ち止まった姿勢で作る） */
+  private updateShedViews(crab: CrabController) {
+    // 立ち止まっている姿勢を写しておく（読み込んだ殻用。1 秒に 1 回）
+    this.idleShedT -= 1 / 60;
+    if (this.shedCapture && this.idleShedT <= 0 && crab.grounded && !crab.climbing && crab.speed < 0.05 && crab.submerged >= 0) {
+      this.idleShedT = 1;
+      this.idleShed = this.snapshotShed(crab.y, this.crabMeshScale).pose;
+    }
+    const seen = this.shedSeen;
+    seen.clear();
+    const take = (p: Prop) => {
+      if (p.kind === 'molt') seen.add(p);
+    };
+    for (const { list, kind } of this.propMeshes) if (kind === 'molt') list.forEach(take);
+    this.extraProps.forEach(take);
+    for (const p of [...this.shedViews.keys()]) if (!seen.has(p)) this.dropShedView(p);
+    for (const p of seen) {
+      let v = this.shedViews.get(p);
+      if (!v) {
+        const pose = this.idleShed ?? this.snapshotShed(crab.y, this.crabMeshScale).pose;
+        // （写しの三角形がいまのカニの形なら、カニの形が変わっても残るよう写しの形を作る）
+        this.setShedPose(p, pose, GROWTH_TUNE.moltOpen);
+        v = this.shedViews.get(p)!;
+      }
+      const k = p.scale / Math.max(1e-3, v.gScale);
+      this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
+      this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(k));
+      v.mesh.matrix.copy(this.m4).multiply(this.shedOff.makeTranslation(0, v.off, 0));
+      v.mesh.matrixWorld.copy(v.mesh.matrix);
+    }
+    this.s4.setScalar(1);
+  }
+
+  private readonly shedOff = new THREE.Matrix4();
+  /** カニの三角形ごとの GPU の形（カニ本体と抜け殻で同じ形を使い回す。使う物が無くなったら捨てる） */
+  private readonly geoCache = new Map<TriMesh, { geo: THREE.BufferGeometry; refs: number }>();
+  private acquireGeo(t: TriMesh): THREE.BufferGeometry {
+    let e = this.geoCache.get(t);
+    if (!e) this.geoCache.set(t, (e = { geo: triGeometry(t), refs: 0 }));
+    e.refs++;
+    return e.geo;
+  }
+  private releaseGeo(t: TriMesh) {
+    const e = this.geoCache.get(t);
+    if (!e || --e.refs > 0) return;
+    e.geo.dispose();
+    this.geoCache.delete(t);
   }
 
   setSize(w: number, h: number) {
@@ -1275,13 +1477,46 @@ export class AquariumRenderer {
         this.spawn(0, crab.x + fx, crab.y + 0.16, crab.z + fz, 2 + Math.floor(Math.random() * 3), 0.02, 0.025, 0.9);
       }
     }
-    // 滝壺：しぶきと泡
-    this.fallSprayT -= dt;
-    if (this.fallSprayT < 0) {
-      this.fallSprayT = 0.05;
-      const [x, , z] = this.world.waterfall.bottom;
-      this.spawn(1, x, wl + 0.02, z, 1, 0.3, 0.04, 2.2);
-      this.spawn(0, x, wl - 0.25, z, 1, 0.35, 0.035, 0.6);
+    // 滝壺：しぶき（落ちる水の幅に散る）・巻き込まれて深く潜ってから浮かび上がる泡・頂上の岩に当たる水しぶき（FALL_TUNE）
+    {
+      const FT = FALL_TUNE, wf = this.world.waterfall;
+      this.rebuildWaterfall();
+      const fl = Math.max(0, FT.flow);
+      this.fallMat.uniforms.uFallFx.value.set(FT.speed, FT.foam, Math.min(1.6, fl), 0);
+      const wu = this.waterMat.uniforms.uFallFx.value as THREE.Vector2;
+      wu.set(FT.ripple * Math.min(1.5, fl), 0.4 + 0.5 * FT.foam * Math.min(1.5, fl) * FT.width / 1.5);
+      const [x, , z] = wf.bottom;
+      const spread = 0.3 * FT.width;
+      const sprayRate = FT.spray * fl * this.particles;
+      if (sprayRate > 0.01) {
+        this.fallSprayT -= dt;
+        while (this.fallSprayT < 0) {
+          this.fallSprayT += 0.035 / sprayRate;
+          this.spawn(1, x, wl + 0.02, z, 1, spread, 0.04 + Math.random() * 0.03, 2.4 + Math.random() * 1.2);
+        }
+      }
+      const bubRate = FT.bubbles * fl * this.particles;
+      if (bubRate > 0.01) {
+        this.fallBubbleT -= dt;
+        // 水面から砂の上までのどこか（深いほど少なく）へ巻き込まれた泡が、そこから浮かび上がる
+        const floor = this.world.groundAt(x, z);
+        while (this.fallBubbleT < 0) {
+          this.fallBubbleT += 0.03 / bubRate;
+          const d = Math.pow(Math.random(), 1.6) * Math.max(0.2, wl - floor - 0.25);
+          this.spawn(0, x, wl - 0.15 - d, z, 1, spread * 1.3, 0.022 + Math.random() * 0.035, 0.5 + Math.random() * 0.6);
+        }
+      }
+      // 管の口から頂上の岩へ落ちる所の小さなしぶき（空気中：水面の下限が無いので重力で落ちて消える）
+      if (fl > 0.01 && FT.spray > 0.01) {
+        this.summitSprayT -= dt;
+        if (this.summitSprayT < 0) {
+          this.summitSprayT = 0.09 / (FT.spray * fl * this.particles);
+          const [sx, sz] = wf.source;
+          let sy = wf.outlet[1] - 0.6;
+          for (let y = wf.outlet[1] - 0.3; y > wf.top[1]; y -= 0.05) if (this.world.solid(sx, y, sz) < 0) { sy = y + 0.05; break; }
+          this.spawn(1, sx, sy, sz, 1, 0.2, 0.03, 1.4);
+        }
+      }
     }
     const pos = this.bubbleGeo.getAttribute('position') as THREE.BufferAttribute;
     const size = this.bubbleGeo.getAttribute('aSize') as THREE.BufferAttribute;
@@ -1352,7 +1587,7 @@ export class AquariumRenderer {
 
     this.handleEvents(crab.drainEvents(), crab, time);
     this.updateBubbles(dt, crab);
-    this.updateCreatures();
+    this.updateCreatures(crab);
     this.worms?.update(time);
     this.digFx.update(dt, crab);
     this.stats.tris = this.baseTris + this.digFx.stats.tris - this.digFx.stats.hiddenTris;
@@ -1377,7 +1612,8 @@ export class AquariumRenderer {
 
     // カメラ（低解像度ターゲットの大きさ = キャンバス + 余白。透視投影なので画素スナップのずれは 0）
     const c = this.camera;
-    const pose = cam.pose;
+    // （開発・自動検証用：決めた位置から見る。null なら通常のカメラ）
+    const pose = this.debugPose ? { ...cam.pose, pos: this.debugPose.pos, target: this.debugPose.target } : cam.pose;
     // 縦長の画面（スマホの縦持ち）では縦の画角を広げ、横に見える範囲が横長の画面と同じくらいになるようにする
     const aspect = p.canvasLowW / p.canvasLowH;
     const wide = 1.3;

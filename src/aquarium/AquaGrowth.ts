@@ -9,7 +9,9 @@
 // - 脱皮の直後はソフトシェル（soft = 1 → 時間で 0 へ硬化）：体が白っぽく淡い色になり、狭い所で体を縮められる（当たり判定の
 //   壁・天井への押し戻しの半径を squeeze だけ小さくする。体全体は縮めない）。濾過槽の中・濾過槽へつながる管の中では硬化が止まる
 //   （濾過槽で脱皮して大きくなっても、柔らかいうちに管を通って帰れる）。ソフトシェルの間は次の脱皮はできない。
-// - 管（排水管・給水管）を通れるかは、体の半径 ×（1 − 柔らかさ × squeeze）と GROWTH_TUNE.pipeR を比べる（passRadius）。
+// - 管（排水管・滝へ戻る管・給水管）を通れるかは、管の内径（AquariumStand の PIPE_R）と体の当たり判定の球で自然に決まる
+//   （2026-12-03：見えない格子をやめた）。柔らかい間は壁・天井へ体を縮められるので、体の半径 ×（1 − 柔らかさ × squeeze）（passRadius）が
+//   内径より小さければ通れる。濾過槽への入り口（排水管）より帰り道（滝へ戻る管）を太くして、濾過槽で脱皮しても柔らかいうちに帰れる。
 
 /** 能力（進化で得る。保存する）。標準はどちらも無し */
 export const ABILITY = { landJump: false, sandBridge: false };
@@ -22,21 +24,22 @@ export const ABILITY_LABEL: Record<AbilityKey, string> = { landJump: '地上ジ�
  * - moltTime：脱皮の演出の長さ（秒）・softTime：ソフトシェルが硬くなるまで（秒）
  * - squeeze：柔らかさ（狭い所で体を縮められる割合。当たり判定の壁・天井への押し戻しの半径に掛ける）
  * - softColor / softTint：ソフトシェルの色と、その色へ寄せる強さ（硬化につれて元の色へ戻る）
- * - pipeR：管を通れる体の半径（m。体の半径 ×（1 − 柔らかさ × squeeze）がこれ以下なら通れる）
  * - sandCap0：初期の砂の所持上限（体積。1 杯 = 0.05）・sandRate：脱皮 1 回あたりの所持上限の倍率
  * - speedRate / gripRate / digRate / stepRate：脱皮 1 回あたりの倍率（移動の速さ・握る力（運ぶ力）・掘る / 盛る届く距離・段を越える高さ）。
  *   ハサミの届く距離・当たり判定・IK・接地は体の大きさそのもの（形の拡大）で変わる。stepRate は体の半径に比例する分に掛ける追加分
  * - waterJump：水中ジャンプの強さ（従来に対する割合）・swimTime：泳げる時間（秒。従来 2.6）・swimSpeed：泳ぐ速さ（従来に対する割合）
  * - shedMax：残しておく抜け殻の数（越えたら挟んでいないいちばん古い殻を消す）
+ * - shedColor / shedTint：抜け殻の色（古い殻の色をこの色へ寄せる強さ。新しい白っぽい体と見分ける）
+ * - moltOpen：抜け殻の甲羅の後ろが開く角度（rad）・moltPull：脱皮で古い殻から後ろへ抜け出す速さ（倍率）
+ *   脱皮の流れ（moltTime の割合）：身を低くして体を揺する 0〜0.18 → 甲羅の後ろが開く 0.18〜0.4 → 後ろへ抜け出す 0.34〜0.84 → 大きくなる 0.84〜1
  */
 export const GROWTH_TUNE = {
   sizeStep: 0.12,
-  moltTime: 4.0,
+  moltTime: 6.0,
   softTime: 240,
   squeeze: 0.2,
   softColor: 0xf3ead9,
   softTint: 0.72,
-  pipeR: 0.31,
   sandCap0: 2.5,
   sandRate: 1.4,
   speedRate: 1.04,
@@ -47,6 +50,10 @@ export const GROWTH_TUNE = {
   swimTime: 1.5,
   swimSpeed: 0.85,
   shedMax: 3,
+  shedColor: 0xe6c49a,
+  shedTint: 0.42,
+  moltOpen: 0.5,
+  moltPull: 1,
 };
 
 /** 栄養の段階（累積の栄養。暫定）：これに届くと次の脱皮ができる */

@@ -1060,6 +1060,19 @@ export class DigField {
   }
 
   /**
+   * 球の空洞を 1 つ足す（滝の水が着水点の砂をえぐる：AquaFall。カニのかき出しの続き（session）とは別。2026-12-03）。
+   * 上限（DIG.maxPrims）なら何もしない。返り値 = 足したか
+   */
+  carveSphere(c: V3, r: number): boolean {
+    if (this.prims.length >= DIG.maxPrims) return false;
+    const keep = this.session;
+    this.add(c, c, Math.min(r, DIG.rMax), false);
+    // （カニが掘っている途中なら、その続きを切らない）
+    if (keep.last >= 0) this.session = keep;
+    return true;
+  }
+
+  /**
    * 1 回のかき出し。o = 体の中心、dir = 掘る向き（単位）、tHit = o から dir へ最初に当たった砂までの距離（届かなければ null）、
    * now = 時刻（秒）、floorMin = 空洞の床をこれより下げない高さ。続けて掘っている間は半径が広がり、直前の空洞を伸ばす。
    * 届かなくても直前の空洞を太らせる

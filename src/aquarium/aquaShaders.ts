@@ -25,6 +25,7 @@ uniform vec3 uWaterFog;
 uniform vec4 uRipple;   // x, z, 開始時刻, 強さ
 uniform vec4 uRipple2;
 uniform vec3 uFall;     // 滝壺の x, z, 半径
+uniform vec2 uFallFx;   // 滝壺の波紋・乱れの強さ, 泡の広がり（半径に 1 + y を掛ける。どちらも 0 = 従来）
 uniform vec3 uCharPos;
 uniform vec3 uDrain;    // 排水口の x, z, 水面の穴の半径（0 なら無し）
 uniform float uDrainRim; // 管の口の高さ（漏斗の暗さ）
@@ -59,13 +60,24 @@ void main() {
   // カニが水面近くを動くと小さな波紋
   float cd = length(vWorld.xz - uCharPos.xz);
   rp += sin(cd * 16.0 - uTime * 7.0) * exp(-cd * 3.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, abs(uCharPos.y + 0.24 - uWaterY)));
+  // 滝の着水点：絶えず広がる同心の波紋と、落ちる水に叩かれて乱れる水面（泡の輪の外へ向かって弱まる）
+  float fd = length(vWorld.xz - uFall.xy);
+  float fr = uFall.z * (1.0 + uFallFx.y);
+  if (uFallFx.x > 0.0) {
+    float fa = atan(vWorld.z - uFall.y, vWorld.x - uFall.x);
+    float rings = sin(fd * 10.0 - uTime * 9.0) * 0.55 + sin(fd * 17.0 - uTime * 13.0 + fa * 2.0) * 0.3;
+    float chop = sin(vWorld.x * 23.0 + uTime * 17.0) * sin(vWorld.z * 19.0 - uTime * 15.0);
+    rp += uFallFx.x * (rings * exp(-max(fd - fr * 0.5, 0.0) * 0.9) + chop * 1.2 * (1.0 - smoothstep(fr * 0.3, fr * 1.1, fd)));
+  }
   vec3 n = normalize(vec3(-g.x - rp * 0.25, 1.0, -g.y - rp * 0.25));
   float shimmer = 0.5 + 0.5 * sin(dot(vWorld.xz, vec2(3.1, 2.3)) + g.x * 40.0 + uTime);
   vec3 col;
   float a;
   // 滝壺の泡
-  float fd = length(vWorld.xz - uFall.xy);
-  float foam = (1.0 - smoothstep(uFall.z * 0.3, uFall.z, fd + (sin(atan(vWorld.z - uFall.y, vWorld.x - uFall.x) * 7.0 + uTime * 3.0) * 0.12)));
+  float fang = atan(vWorld.z - uFall.y, vWorld.x - uFall.x);
+  float foam = (1.0 - smoothstep(fr * 0.3, fr, fd + sin(fang * 7.0 + uTime * 3.0) * 0.12 * (1.0 + uFallFx.y) + sin(fang * 13.0 - uTime * 5.0) * 0.06 * uFallFx.y));
+  // （泡の輪の外側へ流れていく白い筋：まだらに切れる）
+  if (uFallFx.y > 0.0) foam = max(foam, step(0.72, sin(fd * 6.0 - uTime * 2.4 + sin(fang * 5.0) * 1.5)) * (1.0 - smoothstep(fr, fr * 1.9, fd)) * 0.55);
   if (!below) {
     float cosV = max(dot(n, V), 0.0);
     float fres = 0.04 + 0.96 * pow(1.0 - cosV, 5.0);
@@ -245,19 +257,29 @@ void main() {
 export const fallFragment = /* glsl */ `
 uniform float uTime;
 uniform float uLen;
+uniform vec4 uFallFx; // 流れる速さの倍率, 白く泡立つ量, 水量（0〜1.6）, 未使用
 varying vec2 vUv;
 varying vec3 vWorld;
 ${BAYER}
 float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 void main() {
   float w = vUv.x * 2.0 - 1.0;
-  float col = floor((w * 0.5 + 0.5) * 9.0);
+  // 細い筋（列）ごとに速さと位相を変える：速い筋・遅い筋が重なって流れ落ちる
+  float col = floor((w * 0.5 + 0.5) * 13.0);
   float hh = h1(col + 3.0);
-  float s = fract(vUv.y * uLen * 1.4 - uTime * (1.8 + hh * 1.2) + hh * 5.0);
-  float cover = 0.92 - abs(w) * 0.55 - (1.0 - smoothstep(0.0, 0.08, vUv.y)) * 0.3;
-  if (bayer4(gl_FragCoord.xy) > cover) discard;
-  vec3 c = mix(vec3(0.55, 0.8, 0.86), vec3(0.95, 0.99, 1.0), step(0.55, s));
-  c *= 0.85 + 0.15 * step(0.0, w);
+  float t = uTime * uFallFx.x;
+  float s = fract(vUv.y * uLen * 1.4 - t * (2.2 + hh * 1.6) + hh * 5.0);
+  float s2 = fract(vUv.y * uLen * 2.9 - t * (3.1 + hh * 2.0) + hh * 11.0);
+  // 水量：多いほど帯が詰まる（縁はまばらにしぶく）。管の口・頂上の岩・滝壺の近くは白く泡立つ
+  float fl = clamp(uFallFx.z, 0.0, 1.6);
+  float edge = abs(w);
+  float cover = (0.8 + 0.25 * fl) - edge * edge * (0.75 - 0.2 * fl) - (1.0 - smoothstep(0.0, 0.05, vUv.y)) * 0.25;
+  cover -= step(0.5, edge) * (1.0 - step(0.35, h1(floor(vWorld.y * 9.0) + col))) * 0.35;
+  if (fl <= 0.001 || bayer4(gl_FragCoord.xy) > cover) discard;
+  float white = uFallFx.y * (smoothstep(0.86, 1.0, vUv.y) * 1.3 + (1.0 - smoothstep(0.0, 0.06, vUv.y)) * 0.8 + edge * 0.5);
+  float hi = step(0.55 - 0.25 * clamp(uFallFx.y, 0.0, 1.5), s) + step(0.8, s2) * 0.6;
+  vec3 c = mix(vec3(0.5, 0.76, 0.84), vec3(0.95, 0.99, 1.0), clamp(hi + white, 0.0, 1.0));
+  c *= 0.82 + 0.18 * step(0.0, w);
   gl_FragColor = vec4(c, 1.0);
 }
 `;

@@ -2,6 +2,9 @@
 // 位置関係（上から）：水槽本体（y 0〜13）→ 底板・台の天板（y -1〜0）→ 水槽台の箱（y -12〜-1）の中に濾過槽 → 部屋の床（y -12）。
 // - 排水管（drain）：水面の少し下に開いた縦穴（透明な管の上端）から真下へ。水槽の底・台の天板を貫いて濾過槽の落水室へ。
 // - 給水管（ret）：ポンプ室の吸い込み口 → ポンプ → 台の中を回って天板・水槽の底を貫き、水槽の奥の水中へ吐き出す。
+// - 滝へ戻る管（fall。2026-12-03）：ポンプ室の別の吸い込み口 → 台の中を奥へ → 天板を貫いて水槽の裏を立ち上がり、ガラスの上を越えて
+//   滝の頂上の上で下へ開く。濾過槽の水はここを通って滝になり水槽へ戻る。カニが濾過槽から水槽へ帰る道（管の中は給水管と同じ区画 'return'）。
+// - 管を通れるかは、管の内径とカニの体（当たり判定の球）の大きさだけで決まる（見えない格子は無い）：PIPE_R。
 // - 濾過槽：落水室 →（下をくぐる仕切り）→ スポンジ室 →（越流の仕切り）→ ろ材室 →（越流・水位差）→ ポンプ室。
 // 当たり判定はすべて距離関数（箱・円柱・管）で、AquariumWorld.contactSolid が水槽の中身と合わせて使う。
 // 見た目は AquariumStandBuild（三角形）と AquariumPlumbingFx（透明な管・水面・水流）が、この定義から作る。
@@ -10,6 +13,14 @@ import { clamp } from '../core/math';
 import { TANK } from './aquaConst';
 
 export type Vec3 = [number, number, number];
+
+/**
+ * 管の内径（2026-12-03）。カニの当たり判定の球の半径がこれより小さければ通れる（ソフトシェルは壁・天井へは体を縮められる：GROWTH_MUL.squeeze）
+ * - drain：水槽 → 濾過槽の入り口。小さい体だけが通れる（脱皮 2 回まで。柔らかければ 4 回目まで）
+ * - fall：濾過槽 → 滝の頂上の帰り道。入り口より太い（濾過槽の中で脱皮して大きくなっても、柔らかいうちに帰れる。最後の段階でも柔らかければ通れる）
+ * - ret：給水管（水中の吐き出し口へ。従来の太さ）
+ */
+export const PIPE_R = { drain: 0.31, fall: 0.36, ret: 0.42 } as const;
 
 /** カニのいる区画（カメラ・表示・水の判定に使う） */
 export type Region = 'tank' | 'drain' | 'return' | 'sump' | 'stand' | 'room';
@@ -96,8 +107,14 @@ export interface Box {
   max: Vec3;
 }
 
+/**
+ * スイッチ付きの電源タップ（水槽台の中の床。ポンプ室の右のアクリル越し・開いた扉から見える）：範囲・床の高さ・本体の高さ・
+ * 口の数と間隔・プラグを差した口・切ってある口
+ */
+export const POWER_STRIP = { x0: 10.2, x1: 17.4, z0: 2.7, z1: 3.75, y0: -11.6, h: 0.62, n: 4, pitch: 1.8, plug: 1, off: [3] as number[] } as const;
+
 /** 見た目の種類（AquariumStandBuild が色・作りを決める） */
-export type PartLook = 'cabinet' | 'door' | 'sponge' | 'wool' | 'basket' | 'pump' | 'box' | 'bucket' | 'rug' | 'book' | 'can' | 'rack' | 'bag' | 'strip' | 'switch' | 'cord' | 'sand2' | 'rock2';
+export type PartLook = 'cabinet' | 'door' | 'sponge' | 'wool' | 'basket' | 'pump' | 'box' | 'bucket' | 'rug' | 'book' | 'can' | 'rack' | 'bag' | 'strip' | 'switch' | 'plug' | 'sand2' | 'rock2';
 
 export interface BoxPart extends Box {
   look: PartLook;
@@ -355,19 +372,20 @@ export class AquaStand {
   /** ポンプの外箱（給水管の中だけ削る） */
   readonly pumpHousing: Box;
   /**
-   * 滝の水を戻す管（不透明・つるつるの灰色の管。2026-12-02）：水槽の裏から立ち上がってガラスの上を越え、滝の岩の頂上の上で
-   * 下を向いて開く（管から出た水が岩を伝って水槽へ戻る滝）。中は細くてカニは入れない。当たり判定はある（上に乗れば足場）が、
-   * 登れる面（climbSolid）には入れない（つるつるで、ふつうの壁登りでは登れない）。管の上は裏の棚（エサの袋）へ続く
+   * 滝へ戻る管（透明でつるつるの管。2026-12-03）：ポンプ室の吸い込み口から台の中を奥へ → 天板を貫いて水槽の裏を立ち上がり、
+   * ガラスの上を越えて滝の頂上の上で下を向いて開く（管から出た水が岩を伝って水槽へ戻る滝）。カニの帰り道（中は水に乗って運ばれる）。
+   * 外側は当たり判定がある（上に乗れば足場）が、登れる面（climbSolid）には入れない（つるつるで、ふつうの壁登りでは登れない）。
+   * 管の上は裏の棚（エサの袋）へ続く（将来の探索の道）
    */
   readonly fall: Pipe;
   /** 別の水槽（部屋の奥。眺めるだけの透明な板）と、その水面の高さ */
   readonly tank2Glass: Box[] = [];
   readonly tank2Level = 6.2;
   /**
-   * 管の口の格子（体が大きくて管を通れないときだけ閉じる：main が毎フレーム決める）。閉じている間は当たり判定に薄い円板が入り、
-   * 排水口の渦・吸い込み口の流れも弱くなる（大きなカニが口をふさぐ）
+   * 大きなカニが管の口をふさいでいる（体が管の内径より大きい：main が毎フレーム決める）。当たり判定は変えない（体が口の縁・内壁に
+   * 引っかかるのは管の形そのもの）。ふさいでいる間は排水口の渦・吸い込み口の流れを弱める（口へ押し付け続けて震えない）
    */
-  readonly gate = { drain: false, ret: false };
+  readonly gate = { drain: false, ret: false, fall: false };
   private readonly deckBoard: Box;
   private readonly deckPlate: Box;
 
@@ -376,8 +394,8 @@ export class AquaStand {
     const dx = -6.5, dz = 5.6;
     this.drainAxis = [dx, dz];
     this.drainRim = TANK.waterY - 0.85;
-    // （内径：小さいカニだけが通れる太さ。通れるかは体の大きさで決める：gate・GROWTH_TUNE.pipeR）
-    this.drain = new Pipe('drain', [[dx, this.drainRim, dz], [dx, -8.1, dz]], 0.42, 0.08);
+    // （内径：小さいカニだけが通れる太さ。通れるかは管の内径と体の大きさで決まる：PIPE_R）
+    this.drain = new Pipe('drain', [[dx, this.drainRim, dz], [dx, -8.1, dz]], PIPE_R.drain, 0.08);
     // 吸い込み口（ポンプ室の床ぎわ、手前 +z を向く）→ ポンプ → 上へ → 台の中を奥・左へ → 天板と水槽の底を貫いて上へ → 手前へ吐き出す
     const fy = SUMP.floorTop + 0.5;
     const retPts: Vec3[] = [
@@ -389,10 +407,16 @@ export class AquaStand {
       [1.5, TANK.waterY - 0.95, -9.3],
       [1.5, TANK.waterY - 0.95, -8.2],
     ];
-    this.ret = new Pipe('return', retPts, 0.42, 0.07, 0.9);
-    // 滝の水を戻す管：台の天板の奥（水槽の裏）から上へ → ガラスの上を越えて手前へ → 滝の岩の頂上の上で下へ向いて開く
-    const fx = 8.6, fz0 = -11.0, fyTop = 14.15;
-    this.fall = new Pipe('fall', [[fx, DECK.boardTop, fz0], [fx, fyTop, fz0], [fx, fyTop, -9.25], [fx, 12.85, -9.25]], 0.18, 0.1, 0.45);
+    this.ret = new Pipe('return', retPts, PIPE_R.ret, 0.07, 0.9);
+    // 滝へ戻る管：ポンプ室の床ぎわの吸い込み口（手前 +z を向く。下の内壁が床とほぼ同じ高さ）→ 上へ（濾過槽の開いた上を、上縁のつばの内側で抜ける）→
+    // 台の中を奥へ → 水槽の裏で天板・台の奥の板を貫いて上へ → ガラスの上を越えて手前へ → 滝の岩の頂上の上で下へ向いて開く（口の位置は従来どおり）
+    const fx = 8.6, fz0 = -10.9, fyTop = 14.15, fi = 7.2, fiy = SUMP.floorTop + PIPE_R.fall + 0.06;
+    // （台の中の横の区間の高さ：給水管の曲がり角の上を越え、台の天板の下に収まる）
+    const hy = -1.75;
+    this.fall = new Pipe('fall', [
+      [fi, fiy, -1.3], [fi, fiy, -2.3], [fi, hy, -2.3], [fi, hy, fz0], [fx, hy, fz0],
+      [fx, fyTop, fz0], [fx, fyTop, -9.25], [fx, 12.85, -9.25],
+    ], PIPE_R.fall, 0.08, 0.45);
     this.outlet = retPts[retPts.length - 1];
     this.outletDir = [0, 0, 1];
     this.columns = [
@@ -478,6 +502,14 @@ export class AquaStand {
     put('basket', 'basket3', box(2.5, ft, 3.4, 3.9, -8.44, 7.0));
     for (let i = 1; i <= 5; i++) put('basket', i === 5 ? 'basket4' : `basket3_${i}`, box(2.5, -8.44, 3.4 + i * 0.6, 3.9, -8.44 + i * 0.24, 7.0));
     put('basket', 'basket5', box(-0.4, ft, -6.8, 3.9, -10.0, -3.0));
+    // 帰り道の段（2026-12-03）：越流の仕切りを、どの大きさの体でも越えられるように（ポンプ室の滝へ戻る管の吸い込み口へ行ける）。
+    // 泳いで足が届く高さ（水面 − いちばん大きな体の半径より下）に最初の段を置き、そこから越えられる段の高さ（いちばん小さな体）より
+    // 低い段で仕切りの上まで上る。外へ出る段（basket3_n：成長で越える）とは別
+    put('wool', 'wool2', box(-1.3, -8.1, -0.6, -0.6, -7.97, 4.2), 1);
+    put('wool', 'wool3', box(-0.92, -7.97, -0.6, -0.6, -7.84, 4.2));
+    put('basket', 'basketR1', box(2.2, ft, -2.9, 3.9, -8.36, 3.2));
+    put('basket', 'basketR2', box(2.85, -8.36, -2.9, 3.9, -8.21, 3.2));
+    put('basket', 'basketR3', box(3.45, -8.21, -2.9, 3.9, -8.06, 3.2));
     // ポンプ室：給水管の付け根のポンプ（外箱）とモーター
     this.pumpHousing = box(5.75, ft, -5.85, 7.45, -9.1, -4.15);
     put('pump', 'pump', this.pumpHousing);
@@ -501,13 +533,24 @@ export class AquaStand {
     put('rack', 'rackTop', box(rk.x0, rk.top - 0.3, rk.z0, rk.x1, rk.top, rk.z1));
     put('rack', 'rackMid', box(rk.x0, 4.7, rk.z0, rk.x1, 5.0, rk.z1));
     for (const [x, z] of [[rk.x0, rk.z0], [rk.x1 - 0.4, rk.z0], [rk.x0, rk.z1 - 0.4], [rk.x1 - 0.4, rk.z1 - 0.4]] as const) put('rack', 'rackPost', box(x, fl, z, x + 0.4, rk.top - 0.3, z + 0.4));
-    put('bag', 'foodBag', box(3.2, rk.top, -15.2, 6.4, rk.top + 3.4, -12.6));
-    put('bag', 'foodBagTop', box(3.4, rk.top + 3.4, -14.6, 6.2, rk.top + 3.9, -13.2), 1);
+    // （袋の形は AquariumStandBuild の foodBag：ふくらんだ袋・上の封・魚の絵。当たり判定はこの箱。絵は水槽の側 +z を向く）
+    put('bag', 'foodBag', box(3.2, rk.top, -14.5, 6.4, rk.top + 3.9, -13.2));
     put('box', 'rackBox', box(10.5, 5.0, -16.0, 14.5, 7.4, -12.4), 1);
-    // スイッチ付きの電源タップ：水槽台の開いた扉の前の床（濾過槽のアクリル越しに見える）。コードは台の中へ
-    put('strip', 'powerStrip', box(11.0, fl, 14.0, 16.4, fl + 0.55, 15.3));
-    for (let i = 0; i < 4; i++) put('switch', 'switch', box(11.5 + i * 1.2, fl + 0.55, 14.3, 12.1 + i * 1.2, fl + 0.8, 14.75), i === 1 ? 1 : 0);
-    put('cord', 'cord', box(13.5, fl, CABINET.maxZ - 0.3, 13.75, fl + 0.12, 14.0));
+    // エサの袋（2026-12-03）：水槽台の中、ポンプ室のすぐ右に立てて置いた袋。絵の面は濾過槽の側（−x）を向く（濾過槽のアクリル越しに見える）
+    put('bag', 'cabinetBag', box(10.0, CABINET.floorTop, -3.2, 11.3, CABINET.floorTop + 4.6, 0.4));
+    // スイッチ付きの電源タップ（2026-12-03 作り直し）：水槽台の中の床（ポンプ室の右）。差込口 4 口（上面。縦の 2 本の穴）と、口ごとの赤いスイッチ
+    // （入 = 赤く光る。切 = 暗い。部品は口ごとに別の箱：あとで押して切り替えられる）、2 口目に差したプラグ（コードはポンプへ）、
+    // 本体の電源コード（開いた扉から部屋へ）。濾過槽のアクリル越しに見える大きさ（実物より少し大きめ）
+    const ps = POWER_STRIP, py0 = ps.y0;
+    put('strip', 'powerStrip', box(ps.x0, py0, ps.z0, ps.x1, py0 + ps.h, ps.z1));
+    for (let i = 0; i < ps.n; i++) {
+      const cx = ps.x0 + ps.pitch * (i + 0.5);
+      put('switch', `switch${i}`, box(cx + 0.42, py0 + ps.h, ps.z0 + 0.32, cx + 0.68, py0 + ps.h + 0.14, ps.z1 - 0.32), ps.off.includes(i) ? 1 : 0);
+    }
+    {
+      const cx = ps.x0 + ps.pitch * (ps.plug + 0.5) - 0.12;
+      put('plug', 'plug', box(cx - 0.26, py0 + ps.h, (ps.z0 + ps.z1) / 2 - 0.3, cx + 0.26, py0 + ps.h + 0.42, (ps.z0 + ps.z1) / 2 + 0.3));
+    }
     // 別の水槽：部屋の左奥の低い台の上（中には砂と岩。滝の頂上から見える次の行き先）
     const t2 = { x0: -40, x1: -24, z0: -24, z1: -14, y0: -2.5, y1: 7.5 };
     put('box', 'tank2Stand', box(t2.x0 - 0.6, fl, t2.z0 - 0.6, t2.x1 + 0.6, t2.y0, t2.z1 + 0.6), 2);
@@ -529,17 +572,7 @@ export class AquaStand {
   // ---------------- 距離関数 ----------------
 
   pipeWalls(x: number, y: number, z: number): number {
-    let d = Math.min(this.drain.wall(x, y, z), this.ret.wall(x, y, z), this.fall.wall(x, y, z));
-    // 管の口の格子（閉じているときだけ）：排水管の上端のすぐ下の水平な円板・吸い込み口の縦の円板
-    if (this.gate.drain) {
-      const [ax, az] = this.drainAxis;
-      d = Math.min(d, Math.max(Math.hypot(x - ax, z - az) - this.drain.outer, Math.abs(y - (this.drainRim - 0.06)) - 0.03));
-    }
-    if (this.gate.ret) {
-      const p0 = this.ret.pts[0];
-      d = Math.min(d, Math.max(Math.hypot(x - p0[0], y - p0[1]) - this.ret.outer, Math.abs(z - p0[2]) - 0.03));
-    }
-    return d;
+    return Math.min(this.drain.wall(x, y, z), this.ret.wall(x, y, z), this.fall.wall(x, y, z));
   }
 
   /**
@@ -561,7 +594,8 @@ export class AquaStand {
     if (y > DECK.top + 1.5 || y < DECK.y0 - 1.5) return Math.min(Math.abs(y - DECK.top), Math.abs(y - DECK.y0));
     const d = Math.min(sdBox(x, y, z, this.deckPlate), sdBox(x, y, z, this.deckBoard));
     if (d > 1.2) return d;
-    return Math.max(d, -this.columnInterior(x, y, z));
+    // （滝へ戻る管が台の天板を貫く穴）
+    return Math.max(d, -this.columnInterior(x, y, z), -this.fall.interior(x, y, z));
   }
 
   glassSolid(x: number, y: number, z: number): number {
@@ -586,6 +620,8 @@ export class AquaStand {
     for (const b of this.opaque) {
       let e = sdBox(x, y, z, b);
       if (e < 0.8 && b.name === 'pump') e = Math.max(e, -this.ret.interior(x, y, z));
+      // （滝へ戻る管が台の奥の板を貫く穴）
+      else if (e < 0.8 && b.name === 'back') e = Math.max(e, -this.fall.interior(x, y, z));
       d = Math.min(d, e);
     }
     for (const c of this.cyls) d = Math.min(d, sdCyl(x, y, z, c));
@@ -597,7 +633,7 @@ export class AquaStand {
 
   regionAt(x: number, y: number, z: number): Region {
     if (this.drain.interior(x, y, z) < 0) return 'drain';
-    if (this.ret.interior(x, y, z) < 0) return 'return';
+    if (this.ret.interior(x, y, z) < 0 || this.fall.interior(x, y, z) < 0) return 'return';
     if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.1) return 'tank';
     if (x > SUMP_IN.minX && x < SUMP_IN.maxX && z > SUMP_IN.minZ && z < SUMP_IN.maxZ && y > SUMP.floorTop - 0.1 && y < SUMP.rimY) return 'sump';
     if (x > CABINET.minX + CABINET.wall && x < CABINET.maxX - CABINET.wall && z > CABINET.minZ + CABINET.wall && z < CABINET.maxZ - CABINET.wall && y > CABINET.floorTop - 0.1 && y < CABINET.maxY) return 'stand';
@@ -659,6 +695,35 @@ export class AquaStand {
         out.k = 0.9 + 2.2 * f;
       }
       return out;
+    }
+    // 滝へ戻る管の中：ポンプの流れで滝の頂上の口へ（給水管の吸い込み口の流れより先に見る：2 つの口は近い）（給水管と同じ。口から出たら重力で頂上の岩へ落ちる）
+    const F = this.fall;
+    if (inBox(F.box, x, y, z)) {
+      const hf = F.closest(x, y, z);
+      if (hf.end === 0 && hf.d < F.inner) {
+        const u = F.tangentAt(hf.s);
+        const p = F.pointAt(hf.s, this.tmp);
+        out.vx = u[0] * 5.6 + (p[0] - x) * 3;
+        out.vy = u[1] * 5.6 + (p[1] - y) * 3;
+        out.vz = u[2] * 5.6 + (p[2] - z) * 3;
+        out.k = 5;
+        out.ride = true;
+        return out;
+      }
+      // 吸い込み口のまわり（ポンプ室の床ぎわ）。大きなカニが口をふさいでいる間は弱く
+      const q0 = F.pts[0];
+      const jx = q0[0] - x, jy = q0[1] - y, jz = q0[2] - z;
+      const jd = Math.hypot(jx, jy, jz);
+      if (jd < 1.5 && hf.end === -1) {
+        const f = (1 - jd / 1.5) * (this.gate.fall ? 0.25 : 1);
+        const sp = 0.5 + 2.0 * f;
+        const u = F.tangentAt(0);
+        out.vx = (jx / jd) * sp * 0.6 + u[0] * sp * 0.6;
+        out.vy = (jy / jd) * sp * 0.6 + u[1] * sp * 0.6;
+        out.vz = (jz / jd) * sp * 0.6 + u[2] * sp * 0.6;
+        out.k = 1.2 + 3 * f;
+        return out;
+      }
     }
     // 給水管の中：ポンプの流れで吐き出し口へ
     const R = this.ret;

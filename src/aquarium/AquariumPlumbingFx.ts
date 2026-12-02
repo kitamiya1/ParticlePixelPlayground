@@ -176,7 +176,8 @@ void main() {
 `;
 
 interface PipeParticle {
-  pipe: 0 | 1;
+  /** 0 = 排水管・1 = 給水管・2 = 滝へ戻る管 */
+  pipe: 0 | 1 | 2;
   s: number;
   ang: number;
   rad: number;
@@ -236,6 +237,8 @@ export class AquariumPlumbingFx {
     };
     mkPipe(S.drain, new THREE.Color(0.78, 0.92, 0.92), 0, 1, S.drainRim);
     mkPipe(S.ret, new THREE.Color(0.74, 0.86, 0.9), 1, 0, 0);
+    // 滝へ戻る管（2026-12-03：灰色の不透明な管から、中の水とカニが見える透明な管へ）
+    mkPipe(S.fall, new THREE.Color(0.76, 0.88, 0.92), 1, 0, 0);
 
     // ---- 排水管の中の水の膜（内壁を伝って落ちる）と、管の口の縁を越えて落ちる水 ----
     const [ax, az] = S.drainAxis;
@@ -329,9 +332,10 @@ export class AquariumPlumbingFx {
     let seed = 4242;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     const dl = rim - bottom;
-    for (let i = 0; i < 150; i++) this.particles.push({ pipe: 0, s: rnd() * dl, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * 0.62, speed: 5 + rnd() * 3.5, kind: 1, size: 0.022 + rnd() * 0.022, ph: rnd() * 6.28 });
-    for (let i = 0; i < 45; i++) this.particles.push({ pipe: 0, s: rnd() * dl, ang: rnd() * 6.28, rad: 0.45 + rnd() * 0.25, speed: 2.6 + rnd() * 1.8, kind: 0, size: 0.03 + rnd() * 0.035, ph: rnd() * 6.28 });
+    for (let i = 0; i < 150; i++) this.particles.push({ pipe: 0, s: rnd() * dl, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * S.drain.inner * 0.9, speed: 5 + rnd() * 3.5, kind: 1, size: 0.022 + rnd() * 0.022, ph: rnd() * 6.28 });
+    for (let i = 0; i < 45; i++) this.particles.push({ pipe: 0, s: rnd() * dl, ang: rnd() * 6.28, rad: S.drain.inner * (0.72 + rnd() * 0.26), speed: 2.6 + rnd() * 1.8, kind: 0, size: 0.03 + rnd() * 0.035, ph: rnd() * 6.28 });
     for (let i = 0; i < 110; i++) this.particles.push({ pipe: 1, s: rnd() * S.ret.length, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * 0.36, speed: 4.5 + rnd() * 2.5, kind: 0, size: 0.04 + rnd() * 0.05, ph: rnd() * 6.28 });
+    for (let i = 0; i < 120; i++) this.particles.push({ pipe: 2, s: rnd() * S.fall.length, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * S.fall.inner * 0.85, speed: 4.2 + rnd() * 2.4, kind: 0, size: 0.035 + rnd() * 0.045, ph: rnd() * 6.28 });
 
     // ---- 流木のトンネルの節穴から差す光 ----
     // 流木専用の光なので、節穴のすぐ上（KNOT_LEAD）から倒木の内側の床までだけにする。節穴より上の水中は
@@ -430,10 +434,11 @@ export class AquariumPlumbingFx {
         const r = p.rad + (p.kind === 0 ? Math.sin(p.ph * 1.3) * 0.04 : 0);
         pos.setXYZ(n, ax + Math.cos(a) * r, rim - p.s, az + Math.sin(a) * r);
       } else {
-        p.s = (p.s + p.speed * dt) % S.ret.length;
+        const P = p.pipe === 2 ? S.fall : S.ret;
+        p.s = (p.s + p.speed * dt) % P.length;
         p.ph += dt * 4;
-        const c = S.ret.pointAt(p.s, this.tmp);
-        const u = S.ret.tangentAt(p.s);
+        const c = P.pointAt(p.s, this.tmp);
+        const u = P.tangentAt(p.s);
         // 中心線に直交する 2 軸 b = u × h（h は u と平行でない軸）、c = u × b
         const hx = Math.abs(u[1]) > 0.9 ? 1 : 0, hy = 1 - hx;
         let bx = -u[2] * hy, by = u[2] * hx, bz = u[0] * hy - u[1] * hx;
