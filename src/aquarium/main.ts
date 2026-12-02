@@ -968,11 +968,18 @@ async function boot() {
     relayout();
   }
   dev.bind(KNOCK_TUNE, 'knock', {
-    on: { label: '壁のノック', cat: 'ハサミの反応', desc: '登れない壁（ガラス・管）へ押し続けると、空いている鋏で軽く叩く' },
-    delay: { label: 'ノック：始めるまで', cat: 'ハサミの反応', min: 0.2, max: 5, unit: '秒', desc: '壁へ押し続けてから叩き始めるまで' },
+    on: { label: '壁のノック', cat: 'ハサミの反応', desc: '登れない壁（ガラス・管）へ押し続けると、壁の方を向いて空いている鋏でコンコンと叩く' },
+    delay: { label: 'ノック：始めるまで', cat: 'ハサミの反応', min: 0.1, max: 5, unit: '秒', desc: '壁へ押し続けてから壁の方を向き始めるまで' },
     interval: { label: 'ノック：間隔', cat: 'ハサミの反応', min: 0.3, max: 4, unit: '秒', desc: 'コンコンの組を繰り返す間隔' },
-    speed: { label: 'ノック：動きの速さ', cat: 'ハサミの反応', min: 0.3, max: 3, unit: '倍' },
+    speed: { label: 'ノック：動きの速さ', cat: 'ハサミの反応', min: 0.3, max: 3, unit: '倍', desc: '下の時間をまとめて縮める倍率' },
     taps: { label: 'ノック：1 組の回数', cat: 'ハサミの反応', kind: 'int', min: 1, max: 4 },
+    windup: { label: 'ノック：振りかぶる時間', cat: 'ハサミの反応', min: 0.03, max: 0.6, unit: '秒' },
+    strike: { label: 'ノック：叩く時間', cat: 'ハサミの反応', min: 0.02, max: 0.4, unit: '秒', desc: '振りかぶった所から壁に当たるまで' },
+    hold: { label: 'ノック：当てたままの時間', cat: 'ハサミの反応', min: 0, max: 0.3, unit: '秒' },
+    recoil: { label: 'ノック：引き戻す時間', cat: 'ハサミの反応', min: 0.03, max: 0.6, unit: '秒' },
+    back: { label: 'ノック：振り幅（壁から離す）', cat: 'ハサミの反応', min: 0.02, max: 0.2, unit: 'm', desc: '構えたときの鋏の先と壁の間（振りかぶるとさらに 2 cm）' },
+    lift: { label: 'ノック：振り幅（上げる高さ）', cat: 'ハサミの反応', min: 0, max: 0.15, unit: 'm' },
+    into: { label: 'ノック：壁へ向かう入力の下限', cat: 'ハサミの反応', min: 0.3, max: 1, desc: '入力の向きと壁の向きの cos（1 = 真っすぐ壁へ押したときだけ。小さいほど斜めでも叩く）' },
   });
   // 一人称の目：体の座標の前上（FP_TUNE）。体の前・上の向き（世界）
   camera.fpSource = () => {
@@ -1920,14 +1927,14 @@ async function boot() {
       // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
-      crab.update(dt, { move: mv, run: !inFocus && input.isRunning(), jumpHeld: !inFocus && input.isJumpHeld(), cameraYaw: moveLatch?.yaw ?? camera.yaw, dig: !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : face, tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      crab.update(dt, { move: mv, run: !inFocus && input.isRunning(), jumpHeld: !inFocus && input.isJumpHeld(), cameraYaw: moveLatch?.yaw ?? camera.yaw, dig: !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       camera.yawLock = lockYaw ? crab.heading + Math.PI : null;
       // （左右のドラッグはカニの向きへ渡したので、カメラ自身は回さない：camera.update が引く分を先に足しておく。触った判定は残す）
       if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
       camera.update(dt, input, crab);
       // 挟む：鋏の構え → 体と鋏の姿勢 → 左右の鋏の状態 → 物・生き物を進める（ばね。2 本で 1 回）→ 動いた物へ鋏を伸ばし直す・生き物の体を置き直す
       // 壁のノック：手で鋏を使っている（挟む・狙う・食べる・集中モード）間はやめる。挟んでいる鋏は使わない
-      knock.update(dt, crab, Math.atan2(mv.x, mv.y), inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle', L: grabL.state === 'idle' });
+      knock.update(dt, crab, Math.atan2(mv.x, mv.y), inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle', L: grabL.state === 'idle' }, { anchorR: rig.anchor, anchorL: rig.anchorL, pinchR: rig.pinch, pinchL: rig.pinchL });
       Object.assign(rig.grip, grab.rigGrip());
       Object.assign(rig.gripL, grabL.rigGrip());
       applyAssist();

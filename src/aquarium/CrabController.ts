@@ -392,8 +392,10 @@ export class CrabController {
   private wallHoldT = 0;
   /** 登れない壁へ向かって押している（床に立ったまま。壁をノックする合図：main / AquaKnock） */
   wallBlocked = false;
-  /** その壁への水平の向き（単位） */
+  /** その壁への水平の向き（単位。壁の面の向きから決める） */
   readonly wallDir: [number, number] = [0, 0];
+  /** 移動の入力が壁へ向かう度合い（入力の向きと wallDir の cos。1 = 真っすぐ壁へ） */
+  wallInto = 0;
   private readonly wallHoldN: [number, number, number] = [0, 0, 0];
   private xferCool = 0;
   private exitWait = 0;
@@ -872,6 +874,7 @@ export class CrabController {
     if (this.climbing) {
       this.ledge = null;
       this.slowWalk = false;
+      this.wallBlocked = false;
       [px, py, pz] = this.climbMove(dt, inp, hasInput, s, cy);
     } else {
       // 水平方向の速さと加速
@@ -907,6 +910,35 @@ export class CrabController {
         tvx = this.dashV[0];
         tvz = this.dashV[1];
       }
+      // 登れない高い壁（ガラス・管・アクリル）へ向かって押している（床に立って触れていて、押す向きのすぐ先が登れない高い壁）：
+      // 壁へ向かう速さを動かす前に除く（壁に沿う分はそのまま）。除かないと毎フレーム壁へ食い込んでは押し戻され、隅の押し戻しで
+      // 体が上下・横へピクピク動き、動いた量から決まる歩く・止まるが切り替わり続けていた。壁のノックの合図にも使う（main / AquaKnock）
+      const wasBlocked = this.wallBlocked;
+      this.wallBlocked = false;
+      if (this.grounded && !this.swimming && !ride && !digging && hasInput && w.contactSolid(this.x, cy, this.z) < this.radius + 0.03) {
+        // （壁の向きは体の中心の少し上で測った面の向きから：斜めに押して壁に沿って歩くときも、押す向きの先ではなく壁そのものを確かめる）
+        const nn = w.contactNormal(this.x, cy + this.radius * 0.3, this.z), nl = Math.hypot(nn[0], nn[2]);
+        const wd = nl > 0.5 ? this.unclimbableWall(this.x, cy, this.z, -nn[0], -nn[2]) : this.unclimbableWall(this.x, cy, this.z, mx, mz);
+        const into = wd ? (mx * wd[0] + mz * wd[1]) / mag : 0;
+        // （体の球の表面と壁の隙間が 2 cm 未満になってから：足元の床で「触れている」になるので、離れた所で止めない。
+        //   いったん押していれば 5 cm まで続ける：境目で切り替わり続けない）
+        if (wd && into > 0.2 && w.contactSolid(this.x + wd[0] * this.radius, cy, this.z + wd[1] * this.radius) < (wasBlocked ? 0.05 : 0.02)) {
+          this.wallBlocked = true;
+          this.wallDir[0] = wd[0];
+          this.wallDir[1] = wd[1];
+          this.wallInto = into;
+          const tin = tvx * wd[0] + tvz * wd[1], vin = this.vx * wd[0] + this.vz * wd[1];
+          if (tin > 0) {
+            tvx -= wd[0] * tin;
+            tvz -= wd[1] * tin;
+          }
+          if (vin > 0) {
+            this.vx -= wd[0] * vin;
+            this.vz -= wd[1] * vin;
+          }
+        }
+      }
+      if (!this.wallBlocked) this.wallInto = 0;
       // 入力が無いとき：地上ではすぐ止まり、水中・空中ではゆっくり減速する
       const k = 1 - Math.exp(-(dashing ? 30 : hasInput ? accel : this.grounded ? CRAB_TUNE.stop : lerp(0.6, 2.2, s)) * dt);
       if (this.hopT > 0 && !this.grounded) this.hopT -= dt;
@@ -1084,19 +1116,11 @@ export class CrabController {
       }
       // 登れない高い壁（ガラス・管・アクリル・高い箱）との隅：押し戻しの向きが床と壁の間（約 45°）になり、それを床の向きにして
       // 体が壁へ起き上がっていた → 体の傾きは壁から少し離れた足元の床の向きにする（登れる面・段（STEP_TUNE.height より低い）は従来どおり）
-      this.wallBlocked = false;
       if (this.grounded && !this.swimming && !ride) {
         const wall = this.groundN[1] < 0.97 ? this.unclimbableWall(px, py, pz, -this.groundN[0], -this.groundN[2]) : null;
         if (wall) {
           const nb = w.contactNormal(px - wall[0] * 0.12, py - this.radius + 0.05, pz - wall[1] * 0.12);
           this.groundN.splice(0, 3, ...(nb[1] > floorNY ? nb : ([0, 1, 0] as [number, number, number])));
-        }
-        // 登れない壁へ向かって押している（触れていて、押す向きのすぐ先が登れない高い壁）：壁のノックの合図
-        const mw = hasInput && w.contactSolid(px, py, pz) < this.radius + 0.03 ? this.unclimbableWall(px, py, pz, mx, mz) : null;
-        if (mw) {
-          this.wallBlocked = true;
-          this.wallDir[0] = mw[0];
-          this.wallDir[1] = mw[1];
         }
       }
       // 接地主導：縁を越えた胴体を脚で支えて下ろす（床に触れていない間）
@@ -2275,7 +2299,8 @@ export class CrabController {
 
   /**
    * 向き (dx, dz)（水平）のすぐ先が登れない高い壁か（ガラス・管・アクリル・高い箱：contactSolid にあって climbSolid に無く、
-   * 歩いて越えられる段の高さ（STEP_TUNE.height）より上まで続く）。そうなら壁への水平の単位の向き、違えば null
+   * 歩いて越えられる段の高さ（STEP_TUNE.height）より上まで続く）。そうなら壁への水平の単位の向き（壁の面の向きの逆。
+   * 面の向きが決まらなければ (dx, dz)）、違えば null
    */
   private unclimbableWall(px: number, py: number, pz: number, dx: number, dz: number): [number, number] | null {
     const l = Math.hypot(dx, dz);
@@ -2284,7 +2309,8 @@ export class CrabController {
     const qx = px + ux * r, qz = pz + uz * r;
     if (w.contactSolid(qx, py, qz) > 0.03 || w.climbSolid(qx, py, qz) < 0.08) return null;
     if (w.contactSolid(qx, Math.max(py, py - this.radius * (1 - STEP_TUNE.height) + 0.06), qz) > 0.06) return null;
-    return [ux, uz];
+    const n = w.contactNormal(qx, py, qz), nh = Math.hypot(n[0], n[2]);
+    return nh > 0.5 ? [-n[0] / nh, -n[2] / nh] : [ux, uz];
   }
 
   /**
