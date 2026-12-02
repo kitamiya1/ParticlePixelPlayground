@@ -19,6 +19,7 @@
 //   progress.flags（イベントの進み具合）。足すときは version を上げて migrate に変換を書く。
 
 import type { GrowthSave } from './AquaGrowth';
+import type { CrabBody, LineageSave } from './AquaLineage';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
@@ -27,8 +28,10 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  * 版 4（2026-11-28）：積み木の検証エリアの物の位置・向き（tanks[id].props）を足した
  * 版 5（2026-12-02）：脱皮・成長（player.growth：段階・ソフトシェルの柔らかさ・能力・抜け殻）を足した
  * 版 6（2026-12-03）：部位欠損（player.limbs：失っている歩脚・ハサミと、前の脱皮の時の栄養）と、抜け殻の欠損（growth.sheds[].miss）を足した
+ * 版 7（2026-12-03）：繁殖・複数の個体（lineage：個体の一覧・操作している個体の id・親子・世代・繁殖の記録・操作していない個体の体の状態・
+ *   繁殖相手と卵）と、幼体の段階（growth.juv）を足した。player はいつも「操作している個体」の体の状態（形は版 6 と同じ）
  */
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -142,6 +145,8 @@ export interface SaveData {
   };
   tanks: Record<string, TankSave>;
   buddies: BuddySave[];
+  /** 繁殖・複数の個体（版 7 から） */
+  lineage: LineageSave;
 }
 
 /** 検証に使うゲーム側の情報（知っている id・範囲） */
@@ -271,7 +276,59 @@ export function migrate(raw: unknown): unknown {
     const total = isObj(P) && isObj(P.nutrition) && typeof P.nutrition.total === 'number' ? P.nutrition.total : 0;
     d = { ...d, version: 6, player: isObj(P) ? { ...P, limbs: { lost: [], regenFrom: total } } : P };
   }
+  if (d.version === 6) {
+    // 版 6 → 7：いまのプレイヤーを最初の個体（c1・第 1 世代）にする。繁殖の基準の栄養は 0（条件を満たしていればすぐ繁殖できる）。
+    // 繁殖相手は住みかから・卵は無し
+    d = { ...d, version: 7, lineage: { active: 'c1', next: 2, crabs: [{ id: 'c1', name: 'はじまりのカニ', parent: null, gen: 1, born: 0, breedFrom: 0, breedCd: 0 }], mate: null } };
+  }
   return d;
+}
+
+/** 操作していない個体の体の状態の検証（位置は ctx.tankBox の中・砂・栄養・成長・欠損は player と同じ検証） */
+function readBody(v: unknown, ctx: SaveContext): CrabBody {
+  if (!isObj(v)) fail('個体の体の状態の形が違います');
+  const x = num(v.x, 'crab.x'), y = num(v.y, 'crab.y'), z = num(v.z, 'crab.z');
+  if (!inBox(x, y, z, ctx.worldBox)) fail('個体の位置が範囲外です');
+  return {
+    x, y, z, heading: num(v.heading, 'crab.heading', -100, 100),
+    sand: Math.min(num(v.sand, 'crab.sand', 0, ctx.sandCap * 4), ctx.sandCap), tool: v.tool === 'fill' ? 'fill' : 'dig',
+    nutrition: readNutrition(v.nutrition), growth: { ...readGrowth(v.growth, ctx), sheds: [] }, limbs: readLimbs(v.limbs),
+  };
+}
+
+/** 繁殖・複数の個体の検証（id は 16 文字まで・重複は拒否・20 匹まで。操作している個体が一覧に無ければ拒否） */
+function readLineage(v: unknown, ctx: SaveContext): LineageSave {
+  if (!isObj(v) || !Array.isArray(v.crabs)) fail('個体の一覧の形が違います');
+  if (v.crabs.length < 1 || v.crabs.length > 20) fail('個体の数が範囲外です');
+  const active = str(v.active, 'lineage.active');
+  const crabs: LineageSave['crabs'] = [];
+  for (const c of v.crabs) {
+    if (!isObj(c)) fail('個体の形が違います');
+    const id = str(c.id, 'crab.id');
+    if (id.length > 16) fail('個体の id が長すぎます');
+    if (crabs.some((q) => q.id === id)) fail(`個体 ${id} が重複しています`);
+    const name = typeof c.name === 'string' ? c.name.slice(0, 24) : id;
+    const parent = c.parent === null || c.parent === undefined ? null : str(c.parent, 'crab.parent');
+    const gen = num(c.gen, 'crab.gen', 1, 1000);
+    crabs.push({
+      id, name, parent, gen: Math.round(gen), born: num(c.born ?? 0, 'crab.born', 0, 1e9), breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
+      ...(id !== active ? { body: readBody(c.body, ctx) } : {}),
+    });
+  }
+  if (!crabs.some((c) => c.id === active)) fail('操作している個体が一覧にありません');
+  let mate: LineageSave['mate'] = null;
+  if (isObj(v.mate)) {
+    const M = v.mate;
+    const x = num(M.x, 'mate.x'), y = num(M.y, 'mate.y'), z = num(M.z, 'mate.z');
+    let egg: NonNullable<LineageSave['mate']>['egg'] = null;
+    if (isObj(M.egg)) {
+      const abilities: Record<string, boolean> = {};
+      if (isObj(M.egg.abilities)) for (const [k, b] of Object.entries(M.egg.abilities).slice(0, 16)) if (typeof b === 'boolean' && k.length <= 32) abilities[k] = b;
+      egg = { t: num(M.egg.t, 'egg.t', -10, 1e6), parent: str(M.egg.parent, 'egg.parent'), abilities };
+    }
+    if (inBox(x, y, z, ctx.tankBox)) mate = { x, y, z, heading: num(M.heading, 'mate.heading', -100, 100), egg };
+  }
+  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate };
 }
 
 /** 動かせる物の一覧の検証（id は文字列 64 文字まで・重複は拒否・位置は水槽の中・向きは有限で長さ 0 でない。600 個まで） */
@@ -325,9 +382,10 @@ function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
     const q = sh.q.map((c, i) => num(c, `shed.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail('抜け殻の向きが正しくありません');
     const miss = sh.miss === undefined ? 0 : num(sh.miss, 'shed.miss', 0, 2 ** 25);
-    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.3, 5), ...(miss ? { miss: Math.floor(miss) } : {}) });
+    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 5), ...(miss ? { miss: Math.floor(miss) } : {}) });
   }
-  return { molts, soft, abilities, sheds };
+  const juv = v.juv === undefined ? 0 : num(v.juv, 'player.growth.juv', 0, 10);
+  return { molts, soft, abilities, sheds, ...(juv >= 1 ? { juv: Math.round(juv) } : {}) };
 }
 
 /** 部位欠損の検証（知らない部位の名前は捨てる・重複はまとめる。基準の栄養は 0 以上） */
@@ -438,7 +496,8 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
       buddies.push({ id, species: str(b.species, 'buddy.species'), found: b.found, mode: b.mode === 'follow' ? 'follow' : 'free', tank: btank, x: bx, y: by, z: bz, home, traits });
     }
 
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies } };
+    const lineage = readLineage(raw.lineage, ctx);
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };

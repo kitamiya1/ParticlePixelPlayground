@@ -30,6 +30,10 @@ export interface PadActions {
   toggleClawStyle?: () => void;
   /** 自切：外敵に挟まれている脚・ハサミを切り離す */
   autotomy?: () => void;
+  /** 操作するカニの一覧（繁殖・複数の個体） */
+  crabList?: () => void;
+  /** 繁殖（相手のそばで） */
+  breed?: () => void;
 }
 
 /** ハサミ集中モードでのパッドの値（main の focusCtls が読む） */
@@ -220,6 +224,8 @@ export class AquaGamepad {
     if (fired('camReset')) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
     if (fired('autotomy')) this.act.autotomy?.();
+    if (fired('crabList')) this.act.crabList?.();
+    if (fired('breed')) this.act.breed?.();
     if (fired('help')) this.act.toggleHelp();
     if (fired('gripLockL')) {
       this.lockL = !this.lockL;

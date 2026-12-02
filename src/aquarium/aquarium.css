@@ -669,3 +669,23 @@ body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: 
 #focus-touch.four:not(.zframe) .fzone { border-color: transparent; background: transparent; }
 /* 左上の表示の「詳細」は操作領域より上（領域が画面の上まで広がっても押せる。表示そのものは指を通す） */
 body:has(#focus-touch.four.show) #hud { z-index: 4; }
+
+/* 操作するカニの一覧・繁殖の種類の選択（AquaLineageUi） */
+#crab-panel { position: fixed; left: 50%; top: calc(54px + env(safe-area-inset-top)); transform: translateX(-50%); width: min(420px, calc(100vw - 24px));
+  display: none; z-index: 6; background: rgba(10, 22, 28, 0.95); border: 1px solid rgba(160, 220, 210, 0.35); border-radius: 10px; padding: 10px 12px;
+  color: #e8fff8; font-size: 13px; line-height: 1.45; touch-action: pan-y;
+  max-height: calc(100vh - 70px - env(safe-area-inset-top)); max-height: calc(100dvh - 70px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain; }
+#crab-panel.show { display: block; }
+#crab-panel .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#crab-panel .ttl { font-weight: 700; font-size: 14px; }
+#crab-panel .close { min-width: 34px; min-height: 34px; border-radius: 17px; background: transparent; border: 0; color: #e8fff8; font-size: 18px; }
+#crab-panel .note { color: #ffe08a; font-size: 12px; margin-bottom: 6px; }
+#crab-panel .keys { color: #8fb9b0; font-size: 11px; margin-top: 6px; }
+#crab-panel .crab-row { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; margin: 4px 0; padding: 6px 8px; border-radius: 8px;
+  background: rgba(30, 52, 60, 0.7); border: 1px solid rgba(160, 220, 210, 0.2); color: #e8fff8; font-size: 12px; touch-action: manipulation; }
+#crab-panel .crab-row.sel { border-color: #7cd6c4; background: rgba(46, 128, 121, 0.55); }
+#crab-panel .crab-row.off { opacity: 0.5; }
+#crab-panel .crab-row canvas { width: 64px; height: 48px; flex: none; image-rendering: pixelated; background: rgba(0, 0, 0, 0.25); border-radius: 6px; }
+#crab-panel .crab-row .nm { font-weight: 700; font-size: 13px; }
+#crab-panel .crab-row .tag { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #7cd6c4; color: #0a161c; font-size: 11px; }
+#menu .menu-btn.crabs.on { background: rgba(46, 128, 121, 0.85); }

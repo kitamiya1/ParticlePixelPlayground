@@ -1077,6 +1077,9 @@ export class DigField {
    * now = 時刻（秒）、floorMin = 空洞の床をこれより下げない高さ。続けて掘っている間は半径が広がり、直前の空洞を伸ばす。
    * 届かなくても直前の空洞を太らせる
    */
+  /** 掘る穴の半径の倍率（幼体の小さな体：AquaGrowth.JUV_TUNE.holePow。成体は 1） */
+  radiusScale = 1;
+
   stroke(o: V3, dir: V3, tHit: number | null, now: number, floorMin = -Infinity, reach: number = DIG.reach): DigStrokeResult {
     const t0 = performance.now();
     const S = this.session;
@@ -1087,7 +1090,8 @@ export class DigField {
     }
     S.time = now;
     S.r = Math.min(DIG.rMax, S.r + DIG.grow);
-    const r = S.r;
+    // （幼体：体に合わせた小さな穴。radiusScale は main が操作している個体で決める。成体は 1）
+    const r = S.r * Math.max(0.2, Math.min(1, this.radiusScale));
     this.stats.strokes++;
     let changed = false;
     let at: V3 = [o[0] + dir[0] * reach * 0.6, o[1] + dir[1] * reach * 0.6, o[2] + dir[2] * reach * 0.6];
