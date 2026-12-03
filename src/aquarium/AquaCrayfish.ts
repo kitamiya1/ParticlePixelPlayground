@@ -16,7 +16,11 @@
 //   相手のハサミを挟んで弱める）と、ばねが伸びきって把持力を越え、ハサミが滑って外れる。ザリガニは住処の方へ後ろ歩きで引きずり、
 //   長く挟んでいると部位を引きちぎろうとする（tear）。部位への力は AquaLimbs.applyLoad（傷みが溜まると取れる）。
 //   挟まれた歩脚・ハサミはカニが自分で切り離せる（自切）。切れた部位はザリガニが持ち帰って食べる（その間は追わない）。
-//   死亡は無い（暫定）：holdMax 秒で放し、cooldown 秒は興味を失う（無限に拘束しない）。
+//   捕食（2026-12-03）：体の大きさがザリガニに対して PREY_TUNE.maxSize 以下なら、挟んでいる間に捕食の進み（prey）が溜まり、1 で捕食
+//   （カニの死亡。main が遺体を残す）。進みは甲羅を挟んでいる・両方のハサミ・小さい・柔らかいほど速く、カニが引いて抵抗している
+//   （把持力に対する力の比 strain）ほど遅い。進むにつれて体を起こし、口元へ引き寄せてかじる動き＋知らせ（danger）。
+//   捕食できない大きさなら、従来どおり holdMax 秒で放し、cooldown 秒は興味を失う。捕食できても giveUp 秒で放す（無限に拘束しない）。
+//   遺体（meal）があれば、そこへ行って食べる（eat）。
 // - プレイヤーのハサミで挟める（CrayGrip：左右のハサミ・甲羅・腹）。挟んだ力は痛み（pain）として溜まり、力関係に応じて放して逃げる。
 // 見た目は crayfishModel（SDF の部位・ボーン）と CrayView（main）。関節・当たり判定・把持の位置は、ここの体の座標の計算を共有する。
 
@@ -50,6 +54,19 @@ export const CRAY_TUNE = {
   hungerRate: 0.004, restMin: 8, restMax: 20, eatTime: 18,
 };
 
+/**
+ * 捕食の調整（開発用設定ボード「外敵：ザリガニ」の捕食）。2026-12-03
+ * - time：捕食までの時間（秒。甲羅を片方のハサミで挟み、抵抗していない・体の大きさの比 1・硬い殻のとき）
+ * - maxSize：捕食できる体の大きさ（カニの大きさ ÷ ザリガニの大きさ）の上限。越えると捕食せず holdMax 秒で放す
+ * - limbK：歩脚・ハサミだけを挟んでいるときの進みの倍率・bothK：両方のハサミで挟んでいるとき
+ * - softK：柔らかさ 1 のときに足す倍率（脱皮の直後ほど速い）・resistK：カニが引いて把持力いっぱいのときに減らす割合
+ * - decay：挟んでいない間に戻る速さ（1 / 秒）・warn / warn2：知らせる進み・giveUp：捕食できても放すまでの時間（秒）
+ * - on：捕食する（切ると従来の解放だけ）
+ */
+export const PREY_TUNE = { on: true, time: 6, maxSize: 1.5, limbK: 0.35, bothK: 1.5, softK: 1.2, resistK: 0.75, decay: 0.3, warn: 0.4, warn2: 0.75, giveUp: 24 };
+
+export type ReleaseWhy = 'slip' | 'tired' | 'pain' | 'lost' | 'cut' | 'torn' | 'debug' | 'prey';
+
 /** 状態の名前（デバッグ表示） */
 export const CRAY_STATE_LABEL = {
   rest: '休息', patrol: '巡回', forage: '餌探し', eat: '食事', home: '住処へ帰る', alert: '警戒', notice: '発見', threat: '威嚇',
@@ -60,7 +77,9 @@ export type CrayState = keyof typeof CRAY_STATE_LABEL;
 export type CrayEvent =
   | { kind: 'state'; from: CrayState; to: CrayState }
   | { kind: 'grab'; side: 'L' | 'R'; part: CrabPartId }
-  | { kind: 'release'; side: 'L' | 'R'; part: CrabPartId; why: 'slip' | 'tired' | 'pain' | 'lost' | 'cut' | 'torn' | 'debug' }
+  | { kind: 'release'; side: 'L' | 'R'; part: CrabPartId; why: ReleaseWhy }
+  | { kind: 'danger'; level: 1 | 2 }
+  | { kind: 'prey' }
   | { kind: 'tear'; part: LimbId }
   | { kind: 'miss'; side: 'L' | 'R' }
   | { kind: 'flip' }
@@ -167,10 +186,16 @@ export class Crayfish {
   readonly drag: V3 = [0, 0, 0];
   readonly claws: [CrayClaw, CrayClaw];
   readonly events: CrayEvent[] = [];
-  readonly stats = { grabs: 0, slips: 0, tears: 0, flees: 0, misses: 0, notices: 0, lost: 0, maxForce: 0 };
+  readonly stats = { grabs: 0, slips: 0, tears: 0, flees: 0, misses: 0, notices: 0, lost: 0, maxForce: 0, preys: 0 };
   private readonly rng = mulberry32(4242);
   /** 捕獲の時間の合計（直近。長く捕まえていたら興味を失う） */
   private holdSum = 0;
+  /** 捕食の進み（0..1。1 で捕食）・捕食できる大きさか（挟んでいる間）・知らせた段階 */
+  prey = 0;
+  preyable = false;
+  private warned = 0;
+  /** 食べに行く遺体（x, z。main が決める。無ければ null） */
+  meal: [number, number] | null = null;
 
   constructor(private readonly world: AquariumWorld, home: readonly number[]) {
     const mk = (side: ClawSide, sx: 1 | -1): CrayClaw => ({ side, sx, shoulder: [0, 0, 0], tip: [0, 0, 0], target: [0, 0, 0], open: 0.2, openT: 0.2, hold: null, holdT: 0, slipT: 0, prevStretch: 0, force: 0, pinch: 0, closing: -1, carry: null });
@@ -537,7 +562,9 @@ export class Crayfish {
     // 体を起こす・腹を曲げる（目標）
     let raiseT = 0, curlT = 0;
     const st = this.state;
-    switch (st) {
+    if (this.goMeal(dt, st, c, dist)) {
+      // （遺体へ向かっている：ほかの行動はしない）
+    } else switch (st) {
       case 'rest': {
         this.face(Math.sin(this.homeYaw), Math.cos(this.homeYaw), dt, 0.5);
         if (this.sees && this.reacts(c, dist, inTerr, afraid)) break;
@@ -579,9 +606,10 @@ export class Crayfish {
         break;
       }
       case 'eat': {
-        // 持ち帰った部位・底の餌を食べる（ハサミを交互に口へ）
+        // 持ち帰った部位・底の餌・遺体を食べる（ハサミを交互に口へ）
         this.hunger = Math.max(0, this.hunger - dt * 0.03);
-        if (this.sees && dist < 0.9 * s && !afraid) {
+        if (this.meal) this.face(this.meal[0] - this.x, this.meal[1] - this.z, dt, 0.8);
+        else if (this.sees && dist < 0.9 * s && !afraid) {
           raiseT = 0.15;
           this.face(dx, dz, dt, 0.6);
         }
@@ -669,7 +697,8 @@ export class Crayfish {
         break;
       }
       case 'hold': {
-        raiseT = 0.05;
+        // （捕食が進むほど体を起こす：口元へ持ち上げる）
+        raiseT = 0.05 + 0.3 * this.prey;
         // 住処の方へ後ろ歩きで引きずる（顔はカニへ。向きはごくゆっくり：口の前のアンカーが回ってカニを振り回さない）
         const hx = this.home[0] - this.x, hz = this.home[2] - this.z, hl = Math.hypot(hx, hz);
         const awayX = hl > 0.3 ? hx / hl : -Math.sin(this.heading), awayZ = hl > 0.3 ? hz / hl : -Math.cos(this.heading);
@@ -747,6 +776,28 @@ export class Crayfish {
     }
     this.stats.notices++;
     this.setState('notice');
+    return true;
+  }
+
+  /** 遺体があれば食べに行く（着いたら食事）。カニが近くで見えている・攻撃の途中は行かない。行ったら true */
+  private goMeal(dt: number, st: CrayState, c: CrabSense, dist: number): boolean {
+    const m = this.meal;
+    if (!m || !(st === 'rest' || st === 'patrol' || st === 'forage' || st === 'home' || st === 'alert')) return false;
+    if (this.sees && dist < 1.0 * this.s + c.r && this.cooldown <= 0) return false;
+    const d = Math.hypot(m[0] - this.x, m[1] - this.z);
+    if (d < 0.42 * this.s) {
+      this.setState('eat');
+      return true;
+    }
+    if (st !== 'home' && st !== 'patrol' && st !== 'forage') this.setState('forage');
+    const moved = this.walk(m[0], m[1], CRAY_TUNE.walk * this.s, dt);
+    if (!moved) this.stuckT += dt;
+    else this.stuckT = Math.max(0, this.stuckT - dt);
+    // 行けない（岩・段の向こう）：あきらめる
+    if (this.stuckT > 3) {
+      this.stuckT = 0;
+      this.meal = null;
+    }
     return true;
   }
 
@@ -888,7 +939,7 @@ export class Crayfish {
   }
 
   /** 放す（why：滑った・疲れた・痛い・見失った・自切・ちぎった） */
-  release(k: CrayClaw, why: 'slip' | 'tired' | 'pain' | 'lost' | 'cut' | 'torn' | 'debug') {
+  release(k: CrayClaw, why: ReleaseWhy) {
     if (!k.hold) return;
     const part = k.hold;
     k.hold = null;
@@ -900,7 +951,7 @@ export class Crayfish {
     if (this.holdSum > CRAY_TUNE.holdMax * 1.6) this.cooldown = Math.max(this.cooldown, CRAY_TUNE.cooldown);
   }
 
-  releaseAll(why: 'slip' | 'tired' | 'pain' | 'lost' | 'cut' | 'torn' | 'debug') {
+  releaseAll(why: ReleaseWhy) {
     for (const k of this.claws) this.release(k, why);
   }
 
@@ -922,8 +973,8 @@ export class Crayfish {
         continue;
       }
       k.holdT += dt;
-      // 長く挟んだ：放す（暫定の解放。死亡は無い）
-      if (k.holdT > T.holdMax) {
+      // 長く挟んだ：放す（捕食できない大きさなら holdMax 秒、捕食できても giveUp 秒）
+      if (k.holdT > (this.preyable ? Math.max(T.holdMax, PREY_TUNE.giveUp) : T.holdMax)) {
         this.release(k, 'tired');
         this.setState('home');
         continue;
@@ -939,6 +990,13 @@ export class Crayfish {
         const j = 0.5 + 0.5 * Math.sin(k.holdT * 9);
         A[0] -= Math.sin(this.heading) * 0.08 * s * j;
         A[2] -= Math.cos(this.heading) * 0.08 * s * j;
+      }
+      // 捕食が進むほど口元へ引き寄せ、かじるように小刻みに揺する
+      if (this.prey > 0.02) {
+        const j = this.prey * (0.7 + (this.prey > PREY_TUNE.warn ? 0.3 * Math.sin(k.holdT * 14) : 0));
+        A[0] -= Math.sin(this.heading) * 0.1 * s * j;
+        A[1] += 0.06 * s * this.prey;
+        A[2] -= Math.cos(this.heading) * 0.1 * s * j;
       }
       // （上下のずれは弱く数える：ハサミの関節で上下には曲がるので。底に押し付けられた体を下へ引き続けない）
       // （アンカーより体の側（近い側）にある分は、ほとんど数えない：近すぎる部位をばねで押し返して把持力を越え、滑って外れない）
@@ -981,7 +1039,40 @@ export class Crayfish {
       this.toLocal(P, k.tip);
       this.clampTip(k);
     }
+    this.preyStep(dt, c, strain);
     return { tug: fmax > 0 || this.holding ? { ax, ay, az, force: fmax, strain } : null, loads };
+  }
+
+  /** 捕食の進み（hold の後）。1 になったら捕食（放して、その場で食事） */
+  private preyStep(dt: number, c: CrabSense, strain: number) {
+    const P = PREY_TUNE, held = this.claws.filter((k) => k.hold);
+    const r = c.size / Math.max(0.1, this.s);
+    this.preyable = P.on && r <= P.maxSize;
+    if (!held.length || !this.preyable || !c.inTank) {
+      this.prey = Math.max(0, this.prey - dt * P.decay);
+      if (this.prey < P.warn * 0.5) this.warned = 0;
+      return;
+    }
+    const part = held.some((k) => k.hold === 'body') ? 1 : P.limbK;
+    const rate = part * (held.length > 1 ? P.bothK : 1) * clamp(1.6 - r / P.maxSize, 0.3, 1.6) * (1 + c.soft * P.softK) * Math.max(0, 1 - P.resistK * clamp(strain, 0, 1));
+    this.prey = Math.min(1, this.prey + (dt * rate) / Math.max(0.5, P.time));
+    if (this.warned < 1 && this.prey >= P.warn) {
+      this.warned = 1;
+      this.events.push({ kind: 'danger', level: 1 });
+    }
+    if (this.warned < 2 && this.prey >= P.warn2) {
+      this.warned = 2;
+      this.events.push({ kind: 'danger', level: 2 });
+    }
+    if (this.prey >= 1) {
+      this.releaseAll('prey');
+      this.prey = 0;
+      this.warned = 0;
+      this.cooldown = Math.max(this.cooldown, CRAY_TUNE.cooldown);
+      this.stats.preys++;
+      this.events.push({ kind: 'prey' });
+      this.setState('eat');
+    }
   }
 
   /** 挟んでいた部位が取れた（自切・ちぎれた）：その部位を持ち帰って食べる */
@@ -1022,7 +1113,7 @@ export class Crayfish {
     const k = this.claws;
     const d = c ? Math.hypot(c.x - this.x, c.z - this.z) : NaN;
     return `${CRAY_STATE_LABEL[this.state]}（${this.stateT.toFixed(1)} 秒）・距離 ${d.toFixed(2)}・${this.sees ? '見えている' : `見えない ${this.unseenT.toFixed(1)} 秒`}・空腹 ${(this.hunger * 100).toFixed(0)}%・痛み ${this.pain.toFixed(2)}・興味なし ${this.cooldown.toFixed(0)} 秒` +
-      `${c ? `・力関係 ${this.ratio(c).toFixed(2)}` : ''}\n` +
+      `${c ? `・力関係 ${this.ratio(c).toFixed(2)}` : ''}・捕食の進み ${(this.prey * 100).toFixed(0)}%${this.preyable ? '' : '（捕食できない大きさ）'}${this.meal ? '・遺体を食べに行く' : ''}\n` +
       k.map((x) => `${x.side === 'L' ? '左' : '右'}のハサミ：${x.hold ? `挟んでいる ${x.hold}（${x.holdT.toFixed(1)} 秒・力 ${x.force.toFixed(1)} N・滑り ${(x.slipT / CRAY_TUNE.slipT * 100).toFixed(0)}%・挟み返され ${(x.pinch * 100).toFixed(0)}%）` : x.carry ? `持ち帰り ${x.carry}` : `開き ${(x.open * 100).toFixed(0)}%`}`).join('\n');
   }
 }
@@ -1223,7 +1314,7 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
     slipT: { label: '滑って外れるまで', cat: G, min: 0.05, max: 3, step: 0.05, unit: '秒' },
     traction: { label: 'ザリガニの踏ん張る力', cat: G, min: 1, max: 60, step: 0.5, unit: 'N', desc: 'これを越えて引くとザリガニが引きずられる（大きさの 3 乗を掛ける）' },
     pullSpeed: { label: '引きずる速さ', cat: G, min: 0, max: 1.5, step: 0.02, unit: 'm/秒' },
-    holdMax: { label: '捕まえていられる最長（暫定の解放）', cat: G, min: 1, max: 60, step: 0.5, unit: '秒' },
+    holdMax: { label: '捕まえていられる最長（捕食できない大きさのとき）', cat: G, min: 1, max: 60, step: 0.5, unit: '秒' },
     tearAfter: { label: '引きちぎろうとし始める', cat: G, min: 0.2, max: 20, step: 0.1, unit: '秒' },
     tearMul: { label: '引きちぎる力の倍率', cat: G, min: 1, max: 3, step: 0.05, unit: '倍' },
     cooldown: { label: '放した後に興味を失う時間', cat: G, min: 0, max: 180, step: 1, unit: '秒' },
@@ -1232,5 +1323,19 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
     runPull: { label: '走って引く倍率', cat: G, min: 1, max: 3, step: 0.05, unit: '倍' },
     pinchPain: { label: '挟み返したときの把持力の低下', cat: G, min: 0, max: 1, step: 0.05, unit: '割' },
     painFlee: { label: '痛みで逃げ出す限度', cat: G, min: 0.2, max: 10, step: 0.1, desc: '挟まれた痛みがこれ ÷ 力関係 を越えると、放して跳ねて逃げる' },
+  });
+  const E = '外敵：捕食と死亡';
+  P.bind(PREY_TUNE, 'prey', {
+    on: { label: '捕食する（切ると放すだけ）', cat: E, kind: 'bool' },
+    time: { label: '捕食までの時間', cat: E, min: 0.5, max: 60, step: 0.5, unit: '秒', desc: '甲羅を片方のハサミで挟み、抵抗していない・大きさの比 1・硬い殻のとき。下の倍率で速く・遅くなる' },
+    maxSize: { label: '捕食できる大きさの上限', cat: E, min: 0.2, max: 3, step: 0.05, unit: '倍', desc: 'カニの体の大きさ ÷ ザリガニの大きさ。越えると捕食せず「捕まえていられる最長」で放す' },
+    limbK: { label: '脚・ハサミだけを挟んでいるときの倍率', cat: E, min: 0, max: 2, step: 0.05, unit: '倍' },
+    bothK: { label: '両方のハサミで挟んでいるときの倍率', cat: E, min: 1, max: 4, step: 0.05, unit: '倍' },
+    softK: { label: '柔らかい殻で足す倍率', cat: E, min: 0, max: 4, step: 0.05, desc: '柔らかさ 1（脱皮の直後）で 1 + これ 倍' },
+    resistK: { label: '抵抗で遅らせる割合', cat: E, min: 0, max: 1, step: 0.05, unit: '割', desc: 'カニが引いて把持力いっぱい（ばねが伸びきる）のとき、進みをこの割合だけ減らす' },
+    decay: { label: '放した後に戻る速さ', cat: E, min: 0, max: 2, step: 0.05, unit: '/秒' },
+    warn: { label: '知らせる進み（1 回目）', cat: E, min: 0.05, max: 0.95, step: 0.05 },
+    warn2: { label: '知らせる進み（2 回目）', cat: E, min: 0.05, max: 0.99, step: 0.05 },
+    giveUp: { label: '捕食できても放す時間', cat: E, min: 1, max: 120, step: 1, unit: '秒', desc: '抵抗を続けると進みが遅く、この時間で放す（無限に拘束しない）' },
   });
 }

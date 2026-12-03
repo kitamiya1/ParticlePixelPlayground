@@ -57,6 +57,18 @@ function triGeometry(m: TriMesh): THREE.BufferGeometry {
 }
 
 /** ボーンの組の写し（mask のビットのボーンは 0 にする） */
+/** 個体の体色：甲羅・ハサミ・歩脚の色（0xRRGGBB）と寄せる強さ */
+export interface PalSpec {
+  c: readonly [number, number, number];
+  k: number;
+}
+function palVecs(p: PalSpec | null): THREE.Vector4[] {
+  return [0, 1, 2].map((i) => {
+    const c = p ? p.c[i] : 0xffffff;
+    return new THREE.Vector4(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, p ? p.k : 0);
+  });
+}
+
 function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[] {
   return src.map((m, i) => (mask & (1 << i) ? new THREE.Matrix4().makeScale(0, 0, 0) : m.clone()));
 }
@@ -147,6 +159,8 @@ uniform float uCap;
 uniform vec2 uCrabFade;
 // ソフトシェル（脱皮の直後）：rgb = 寄せる色、w = 強さ（硬化につれて 0 へ）
 uniform vec4 uCrabSoft;
+// 個体の体色（2026-12-03）：[0] 甲羅・胴・顎脚、[1] ハサミ、[2] 歩脚。rgb = 寄せる色、w = 強さ（0 = 元の色）
+uniform vec4 uCrabPal[3];
 varying float vBone;
 #endif
 #ifdef SHED
@@ -183,6 +197,10 @@ void main() {
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
 #ifdef USE_BONES
+  {
+    vec4 pal = vBone < 0.5 || vBone > ${CRAB_BONE.mxpL - 0.5} ? uCrabPal[0] : (vBone < ${CRAB_BONE.fingerR + 0.5} ? uCrabPal[1] : uCrabPal[2]);
+    if (pal.w > 0.001) base = mix(base, pal.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), pal.w);
+  }
   if (uCrabSoft.w > 0.001) base = mix(base, uCrabSoft.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), uCrabSoft.w);
 #endif
 #ifdef SHED
@@ -513,6 +531,8 @@ export class AquariumRenderer {
   private readonly crabFadeU = { value: new THREE.Vector2() };
   /** ソフトシェルの色（rgb）と強さ（w）。main が毎フレーム決める */
   readonly crabSoftU = { value: new THREE.Vector4(1, 1, 1, 0) };
+  /** 操作しているカニの体色（甲羅・ハサミ・歩脚。main が個体ごとに書く：setPal） */
+  readonly crabPalU = { value: [new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0)] };
   /** ガラスの映り込みを弱める量（ガラス越しのカメラで 1。なめらかに切り替える） */
   private readonly glassClearU = { value: 0 };
   private readonly waterMat: THREE.ShaderMaterial;
@@ -860,6 +880,7 @@ export class AquariumRenderer {
       uniforms.uBones = this.bonesU;
       uniforms.uCrabFade = this.crabFadeU;
       uniforms.uCrabSoft = this.crabSoftU;
+      uniforms.uCrabPal = this.crabPalU;
       defines.USE_BONES = '';
     }
     return new THREE.ShaderMaterial({ uniforms, defines, vertexShader: meshVertex, fragmentShader: meshFragment, side: THREE.FrontSide });
@@ -986,7 +1007,7 @@ export class AquariumRenderer {
     this.updateLimbViews();
     for (const { mesh, list, kind } of this.propMeshes) {
       // 抜け殻はカニのメッシュで描く（updateShedViews）
-      if (kind === 'molt' || kind === 'limb') {
+      if (kind === 'molt' || kind === 'limb' || kind === 'corpse') {
         mesh.count = 0;
         mesh.visible = false;
         continue;
@@ -1202,6 +1223,17 @@ export class AquariumRenderer {
     return m;
   }
 
+  /** 操作しているカニを描くか（死亡の演出の間は描かない） */
+  setCrabVisible(on: boolean) {
+    this.crabMesh.visible = on;
+  }
+
+  /** 体色（甲羅・ハサミ・歩脚と強さ）を uCrabPal の値へ */
+  static setPal(dst: THREE.Vector4[], pal: PalSpec | null) {
+    const v = palVecs(pal);
+    for (let i = 0; i < 3; i++) dst[i].copy(v[i]);
+  }
+
   setCrabMesh(mesh: TriMesh) {
     const oldTri = this.crabTri, old = this.crabMesh.geometry;
     this.crabTri = mesh;
@@ -1246,6 +1278,7 @@ export class AquariumRenderer {
     mat.uniforms.uBones = { value: prop.miss ? maskBones(pose.bones, prop.miss) : pose.bones };
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, GROWTH_TUNE.shedTint) };
+    mat.uniforms.uCrabPal = { value: palVecs(null) };
     const open4 = new THREE.Vector4(open, 0, 0, 0);
     // 切れ目の高さ・蝶番：胴のボーンの頂点の高さの範囲の 52% の所・前後の長さの前寄り
     let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -1736,6 +1769,7 @@ export class AquariumRenderer {
     mat.uniforms.uBones = { value: bones };
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(1, 1, 1, 0) };
+    mat.uniforms.uCrabPal = { value: palVecs(null) };
     const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
     mesh.userData.tri = tri;
     mesh.frustumCulled = false;
@@ -1761,13 +1795,15 @@ export class AquariumRenderer {
   /**
    * 切り離した部位の描画を作る：keep のボーンだけを描く。off = 物の中心（根の座標）。物の位置・向きに合わせて動く
    */
-  setLimbPose(prop: Prop, bones: THREE.Matrix4[], keep: number, off: readonly number[], tri: TriMesh = this.crabTri) {
+  setLimbPose(prop: Prop, bones: THREE.Matrix4[], keep: number, off: readonly number[], tri: TriMesh = this.crabTri, look: { pal?: PalSpec | null; tint?: [number, number] } = {}) {
     this.dropLimbView(prop);
     const B = maskBones(bones, ~keep);
     const mat = this.meshMaterial(true);
     mat.uniforms.uBones = { value: B };
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
-    mat.uniforms.uCrabSoft = { value: new THREE.Vector4(1, 1, 1, 0) };
+    const tc = look.tint?.[0] ?? 0xffffff;
+    mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((tc >> 16) & 255) / 255, ((tc >> 8) & 255) / 255, (tc & 255) / 255, look.tint?.[1] ?? 0) };
+    mat.uniforms.uCrabPal = { value: palVecs(look.pal ?? null) };
     const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
     mesh.userData.tri = tri;
     mesh.frustumCulled = false;
@@ -1791,7 +1827,7 @@ export class AquariumRenderer {
   private updateLimbViews() {
     const seen = this.limbSeen;
     seen.clear();
-    for (const p of this.extraProps) if (p.kind === 'limb') seen.add(p);
+    for (const p of this.extraProps) if (p.kind === 'limb' || p.kind === 'corpse') seen.add(p);
     for (const p of [...this.limbViews.keys()]) if (!seen.has(p)) this.dropLimbView(p);
     for (const [p, v] of this.limbViews) {
       this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);

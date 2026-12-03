@@ -15,7 +15,7 @@ import type { DebugDraw } from './AquaDebug';
 import { type GrabSystem, type Prop, type PropSystem, type Tow } from './AquaGrab';
 import { GROWTH_MUL } from './AquaGrowth';
 import { LEG_IDS, LIMB_IDS, LIMB_LABEL, LIMB_MUL, LIMB_TUNE, legOf, LimbPieces, Limbs, type LimbId } from './AquaLimbs';
-import type { AquariumRenderer } from './AquariumRenderer';
+import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
@@ -47,6 +47,10 @@ export interface EnemyDeps {
   toast: (msg: string) => void;
   sound: (kind: 'grab' | 'slip' | 'tear' | 'cut' | 'threat' | 'flip', pan: number) => void;
   vibrate: (ms: number | number[]) => void;
+  /** 捕食された（操作しているカニの死亡。main が遺体を残して次の個体へ） */
+  onPrey: () => void;
+  /** 操作しているカニの体色（切れた部位の色） */
+  pal?: () => PalSpec | null;
 }
 
 export class EnemySystem {
@@ -314,7 +318,7 @@ export class EnemySystem {
     const claw = id === 'clawL' || id === 'clawR';
     const pr = props.add(`limb${this.pieceN++}`, 'limb', w[0], w[2], w[1] + 0.3, this.d.size() * (claw ? 1.25 : 1), 0);
     props.place(pr, w, [this.q.x, this.q.y, this.q.z, this.q.w]);
-    view.setLimbPose(pr, pose.bones, limbMask(id), offA);
+    view.setLimbPose(pr, pose.bones, limbMask(id), offA, undefined, { pal: this.d.pal?.() ?? null });
     this.pieces.add(pr, id, () => pr.fixed);
     return pr;
   }
@@ -370,7 +374,12 @@ export class EnemySystem {
         sound('tear', pan);
         vibrate(120);
         toast(`${LIMB_LABEL[e.part]}をちぎられた…（次の脱皮で戻る）`);
-      } else if (e.kind === 'threat') sound('threat', pan);
+      } else if (e.kind === 'danger') {
+        sound('threat', pan);
+        vibrate(e.level === 2 ? [80, 40, 80, 40, 80] : [60, 50, 60]);
+        toast(e.level === 2 ? '危ない！ このままでは食べられてしまう（逆へ走る・岩をつかむ・挟み返す・自切）' : 'ザリガニが口元へ引き寄せている！ 早く逃れよう');
+      } else if (e.kind === 'prey') this.d.onPrey();
+      else if (e.kind === 'threat') sound('threat', pan);
       else if (e.kind === 'flip') sound('flip', pan);
     }
     for (const e of this.limbs.drainEvents()) {

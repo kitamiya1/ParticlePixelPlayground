@@ -13,6 +13,9 @@
 //   を足す。子は小さな体（幼体。AquaGrowth.JUV_TUNE）で生まれ、幼体の脱皮で初期のカニの大きさになり、以後は成体の脱皮へつながる。
 //   親の体の大きさ・栄養・欠損・砂は引き継がない。
 // - 操作できる個体の数の上限（BREED_TUNE.cap）。上限では繁殖できない（自動で消さない）。テスト用の個体（開発用設定ボード）は保存しない。
+// - 死亡（2026-12-03。AquaDeath）：死んだ個体は一覧（recs）から死亡の記録（dead：id・名前・世代・親・死んだ時刻・理由・大きさ・欠損・能力・体色）へ移す
+//   （親子の履歴は残る）。操作している個体が死んだら、生きている個体へ引き継ぐ（succeed）か、新しい個体（addFounder：第 1 世代・
+//   初期の体・別の体色）を作る。個体の体色（colors：甲羅・ハサミ・歩脚）は保存し、子は親の体色を受け継ぐ。
 
 import * as THREE from 'three';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
@@ -22,11 +25,12 @@ import { CrabController } from './CrabController';
 import { CrabRig } from './CrabRig';
 import type { CrabShape } from './crabModel';
 import type { AquariumWorld } from './AquariumWorld';
-import type { AquariumRenderer } from './AquariumRenderer';
+import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
 import { GROWTH_MUL, GROWTH_TUNE, juvSize, JUV_TUNE, type GrowthSave } from './AquaGrowth';
 import { limbMask } from './AquaEnemy';
 import { footIndex, LEG_IDS, LIMB_IDS, type LimbId, type LimbSave } from './AquaLimbs';
 import type { NutritionSave } from './AquaSave';
+import type { CorpseSave } from './AquaDeath';
 
 /**
  * 繁殖の調整（開発用設定ボード「繁殖・個体」）
@@ -47,6 +51,22 @@ export const NPC_TUNE = { wander: 1.6, pace: 0.45, shyR: 0.9, foeR: 3.2, lodNear
 
 /** 体色（能力・繁殖相手の見分け）：色と寄せる強さ */
 export const KIND_TUNE = { sandColor: 0xd9b25e, sandTint: 0.5, mateColor: 0x5d86c4, mateTint: 0.55 };
+
+/**
+ * 個体の体色（甲羅・ハサミ・歩脚）の組。新しい個体（全部の個体が死んだ後）を作るときに選ぶ（最初のカニ = 元の色とは別）。
+ * 開発用設定ボード「繁殖・個体」：k = 寄せる強さ・pick = 次の新しい個体の組（-1 = 使われていない組から自動）
+ */
+export const PALETTES: { name: string; c: [number, number, number] }[] = [
+  { name: 'こげ茶と朱', c: [0x6b4a32, 0xd8562e, 0x8a6a4a] },
+  { name: '青緑', c: [0x3f7f74, 0x7fae8e, 0x5f8f80] },
+  { name: '紫', c: [0x6a4a8a, 0xb46a9e, 0x7d6a92] },
+  { name: '山吹', c: [0xc9a038, 0xe0803a, 0xb89858] },
+  { name: '墨と赤', c: [0x3a3634, 0xc83a2a, 0x58504a] },
+  { name: '白磁', c: [0xdcd6c8, 0xe89a86, 0xc8bfae] },
+];
+export const PAL_TUNE = { k: 0.7, pick: -1 };
+export type CrabColors = [number, number, number];
+export const palOf = (c: readonly number[] | undefined): PalSpec | null => (c && c.length === 3 ? { c: [c[0], c[1], c[2]], k: PAL_TUNE.k } : null);
 
 export type CrabKind = 'normal' | 'sandfix';
 export const KIND_LABEL: Record<CrabKind, string> = { normal: '通常型', sandfix: '砂固化型' };
@@ -84,8 +104,23 @@ export interface CrabRec {
   breedCd: number;
   /** テスト用（開発用設定ボードで作った個体。保存しない） */
   test: boolean;
+  /** 体色（甲羅・ハサミ・歩脚。無ければ元の色） */
+  colors?: CrabColors;
   /** 体の状態（操作している個体は null：いつもの仕組みが持つ） */
   body: CrabBody | null;
+}
+
+export type DeathWhy = 'eaten' | 'debug';
+export const DEATH_LABEL: Record<DeathWhy, string> = { eaten: 'ザリガニに食べられた', debug: 'テストで死亡' };
+
+/** 死んだ個体の記録（履歴：親子・世代・死んだ時刻と理由・そのときの大きさ・欠損・能力） */
+export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
+  died: number;
+  why: DeathWhy;
+  size: number;
+  lost: string[];
+  abilities: Record<string, boolean>;
+  test?: boolean;
 }
 
 /** 卵（繁殖相手が抱えている）：残り時間・親・子が受け継ぐ能力 */
@@ -100,6 +135,11 @@ export interface LineageSave {
   active: string;
   next: number;
   crabs: (Omit<CrabRec, 'body' | 'test'> & { body?: CrabBody })[];
+  /** 版 8：死んだ個体の記録（版 7 までは無い＝全員生きている）・遺体 */
+  dead?: Omit<DeadRec, 'test'>[];
+  corpses?: CorpseSave[];
+  /** 版 8：死んだ個体の砂で、まだ地形へ返していない分（v）と返す場所（x, z） */
+  sandBack?: { v: number; x: number; z: number } | null;
   mate: { x: number; y: number; z: number; heading: number; egg: { t: number; parent: string; abilities: Record<string, boolean> } | null } | null;
 }
 
@@ -173,7 +213,7 @@ export class NpcCrab {
   private readonly bones: THREE.Matrix4[];
   private readonly tint: THREE.Vector4;
 
-  constructor(private readonly d: LineageDeps, body: CrabBody, readonly id: string, color: { c: number; k: number }, readonly wanderK = 1) {
+  constructor(private readonly d: LineageDeps, body: CrabBody, readonly id: string, color: { c: number; k: number }, readonly wanderK = 1, pal: PalSpec | null = null) {
     this.size = bodySize(body.growth);
     const shape = d.shapeFor(this.size);
     this.ctrl = new CrabController(d.world, shape);
@@ -192,8 +232,23 @@ export class NpcCrab {
     this.mesh = d.view.addBonedMesh(d.triFor(this.size), this.bones);
     this.tint = ((this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabSoft.value as THREE.Vector4);
     this.setTint(color, body.growth.soft);
+    this.palU = (this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabPal.value as THREE.Vector4[];
+    this.setPal(pal);
     // 落ち着くまで数回動かす（脚を地面へ）
     for (let i = 0; i < 6; i++) this.step(1 / 30, { x: 0, y: 0 });
+  }
+
+  private readonly palU: THREE.Vector4[];
+  setPal(pal: PalSpec | null) {
+    for (let i = 0; i < 3; i++) {
+      const c = pal ? pal.c[i] : 0xffffff;
+      this.palU[i].set(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, pal ? pal.k : 0);
+    }
+  }
+
+  /** 遺体を作るための姿勢（ボーン・根・欠損の印・三角形） */
+  pose(): { bones: THREE.Matrix4[]; root: THREE.Matrix4; miss: number; tri: TriMesh } {
+    return { bones: this.rig.bones.map((m) => m.clone()), root: this.rig.root.clone(), miss: this.miss, tri: this.mesh.userData.tri as TriMesh };
   }
 
   setTint(color: { c: number; k: number }, soft: number) {
@@ -325,6 +380,8 @@ export type LineageEvent = { kind: 'hatch'; rec: CrabRec } | { kind: 'eggs'; par
 
 export class Lineage {
   readonly recs: CrabRec[] = [];
+  /** 死んだ個体の記録（古い順） */
+  readonly dead: DeadRec[] = [];
   activeId = '';
   private next = 1;
   readonly npcs = new Map<string, NpcCrab>();
@@ -350,6 +407,11 @@ export class Lineage {
     return this.recs.find((r) => r.id === id);
   }
 
+  /** 生きている・死んだ個体の名前（親の表示） */
+  nameOf(id: string): string | undefined {
+    return this.rec(id)?.name ?? this.dead.find((r) => r.id === id)?.name;
+  }
+
   get full(): boolean {
     return this.recs.length + (this.egg ? 1 : 0) >= Math.max(1, Math.round(BREED_TUNE.cap));
   }
@@ -361,19 +423,98 @@ export class Lineage {
   /** 最初の個体だけの状態（新しく始めた・版 6 までのデータ） */
   initFirst(breedFrom = 0) {
     this.recs.length = 0;
+    this.dead.length = 0;
     this.recs.push({ id: 'c1', name: 'はじまりのカニ', parent: null, gen: 1, born: 0, breedFrom, breedCd: 0, test: false, body: null });
     this.activeId = 'c1';
     this.next = 2;
   }
 
   private newId(): string {
-    while (this.recs.some((r) => r.id === `c${this.next}`)) this.next++;
+    while (this.recs.some((r) => r.id === `c${this.next}`) || this.dead.some((r) => r.id === `c${this.next}`)) this.next++;
     return `c${this.next++}`;
   }
 
   private newName(): string {
+    for (const n of NAMES) if (!this.recs.some((r) => r.name === n) && !this.dead.some((r) => r.name === n)) return n;
     for (const n of NAMES) if (!this.recs.some((r) => r.name === n)) return n;
-    return `子ガニ ${this.recs.length + 1}`;
+    return `子ガニ ${this.recs.length + this.dead.length + 1}`;
+  }
+
+  /** 体色（PalSpec）：個体の記録から */
+  palOf(rec: { colors?: readonly number[] } | undefined): PalSpec | null {
+    return palOf(rec?.colors);
+  }
+
+  /** 新しい個体の体色：開発用設定ボードの指定、無ければ生きている個体・死んだ個体がまだ使っていない組（全部使っていれば少ない組） */
+  pickColors(): CrabColors {
+    const n = PALETTES.length;
+    if (PAL_TUNE.pick >= 0) return [...PALETTES[Math.round(PAL_TUNE.pick) % n].c];
+    const used = (i: number) => [...this.recs, ...this.dead].filter((r) => r.colors && r.colors[0] === PALETTES[i].c[0] && r.colors[1] === PALETTES[i].c[1]).length;
+    let best = 0;
+    for (let i = 1; i < n; i++) if (used(i) < used(best)) best = i;
+    return [...PALETTES[best].c];
+  }
+
+  /**
+   * 個体の死亡：記録を死亡の一覧へ移す（操作していない個体なら NPC を消す）。操作している個体は、呼ぶ側が先に succeed で
+   * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力
+   */
+  kill(id: string, why: DeathWhy, at: number, info: { size: number; lost: readonly string[]; abilities: Record<string, boolean> }): DeadRec | null {
+    const r = this.rec(id);
+    if (!r || r.id === this.activeId) return null;
+    this.despawn(id);
+    this.recs.splice(this.recs.indexOf(r), 1);
+    const { body: _b, test, ...meta } = r;
+    const d: DeadRec = { ...meta, died: at, why, size: info.size, lost: [...info.lost], abilities: { ...info.abilities }, ...(test ? { test } : {}) };
+    this.dead.push(d);
+    // （履歴は 40 匹まで。古い順に捨てる）
+    while (this.dead.length > 40) this.dead.shift();
+    return d;
+  }
+
+  /**
+   * 操作している個体が死んだ：生きている個体 id へ引き継ぐ（死んだ個体の体は写さない。死んだ個体の記録は一覧に残るので、
+   * 呼ぶ側が続けて kill で移す）。apply = 選んだ個体の体をいつもの仕組みへ
+   */
+  succeed(id: string, apply: (rec: CrabRec, body: CrabBody) => void): boolean {
+    const target = this.rec(id);
+    if (!target || !target.body || target.id === this.activeId) return false;
+    this.syncBodies();
+    const tb = target.body;
+    this.despawn(target.id);
+    target.body = null;
+    this.activeId = target.id;
+    apply(target, tb);
+    return true;
+  }
+
+  /** 新しい個体（全部の個体が死んだ後）：第 1 世代・初期の体・別の体色。操作していない個体として作る（呼ぶ側が succeed する） */
+  addFounder(x: number, y: number, z: number, heading: number, at: number): CrabRec {
+    const rec: CrabRec = {
+      id: this.newId(), name: this.newName(), parent: null, gen: 1, born: at, breedFrom: 0, breedCd: 0, test: false, colors: this.pickColors(),
+      body: {
+        x, y, z, heading, sand: 0, tool: 'dig', nutrition: { total: 0, byKind: {}, eaten: {} },
+        growth: { molts: 0, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
+      },
+    };
+    this.recs.push(rec);
+    this.spawn(rec);
+    return rec;
+  }
+
+  /**
+   * 読み込んだ遺体の姿勢：その大きさ（初期のカニに対する倍率）の NPC のカニを (x, y, z) に置いて、立った姿勢を写す（すぐ消す）
+   */
+  restPose(size: number, x: number, y: number, z: number): { bones: THREE.Matrix4[]; root: THREE.Matrix4; tri: TriMesh } {
+    const molts = Math.log(Math.max(0.1, size)) / Math.log(1 + GROWTH_TUNE.sizeStep);
+    const body: CrabBody = {
+      x, y: y - 0.1 * size, z, heading: 0, sand: 0, tool: 'dig', nutrition: { total: 0, byKind: {}, eaten: {} },
+      growth: { molts, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
+    };
+    const n = new NpcCrab(this.d, body, 'pose', { c: 0xffffff, k: 0 });
+    const p = n.pose();
+    n.dispose();
+    return { bones: p.bones, root: p.root, tri: p.tri };
   }
 
   /** 繁殖相手を置く（読み込み・新しく始めたとき） */
@@ -393,7 +534,7 @@ export class Lineage {
   spawn(rec: CrabRec) {
     this.npcs.get(rec.id)?.dispose();
     if (!rec.body) return;
-    this.npcs.set(rec.id, new NpcCrab(this.d, rec.body, rec.id, this.colorOf(rec.body.growth.abilities)));
+    this.npcs.set(rec.id, new NpcCrab(this.d, rec.body, rec.id, this.colorOf(rec.body.growth.abilities), 1, this.palOf(rec)));
   }
 
   despawn(id: string) {
@@ -465,11 +606,12 @@ export class Lineage {
     const e = this.egg, m = this.mate;
     this.egg = null;
     if (!e || !m) return null;
-    const parent = this.rec(e.parent);
+    const parent = this.rec(e.parent) ?? this.dead.find((r) => r.id === e.parent);
     const a = m.ctrl.heading + Math.PI * 0.7;
     const x = m.x + Math.sin(a) * (m.radius + 0.2), z = m.z + Math.cos(a) * (m.radius + 0.2);
     const rec: CrabRec = {
       id: this.newId(), name: this.newName(), parent: e.parent, gen: (parent?.gen ?? 1) + 1, born: 0, breedFrom: 0, breedCd: 0, test: e.test,
+      ...(parent?.colors ? { colors: [...parent.colors] as CrabColors } : {}),
       body: {
         x, y: this.d.world.contactSurfaceBelow(x, m.y + 0.5, z) + 0.02, z, heading: a, sand: 0, tool: 'dig',
         nutrition: { total: 0, byKind: {}, eaten: {} },
@@ -580,6 +722,7 @@ export class Lineage {
           return r === active ? meta : { ...meta, ...(body ? { body: { ...body, growth: { ...body.growth, sheds: [] } } } : {}) };
         }),
         mate: m ? { x: m.x, y: m.y, z: m.z, heading: m.ctrl.heading, egg: this.egg && !this.egg.test ? { t: this.egg.t, parent: this.egg.parent, abilities: { ...this.egg.abilities } } : null } : null,
+        dead: this.dead.filter((r) => !r.test).map(({ test: _t, ...r }) => ({ ...r, lost: [...r.lost], abilities: { ...r.abilities } })),
       },
     };
   }
@@ -588,6 +731,8 @@ export class Lineage {
   restore(s: LineageSave) {
     for (const id of [...this.npcs.keys()]) this.despawn(id);
     this.recs.length = 0;
+    this.dead.length = 0;
+    for (const r of s.dead ?? []) this.dead.push({ ...r });
     for (const c of s.crabs) this.recs.push({ ...c, test: false, body: c.id === s.active ? null : c.body ?? null });
     // （操作していない個体なのに体の状態が無い個体は捨てる）
     for (let i = this.recs.length - 1; i >= 0; i--) if (this.recs[i].id !== s.active && !this.recs[i].body) this.recs.splice(i, 1);
