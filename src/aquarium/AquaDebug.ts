@@ -17,13 +17,14 @@ import { FRESH_CAP, FRESH_TUNE, SPECIES, type FreshKind, type FreshLife } from '
 import type { GrabCreature } from './AquaGrab';
 import { TANK } from './aquaConst';
 import { DIG, FILL } from './AquariumDig';
+import { SAND_STATS, sandFillEnv } from './AquaSand';
 import { DEBUG_EXTRA } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
 
 /** デバッグ表示の入 / 切（標準はすべて切 = 描かない） */
-export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, ik: false, crabInfo: false, life: false, enemy: false };
+export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, sand: false, ik: false, crabInfo: false, life: false, enemy: false };
 
 /** デバッグ表示の描き方（外敵など、main 側の物を描くとき） */
 export interface DebugDraw {
@@ -40,6 +41,7 @@ export function registerDebugViews(P: DevParams) {
     colliders: { label: '当たり判定の形', cat: DB, desc: 'カニの体の球・近くの物の箱 / 楕円体（黄 = 動いている・灰 = 眠っている・緑 = 挟んでいる）' },
     claw: { label: 'ハサミの把持・捕獲範囲', cat: DB, desc: '構えた鋏の先から挟める距離（集中モードは鋏の口から）・狙いの補助の範囲' },
     dig: { label: '掘削・盛り土の範囲', cat: DB, desc: '掘れる距離・盛れる距離（体の中心から）と照準の先の最初の半径' },
+    sand: { label: '盛った砂の性質（通常 / 固めた）', cat: DB, desc: 'カニのまわり 4m の盛った砂山：黄 = 通常の砂（崩れる・転がる）・水色 = 固めた砂（砂の固化の能力。崩れない）。転がった回数・崩れた回数' },
     ik: { label: 'IK の目標・可動範囲', cat: DB, desc: '鋏の付け根 → 構えた先（白）・いまの先（水色）・付け根から届く範囲・集中モードの目標（橙）。足先は「接地の診断」' },
     crabInfo: { label: 'カニの座標・速度・向き・状態', cat: DB },
     enemy: { label: '外敵（ザリガニ）の視野・縄張り・把持', cat: DB, desc: '状態・見える距離と視野（黄）・縄張り（橙）・追跡の範囲（赤）・住処・体の球・ハサミの先と挟んだ所（線と力）・部位の傷み' },
@@ -183,7 +185,7 @@ export const SPAWN_DEFS: SpawnDef[] = [
       const r = Math.min(FILL.rMax, Math.max(0.1, FILL.rMin * size));
       D.beginEdit();
       sandClock += 10;
-      const res = D.place([x, g, z], [0, 1, 0], sandClock, () => r);
+      const res = D.place([x, g, z], [0, 1, 0], sandClock, () => r, [1, 0, 0], Infinity, sandFillEnv(c.world, false));
       D.endEdit();
       if (!res.changed) return null;
       c.stopSave('テスト用の砂山（地形）を置いた');
@@ -432,7 +434,7 @@ export class DebugOverlay {
 
   draw() {
     const V = DEBUG_VIEW;
-    const show = V.colliders || V.claw || V.dig || V.ik || V.crabInfo || V.life || V.enemy;
+    const show = V.colliders || V.claw || V.dig || V.sand || V.ik || V.crabInfo || V.life || V.enemy;
     if (show !== this.shown) {
       this.cv.style.display = show ? 'block' : 'none';
       this.shown = show;
@@ -450,6 +452,7 @@ export class DebugOverlay {
     if (V.colliders) this.colliders();
     if (V.claw) this.claw();
     if (V.dig) this.dig();
+    if (V.sand) this.sandKinds();
     if (V.ik) this.ik();
     if (V.life) this.life();
     if (V.crabInfo) this.crabInfo();
@@ -582,6 +585,27 @@ export class DebugOverlay {
       this.sphere(A.p, r, A.tool === 'fill' ? (A.fillOk ? 'rgba(255,230,120,0.9)' : 'rgba(255,90,80,0.9)') : A.hit ? 'rgba(255,170,80,0.9)' : 'rgba(200,200,200,0.6)');
       this.label(A.p, `${A.tool === 'fill' ? `盛る r ${r.toFixed(2)}${A.fillWhy ? ` ×${A.fillWhy}` : ''}` : `掘る ${A.material}${A.hit ? '' : '（届かない）'}`}`);
     }
+  }
+
+  /** 盛った砂山の性質（通常 = 黄・固めた = 水色）。近い物から 80 個まで */
+  private sandKinds() {
+    const C = this.c, cr = C.crab, P = C.world.dig.prims;
+    let loose = 0, fixed = 0, shown = 0;
+    for (let i = P.length - 1; i >= 0 && shown < 80; i--) {
+      const p = P[i];
+      if (!p.fill || p.gone) continue;
+      const c = [(p.a[0] + p.b[0]) / 2, (p.a[1] + p.b[1]) / 2, (p.a[2] + p.b[2]) / 2];
+      if (Math.hypot(c[0] - cr.x, c[1] - cr.y, c[2] - cr.z) > 4) continue;
+      shown++;
+      if (p.fixed) fixed++;
+      else loose++;
+      const col = p.fixed ? 'rgba(120,220,255,0.85)' : 'rgba(255,225,110,0.85)';
+      this.ring(c[0], c[1], c[2], p.r, col, 'y', 14);
+      if (Math.hypot(p.b[0] - p.a[0], p.b[2] - p.a[2]) > 0.02) this.poly([p.a, p.b], col);
+      this.dot(c, col, 2.5);
+    }
+    const S = SAND_STATS;
+    this.label([cr.x, cr.y + 0.9, cr.z], `盛った砂（4m）通常 ${loose}・固めた ${fixed}｜転がった ${S.rolled}・崩れた ${S.collapses}・止まる所 最大 ${S.maxRestMs.toFixed(1)}ms`);
   }
 
   private ik() {

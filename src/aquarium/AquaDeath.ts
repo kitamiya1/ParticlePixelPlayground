@@ -18,7 +18,8 @@ import type { LimbId } from './AquaLimbs';
 import { CRAB_BONE_COUNT } from './crabModel';
 import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
-import { FILL, SAND, type FillEnv } from './AquariumDig';
+import { FILL, SAND } from './AquariumDig';
+import { keepOutMaxR, sandFillEnv } from './AquaSand';
 import { TANK } from './AquariumWorld';
 
 /**
@@ -249,10 +250,11 @@ export class SandReturn {
     const g = w.contactSurfaceBelow(x, TANK.waterY - 0.05, z);
     if (g < TANK.floorY + 0.05 || w.surfaceMaterial(x, g - 0.03, z) !== 'sand') return;
     for (const b of this.keepOut()) if (Math.hypot(b.x - x, b.y - g, b.z - z) < b.r + FILL.rMax + FILL.clearance) return;
-    const env: FillEnv = { surf: (px, py, pz) => w.contactSurfaceBelow(px, py, pz), solid: (px, py, pz) => w.sandSolid(px, py, pz, 'latest') };
+    // （返す砂は通常の砂：置いた所から安息角に従って転がって止まる。AquaSand）
+    const env = sandFillEnv(w, false);
     D.beginEdit();
     this.clock += 10;
-    const res = D.place([x, g, z] as V3, [0, 1, 0] as V3, this.clock, () => FILL.rMax * 0.8, [1, 0, 0], this.pending, env);
+    const res = D.place([x, g, z] as V3, [0, 1, 0] as V3, this.clock, keepOutMaxR(this.keepOut(), FILL.rMax * 0.8), [1, 0, 0], this.pending, env);
     if (!res.changed) {
       D.endEdit();
       return;

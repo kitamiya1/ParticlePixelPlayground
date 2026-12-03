@@ -16,6 +16,7 @@ import { BUDDY_TUNE } from './AquaBuddy';
 import { LIFE_TUNE } from './AquaLife';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
+import { SAND_PHYS } from './AquaSand';
 import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
@@ -360,6 +361,15 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     sink: { label: '盛る：砂山の埋まり具合', cat: DG, min: 0.2, max: 0.8, desc: '置いた面から 半径 × この値 だけ内側に中心（大きいほど低くなだらか）' },
     rStack: { label: '盛る：上へ積むときの半径', cat: DG, min: 0.2, max: 0.5, unit: 'm' },
     clearance: { label: '盛る：体から空ける距離', cat: DG, min: 0.05, max: 0.4, unit: 'm', desc: '小さいと砂山に囲まれて動けなくなることがある' },
+  });
+  // 通常の砂の物理（AquaSand。固めた砂（砂の固化の能力）には効かない）。これから盛る・掘るときだけに効く（今ある砂山はそのまま）
+  P.bind(SAND_PHYS, 'sand', {
+    repose: { label: '通常の砂：安息角（止まる傾き）', cat: DG, group: '通常の砂の物理', min: 15, max: 60, step: 1, unit: '°', desc: 'これより急な面では砂が止まらずに下へ転がる。大きいほど急な砂山・高く積める' },
+    step: { label: '通常の砂：転がる 1 歩', cat: DG, group: '通常の砂の物理', min: 0.08, max: 0.4, step: 0.01, unit: 'm', desc: '斜面を下る細かさ（小さいほど細かく止まる所を探す・重い）' },
+    maxSteps: { label: '通常の砂：転がる歩数の上限', cat: DG, group: '通常の砂の物理', kind: 'int', min: 2, max: 40, unit: '歩', desc: '転がる距離の上限 = 1 歩 × 歩数。斜面の途中で止まるときは増やす' },
+    scale2: { label: '通常の砂：塔を見分ける距離', cat: DG, group: '通常の砂の物理', min: 0.4, max: 1.4, step: 0.05, unit: 'm', desc: 'この距離の先で面が安息角より急に下がっていれば、上へ積まずに転がす（大きいほど塔・壁ができにくい）' },
+    collapse: { label: '通常の砂：支えを失うと落ちる', cat: DG, group: '通常の砂の物理', kind: 'enum', options: [[1, 'する'], [0, 'しない']], desc: '掘って下の砂・物が無くなった砂山を、落ちる先へ移す（掘った量と一緒に測る：砂は増えない・消えない）' },
+    collapseMax: { label: '通常の砂：1 回に落とす砂山の数', cat: DG, group: '通常の砂の物理', kind: 'int', min: 1, max: 40, unit: '個' },
   });
   P.bind(CRAB_TUNE, 'crab', {
     gAir: { label: 'カニ：空気中の重力', cat: '物の物理', min: 8, max: 40, unit: 'm/秒²', desc: 'ジャンプ・落ちるときの加速度' },

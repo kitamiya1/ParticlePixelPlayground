@@ -38,9 +38,11 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  * 版 9（2026-12-03）：水槽の設備と生活用品（equip：電源タップの口ごとのスイッチの入 / 切・台の中のエサの袋の位置・傾き・開封・残りの粒・
  *   床に出ている粒の餌の位置・滝の侵食で削ってまだ地形へ返していない砂）を足した。
  *   版 8 のデータは equip = null（ポンプ・照明は入・袋は閉じて元の所・粒なし）として読む
+ * 版 10（2026-12-04）：盛った砂の性質（tanks[id].dig.prims の種類 2 = 固めた砂：砂の固化の能力で盛った・崩れない。1 = 通常の砂：崩れる。AquaSand）。
+ *   版 9 までの盛った砂（種類 1）は通常の砂として読む（形はそのまま。下を掘ると支えを失った砂山は落ちる）
  */
-export const SAVE_VERSION = 9;
-/** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
+export const SAVE_VERSION = 10;
+/** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
 
@@ -223,7 +225,7 @@ function readPrims(v: unknown, ctx: SaveContext): Float64Array {
     if (!inBox(out[o], out[o + 1], out[o + 2], B) || !inBox(out[o + 3], out[o + 4], out[o + 5], B)) fail(`掘った穴 ${i} が水槽の外にあります`);
     const r = out[o + 6];
     if (!(r > 0.01 && r <= ctx.maxR + 1e-4)) fail(`掘った穴 ${i} の太さが範囲外です（${r}）`);
-    if (out[o + 7] !== 0 && out[o + 7] !== 1) fail(`掘った穴 ${i} の種類が違います（${out[o + 7]}）`);
+    if (out[o + 7] !== 0 && out[o + 7] !== 1 && out[o + 7] !== 2) fail(`掘った穴 ${i} の種類が違います（${out[o + 7]}）`);
   }
   return out;
 }
@@ -298,6 +300,10 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 8) {
     // 版 8 → 9：設備は初期状態（ポンプ・照明は入・袋は閉じて元の所）
     d = { ...d, version: 9, equip: null };
+  }
+  if (d.version === 9) {
+    // 版 9 → 10：盛った砂（種類 1）は通常の砂のまま（固めた砂の印 2 は版 10 から）
+    d = { ...d, version: 10 };
   }
   return d;
 }
