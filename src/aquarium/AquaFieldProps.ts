@@ -1,0 +1,121 @@
+// 自作の置き物（静的な距離関数の物）の共通アダプター（2026-12-04。登録方法：docs/aquarium/field-editor/registry.md）。
+// defineFieldProp で「形（距離関数と外接箱）・色・固有属性・できる操作」を 1 回定義すると、
+// - 組み立て：AquaStand が配置データ（移動・回転・拡大・削除・複製・固有属性）をかけて当たり判定（opaqueSolid）に入れ、
+//   AquariumStandBuild が同じ距離関数から三角形を作る（見た目と当たり判定が一致する）
+// - フィールドエディター：共通の登録（registerField）から一覧・ギズモ・数値・属性の入力欄・JSON がそのまま使える
+// エディター本体・保存の形式・描画の処理は変えずに、新しい物を足せる。
+// Three.js に依存しない（AquariumStand から呼ぶので AquariumStand を import しない：循環を避ける）。
+
+import type { Sdf } from '../visual/sdf/sdf';
+import { applyLayoutTo, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldAttr, type FieldAttrValue, type FieldOps, type V3 } from './AquaField';
+
+export interface FieldPropShape {
+  /** 標準の外接箱 */
+  box: BoxLike;
+  /** 当たり判定と見た目の形（標準の座標） */
+  sd: Sdf;
+  /** 色（0xRRGGBB） */
+  color: number;
+  /** 当たり判定を持つか（false = 見た目だけ） */
+  solid?: boolean;
+}
+
+export interface FieldPropDef {
+  /** 安定した ID（`prop:名前`） */
+  id: string;
+  label: string;
+  /** 一覧の分類（省略 = 置き物） */
+  cat?: string;
+  attrs?: FieldAttr[];
+  /** できる操作（省略 = 移動・回転・拡大・複製・削除） */
+  ops?: FieldOps;
+  parent?: string;
+  anchors?: Record<string, V3>;
+  note?: string;
+  /** 形。a(key) = 固有属性の値（配置データ → 無ければ標準。「反映してプレイ」の値） */
+  shape(a: (key: string) => FieldAttrValue): FieldPropShape;
+  /** 置くかどうか（省略 = 置く） */
+  when?: () => boolean;
+}
+
+/** 組み立て済みの置き物（配置データをかけた後） */
+export interface FieldPropInst {
+  fid: string;
+  box: { min: V3; max: V3 };
+  sd: Sdf;
+  color: number;
+  solid: boolean;
+}
+
+export const FIELD_PROP_DEFS: FieldPropDef[] = [];
+
+export function defineFieldProp(d: FieldPropDef) {
+  FIELD_PROP_DEFS.push(d);
+}
+
+/** 置き物を組み立てる（AquaStand.applyField から 1 回） */
+export function buildFieldProps(): FieldPropInst[] {
+  const list = FIELD_PROP_DEFS.filter((d) => !d.when || d.when()).map((d) => {
+    const a = (key: string) => attrOf(d.id, key, d.attrs?.find((q) => q.key === key)?.def ?? 0);
+    return { d, s: d.shape(a), fid: undefined as string | undefined };
+  });
+  const out: FieldPropInst[] = [];
+  applyLayoutTo(
+    list,
+    (p) => p.d.id,
+    (p, id) =>
+      registerField({
+        id, label: p.d.label, kind: 'prop', cat: p.d.cat ?? '置き物', adapter: 'static', box: p.s.box, sd: p.s.sd, attrs: p.d.attrs, parent: p.d.parent, anchors: p.d.anchors, note: p.d.note,
+        ops: p.d.ops ?? { rot: [true, true, true], scale: [true, true, true], dup: true, del: true },
+      }),
+    (p, x, id) => {
+      const pivot: V3 = [(p.s.box.min[0] + p.s.box.max[0]) / 2, (p.s.box.min[1] + p.s.box.max[1]) / 2, (p.s.box.min[2] + p.s.box.max[2]) / 2];
+      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color, solid: p.s.solid !== false });
+      return p;
+    },
+  );
+  return out;
+}
+
+/** 部屋の床の高さ（AquariumStand の ROOM.floorY。循環 import を避けて写す） */
+const ROOM_FLOOR_Y = -12;
+
+// ---------------- 見本：共通の登録だけで編集できるテスト用の置き物（?fieldsample=1 のときだけ置く） ----------------
+
+function sdRoundBox(x: number, y: number, z: number, c: V3, h: V3, r: number): number {
+  const qx = Math.abs(x - c[0]) - h[0] + r, qy = Math.abs(y - c[1]) - h[1] + r, qz = Math.abs(z - c[2]) - h[2] + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
+}
+
+defineFieldProp({
+  id: 'prop:fieldSample',
+  label: 'テスト用の置き物（共通登録の見本）',
+  note: '登録だけで編集できることの確認用（?fieldsample=1 のときだけ置く）。形・色・大きさなどは「反映してプレイ」で反映',
+  when: () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('fieldsample'),
+  attrs: [
+    { key: 'shape', label: '形', kind: 'enum', def: 0, options: [[0, '箱'], [1, '円柱'], [2, '楕円体']] },
+    { key: 'size', label: '大きさ（幅・高さ・奥行）', kind: 'vec3', def: [1.6, 1.2, 1.2], min: 0.1, max: 8, step: 0.05, unit: 'm' },
+    { key: 'round', label: '角の丸み', kind: 'num', def: 0.1, min: 0, max: 0.6, step: 0.01, unit: 'm' },
+    { key: 'color', label: '色', kind: 'color', def: 0x3f8fd8 },
+    { key: 'solid', label: '当たり判定', kind: 'bool', def: true },
+    { key: 'memo', label: 'メモ', kind: 'text', def: '見本' },
+  ],
+  shape(a) {
+    const size = a('size') as V3, kind = a('shape') as number, r = Math.min(a('round') as number, Math.min(...size) / 2);
+    const fl = ROOM_FLOOR_Y + 0.06;
+    const h: V3 = [size[0] / 2, size[1] / 2, size[2] / 2], c: V3 = [12, fl + h[1], 21];
+    const sd: Sdf =
+      kind === 1
+        ? (x, y, z) => {
+            const dx = Math.hypot((x - c[0]) / h[0], (z - c[2]) / h[2]) * Math.min(h[0], h[2]) - Math.min(h[0], h[2]), dy = Math.abs(y - c[1]) - h[1];
+            return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+          }
+        : kind === 2
+          ? (x, y, z) => {
+              const k0 = Math.hypot((x - c[0]) / h[0], (y - c[1]) / h[1], (z - c[2]) / h[2]);
+              return (k0 - 1) * Math.min(...h);
+            }
+          : (x, y, z) => sdRoundBox(x, y, z, c, h, r);
+    return { box: { min: [c[0] - h[0], c[1] - h[1], c[2] - h[2]], max: [c[0] + h[0], c[1] + h[1], c[2] + h[2]] }, sd, color: a('color') as number, solid: a('solid') as boolean };
+  },
+});

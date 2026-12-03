@@ -15,11 +15,18 @@ import { sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual
 import { LAMP_DIR, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
-import { boxCenter, clonesOf, editOf, FIELD, xfBox, xfMatrix, xfOf, xfSdf, type V3 } from './AquaField';
+import { applyLayoutTo, boxCenter, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type V3 } from './AquaField';
 
 export { TANK, LAMP_DIR };
 
 export type RockZone = 'water' | 'land';
+
+/** 岩・流木の名前（フィールドエディターの一覧。共通の登録 registerField の label） */
+const ROCK_LABEL: Record<string, string> = {
+  cave: '洞窟の岩', pillar: '水中の岩の柱', step: '低い平らな岩', shore: '汀線の岩', ledge1: '陸の足場 1', ledge2: '陸の足場 2', ledge3: '陸の足場 3', landfront: '陸の手前の岩',
+  cliff: '滝の崖', summit: '滝の頂上の岩', spire: '頂上の尖った岩', plateau: '浅瀬の高台', mossball1: '苔玉 1', mossball2: '苔玉 2', mossball3: '苔玉 3', mossball4: '苔玉 4',
+  log: '斜めの流木', branchy: '枝分かれの流木', hollowlog: '中空の倒木', hut: '流木の小屋',
+};
 
 /** 頂上の尖った岩の上面の高さ（照明の上面 LIGHT_TOP − 段 0.24） */
 export const SPIRE_TOP = 13.26;
@@ -418,30 +425,44 @@ export class AquariumWorld {
   }
 
   /**
-   * フィールドの配置データ（AquaField の FIELD）を岩・流木へかける：移動・回転・拡大（距離関数の変換）・削除・複製。
-   * 見た目（AquariumBuild）も当たり判定（solid）も同じ距離関数を使うので一致する。滝の口は滝へ戻る管の口に合わせる
+   * フィールドの配置データ（AquaField の FIELD）を岩・流木へかける：共通の登録（registerField）→ 移動・回転・拡大（距離関数の変換）・削除・複製。
+   * 見た目（AquariumBuild）も当たり判定（solid）も同じ距離関数を使うので一致する。滝の口は滝へ戻る管の口に、
+   * 場所の基準点（洞窟の小部屋・倒木・小屋・高台・崖の抜け道）は持ち主の岩・流木の変換に合わせる
    */
   private applyField() {
-    const apply = <T extends RockFormation | Driftwood>(list: T[], kind: 'rock' | 'wood') => {
-      const out: T[] = [];
-      for (const o of list) {
-        const fid = `${kind}:${o.name}`;
-        const base = { sdf: o.sdf, box: o.box, pivot: boxCenter(o.box) };
-        const place = (src: T, id: string, name: string, e: { t?: V3; r?: V3; s?: V3 } | undefined): T => {
-          const x = xfOf(e);
-          return { ...src, name, fid: id, base, sdf: xfSdf(base.sdf, x, base.pivot), box: xfBox(base.box, xfMatrix(x, base.pivot)) };
-        };
-        const e = editOf(fid);
-        if (!e?.deleted) out.push(place(o, fid, o.name, e));
-        for (const c of clonesOf(fid)) out.push(place(o, c.id, `${o.name}~${c.id.split('~')[1] ?? ''}`, c));
-      }
-      list.length = 0;
-      list.push(...out);
-    };
+    const apply = <T extends RockFormation | Driftwood>(list: T[], kind: 'rock' | 'wood') =>
+      applyLayoutTo(
+        list,
+        (o) => `${kind}:${o.name}`,
+        (o, id) => {
+          const base = { sdf: o.sdf, box: o.box, pivot: boxCenter(o.box) };
+          o.base = base;
+          return registerField({
+            id, label: ROCK_LABEL[o.name] ?? o.name, kind, cat: kind === 'rock' ? '岩' : '流木', adapter: 'static', box: base.box, pivot: base.pivot, sd: base.sdf,
+            ops: { rot: [true, true, true], scale: [true, true, true], dup: true, del: true },
+          });
+        },
+        (o, x, id) => {
+          const base = o.base!;
+          return { ...o, name: id.includes('~') ? `${o.name}~${id.split('~')[1]}` : o.name, base, sdf: xfSdf(base.sdf, x, base.pivot), box: xfBox(base.box, xfMatrix(x, base.pivot)) };
+        },
+      );
     apply(this.rocks, 'rock');
     apply(this.woods, 'wood');
     const f = this.stand.fall.pts[this.stand.fall.pts.length - 1];
     if (FIELD.layout.pipes.fall?.pts) this.waterfall.outlet = [f[0], f[1], f[2]];
+    // 場所の基準点を持ち主に追従させる（標準の配置なら変わらない）
+    const L = this.landmarks, fp = (id: string, p: [number, number, number]) => fieldPoint(id, p) as [number, number, number];
+    L.caveRoom = fp('rock:cave', L.caveRoom);
+    L.caveCrack = fp('rock:cave', L.caveCrack);
+    L.plateau = fp('rock:plateau', L.plateau);
+    L.tunnelIn = fp('rock:cliff', L.tunnelIn);
+    L.tunnelOut = fp('rock:cliff', L.tunnelOut);
+    L.logA = fp('wood:hollowlog', L.logA);
+    L.logB = fp('wood:hollowlog', L.logB);
+    L.knots = L.knots.map((k) => ({ c: fp('wood:hollowlog', k.c), r: k.r }));
+    const h = fieldPoint('wood:hut', [L.hut.x, 0, L.hut.z]);
+    L.hut = { x: h[0], z: h[2], door: L.hut.door };
   }
 
   /** 水草の森の細い通路と、その先の小部屋（植物の配置で作る。当たり判定は無い） */

@@ -457,7 +457,21 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   flatBox(emissive, { min: [SUMP.minX + 0.5, DECK.y0 - 0.1, -0.35], max: [SUMP.maxX - 0.5, DECK.y0 - 0.01, 0.35] }, () => hex('#fff4dc'), 1);
   flatBox(mb, { min: [SUMP.minX + 0.3, DECK.y0 - 0.06, -0.5], max: [SUMP.maxX - 0.3, DECK.y0, 0.5] }, () => hex('#9a9da0'), 0.5, (f) => f !== 'top');
 
+  // 電源タップ（本体・差込口・プラグ・コード）は 1 つの範囲（タップを動かすと編集中の影ごと動く）
+  const ps0 = mb.indexCount;
   powerStrip(mb, emissive, S.opaque);
+  recordRange(S.opaque.find((q) => q.name === 'powerStrip')?.fid, 'stand', ps0, mb.indexCount);
+  // 自作の置き物（AquaFieldProps）：当たり判定と同じ距離関数から三角形を作る
+  for (const p of S.props) {
+    const a0 = mb.indexCount, c = p.color, m = 0.08;
+    const rgb: RGB = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    const size = Math.max(p.box.max[0] - p.box.min[0], p.box.max[1] - p.box.min[1], p.box.max[2] - p.box.min[2]);
+    surfaceNets(p.sd, { min: [p.box.min[0] - m, p.box.min[1] - m, p.box.min[2] - m], max: [p.box.max[0] + m, p.box.max[1] + m, p.box.max[2] + m] }, clamp(size / 40, 0.04, 0.2), mb, (x, y, z, nx, ny, nz) => {
+      const k = 0.88 + 0.12 * ny;
+      return mb.vertex(x, y, z, nx, ny, nz, u8(rgb[0] * k), u8(rgb[1] * k), u8(rgb[2] * k), 0.7, 0.15);
+    });
+    recordRange(p.fid, 'stand', a0, mb.indexCount);
+  }
   return { stand: mb.finish(), cabinetOuter: outer.finish(), emissive: emissive.finish() };
 }
 

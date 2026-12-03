@@ -21,6 +21,7 @@ import { CLAW_TUNE, clawSpring, GRIP_FORCE, Prop, type GrabCreature, type PropSy
 import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
+import { boxCenter, FIELD_MIGRATE, registerField, type FieldLayout } from './AquaField';
 
 /**
  * 設備・エサの袋の調整（開発用設定ボード「設備・エサの袋」）
@@ -695,6 +696,56 @@ export class Equip {
       this.events.push({ kind: 'rip', at: this.bag.mouth([0, 0, 0]) });
     });
     stand.movers.push(this.light, this.bag);
+    this.registerField();
+  }
+
+  /**
+   * フィールドエディターの共通の登録（live：調整値で位置を持つ物）。配置データの変換（標準からの移動・倍率）を調整値へ写す。
+   * 固有属性は開発用設定ボードの調整値（param）と同じ値（名前・範囲・単位は調整値の登録から）
+   */
+  private registerField() {
+    const T = EQUIP_TUNE, L = this.light, B = this.bag;
+    const std = { x: T.lightX, y: T.lightY, w: T.lightW, bx: T.bagX, bz: T.bagZ };
+    const copy = (b: Box): Box => ({ min: [...b.min] as V3, max: [...b.max] as V3 });
+    registerField({
+      id: 'equip:light', label: '水槽の照明', kind: 'equip', cat: '設備', adapter: 'live', box: copy(L.box), pivot: boxCenter(L.body),
+      sd: (x, y, z) => L.sd(x, y, z), liveBox: () => L.box,
+      ops: { move: [true, true, false], scale: [true, false, false] },
+      place: (x) => {
+        T.lightX = std.x + x.t[0];
+        T.lightY = std.y + x.t[1];
+        T.lightW = std.w * x.s[0];
+        L.refresh();
+      },
+      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }, { key: 'power', param: 'equip.lightPower', apply: 'live' }, { key: 'color', param: 'equip.lightColor', apply: 'live' }],
+      note: '移動 x = 中心の x・移動 y = 下面の高さ・倍率 x = 幅（設備の調整値 lightX / lightY / lightW に写す。すぐ反映）',
+    });
+    registerField({
+      id: 'equip:bag', label: '台の中のエサの袋（置き場所）', kind: 'equip', cat: '設備', adapter: 'live', box: copy(B.box),
+      sd: (x, y, z) => B.sd(x, y, z), liveBox: () => B.box,
+      ops: { move: [true, false, true] },
+      place: (x) => {
+        T.bagX = std.bx + x.t[0];
+        T.bagZ = std.bz + x.t[2];
+        this.resetBag();
+      },
+      attrs: [{ key: 'pellets', param: 'equip.pellets', apply: 'live' }, { key: 'mass', param: 'equip.bagMass', apply: 'live' }],
+      note: '「袋を戻す」の置き場所（設備の調整値 bagX / bagZ）。動かすと袋を戻す（中身も満タン）',
+    });
+    // 旧形式（PR #46 の equip: lightX…bagZ の絶対値）→ 共通の変換（objects）
+    FIELD_MIGRATE.push((l: FieldLayout) => {
+      const e = l.equip;
+      const take = (id: string, t: [number, number, number], sx: number) => {
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        const o = { ...l.objects[id] };
+        if (t.some((v) => Math.abs(v) > 1e-6)) o.t = t.map(r3) as V3;
+        if (Math.abs(sx - 1) > 1e-6) o.s = [r3(sx), 1, 1];
+        if (o.t || o.s || o.a) l.objects[id] = o;
+      };
+      if (e.lightX !== undefined || e.lightY !== undefined || e.lightW !== undefined) take('equip:light', [(e.lightX ?? std.x) - std.x, (e.lightY ?? std.y) - std.y, 0], (e.lightW ?? std.w) / std.w);
+      if (e.bagX !== undefined || e.bagZ !== undefined) take('equip:bag', [(e.bagX ?? std.bx) - std.bx, 0, (e.bagZ ?? std.bz) - std.bz], 1);
+      l.equip = {};
+    });
   }
 
   /** 鋏で挟める部品（GrabSystem.creatures へ足す） */

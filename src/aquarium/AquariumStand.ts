@@ -11,7 +11,8 @@
 
 import { clamp } from '../core/math';
 import { TANK } from './aquaConst';
-import { boxCenter, clonesOf, editOf, PIPE_BASE, pipeOf, xfOf, type FieldXf } from './AquaField';
+import { applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
+import { buildFieldProps, type FieldPropInst } from './AquaFieldProps';
 
 export type Vec3 = [number, number, number];
 
@@ -169,6 +170,34 @@ export interface OrientedPart {
   c: Vec3;
   half: Vec3;
   rot: number;
+}
+
+/** 箱の移動と倍率（中心まわり。回転は使わない） */
+function boxXf(b: Box, x: FieldXf): Box {
+  const c = boxCenter(b);
+  const h = [0, 1, 2].map((k) => ((b.max[k] - b.min[k]) / 2) * Math.abs(x.s[k]));
+  return { min: [c[0] + x.t[0] - h[0], c[1] + x.t[1] - h[1], c[2] + x.t[2] - h[2]] as Vec3, max: [c[0] + x.t[0] + h[0], c[1] + x.t[1] + h[1], c[2] + x.t[2] + h[2]] as Vec3 };
+}
+
+/** 水槽台・設備・家具の名前（フィールドエディターの一覧。共通の登録 registerField の label） */
+const STAND_LABEL: Record<string, string> = {
+  step1: '段の箱 1', step2: '段の箱 2', step3: '段の箱 3', step4: '段の箱 4', step5: '段の箱 5', step6: '段の箱 6',
+  floor: '台の底板', left: '台の左の板', right: '台の右の板', back: '台の奥の板', rail: '扉の上の桟', doorL: '左の扉', doorM: '中の扉', doorR: '右の扉（開）',
+  sponge1: 'スポンジ 1', sponge2: 'スポンジ 2', wool: 'ウールマット', spongeWall: 'スポンジの壁', basket1: 'ろ材かご 1', basket2: 'ろ材かご 2', basket3: 'ろ材かご 3',
+  basket3_1: 'かごの段 1', basket3_2: 'かごの段 2', basket5: '奥の低いかご', wool2: '帰り道の段 1', wool3: '帰り道の段 2', basketR1: '帰り道のかご 1', basketR2: '帰り道のかご 2', basketR3: '帰り道のかご 3',
+  pump: 'ポンプ', motor: 'モーター', rug: 'ラグ', books1: '本の山', books2: '本の山（上）', carton: '段ボール箱', bucket: 'バケツ', foodcan: 'エサの缶',
+  rackTop: '棚の天板', rackMid: '棚の中段', rackPost: '棚の柱', foodBag: '棚の上のエサの袋', rackBox: '棚の箱', ramp: '立てかけた板', doormat: '足ふき', magazine: '雑誌',
+  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', tank2Stand: '別の水槽の台', tank2Sand: '別の水槽の砂', tank2Rock: '別の水槽の岩', tank2Rock2: '別の水槽の岩 2',
+};
+
+/** 一覧の分類（見た目の種類と名前から） */
+function standCat(name: string, look: PartLook): string {
+  if (look === 'cabinet' || look === 'door') return '水槽台';
+  if (look === 'sponge' || look === 'wool' || look === 'basket' || look === 'pump') return '濾過槽の中身';
+  if (name.startsWith('step') || look === 'strip' || look === 'plug') return '台の中';
+  if (look === 'rack' || look === 'bag' || name === 'rackBox') return '裏の棚';
+  if (name.startsWith('tank2')) return '別の水槽';
+  return '部屋の家具';
 }
 
 export function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box {
@@ -438,6 +467,8 @@ export class AquaStand {
   readonly lid: Box;
   /** 動く物・調整で位置の変わる物（照明・エサの袋。AquaEquip が登録する）。opaqueSolid に入る（登れない） */
   readonly movers: Mover[] = [];
+  /** 自作の置き物（AquaFieldProps。共通の登録で編集できる距離関数の物） */
+  props: FieldPropInst[] = [];
   /** 立てかけた物（z 軸まわりに傾けた箱：棚に立てかけた板） */
   readonly tilted: TiltPart[] = [];
   /**
@@ -650,12 +681,17 @@ export class AquaStand {
   /** 配管の標準の折れ線を記録し、配置データがあれば置き換えた折れ線と内径を返す */
   private basePipe(name: string, label: string, pts: Vec3[], inner: number): { pts: Vec3[]; inner: number } {
     PIPE_BASE[name] = { pts: pts.map((p) => [...p] as Vec3), inner, label };
-    return pipeOf(name, pts, inner);
+    const r = pipeOf(name, pts, inner);
+    // （配管は折れ線の拡張で編集する：形・外接箱はエディターが下書きの折れ線から作る）
+    const min = [0, 1, 2].map((k) => Math.min(...r.pts.map((p) => p[k])) - 0.6) as Vec3, max = [0, 1, 2].map((k) => Math.max(...r.pts.map((p) => p[k])) + 0.6) as Vec3;
+    registerField({ id: `pipe:${name}`, label, kind: 'pipe', cat: '配管', adapter: 'pipe', box: { min, max }, ops: { move: [true, true, true], dup: false, del: false } });
+    return r;
   }
 
   /**
-   * フィールドの配置データ（AquaField）を箱・円柱・扉・立てかけた板へかける。ID は `種類:名前`（同じ名前が続くときは `#番号`）。
-   * 箱と円柱は移動と大きさ（回転は軸に沿った形のまま扱えないので使わない）、扉は y 軸、板は z 軸の回転も使う
+   * フィールドの配置データ（AquaField）を箱・円柱・扉・立てかけた板へかける。部品ごとに共通の登録（registerField）をしてから変換する。
+   * ID は `種類:名前`（同じ名前が続くときは `#番号`）。箱と円柱は移動と大きさ（回転は軸に沿った形のまま扱えないので使わない）、
+   * 扉は y 軸、板は z 軸の回転も使う。親（棚ぜんたい・別の水槽・電源タップ）を動かすと子が付いてくる
    */
   private applyField() {
     const seen = new Map<string, number>();
@@ -665,29 +701,58 @@ export class AquaStand {
       seen.set(k, n);
       return n > 1 ? `${k}#${n}` : k;
     };
-    const run = <T extends { name: string; fid?: string }>(list: T[], kind: string, place: (p: T, x: FieldXf) => T) => {
-      const out: T[] = [];
-      for (const p of list) {
-        const fid = idOf(kind, p.name);
-        const e = editOf(fid);
-        if (!e?.deleted) out.push({ ...place(p, xfOf(e)), fid });
-        for (const c of clonesOf(fid)) out.push({ ...place(p, xfOf(c)), fid: c.id });
+    // まとまり（形を持たない親）
+    const groups: Record<string, { label: string; cat: string; kids: (n: string) => boolean }> = {
+      'group:rack': { label: '裏の棚ぜんたい', cat: '裏の棚', kids: (n) => n.startsWith('rack') || n === 'foodBag' || n === 'ramp' },
+      'group:tank2': { label: '別の水槽ぜんたい', cat: '別の水槽', kids: (n) => n.startsWith('tank2') },
+    };
+    const parentOfName = (n: string) => (n === 'plug' || n === 'plug2' ? 'box:powerStrip' : Object.keys(groups).find((g) => groups[g].kids(n)));
+    const all: Box[] = [];
+    const reg = (kind: string, p: { name: string; look: PartLook }, id: string, b: Box, sd: (x: number, y: number, z: number) => number, ops: FieldOps): FieldEntry => {
+      all.push(b);
+      const parent = parentOfName(p.name);
+      if (parent && groups[parent]) {
+        const g = groups[parent] as { label: string; cat: string; kids: (n: string) => boolean; box?: Box };
+        g.box = g.box ? { min: g.box.min.map((v, k) => Math.min(v, b.min[k])) as Vec3, max: g.box.max.map((v, k) => Math.max(v, b.max[k])) as Vec3 } : { min: [...b.min] as Vec3, max: [...b.max] as Vec3 };
       }
-      list.length = 0;
-      list.push(...out);
+      const strip = p.name === 'powerStrip' || p.name === 'plug' || p.name === 'plug2';
+      return registerField({
+        id, label: STAND_LABEL[p.name] ?? p.name, kind, cat: standCat(p.name, p.look), adapter: 'static', box: b, sd, parent,
+        ops: strip ? { del: false, dup: false, ...(p.name === 'powerStrip' ? {} : { move: [false, false, false] }) } : { dup: true, del: true, ...ops },
+        note: p.name === 'powerStrip' ? '電源タップを動かすと、差したプラグ・スイッチ・コードの付け根も付いてくる（反映してプレイの後）' : strip ? '電源タップの子（タップを動かすと付いてくる）' : undefined,
+      });
     };
-    const boxXf = (b: Box, x: FieldXf): Box => {
-      const c = boxCenter(b);
-      const h = [0, 1, 2].map((k) => ((b.max[k] - b.min[k]) / 2) * Math.abs(x.s[k]));
-      return { min: [c[0] + x.t[0] - h[0], c[1] + x.t[1] - h[1], c[2] + x.t[2] - h[2]] as Vec3, max: [c[0] + x.t[0] + h[0], c[1] + x.t[1] + h[1], c[2] + x.t[2] + h[2]] as Vec3 };
-    };
-    run(this.opaque, 'box', (p, x) => ({ ...p, ...boxXf(p, x) }));
-    run(this.cyls, 'cyl', (p, x) => {
+    const S3: [boolean, boolean, boolean] = [true, true, true];
+    applyLayoutTo(this.opaque, (p) => idOf('box', p.name), (p, id) => reg('box', p, id, { min: [...p.min] as Vec3, max: [...p.max] as Vec3 }, (x, y, z) => sdBox(x, y, z, p), { scale: S3 }), (p, x) => ({ ...p, ...boxXf(p, x) }));
+    applyLayoutTo(this.cyls, (p) => idOf('cyl', p.name), (p, id) => reg('cyl', p, id, { min: [p.c[0] - p.r, p.y0, p.c[1] - p.r], max: [p.c[0] + p.r, p.y1, p.c[1] + p.r] }, (x, y, z) => sdCyl(x, y, z, p), { scale: S3, uniformXZ: true }), (p, x) => {
       const cy = (p.y0 + p.y1) / 2, hh = ((p.y1 - p.y0) / 2) * Math.abs(x.s[1]);
       return { ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[2]] as [number, number], r: p.r * Math.abs(x.s[0]), y0: cy + x.t[1] - hh, y1: cy + x.t[1] + hh };
     });
-    run(this.oriented, 'door', (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot + (x.r[1] * Math.PI) / 180 }));
-    run(this.tilted, 'tilt', (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot - (x.r[2] * Math.PI) / 180 }));
+    applyLayoutTo(this.oriented, (p) => idOf('door', p.name), (p, id) => {
+      const cs = Math.abs(Math.cos(p.rot)), sn = Math.abs(Math.sin(p.rot));
+      const ex = cs * p.half[0] + sn * p.half[2], ez = sn * p.half[0] + cs * p.half[2];
+      return reg('door', p, id, { min: [p.c[0] - ex, p.c[1] - p.half[1], p.c[2] - ez], max: [p.c[0] + ex, p.c[1] + p.half[1], p.c[2] + ez] }, (x, y, z) => sdOriented(x, y, z, p), { rot: [false, true, false], scale: S3 });
+    }, (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot + (x.r[1] * Math.PI) / 180 }));
+    applyLayoutTo(this.tilted, (p) => idOf('tilt', p.name), (p, id) => {
+      const cs = Math.abs(Math.cos(p.rot)), sn = Math.abs(Math.sin(p.rot));
+      const ex = cs * p.half[0] + sn * p.half[1], ey = sn * p.half[0] + cs * p.half[1];
+      return reg('tilt', p, id, { min: [p.c[0] - ex, p.c[1] - ey, p.c[2] - p.half[2]], max: [p.c[0] + ex, p.c[1] + ey, p.c[2] + p.half[2]] }, (x, y, z) => sdTilted(x, y, z, p), { rot: [false, false, true], scale: S3 });
+    }, (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot - (x.r[2] * Math.PI) / 180 }));
+    for (const [id, g] of Object.entries(groups) as [string, { label: string; cat: string; box?: Box }][]) {
+      if (g.box) registerField({ id, label: g.label, kind: 'group', cat: 'まとまり', adapter: 'group', box: g.box, ops: { dup: false, del: false }, note: `${g.cat}の物をまとめて動かす（移動だけ）` });
+    }
+    // 電源タップの位置の定数（スイッチ・プラグ・コードの付け根・照明のコード）をタップの移動に合わせる（接続の追従）
+    const t = effXf('box:powerStrip').t;
+    if (t.some((v) => v !== 0)) {
+      const P = POWER_STRIP as unknown as { x0: number; x1: number; y0: number; z0: number; z1: number };
+      P.x0 += t[0];
+      P.x1 += t[0];
+      P.y0 += t[1];
+      P.z0 += t[2];
+      P.z1 += t[2];
+    }
+    // 自作の置き物（AquaFieldProps：共通の登録だけで描画・当たり判定・編集できる）
+    this.props = buildFieldProps();
   }
 
   /** 右の扉の開口部（x の範囲・高さ） */
@@ -756,6 +821,11 @@ export class AquaStand {
     for (const c of this.cyls) d = Math.min(d, sdCyl(x, y, z, c));
     for (const o of this.oriented) d = Math.min(d, sdOriented(x, y, z, o));
     for (const o of this.tilted) d = Math.min(d, sdTilted(x, y, z, o));
+    for (const p of this.props) {
+      if (!p.solid) continue;
+      const e = boxOutside(p.box, x, y, z);
+      d = Math.min(d, e > 0.3 ? e : p.sd(x, y, z));
+    }
     for (const m of this.movers) {
       const e = boxOutside(m.box, x, y, z);
       d = Math.min(d, e > 0.3 ? e : m.sd(x, y, z));
