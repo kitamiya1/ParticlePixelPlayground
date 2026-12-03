@@ -136,6 +136,13 @@ export type FillMaxR = (a: V3, b: V3, r: number) => number;
 /** 盛る所のまわり（呼ぶ側が決める）：積む砂山の上の端の上限（カニの足元 + 登れる高さ）・(x, y, z) から真下の面の高さ */
 export interface FillEnv {
   topMax?: number;
+  /** 固めた砂として盛る（砂の固化の能力。保存の種類 2） */
+  fixed?: boolean;
+  /**
+   * 通常の砂の止まる所（AquaSand.restSpot）：面のすぐ外の点 p から落として転がした先の面の点（遠すぎれば null）。
+   * place（実際に盛る）だけが使う（毎フレームの照準の表示は settle の軽い判定）。これがあれば上へ積む候補を使わない
+   */
+  rest?: (p: V3) => V3 | null;
   /**
    * 砂山の中心の候補を、下から支えられる所へ直す（支えが無ければ真下の面まで落とす。置けなければ null）。
    * 無ければ候補のまま（砂の固化・橋づくりの能力：宙へ伸ばした砂山も固定する）
@@ -202,6 +209,10 @@ export interface CarvePrim {
   max: V3;
   /** 0 = 掘った空洞、1 = 盛った砂 */
   fill: 0 | 1;
+  /** 盛った砂のうち、固めた砂（砂の固化の能力。崩れない）。無い・false = 通常の砂（AquaSand：崩れる・転がる） */
+  fixed?: boolean;
+  /** 崩れて別の所へ移った砂山の跡（形に効かない。保存しない） */
+  gone?: boolean;
   /** 編集の層（種類が変わるたびに 1 増える。同じ層の物はまとめて合わせる） */
   layer: number;
 }
@@ -365,7 +376,7 @@ export class DigField {
     let y = Infinity;
     for (const k of this.cells[id]) {
       const p = V[k];
-      if (p) y = Math.min(y, p.min[1]);
+      if (p && !p.gone) y = Math.min(y, p.min[1]);
     }
     return y;
   }
@@ -377,7 +388,7 @@ export class DigField {
     let y = -Infinity;
     for (const k of this.cells[id]) {
       const p = V[k];
-      if (p && p.fill) y = Math.max(y, p.max[1]);
+      if (p && p.fill && !p.gone) y = Math.max(y, p.max[1]);
     }
     return y;
   }
@@ -385,7 +396,7 @@ export class DigField {
   /** 盛った砂の数（全体） */
   get fillCount(): number {
     let n = 0;
-    for (const p of this.prims) n += p.fill;
+    for (const p of this.prims) if (!p.gone) n += p.fill;
     return n;
   }
 
@@ -585,15 +596,19 @@ export class DigField {
 
   // ---------------- 保存・復元 ----------------
 
-  /** 保存用：最新の形の編集を 8 個ずつ（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）並べたもの。編集した順 */
+  /**
+   * 保存用：最新の形の編集を 8 個ずつ（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）並べたもの。編集した順。
+   * 崩れて移った砂山の跡（gone）は入れない（形に効かない）
+   */
   exportPrims(): Float64Array {
     const S = PRIM_STRIDE_V2;
-    const out = new Float64Array(this.prims.length * S);
-    this.prims.forEach((p, i) => {
+    const list = this.prims.filter((p) => !p.gone);
+    const out = new Float64Array(list.length * S);
+    list.forEach((p, i) => {
       out.set(p.a, i * S);
       out.set(p.b, i * S + 3);
       out[i * S + 6] = p.r;
-      out[i * S + 7] = p.fill;
+      out[i * S + 7] = p.fill ? (p.fixed ? 2 : 1) : 0;
     });
     return out;
   }
@@ -613,9 +628,9 @@ export class DigField {
       const o = i * stride;
       const a: V3 = [data[o], data[o + 1], data[o + 2]], b: V3 = [data[o + 3], data[o + 4], data[o + 5]];
       const r = data[o + 6];
-      const fill = stride === 8 && data[o + 7] === 1;
+      const kind = stride === 8 ? data[o + 7] : 0;
       if (![...a, ...b, r].every(Number.isFinite) || r <= 0.01 || r > DIG.rMax + 1e-3) continue;
-      this.add(a, b, r, fill);
+      this.add(a, b, r, kind === 1 || kind === 2, kind === 2);
       k++;
     }
     // 掘り続け（伸ばす・太らせる）・盛り続けは戻した物につながない（次に掘る・盛るときは新しく始める）
@@ -774,8 +789,15 @@ export class DigField {
       }
       let ylo = Infinity, yhi = -Infinity;
       for (const n of this.cells[id]) {
+        // （崩れて移った砂山の跡は遠くにある：範囲に入れない）
+        if (P[n].gone) continue;
         ylo = Math.min(ylo, P[n].min[1]);
         yhi = Math.max(yhi, P[n].max[1]);
+      }
+      if (ylo > yhi) {
+        A.ci++;
+        A.i = A.k = NaN;
+        continue;
       }
       const j0 = Math.ceil(Math.max(ylo - 0.3, TANK.floorY) / h), j1 = Math.floor((yhi + 0.3) / h);
       while (A.i <= i1) {
@@ -822,7 +844,7 @@ export class DigField {
   place(at: V3, n: V3, now: number, maxR: FillMaxR, side: readonly number[] = [1, 0, 0], budget = Infinity, env: FillEnv = {}): { changed: boolean; r: number; at: V3; why: FillPlan['why'] } {
     const t0 = performance.now();
     const S = this.fillSession;
-    const pl = this.planPlace(at, n, now, maxR, side, budget, env);
+    const pl = this.planPlace(at, n, now, maxR, side, budget, env, true);
     S.time = now;
     let res: { changed: boolean; r: number; at: V3; why: FillPlan['why'] };
     if (pl.why) {
@@ -832,7 +854,7 @@ export class DigField {
       this.modify(pl.grow, pl.b, pl.r, pl.a);
       res = { changed: true, r: pl.r, at: pl.c, why: null };
     } else {
-      S.last = this.add(pl.a, pl.b, pl.r, true);
+      S.last = this.add(pl.a, pl.b, pl.r, true, !!env.fixed);
       S.side = [side[0], side[1], side[2]];
       res = { changed: true, r: pl.r, at: pl.c, why: null };
     }
@@ -850,9 +872,11 @@ export class DigField {
    * - それ以外は、照準の面から半径 × sink 内側を中心に新しい砂山
    * 盛れない（why）：打ち切りの近く（ガラス・管・発見物・底）・カニや仲間に近すぎる（maxR で決まる半径が小さすぎる）・上限
    */
-  planPlace(at: readonly number[], n: readonly number[], now: number, maxR: FillMaxR, side: readonly number[] = [1, 0, 0], budget = Infinity, env: FillEnv = {}): FillPlan {
+  planPlace(at: readonly number[], n: readonly number[], now: number, maxR: FillMaxR, side: readonly number[] = [1, 0, 0], budget = Infinity, env: FillEnv = {}, exact = false): FillPlan {
     const S = this.fillSession;
-    const lp = S.last >= 0 && now - S.time <= 0.6 ? this.prims[S.last] : null;
+    // （続けて大きくするのは、同じ性質（通常 / 固めた）の砂山だけ。操作する個体を切り替えた直後に、前の個体の砂山を太らせない）
+    const lp0 = S.last >= 0 && now - S.time <= 0.6 ? this.prims[S.last] : null;
+    const lp = lp0 && !lp0.gone && !!lp0.fixed === !!env.fixed ? lp0 : null;
     const lc: V3 | null = lp ? [(lp.a[0] + lp.b[0]) / 2, (lp.a[1] + lp.b[1]) / 2, (lp.a[2] + lp.b[2]) / 2] : null;
     const lw = lp ? Math.hypot(lp.b[0] - lp.a[0], lp.b[1] - lp.a[1], lp.b[2] - lp.a[2]) / 2 : 0;
     const near = lp && lp.fill && Math.hypot(at[0] - lc![0], at[1] - lc![1], at[2] - lc![2]) < lp.r + lw + 0.45;
@@ -891,7 +915,8 @@ export class DigField {
         return { a, b, c: lc!, r, grow: S.last, add: f.add, why: null };
       }
     }
-    const stack = !!(lp && near);
+    // （通常の砂（env.rest）は上へ積む候補を使わない：照準の所から落として転がした先に盛る。砂山の上へ盛れば、肩・裾へ転がって広がる）
+    const stack = !!(lp && near) && !env.rest;
     const sd = stack ? S.side : side;
     // 盛る向き（水平。side に垂直で、カニから離れる向き）
     const fw: V3 = [-side[2], 0, side[0]];
@@ -918,7 +943,27 @@ export class DigField {
         return [x, Math.max(surf(x, at[1] + 0.8, z), at[1] - 2.5) - r0 * FILL.sink, z] as V3;
       });
     }
-    if (env.settle) {
+    if (exact && env.rest) {
+      // 通常の砂を実際に盛る：照準の面のすぐ外（と奥へずらした所）から落として転がした先。転がるのは重いので候補を減らし、
+      // 先の候補で盛れたら後の候補は調べない（下の選ぶ処理と同じ順）
+      const rest = env.rest;
+      const origins: V3[] = [[at[0] + n[0] * 0.06, at[1] + n[1] * 0.06, at[2] + n[2] * 0.06]];
+      if (surf) for (const k of [0.3, 0.6, 1.0]) {
+        const x = at[0] + fw[0] * k, z = at[2] + fw[2] * k;
+        origins.push([x, Math.max(surf(x, at[1] + 0.8, z), at[1] - 2.5) + 0.06, z]);
+      }
+      const st: V3[] = [];
+      for (const o of origins) {
+        const q = rest(o);
+        if (!q) continue;
+        const cc: V3 = [q[0], q[1] - r0 * FILL.sink, q[2]];
+        st.push(cc);
+        // （大きく育てられる所なら、残りは転がさない）
+        if (this.fillClip(cc[0], cc[1], cc[2]) <= -FILL.rMin * 0.5 && !(env.solid && env.solid(cc[0], cc[1], cc[2]) < -r0 * 0.55) && maxR(cc, cc, FILL.rMax) >= FILL.rMax * 0.8) break;
+      }
+      if (!st.length) return { a: cands[0], b: cands[0], c: cands[0], r: 0, grow: -1, add: 0, why: 'near' };
+      cands = st;
+    } else if (env.settle) {
       const st: V3[] = [];
       for (const cc of cands) {
         const q = env.settle(cc, r0, n);
@@ -1017,7 +1062,7 @@ export class DigField {
    * 空洞・盛った砂を足す（a = b なら球）。種類が直前に足した物と違えば新しい層にする。そのとき、もう一方の続け
    * （掘り続け・盛り続け）を切る（前の層の物をあとから太らせると、層の順序と見た目の順序が食い違うので）
    */
-  private add(a: V3, b: V3, r: number, fill = false): number {
+  private add(a: V3, b: V3, r: number, fill = false, fixed = false): number {
     if (this.job) this.measureStep(Infinity);
     const f: 0 | 1 = fill ? 1 : 0;
     if (this.prims.length === 0) {
@@ -1030,6 +1075,7 @@ export class DigField {
       else this.fillSession = { last: -1, time: -10, side: [1, 0, 0] };
     }
     const p: CarvePrim = { a: [...a], b: [...b], r, min: [0, 0, 0], max: [0, 0, 0], fill: f, layer: this.layerNo };
+    if (fill && fixed) p.fixed = true;
     this.bounds(p);
     const id = this.prims.push(p) - 1;
     this.editSerial++;
@@ -1057,6 +1103,64 @@ export class DigField {
     this.register(id);
     this.touchEdit(id, p.min, p.max, false);
     this.markDirty([Math.min(oldMin[0], p.min[0]), Math.min(oldMin[1], p.min[1]), Math.min(oldMin[2], p.min[2])], [Math.max(oldMax[0], p.max[0]), Math.max(oldMax[1], p.max[1]), Math.max(oldMax[2], p.max[2])]);
+  }
+
+  // ---------------- 通常の砂の崩れ（AquaSand） ----------------
+
+  /** 外接箱が min〜max に重なる通常の砂山（盛った砂・固めていない・跡でない）の番号 */
+  loosePrimsIn(min: readonly number[], max: readonly number[]): number[] {
+    const out = new Set<number>();
+    const i0 = this.ci(min[0]), i1 = this.ci(max[0]), j0 = this.cj(min[2]), j1 = this.cj(max[2]);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cid = j * this.ncx + i;
+      if (this.fillN[cid] === 0) continue;
+      for (const k of this.cells[cid]) {
+        const p = this.prims[k];
+        if (!p.fill || p.fixed || p.gone || out.has(k)) continue;
+        if (p.max[0] < min[0] || p.min[0] > max[0] || p.max[1] < min[1] || p.min[1] > max[1] || p.max[2] < min[2] || p.min[2] > max[2]) continue;
+        out.add(k);
+      }
+    }
+    return [...out];
+  }
+
+  /** 砂山 id を除いた最新の形（'latest'）で fn を調べる（支えの判定。形はすぐ元に戻す） */
+  withHidden<T>(id: number, fn: () => T): T {
+    const p = this.prims[id];
+    const keep = { a: p.a, b: p.b, r: p.r, min: p.min, max: p.max };
+    p.a = [FAR, FAR, FAR];
+    p.b = [FAR, FAR, FAR];
+    p.min = [FAR, FAR, FAR];
+    p.max = [FAR, FAR, FAR];
+    try {
+      return fn();
+    } finally {
+      Object.assign(p, keep);
+    }
+  }
+
+  /**
+   * 通常の砂山 id を d だけ動かす（崩れて落ちる）：元の砂山を跡（gone）にして、動かした所へ同じ形の通常の砂山を新しく足す
+   * （新しい層になるので、あとから掘った空洞にも削られない。元の所と動いた先の両方を作り直す・測る）
+   */
+  moveLoose(id: number, d: readonly number[]): number {
+    if (this.job) this.measureStep(Infinity);
+    const p = this.prims[id];
+    const a: V3 = [p.a[0] + d[0], p.a[1] + d[1], p.a[2] + d[2]], b: V3 = [p.b[0] + d[0], p.b[1] + d[1], p.b[2] + d[2]];
+    const r = p.r;
+    this.touchEdit(id, [...p.min], [...p.max], false);
+    this.markDirty(p.min, p.max);
+    this.editSerial++;
+    p.gone = true;
+    p.a = [FAR, FAR, FAR];
+    p.b = [FAR, FAR, FAR];
+    p.min = [FAR, FAR, FAR];
+    p.max = [FAR, FAR, FAR];
+    this.changed.add(id);
+    // （盛り続けの相手がこの砂山なら切る）
+    if (this.fillSession.last === id) this.fillSession.last = -1;
+    // （掘り続けはここで切れる（add）：次のかき出しは新しい層の空洞になり、落ちてきた砂も掘れる）
+    return this.add(a, b, r, true, false);
   }
 
   /**
@@ -1140,8 +1244,14 @@ export class DigField {
 }
 
 function copyPrim(p: CarvePrim): CarvePrim {
-  return { a: [...p.a], b: [...p.b], r: p.r, min: [...p.min], max: [...p.max], fill: p.fill, layer: p.layer };
+  const q: CarvePrim = { a: [...p.a], b: [...p.b], r: p.r, min: [...p.min], max: [...p.max], fill: p.fill, layer: p.layer };
+  if (p.fixed) q.fixed = true;
+  if (p.gone) q.gone = true;
+  return q;
 }
+
+/** 形に効かない所（崩れて移った砂山の跡・形を除いて調べる間）：外接箱がどの点からも遠い */
+const FAR = 1e6;
 
 /** 保存の並び：版 2 は 1 個 = a.xyz, b.xyz, r, 種類（版 1 は種類なしの 7 個。AquaSave の migrate が 8 個へ直す） */
 export const PRIM_STRIDE_V2 = 8;

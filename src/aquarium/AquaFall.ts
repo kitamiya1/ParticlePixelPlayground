@@ -7,7 +7,8 @@
 //   形は穴掘りの空洞・砂山として保存される（初期の地形・高さ場は変えない。古いセーブもそのまま読める）。
 // - 開発用設定ボードの「滝・水流」の欄で調整する。
 
-import { DIG, FILL, type FillEnv } from './AquariumDig';
+import { DIG, FILL } from './AquariumDig';
+import { collapseLoose, keepOutMaxR, sandFillEnv } from './AquaSand';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 
 /**
@@ -116,6 +117,8 @@ export class FallErosion {
     if (cy - r >= best.y - 0.01) return;
     D.beginEdit();
     D.carveSphere([best.x, cy, best.z], r);
+    // えぐった所の上の通常の砂（カニが盛った砂など）は支えを失えば落ちる（同じ編集の中で測る）
+    collapseLoose(w, D.editBox.min, D.editBox.max);
     this.measuring = true;
     w.startMeasureEdit((v) => {
       this.measuring = false;
@@ -164,10 +167,17 @@ export class FallErosion {
       this.stats.carry = this.pending;
       return;
     }
-    const env: FillEnv = { surf: (px, py, pz) => w.contactSurfaceBelow(px, py, pz), solid: (px, py, pz) => w.sandSolid(px, py, pz, 'latest') };
+    // 押しのけた砂は通常の砂（AquaSand）：置いた所から安息角に従って転がる。着水点のえぐれへ転がり戻る所には置かない
+    // （戻ると、えぐる → 置く → 戻るが止まらない）：次の回に別の向きで置く
+    const env = sandFillEnv(w, false);
+    const rest = env.rest!;
+    env.rest = (p) => {
+      const q = rest(p);
+      return q && Math.hypot(q[0] - L.x, q[2] - L.z) < r * 1.3 ? null : q;
+    };
     D.beginEdit();
     this.clock += 10;
-    const res = D.place([x, g, z] as V3, [0, 1, 0] as V3, this.clock, () => FILL.rMax * 0.8, [uz, 0, -ux], this.pending, env);
+    const res = D.place([x, g, z] as V3, [0, 1, 0] as V3, this.clock, keepOutMaxR(this.keepOut(), FILL.rMax * 0.8), [uz, 0, -ux], this.pending, env);
     if (!res.changed) {
       D.endEdit();
       this.stats.carry = this.pending;

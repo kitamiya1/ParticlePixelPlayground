@@ -62,6 +62,7 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { ABILITY, GROWTH_MUL, GROWTH_TUNE } from './AquaGrowth';
+import { collapseLoose, sandFillEnv } from './AquaSand';
 import { LIMB_MUL } from './AquaLimbs';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { ROOM, type Flow, type Region } from './AquariumStand';
@@ -686,17 +687,9 @@ export class CrabController {
     const side: [number, number, number] = [Math.cos(this.digYaw), 0, -Math.sin(this.digYaw)];
     const budget = Math.max(0, this.sandHeld);
     // （積む高さの目安：カニの足元から 0.3 まで＝歩いて越えられる段。それより高くは、奥・横へ広げてから積む：目の前に壁を作って進めなくならない）
-    const env: FillEnv = { topMax: this.y + 0.3, surf: (x, y, z) => w.contactSurfaceBelow(x, y, z), solid: (x, y, z) => w.sandSolid(x, y, z, 'latest') };
-    // 初期能力の制限：下から支えられていない砂山は宙に固定しない（真下の面まで落とす）。砂の固化の能力 ABILITY.sandBridge があれば従来どおり
-    // （壁・崖の縁の外・天井へ向けて盛っても、砂は下へ落ちて積もる）
-    if (!ABILITY.sandBridge) env.settle = (c, r, n) => {
-      const hn = Math.hypot(n[0], n[2]);
-      const bx = c[0] + (hn > 0.3 ? (n[0] / hn) * r * 0.5 : 0), bz = c[2] + (hn > 0.3 ? (n[2] / hn) * r * 0.5 : 0);
-      if (w.contactSolid(bx, c[1] - r * 0.95, bz) < 0.05) return c;
-      const g = w.contactSurfaceBelow(bx, c[1], bz);
-      if (c[1] - g > 4) return null;
-      return [bx, g - r * FILL.sink, bz];
-    };
+    // 砂の性質は、盛る個体の能力で決める（AquaSand）：砂の固化の能力 ABILITY.sandBridge があれば固めた砂（盛った所に固定する：
+    // 橋・壁・天井・物の面に付ける。崩れない）。無ければ通常の砂（真下へ落ちて、安息角より急な所は転がって止まる。支えを失うと崩れる）
+    const env: FillEnv = sandFillEnv(w, ABILITY.sandBridge, this.y + 0.3);
     if (fillMode) {
       const blockers = [{ x: this.x, y: this.y + this.radius, z: this.z, r: this.radius }, ...this.fillBlockers()];
       // （砂山はカプセル：保護する物の中心から砂山の軸までの距離で決める）
@@ -751,13 +744,16 @@ export class CrabController {
       }
       w.dig.beginEdit();
       const res = w.dig.place(pr.p, A.n, this.clock, maxR, side, budget, env);
+      // 通常の砂が照準の所から転がって離れた所に止まった：こぼれる砂粒を照準の所にも少し出す
+      if (res.changed && Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35) this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.15, dir, material: 'sand' });
       // 足した砂の量は、測り終えたとき（数フレーム後）に手持ちから減らす（次に盛る・掘る前には必ず測り終える＝beginEdit）
       if (res.changed) w.startMeasureEdit((v) => this.spendSand(Math.max(0, v)));
       else w.dig.endEdit();
       if (res.changed) {
         this.sandStats.places++;
         A.fillR = res.r;
-        this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: res.r / FILL.rMax, dir, material: pr.material === 'soil' || pr.p[1] > TANK.waterY ? 'soil' : 'sand' });
+        const fx = Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35 ? res.at : pr.p;
+        this.events.push({ kind: 'fill', x: fx[0], y: fx[1], z: fx[2], power: res.r / FILL.rMax, dir, material: pr.material === 'soil' || fx[1] > TANK.waterY ? 'soil' : 'sand' });
       } else this.sandStats.placeFails++;
       return;
     }
@@ -777,9 +773,11 @@ export class CrabController {
         return;
       }
       const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach);
+      // 掘った所の上・まわりの通常の砂山は、支えを失えば落ちる（AquaSand。固めた砂は落ちない）。同じ編集の中で測る
+      const fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' })) : 0;
       // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0。第 10 段階から上限なし）
-      // （測り終えたとき＝数フレーム後に足す）
-      if (res.changed) w.startMeasureEdit((v) => this.gainSand(Math.max(0, -v)));
+      // （測り終えたとき＝数フレーム後に足す）。崩れた砂が掘った穴へ落ちて地形の砂が増えた分は、手持ちから減らす（砂は増えない）
+      if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v))));
       else w.dig.endEdit();
       if (res.changed) {
         const at = diggable(material) ? pr.p : res.at;
