@@ -5,6 +5,7 @@
 // - emissive：台の中の照明（LED の帯。照明の影響を受けずに光る）
 // 透明な物（管・アクリル・水面）は AquariumPlumbingFx が Three.js で作る。
 
+import { recordRange } from './AquaField';
 import { clamp, hash2, hex, mixRGB, mulberry32, noise3, type RGB } from '../core/math';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { TANK } from './aquaConst';
@@ -360,12 +361,23 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     const col = standColor(p);
     const colorOf = (f: string): RGB => (p.look === 'door' ? col(0, 0, 0, 0, 0, 0) : f === 'top' ? WOOD.top : WOOD.side);
     const probe = (n: [number, number, number], c: [number, number, number]): [number, number, number] => [c[0] + n[0] * 0.05, c[1] + n[1] * 0.05, c[2] + n[2] * 0.05];
+    const a0 = mb.indexCount, b0 = outer.indexCount;
     flatBox(mb, p, (f) => (f === 'top' && p.name === 'floor' ? WOOD.inner : mixRGB(colorOf(f), WOOD.inner, 0.5)), 0.25, (_f, n, c) => insideCab(probe(n, c)));
     flatBox(outer, p, colorOf, 0.6, (_f, n, c) => !insideCab(probe(n, c)));
+    recordRange(p.fid, 'stand', a0, mb.indexCount);
+    recordRange(p.fid, 'outer', b0, outer.indexCount);
   }
-  for (const o of S.oriented) orientedBox(outer, o, () => WOOD.door, 0.6);
+  for (const o of S.oriented) {
+    const b0 = outer.indexCount;
+    orientedBox(outer, o, () => WOOD.door, 0.6);
+    recordRange(o.fid, 'outer', b0, outer.indexCount);
+  }
   // 棚に立てかけた板（明るい木。上面は少し明るく）
-  for (const o of S.tilted) tiltBox(mb, o, (f) => (f === 'top' ? hex('#c49a6a') : hex('#9a744c')), 0.7);
+  for (const o of S.tilted) {
+    const a0 = mb.indexCount;
+    tiltBox(mb, o, (f) => (f === 'top' ? hex('#c49a6a') : hex('#9a744c')), 0.7);
+    recordRange(o.fid, 'stand', a0, mb.indexCount);
+  }
   // 扉の取っ手
   const hy = (C.floorTop + C.railY) / 2;
   const dw = (C.maxX - C.minX - C.wall * 2) / 3;
@@ -378,6 +390,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     const sun = p.look === 'rug' || p.look === 'book' || p.name === 'carton' ? 0.7 : 0.75;
     // 底面は床に接していて見えないので張らない（三角形の数を抑える）
     const noBottom = (f: string) => f !== 'bottom';
+    const a0 = mb.indexCount;
     if (p.look === 'basket') {
       gridBox(mb, p, 0.1, col, sun, 0.4, noBottom);
       // 上面にこぼれたリングろ材
@@ -404,15 +417,20 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     } else {
       flatBox(mb, p, (f) => col(0, 0, 0, 0, f === 'top' ? 1 : 0, 0), sun);
     }
+    recordRange(p.fid, 'stand', a0, mb.indexCount);
   }
   // 段の箱のラベル（前面の白い札）
   for (const p of S.opaque.filter((q) => q.name.startsWith('step'))) {
     const cx = (p.min[0] + p.max[0]) / 2, cy = p.max[1] - 0.3;
+    const a0 = mb.indexCount;
     flatBox(mb, { min: [cx - 0.45, cy - 0.18, p.max[2]], max: [cx + 0.45, cy + 0.12, p.max[2] + 0.02] }, () => hex('#e8e2d4'), 0.75);
+    recordRange(p.fid, 'stand', a0, mb.indexCount);
   }
   for (const c of S.cyls) {
     const col: ColorFn = c.look === 'bucket' ? (_x, y) => (y > c.y1 - 0.25 ? hex('#3c6a8a') : hex('#4a7a9a')) : (_x, y) => (y > c.y1 - 0.12 || y < c.y0 + 0.12 ? hex('#c9c3b5') : y > c.y0 + 0.4 && y < c.y1 - 0.4 ? hex('#d06a3e') : hex('#ea9a62'));
+    const a0 = mb.indexCount;
     cylinder(mb, c.c[0], c.c[1], c.r, c.y0, c.y1, col, 0.7, { seg: 32 });
+    recordRange(c.fid, 'stand', a0, mb.indexCount);
   }
 
   // 管の付け根の黒い留め具（天板の下）・吸い込み口の縁・ポンプの吐出口

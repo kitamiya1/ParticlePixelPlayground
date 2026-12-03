@@ -64,6 +64,8 @@ import { FP_TUNE, LOOK_TUNE } from './AquaCamera';
 import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
+import { FIELD } from './AquaField';
+import { FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
 import { EquipView } from './AquaEquipView';
@@ -2849,6 +2851,46 @@ async function boot() {
   const dbgTools = devOn ? new DebugTools(dbgCtx) : null;
   const dbgOverlay = devOn ? new DebugOverlay(dbgCtx) : null;
   if (dbgTools) dbgTools.time = () => time;
+  // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
+  const fieldEd = devOn
+    ? new FieldEditor({
+        view, world, canvas, toast,
+        crabPos: () => [crab.x, crab.y, crab.z],
+        crabRadius: () => ({ now: crab.radius, base: crab.radius / Math.max(1e-3, growth.size) }),
+        molts: () => growth.molts,
+        soft: () => growth.soft,
+        gamePose: () => camera.pose,
+        setPaused: (on) => dbgCtx.setPaused(on),
+        paused: () => dbgCtx.paused(),
+        reloadNoSave: () => dbgCtx.reloadNoSave(),
+        saveFile: async (text, name) => {
+          try {
+            return (await saveTextFile(text, name)) === 'saved';
+          } catch (e) {
+            toast(`保存できません：${(e as Error).message}`);
+            return false;
+          }
+        },
+        equip: { light: equip.light, bag: equip.bag, resetBag: () => equip.resetBag() },
+      })
+    : null;
+  // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
+  if (fieldEd) (window as unknown as { __fieldEd?: FieldEditor }).__fieldEd = fieldEd;
+  // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
+  if (FIELD.test) {
+    dbgCtx.stopSave('フィールドの編集テスト（反映してプレイ）');
+    Object.assign(EQUIP_TUNE, FIELD.layout.equip);
+    equip.light.refresh();
+    if (FIELD.layout.equip.bagX !== undefined || FIELD.layout.equip.bagZ !== undefined) equip.resetBag();
+    const st = FIELD.start;
+    if (st?.molts !== undefined) setMolts(st.molts);
+    if (st?.soft) growth.soft = st.soft;
+    if (st?.pos) {
+      crab.teleport(st.pos[0], st.pos[2], st.pos[1]);
+      camera.placeBehind(crab);
+    }
+    setTimeout(() => toast('フィールドの編集テスト中：下書きの配置で組み立てています（自動保存は停止。戻すには「フィールド」の「通常のプレイへ戻る」）'), 1500);
+  }
   const board = devOn
     ? new DevBoard(dev, perf, {
         tuneNote: (cat) => {
@@ -2890,7 +2932,7 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }],
+        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
