@@ -19,6 +19,7 @@ import { DIG, FILL } from './AquariumDig';
 import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
+import { EQUIP_TUNE } from './AquaEquip';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -191,6 +192,36 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     erodeDepth: { label: '削れる深さ（元の底床から）', cat: FW, group: '着水点の砂', min: 0, max: 1.5, step: 0.05, unit: 'm' },
     erodeEvery: { label: '侵食の間隔', cat: FW, group: '着水点の砂', min: 0.5, max: 20, step: 0.5, unit: '秒', desc: '水量が多いほど早い。削った量だけ下流の周りへ砂を置く（砂は消えない）' },
     pushOut: { label: '押しのける距離', cat: FW, group: '着水点の砂', min: 1.2, max: 4, step: 0.1, unit: '倍', desc: '削る半径に対する倍率' },
+  });
+  // ---------------- 設備・エサの袋（AquaEquip。2026-12-03） ----------------
+  const EQ = '設備・エサの袋';
+  P.bind(EQUIP_TUNE, 'equip', {
+    lightX: { label: '照明の位置（x）', cat: EQ, group: '照明', min: -14, max: 14, step: 0.1, unit: 'm', desc: '後ろの端は裏の棚の天板の上（棚は x 1〜15.5）' },
+    lightW: { label: '照明の幅', cat: EQ, group: '照明', min: 1.5, max: 8, step: 0.1, unit: 'm' },
+    lightY: { label: '照明の下面の高さ', cat: EQ, group: '照明', min: 13.05, max: 14, step: 0.01, unit: 'm', desc: '上面 = 下面 + 厚み。頂上の尖った岩の上面（13.26）との差が登れる体の大きさを決める' },
+    lightH: { label: '照明の厚み', cat: EQ, group: '照明', min: 0.15, max: 0.8, step: 0.01, unit: 'm' },
+    lightPower: { label: '点いているときの明るさ', cat: EQ, group: '照明', min: 0.3, max: 1.6, step: 0.01 },
+    lightColor: { label: '照明の色', cat: EQ, group: '照明', kind: 'color', min: 0, max: 0xffffff },
+    roomLight: { label: '消したときに残る部屋の明かり', cat: EQ, group: '照明', min: 0, max: 1, step: 0.01, desc: '照明の光に対する割合' },
+    lampFade: { label: '点く・消えるまでの時間', cat: EQ, group: '照明', min: 0.02, max: 2, step: 0.01, unit: '秒' },
+    swAngle: { label: 'スイッチの板の傾き', cat: EQ, group: 'スイッチ', min: 0.12, max: 0.5, step: 0.01, unit: 'rad' },
+    swResist: { label: 'スイッチの固さ（倒すのに要るトルク）', cat: EQ, group: 'スイッチ', min: 0.3, max: 8, step: 0.1, desc: '大きいほど強く押す・引く必要がある' },
+    swSnap: { label: '板の動く速さ', cat: EQ, group: 'スイッチ', min: 4, max: 40, step: 1 },
+    pumpRamp: { label: 'ポンプの流れが変わりきるまで', cat: EQ, group: 'ポンプ', min: 0.2, max: 8, step: 0.1, unit: '秒' },
+    crawl: { label: '止まった管の中を進む速さ', cat: EQ, group: 'ポンプ', min: 0.1, max: 1, step: 0.01, desc: '流れの速さに対する割合（閉じ込められない）' },
+    bagMass: { label: '袋の重さ', cat: EQ, group: 'エサの袋', min: 0.05, max: 1, step: 0.01, unit: 'kg' },
+    bagG: { label: '袋に掛かる重力', cat: EQ, group: 'エサの袋', min: 4, max: 60, step: 1 },
+    bagFric: { label: '袋と床の摩擦', cat: EQ, group: 'エサの袋', min: 0, max: 1.5, step: 0.01 },
+    bagTear: { label: '封が破れる張力', cat: EQ, group: 'エサの袋', min: 0.5, max: 20, step: 0.1, desc: '鋏の力の上限は 8 × 成長の握る力 × 腕の力' },
+    bagTearT: { label: '破れるまで張り続ける時間', cat: EQ, group: 'エサの袋', min: 0, max: 2, step: 0.05, unit: '秒' },
+    bagX: { label: '袋を置く所（x）', cat: EQ, group: 'エサの袋', min: -17, max: 17, step: 0.1, unit: 'm', desc: '「袋を戻す」で使う' },
+    bagZ: { label: '袋を置く所（z）', cat: EQ, group: 'エサの袋', min: -9, max: 9, step: 0.1, unit: 'm' },
+    pellets: { label: '袋の中の粒の数', cat: EQ, group: '粒の餌', kind: 'int', min: 0, max: 200, step: 1, desc: '「袋を戻す」で入れ直す' },
+    pelletSize: { label: '粒の大きさ', cat: EQ, group: '粒の餌', min: 0.4, max: 2, step: 0.05, unit: '倍' },
+    pelletNutri: { label: '粒 1 個の栄養', cat: EQ, group: '粒の餌', min: 0, max: 20, step: 0.5 },
+    pelletMax: { label: '床に出ている粒の上限', cat: EQ, group: '粒の餌', kind: 'int', min: 4, max: 32, step: 1, desc: 'スマホの負荷のため（描画の予備は 32 個）' },
+    spill: { label: 'こぼれる速さ', cat: EQ, group: '粒の餌', min: 0, max: 4, step: 0.05, unit: '倍' },
+    burst: { label: '破れた瞬間にこぼれる数', cat: EQ, group: '粒の餌', kind: 'int', min: 0, max: 20, step: 1 },
   });
   // ---------------- カニの脚・歩行 ----------------
   // （接地 IK の可視化・接地診断は「表示」の欄の「接地の診断」。足運びの切り替えは表示の設定の「歩き方」）

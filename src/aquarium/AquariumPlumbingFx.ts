@@ -419,6 +419,10 @@ export class AquariumPlumbingFx {
   update(dt: number, time: number) {
     for (const m of this.sheetMats) m.uniforms.uTime.value = time;
     const S = this.world.stand;
+    // ポンプ（2026-12-03）：流れの強さ pk で管の中の粒の速さ・大きさ、しぶき・泡の出る量を変える（止まると消えていく）
+    const pk = S.power.pumpK, vis = Math.min(1, pk * 1.6);
+    const dtOrig = dt;
+    dt *= pk;
     const [ax, az] = S.drainAxis;
     const rim = S.drainRim, bottom = S.drain.pts[1][1];
     const dl = rim - bottom;
@@ -448,12 +452,13 @@ export class AquariumPlumbingFx {
         const ca = Math.cos(p.ang + Math.sin(p.ph) * 0.4) * p.rad, sa = Math.sin(p.ang + Math.sin(p.ph) * 0.4) * p.rad;
         pos.setXYZ(n, c[0] + bx * ca + cx * sa, c[1] + by * ca + cy * sa, c[2] + bz * ca + cz * sa);
       }
-      size.setX(n, p.size * 2);
+      size.setX(n, p.size * 2 * vis);
       kind.setX(n, p.kind);
       n++;
     }
+    dt = dtOrig;
     // 管の口の縁で跳ねる水しぶき・落水口から上る泡・吐き出し口から出る泡（寿命のある粒）
-    this.freeT -= dt;
+    this.freeT -= dt * pk;
     while (this.freeT < 0) {
       this.freeT += 0.02;
       const r = Math.random;

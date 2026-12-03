@@ -15,8 +15,8 @@
 
 import { clamp, smoothstep } from '../core/math';
 
-export type FoodKind = 'algae' | 'plant' | 'shrimp' | 'fish' | 'worm' | 'bug' | 'snail' | 'planaria';
-export const FOOD_KINDS: FoodKind[] = ['algae', 'plant', 'shrimp', 'fish', 'worm', 'bug', 'snail', 'planaria'];
+export type FoodKind = 'algae' | 'plant' | 'shrimp' | 'fish' | 'worm' | 'bug' | 'snail' | 'planaria' | 'pellet';
+export const FOOD_KINDS: FoodKind[] = ['algae', 'plant', 'shrimp', 'fish', 'worm', 'bug', 'snail', 'planaria', 'pellet'];
 
 /** 噛む音の種類（AquaAudio.munch） */
 export type MunchKind = 'leaf' | 'crunch' | 'soft' | 'squish';
@@ -49,6 +49,8 @@ export const FOOD_KIND: Record<FoodKind, FoodKindSpec> = {
   bug: { name: '水生昆虫の幼虫', nutrition: 4, time: 2.2, bite: 0.45, sound: 'crunch', crumbs: ['#e9dfb4', '#5a3a1c', '#b8996a'] },
   snail: { name: 'カワニナ', nutrition: 7, time: 4.5, bite: 0.6, sound: 'crunch', crumbs: ['#3b3424', '#6b5e3e', '#5c5852'] },
   planaria: { name: 'プラナリア', nutrition: 5, time: 3.0, bite: 0.5, sound: 'squish', crumbs: ['#4b3526', '#6e5038', '#8a7058'] },
+  // エサの袋の粒の餌（2026-12-03。AquaEquip）：小さく、すぐ食べ終わる。栄養は開発用設定ボードの「設備・エサの袋」で変える
+  pellet: { name: '粒の餌', nutrition: 3, time: 1.6, bite: 0.42, sound: 'crunch', crumbs: ['#8a4a24', '#b8743a', '#5e3018'] },
 };
 
 /** 食べ切るまでの時間（秒） */
@@ -130,8 +132,8 @@ const BITE_AT = 0.5;
 export class Nutrition {
   total = 0;
   /** 種類ごとに得た栄養・食べ終えた数 */
-  readonly byKind: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0 };
-  readonly eaten: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0 };
+  readonly byKind: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0, pellet: 0 };
+  readonly eaten: Record<FoodKind, number> = { algae: 0, plant: 0, shrimp: 0, fish: 0, worm: 0, bug: 0, snail: 0, planaria: 0, pellet: 0 };
 
   add(kind: FoodKind, v: number) {
     if (!(v > 0)) return;
