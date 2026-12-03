@@ -65,7 +65,7 @@ import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
-import { FieldEditor } from './AquaFieldEditor';
+import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
 import { EquipView } from './AquaEquipView';
@@ -2871,7 +2871,7 @@ async function boot() {
             return false;
           }
         },
-        equip: { light: equip.light, bag: equip.bag, resetBag: () => equip.resetBag() },
+        params: dev,
       })
     : null;
   // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
@@ -2879,9 +2879,8 @@ async function boot() {
   // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
   if (FIELD.test) {
     dbgCtx.stopSave('フィールドの編集テスト（反映してプレイ）');
-    Object.assign(EQUIP_TUNE, FIELD.layout.equip);
-    equip.light.refresh();
-    if (FIELD.layout.equip.bagX !== undefined || FIELD.layout.equip.bagZ !== undefined) equip.resetBag();
+    // live の物（照明・エサの袋…）と固有属性を配置データに合わせる（旧形式の equip も共通の形へ移してから）
+    applyFieldLive(FIELD.layout, dev);
     const st = FIELD.start;
     if (st?.molts !== undefined) setMolts(st.molts);
     if (st?.soft) growth.soft = st.soft;

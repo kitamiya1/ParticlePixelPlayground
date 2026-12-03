@@ -7,41 +7,100 @@
 //   （見た目は同じ三角形。当たり判定の形は「当たり判定」で確認）。配管は折れ線と内径の下書きを線で示す。
 // - 反映：「反映してプレイ」で下書きを組み立てに使って読み込み直す（見た目・当たり判定・水草・光がすべて配置データから作り直される）。
 //   その間は自動保存を止める（通常のセーブデータは変わらない）。「通常のプレイへ戻る」で標準の配置に戻る。
+// - 物は共通の登録（AquaField の FIELD_REG。作る側が registerField する）だけを読む。物の種類ごとの分岐はここに書かない：
+//   できる操作（ops）・扱い方（adapter：static / live / pipe / group）・固有属性（attrs：入力欄を自動で作る）・親（移動の追従）は登録に従う。
+//   特殊な編集は adapter ごとの拡張（いまは配管の折れ線だけ）。登録方法：docs/aquarium/field-editor/registry.md
 
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  boxCenter, FIELD, FIELD_RANGES, FIELD_STANDARD, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, parseLayout, PIPE_BASE, saveDraft, loadDraft,
-  xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldEquipKey, type FieldLayout, type FieldMeshKind, type FieldStart, type FieldXf, type M34, type V3,
+  boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_REG, FIELD_STANDARD, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
+  type FieldXf, type M34, type V3,
 } from './AquaField';
-import { EQUIP_TUNE, LIGHT_Z, BAG } from './AquaEquip';
+import { EQUIP_TUNE, LIGHT_Z } from './AquaEquip';
 import { GROWTH_TUNE, MOLT_AT } from './AquaGrowth';
-import { CABINET, RACK, sdBox, sdTilted, type Box, type TiltPart } from './AquariumStand';
+import { CABINET, RACK, type Box } from './AquariumStand';
+import type { DevParams } from '../dev/DevParams';
 import { SPIRE_TOP, TANK, type AquariumWorld } from './AquariumWorld';
 import type { AquariumRenderer } from './AquariumRenderer';
 
-type Kind = 'rock' | 'wood' | 'box' | 'cyl' | 'door' | 'tilt' | 'pipe' | 'equip';
+type B3 = [boolean, boolean, boolean];
+const NO3: B3 = [false, false, false];
+const ALL3: B3 = [true, true, true];
 
 interface FObj {
   id: string;
   label: string;
   cat: string;
-  kind: Kind;
+  /** 共通の登録（下書きだけの複製は元の物の登録） */
+  e: FieldEntry;
   /** 基準点（標準の外接箱の中心） */
   pivot: V3;
   /** 標準の外接箱 */
   baseBox: BoxLike;
-  /** 標準の座標での距離関数（選ぶ・当たり判定の形） */
-  sd: (x: number, y: number, z: number) => number;
-  /** 組み立てに使った変換（null = まだ組み立てに無い下書きの複製） */
+  /** 組み立てに使った変換（static だけ。親の移動を含む） */
   applied: FieldXf | null;
-  /** 見た目の三角形の範囲の ID（下書きの複製は元の物） */
+  /** 見た目の三角形の範囲の ID（下書きだけの複製は元の物） */
   rangeId: string;
-  /** 回転できる軸・拡大できるか */
-  rot: [boolean, boolean, boolean];
-  scale: boolean;
+  move: B3;
+  rot: B3;
+  scale: B3;
+}
+
+/** 固有属性の解決済みの定義（調整値 param があればそこから名前・範囲を取る） */
+interface AttrDef {
+  key: string;
+  label: string;
+  kind: FieldAttrKind;
+  def: FieldAttrValue;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  desc: string;
+  options: readonly (readonly [number, string])[] | null;
+  live: boolean;
+  set?: (v: FieldAttrValue) => void;
+  cur?: () => FieldAttrValue;
+}
+
+export function resolveAttr(a: FieldAttr, params?: DevParams): AttrDef {
+  const d = a.param ? params?.defs.get(a.param) : undefined;
+  const kind: FieldAttrKind = a.kind ?? (d ? (d.options ? 'enum' : d.kind === 'color' ? 'color' : d.kind === 'bool' ? 'bool' : d.kind === 'int' ? 'int' : 'num') : 'num');
+  return {
+    key: a.key, label: a.label ?? d?.label ?? a.key, kind, def: a.def ?? d?.def ?? 0,
+    min: a.min ?? d?.min ?? 0, max: a.max ?? d?.max ?? 1, step: a.step ?? d?.step ?? (kind === 'int' ? 1 : 0.01), unit: a.unit ?? d?.unit ?? '', desc: a.desc ?? d?.desc ?? '',
+    options: a.options ?? d?.options ?? null, live: (a.apply ?? (a.param ? 'live' : 'rebuild')) === 'live',
+    set: a.set ?? (d ? (v) => { d.write(Number(v)); d.apply?.(Number(v)); } : undefined),
+    cur: d ? () => d.get() : undefined,
+  };
+}
+
+/** live の物・属性を配置データに合わせる（変わった所だけ。last = 前に当てた値） */
+function applyLiveLayout(l: FieldLayout, params: DevParams | undefined, last: Map<string, string>) {
+  for (const e of FIELD_REG.values()) {
+    if (e.adapter === 'live' && e.place) {
+      const x = xfOf(ownEdit(e.id, l)), k = JSON.stringify(x);
+      if ((last.get(e.id) ?? JSON.stringify(xfOf(undefined))) !== k) e.place(x);
+      last.set(e.id, k);
+    }
+    for (const a of e.attrs ?? []) {
+      const d = resolveAttr(a, params);
+      if (!d.live || !d.set) continue;
+      const v = ownEdit(e.id, l)?.a?.[a.key], id = `${e.id}#${a.key}`, k = JSON.stringify(v ?? null);
+      if ((last.get(id) ?? 'null') !== k) d.set(v ?? d.def);
+      last.set(id, k);
+    }
+  }
+}
+
+/** 「反映してプレイ」で読み込み直した後：live の物（照明・袋…）と属性を配置データに合わせる（main から 1 回） */
+export function applyFieldLive(l: FieldLayout, params?: DevParams) {
+  migrateLayout(l);
+  applyLiveLayout(l, params, new Map());
 }
 
 export interface FieldCtx {
@@ -59,41 +118,11 @@ export interface FieldCtx {
   reloadNoSave(): void;
   toast(msg: string): void;
   saveFile(text: string, name: string): Promise<boolean>;
-  equip: { light: { refresh(): void; box: Box }; bag: { box: Box }; resetBag(): void };
+  /** 開発用設定ボードの調整値（固有属性の param の名前・範囲・書き込み） */
+  params?: DevParams;
 }
 
-const CAT_ORDER = ['岩', '流木', '配管', '濾過槽の中身', '水槽台', '台の中', '裏の棚', '部屋の家具', '別の水槽', '設備（調整値）'];
-
-const LABEL: Record<string, string> = {
-  cave: '洞窟の岩', pillar: '水中の岩の柱', step: '低い平らな岩', shore: '汀線の岩', ledge1: '陸の足場 1', ledge2: '陸の足場 2', ledge3: '陸の足場 3', landfront: '陸の手前の岩',
-  cliff: '滝の崖', summit: '滝の頂上の岩', spire: '頂上の尖った岩', plateau: '浅瀬の高台', mossball1: '苔玉 1', mossball2: '苔玉 2', mossball3: '苔玉 3', mossball4: '苔玉 4',
-  log: '斜めの流木', branchy: '枝分かれの流木', hollowlog: '中空の倒木', hut: '流木の小屋',
-  step1: '段の箱 1', step2: '段の箱 2', step3: '段の箱 3', step4: '段の箱 4', step5: '段の箱 5', step6: '段の箱 6',
-  floor: '台の底板', left: '台の左の板', right: '台の右の板', back: '台の奥の板', rail: '扉の上の桟', doorL: '左の扉', doorM: '中の扉', doorR: '右の扉（開）',
-  sponge1: 'スポンジ 1', sponge2: 'スポンジ 2', wool: 'ウールマット', spongeWall: 'スポンジの壁', basket1: 'ろ材かご 1', basket2: 'ろ材かご 2', basket3: 'ろ材かご 3',
-  basket3_1: 'かごの段 1', basket3_2: 'かごの段 2', basket5: '奥の低いかご', wool2: '帰り道の段 1', wool3: '帰り道の段 2', basketR1: '帰り道のかご 1', basketR2: '帰り道のかご 2', basketR3: '帰り道のかご 3',
-  pump: 'ポンプ', motor: 'モーター', rug: 'ラグ', books1: '本の山', books2: '本の山（上）', carton: '段ボール箱', bucket: 'バケツ', foodcan: 'エサの缶',
-  rackTop: '棚の天板', rackMid: '棚の中段', rackPost: '棚の柱', foodBag: '棚の上のエサの袋', rackBox: '棚の箱', ramp: '立てかけた板', doormat: '足ふき', magazine: '雑誌',
-  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', tank2Stand: '別の水槽の台', tank2Sand: '別の水槽の砂', tank2Rock: '別の水槽の岩', tank2Rock2: '別の水槽の岩 2',
-};
-
-function catOf(kind: Kind, name: string, look?: string): string {
-  if (kind === 'rock') return '岩';
-  if (kind === 'wood') return '流木';
-  if (kind === 'pipe') return '配管';
-  if (kind === 'equip') return '設備（調整値）';
-  if (look === 'cabinet' || look === 'door') return '水槽台';
-  if (look === 'sponge' || look === 'wool' || look === 'basket' || look === 'pump') return '濾過槽の中身';
-  if (name.startsWith('step') || look === 'strip' || look === 'plug') return '台の中';
-  if (look === 'rack' || look === 'bag' || name === 'rackBox') return '裏の棚';
-  if (name.startsWith('tank2')) return '別の水槽';
-  return '部屋の家具';
-}
-
-const labelOf = (name: string) => {
-  const [base, n] = name.split('~');
-  return (LABEL[base] ?? base) + (n ? `（複製 ${n}）` : '');
-};
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const f2 = (v: number) => (Math.abs(v) < 5e-3 ? '0' : v.toFixed(2));
 
@@ -138,7 +167,7 @@ function rayBox(o: THREE.Vector3, d: THREE.Vector3, b: BoxLike): [number, number
 
 export class FieldEditor {
   active = false;
-  private draft: FieldLayout = loadDraft();
+  private draft: FieldLayout = migrateLayout(loadDraft());
   private undoS: string[] = [];
   private redoS: string[] = [];
   private objs: FObj[] = [];
@@ -191,87 +220,52 @@ export class FieldEditor {
     (this.selBox.material as THREE.Material).depthTest = false;
     this.tc.addEventListener('mouseDown', () => this.pushUndo());
     this.tc.addEventListener('objectChange', () => this.fromHandle());
-    this.tc.addEventListener('mouseUp', () => {
-      this.afterEquipDrag();
-      this.commit();
-    });
+    this.tc.addEventListener('mouseUp', () => this.commit());
     this.bindPointer();
     this.bindKeys();
     if (FIELD.start) this.start = { ...FIELD.start };
+    // 組み立て・起動で当ててある live の値（標準、または編集テストの配置）を「前に当てた値」として覚える
+    migrateLayout(FIELD.layout);
+    applyLiveLayout(FIELD.layout, this.C.params, this.lastLive);
   }
 
-  // ---------------- 物の一覧 ----------------
+  // ---------------- 物の一覧（共通の登録から） ----------------
 
-  private appliedEntry(id: string) {
-    return FIELD.layout.objects[id] ?? FIELD.layout.clones.find((c) => c.id === id);
+  private objOf(e: FieldEntry, id: string, label: string, rangeId: string): FObj {
+    return {
+      id, label, cat: e.cat, e, pivot: pivotOf(e), baseBox: e.box, applied: e.adapter === 'static' ? effXf(id, FIELD.layout) : null, rangeId,
+      move: e.ops.move ?? ALL3, rot: e.ops.rot ?? NO3, scale: e.ops.scale ?? NO3,
+    };
   }
 
   private buildList() {
-    const W = this.C.world, S = W.stand;
     const list: FObj[] = [];
-    const all6: [boolean, boolean, boolean] = [true, true, true];
-    for (const [kind, arr] of [['rock', W.rocks], ['wood', W.woods]] as const) {
-      for (const r of arr) {
-        if (!r.fid || !r.base) continue;
-        list.push({ id: r.fid, label: labelOf(r.name), cat: catOf(kind, r.name), kind, pivot: r.base.pivot, baseBox: r.base.box, sd: r.base.sdf, applied: xfOf(this.appliedEntry(r.fid)), rangeId: r.fid, rot: all6, scale: true });
-      }
-    }
-    for (const p of S.opaque) {
-      if (!p.fid) continue;
-      const a = xfOf(this.appliedEntry(p.fid));
-      const c = boxCenter(p).map((v, k) => v - a.t[k]) as V3;
-      const h = [0, 1, 2].map((k) => (p.max[k] - p.min[k]) / 2 / (Math.abs(a.s[k]) || 1));
-      const bb: Box = { min: [c[0] - h[0], c[1] - h[1], c[2] - h[2]], max: [c[0] + h[0], c[1] + h[1], c[2] + h[2]] };
-      list.push({ id: p.fid, label: labelOf(p.name), cat: catOf('box', p.name, p.look), kind: 'box', pivot: c, baseBox: bb, sd: (x, y, z) => sdBox(x, y, z, bb), applied: a, rangeId: p.fid, rot: [false, false, false], scale: true });
-    }
-    for (const p of S.cyls) {
-      if (!p.fid) continue;
-      const a = xfOf(this.appliedEntry(p.fid));
-      const cx = p.c[0] - a.t[0], cz = p.c[1] - a.t[2], cy = (p.y0 + p.y1) / 2 - a.t[1];
-      const r = p.r / (Math.abs(a.s[0]) || 1), hh = (p.y1 - p.y0) / 2 / (Math.abs(a.s[1]) || 1);
-      list.push({ id: p.fid, label: labelOf(p.name), cat: catOf('cyl', p.name, p.look), kind: 'cyl', pivot: [cx, cy, cz], baseBox: { min: [cx - r, cy - hh, cz - r], max: [cx + r, cy + hh, cz + r] }, sd: (x, y, z) => sdCylY(x, y, z, cx, cz, r, cy - hh, cy + hh), applied: a, rangeId: p.fid, rot: [false, false, false], scale: true });
-    }
-    for (const p of S.oriented) {
-      if (!p.fid) continue;
-      const a = xfOf(this.appliedEntry(p.fid));
-      const c: V3 = [p.c[0] - a.t[0], p.c[1] - a.t[1], p.c[2] - a.t[2]];
-      const half = p.half.map((v, k) => v / (Math.abs(a.s[k]) || 1));
-      const rot = p.rot - (a.r[1] * Math.PI) / 180;
-      const cs = Math.cos(rot), sn = Math.sin(rot);
-      const sd = (x: number, y: number, z: number) => {
-        const dx = x - c[0], dz = z - c[2];
-        return sdBox(dx * cs - dz * sn, y - c[1], dx * sn + dz * cs, { min: [-half[0], -half[1], -half[2]], max: [half[0], half[1], half[2]] });
-      };
-      const ex = Math.abs(cs) * half[0] + Math.abs(sn) * half[2], ez = Math.abs(sn) * half[0] + Math.abs(cs) * half[2];
-      list.push({ id: p.fid, label: labelOf(p.name), cat: catOf('door', p.name, p.look), kind: 'door', pivot: c, baseBox: { min: [c[0] - ex, c[1] - half[1], c[2] - ez], max: [c[0] + ex, c[1] + half[1], c[2] + ez] }, sd, applied: a, rangeId: p.fid, rot: [false, true, false], scale: true });
-    }
-    for (const p of S.tilted) {
-      if (!p.fid) continue;
-      const a = xfOf(this.appliedEntry(p.fid));
-      const base: TiltPart = { ...p, c: [p.c[0] - a.t[0], p.c[1] - a.t[1], p.c[2] - a.t[2]], half: p.half.map((v, k) => v / (Math.abs(a.s[k]) || 1)) as V3, rot: p.rot + (a.r[2] * Math.PI) / 180 };
-      const cs = Math.abs(Math.cos(base.rot)), sn = Math.abs(Math.sin(base.rot));
-      const ex = cs * base.half[0] + sn * base.half[1], ey = sn * base.half[0] + cs * base.half[1];
-      list.push({ id: p.fid, label: labelOf(p.name), cat: catOf('tilt', p.name, p.look), kind: 'tilt', pivot: base.c, baseBox: { min: [base.c[0] - ex, base.c[1] - ey, base.c[2] - base.half[2]], max: [base.c[0] + ex, base.c[1] + ey, base.c[2] + base.half[2]] }, sd: (x, y, z) => sdTilted(x, y, z, base), applied: a, rangeId: p.fid, rot: [false, false, true], scale: true });
-    }
-    for (const name of Object.keys(PIPE_BASE)) {
-      const pts = this.pipePts(name);
-      const bb = this.ptsBox(pts, 0.6);
-      list.push({ id: `pipe:${name}`, label: PIPE_BASE[name].label, cat: '配管', kind: 'pipe', pivot: boxCenter(bb), baseBox: bb, sd: (x, y, z) => sdSegs(x, y, z, this.pipePts(name), this.pipeInner(name) + 0.08), applied: null, rangeId: '', rot: [false, false, false], scale: false });
-    }
-    const L = this.C.equip.light, B = this.C.equip.bag;
-    list.push({ id: 'equip:light', label: '水槽の照明', cat: '設備（調整値）', kind: 'equip', pivot: boxCenter(L.box), baseBox: L.box, sd: (x, y, z) => sdBox(x, y, z, L.box), applied: null, rangeId: '', rot: [false, false, false], scale: false });
-    list.push({ id: 'equip:bag', label: '台の中のエサの袋（置き場所）', cat: '設備（調整値）', kind: 'equip', pivot: boxCenter(B.box), baseBox: B.box, sd: (x, y, z) => sdBox(x, y, z, B.box), applied: null, rangeId: '', rot: [false, false, false], scale: false });
+    for (const e of FIELD_REG.values()) list.push(this.objOf(e, e.id, e.label, e.id));
     const have = new Set(list.map((o) => o.id));
     // 下書きだけの複製（まだ組み立てに無い）：元の物の形と三角形で影を描く
     for (const c of this.draft.clones) {
       if (have.has(c.id)) continue;
-      const src = list.find((o) => o.id === c.src);
-      if (!src || src.kind === 'pipe' || src.kind === 'equip') continue;
-      list.push({ ...src, id: c.id, label: `${src.label}（複製・未反映）`, applied: src.applied, rangeId: src.rangeId });
+      const src = FIELD_REG.get(c.src);
+      if (!src || !src.ops.dup) continue;
+      list.push(this.objOf(src, c.id, `${src.label}（複製・未反映）`, src.id));
       have.add(c.id);
     }
     this.objs = list;
     this.byId = new Map(list.map((o) => [o.id, o]));
+  }
+
+  private ad(o: FObj) {
+    return o.e.adapter;
+  }
+
+  /** 親をたどって anc の子孫か */
+  private isDescendant(o: FObj, anc: FObj): boolean {
+    let p = o.e.parent;
+    for (let i = 0; p && i < 8; i++) {
+      if (p === anc.id) return true;
+      p = FIELD_REG.get(p)?.parent;
+    }
+    return false;
   }
 
   private pipePts(name: string): V3[] {
@@ -291,6 +285,15 @@ export class FieldEditor {
     return { min, max };
   }
 
+  /** 当たり判定の形（static は標準の座標、live・配管は今の座標。まとまりは無し） */
+  private sdOf(o: FObj): ((x: number, y: number, z: number) => number) | null {
+    if (this.ad(o) === 'pipe') {
+      const name = o.id.slice(5);
+      return (x, y, z) => sdSegs(x, y, z, this.pipePts(name), this.pipeInner(name) + 0.08);
+    }
+    return o.e.sd ?? null;
+  }
+
   // ---------------- 下書き ----------------
 
   private isClone(id: string) {
@@ -298,10 +301,16 @@ export class FieldEditor {
   }
 
   private draftEntry(id: string) {
-    return this.isClone(id) ? this.draft.clones.find((c) => c.id === id) : this.draft.objects[id];
+    return ownEdit(id, this.draft);
   }
 
+  /** 組み立てに使う変換（下書き。親の移動を含む。live は自分の変換） */
   private dxf(o: FObj): FieldXf {
+    return this.ad(o) === 'live' ? this.oxf(o) : effXf(o.id, this.draft);
+  }
+
+  /** 自分の変換（親を含まない。数値の欄・保存する値） */
+  private oxf(o: FObj): FieldXf {
     return xfOf(this.draftEntry(o.id));
   }
 
@@ -318,10 +327,47 @@ export class FieldEditor {
       if (c) Object.assign(c, e);
     } else {
       const prev = this.draft.objects[o.id];
-      const n = { ...e, deleted: prev?.deleted };
-      if (!n.t && !n.r && !n.s && !n.deleted) delete this.draft.objects[o.id];
+      const n = { ...e, deleted: prev?.deleted, a: prev?.a };
+      if (!n.t && !n.r && !n.s && !n.deleted && !n.a) delete this.draft.objects[o.id];
       else this.draft.objects[o.id] = n;
     }
+  }
+
+  /** 固有属性を下書きへ（v = undefined で標準へ戻す） */
+  private setAttr(o: FObj, key: string, v: FieldAttrValue | undefined) {
+    if (this.isClone(o.id)) {
+      const c = this.draft.clones.find((q) => q.id === o.id);
+      if (!c) return;
+      const a = { ...c.a };
+      if (v === undefined) delete a[key];
+      else a[key] = v;
+      c.a = Object.keys(a).length ? a : undefined;
+      return;
+    }
+    const prev = this.draft.objects[o.id] ?? {};
+    const a = { ...prev.a };
+    if (v === undefined) delete a[key];
+    else a[key] = v;
+    const n = { ...prev, a: Object.keys(a).length ? a : undefined };
+    if (!n.t && !n.r && !n.s && !n.deleted && !n.a) delete this.draft.objects[o.id];
+    else this.draft.objects[o.id] = n;
+  }
+
+  private attrDefs(o: FObj): AttrDef[] {
+    return (o.e.attrs ?? []).map((a) => resolveAttr(a, this.C.params));
+  }
+
+  private attrVal(o: FObj, d: AttrDef): FieldAttrValue {
+    const v = this.draftEntry(o.id)?.a?.[d.key];
+    if (v !== undefined) return v;
+    return d.live && d.cur ? d.cur() : d.def;
+  }
+
+  /** live の物・属性を下書きに合わせる（変わった所だけ） */
+  private lastLive = new Map<string, string>();
+
+  private applyLive() {
+    applyLiveLayout(this.draft, this.C.params, this.lastLive);
   }
 
   private pushUndo() {
@@ -415,8 +461,13 @@ export class FieldEditor {
     return [0, 1, 2].some((k) => Math.abs(a.t[k] - d.t[k]) > 1e-6 || Math.abs(a.r[k] - d.r[k]) > 1e-6 || Math.abs(a.s[k] - d.s[k]) > 1e-6);
   }
 
+  /** 表示だけ隠す・透過・影が使えるか（三角形の範囲を持つ static の物） */
+  private hasRange(o: FObj): boolean {
+    return this.ad(o) === 'static' && FIELD_RANGES.has(o.rangeId);
+  }
+
   private sync(o: FObj) {
-    if (o.kind === 'pipe' || o.kind === 'equip') return;
+    if (this.ad(o) !== 'static') return;
     const draftOnly = o.rangeId !== o.id;
     const del = this.deleted(o), hid = this.viewHidden.has(o.id), xr = this.xray.has(o.id);
     const mv = this.moved(o) || draftOnly;
@@ -452,6 +503,7 @@ export class FieldEditor {
     for (const [id, g] of this.wires) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
     for (const o of this.objs) this.sync(o);
     if (this.sel) this.sel = this.byId.get(this.sel.id) ?? null;
+    this.applyLive();
     this.placeHandle();
     this.drawPipes();
     this.buildCollWire();
@@ -481,7 +533,7 @@ export class FieldEditor {
   private placeHandle() {
     const o = this.sel, tc = this.tc;
     const helper = tc.getHelper();
-    if (!o || !this.active || (o.kind !== 'pipe' && o.kind !== 'equip' && this.deleted(o))) {
+    if (!o || !this.active || this.deleted(o)) {
       tc.detach();
       helper.visible = false;
       this.selBox.visible = false;
@@ -489,36 +541,35 @@ export class FieldEditor {
     }
     const h = this.handle;
     let mode = this.gizmoMode;
-    if (o.kind === 'pipe') {
+    let axes: B3;
+    if (this.ad(o) === 'pipe') {
       const pts = this.pipePts(o.id.slice(5));
       const p = this.pipePt >= 0 ? pts[this.pipePt] : boxCenter(this.ptsBox(pts, 0));
       h.position.set(p[0], p[1], p[2]);
       h.rotation.set(0, 0, 0);
       h.scale.set(1, 1, 1);
       mode = 'translate';
-    } else if (o.kind === 'equip') {
-      const b = o.id === 'equip:light' ? this.C.equip.light.box : this.C.equip.bag.box;
-      const c = boxCenter(b);
-      h.position.set(c[0], c[1], c[2]);
-      h.rotation.set(0, 0, 0);
-      h.scale.set(1, 1, 1);
-      mode = 'translate';
+      axes = ALL3;
     } else {
-      const x = this.dxf(o);
+      const x = this.dxf(o), own = this.oxf(o);
       h.position.set(o.pivot[0] + x.t[0], o.pivot[1] + x.t[1], o.pivot[2] + x.t[2]);
-      h.rotation.set((x.r[0] * Math.PI) / 180, (x.r[1] * Math.PI) / 180, (x.r[2] * Math.PI) / 180, 'XYZ');
-      h.scale.set(x.s[0], x.s[1], x.s[2]);
+      h.rotation.set((own.r[0] * Math.PI) / 180, (own.r[1] * Math.PI) / 180, (own.r[2] * Math.PI) / 180, 'XYZ');
+      h.scale.set(own.s[0], own.s[1], own.s[2]);
       if (mode === 'rotate' && !o.rot.some(Boolean)) mode = 'translate';
-      if (mode === 'scale' && !o.scale) mode = 'translate';
+      if (mode === 'scale' && !o.scale.some(Boolean)) mode = 'translate';
+      axes = mode === 'rotate' ? o.rot : mode === 'scale' ? o.scale : o.move;
     }
     h.updateMatrixWorld(true);
     tc.setMode(mode);
-    tc.showX = tc.showY = tc.showZ = true;
-    if (mode === 'rotate') [tc.showX, tc.showY, tc.showZ] = o.rot;
-    if (o.id === 'equip:bag') tc.showY = false;
-    if (o.id === 'equip:light') tc.showZ = false;
-    if (tc.object !== h) tc.attach(h);
-    helper.visible = true;
+    [tc.showX, tc.showY, tc.showZ] = axes;
+    if (axes.some(Boolean)) {
+      if (tc.object !== h) tc.attach(h);
+      helper.visible = true;
+    } else {
+      // （動かせない物：親と一緒に動く子など。枠だけ示す）
+      tc.detach();
+      helper.visible = false;
+    }
     this.updateSelBox();
   }
 
@@ -534,8 +585,9 @@ export class FieldEditor {
 
   /** いまの（下書きの）外接箱 */
   private curBox(o: FObj): BoxLike {
-    if (o.kind === 'pipe') return this.ptsBox(this.pipePts(o.id.slice(5)), this.pipeInner(o.id.slice(5)) + 0.08);
-    if (o.kind === 'equip') return o.id === 'equip:light' ? this.C.equip.light.box : this.C.equip.bag.box;
+    const A = this.ad(o);
+    if (A === 'pipe') return this.ptsBox(this.pipePts(o.id.slice(5)), this.pipeInner(o.id.slice(5)) + 0.08);
+    if (A === 'live') return o.e.liveBox?.() ?? xfBox(o.baseBox, xfMatrix(this.dxf(o), o.pivot));
     return xfBox(o.baseBox, xfMatrix(this.dxf(o), o.pivot));
   }
 
@@ -544,7 +596,7 @@ export class FieldEditor {
     const o = this.sel;
     if (!o) return;
     const h = this.handle;
-    if (o.kind === 'pipe') {
+    if (this.ad(o) === 'pipe') {
       const name = o.id.slice(5);
       const pts = this.pipePts(name).map((p) => [...p] as V3);
       const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -559,37 +611,26 @@ export class FieldEditor {
       this.updateSelBox();
       return;
     }
-    if (o.kind === 'equip') {
-      const T = EQUIP_TUNE as Record<FieldEquipKey, number> & typeof EQUIP_TUNE;
-      const set = (k: FieldEquipKey, v: number) => {
-        T[k] = Math.round(v * 1000) / 1000;
-        this.draft.equip[k] = T[k];
-      };
-      if (o.id === 'equip:light') {
-        set('lightX', h.position.x);
-        // （照明の箱は脚を含む：下端 = ガラスの上縁、上端 = 下面 + 厚み。中心 = (縁 + 下面 + 厚み) / 2）
-        set('lightY', h.position.y * 2 - TANK.topY - EQUIP_TUNE.lightH);
-        this.C.equip.light.refresh();
-      } else {
-        set('bagX', h.position.x - BAG.W / 2);
-        set('bagZ', h.position.z - BAG.D / 2);
-      }
-      this.updateSelBox();
-      return;
-    }
-    const prev = this.dxf(o);
-    const t: V3 = [h.position.x - o.pivot[0], h.position.y - o.pivot[1], h.position.z - o.pivot[2]];
+    const prev = this.oxf(o);
+    const pt = this.ad(o) === 'live' ? [0, 0, 0] : parentT(o.id, this.draft);
+    const hp = [h.position.x, h.position.y, h.position.z];
+    const t = [0, 1, 2].map((k) => (o.move[k] ? hp[k] - o.pivot[k] - pt[k] : prev.t[k])) as V3;
     const e = new THREE.Euler().setFromQuaternion(h.quaternion, 'XYZ');
     const deg = [e.x, e.y, e.z].map((v) => (v * 180) / Math.PI);
     const r: V3 = [0, 1, 2].map((k) => (o.rot[k] ? deg[k] : prev.r[k])) as V3;
-    let s: V3 = o.scale ? [h.scale.x, h.scale.y, h.scale.z] : prev.s;
-    if (o.kind === 'cyl') s = [s[0], s[1], s[0]];
+    const hs = [h.scale.x, h.scale.y, h.scale.z];
+    let s = [0, 1, 2].map((k) => (o.scale[k] ? hs[k] : prev.s[k])) as V3;
+    if (o.e.ops.uniformXZ) s = [s[0], s[1], s[0]];
     s = s.map((v) => Math.max(0.05, v)) as V3;
     this.setXf(o, { t, r, s });
+    if (this.ad(o) === 'live') this.applyLive();
     this.sync(o);
+    for (const q of this.objs) if (q.e.parent && this.isDescendant(q, o)) this.sync(q);
     this.updateSelBox();
-    if (this.collWire) this.collWire.matrix.copy(m4(xfMatrix(this.dxf(o), o.pivot)));
-    this.collWire?.matrixWorld.copy(this.collWire.matrix);
+    if (this.collWire && this.ad(o) === 'static') {
+      this.collWire.matrix.copy(m4(xfMatrix(this.dxf(o), o.pivot)));
+      this.collWire.matrixWorld.copy(this.collWire.matrix);
+    }
     this.infoT = 0;
   }
 
@@ -602,11 +643,14 @@ export class FieldEditor {
       this.collWire = null;
     }
     const o = this.sel;
-    if (!o || !this.active || !this.collOn || o.kind === 'pipe' || o.kind === 'equip' || this.deleted(o)) return;
-    const b = o.baseBox;
+    const sd = o ? this.sdOf(o) : null;
+    if (!o || !sd || !this.active || !this.collOn || this.ad(o) === 'pipe' || this.deleted(o)) return;
+    // static は標準の座標の形を下書きの変換で写す。live は今の座標の形をそのまま
+    const live = this.ad(o) === 'live';
+    const b = live ? this.curBox(o) : o.baseBox;
     const size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
     const mb = new MeshBuilder();
-    surfaceNets(o.sd, { min: [...b.min] as V3, max: [...b.max] as V3 }, Math.max(0.1, size / 30), mb, (x, y, z, nx, ny, nz) => mb.vertex(x, y, z, nx, ny, nz, 0, 0, 0, 0, 0));
+    surfaceNets(sd, { min: [...b.min] as V3, max: [...b.max] as V3 }, Math.max(0.1, size / 30), mb, (x, y, z, nx, ny, nz) => mb.vertex(x, y, z, nx, ny, nz, 0, 0, 0, 0, 0));
     const tm = mb.finish();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(tm.pos, 3));
@@ -614,13 +658,13 @@ export class FieldEditor {
     const wire = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: 0xff7a5a, transparent: true, opacity: 0.22, depthTest: false }));
     g.dispose();
     wire.matrixAutoUpdate = false;
-    wire.matrix.copy(m4(xfMatrix(this.dxf(o), o.pivot)));
+    const M = live ? xfMatrix(xfOf(undefined), o.pivot) : xfMatrix(this.dxf(o), o.pivot);
+    wire.matrix.copy(m4(M));
     wire.matrixWorld.copy(wire.matrix);
     wire.frustumCulled = false;
     this.collWire = wire;
     this.C.view.overlay.add(wire);
     // 実寸（当たり判定の形の外接箱）
-    const M = xfMatrix(this.dxf(o), o.pivot);
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < tm.pos.length; i += 3) {
       const p = mapPoint(M, tm.pos[i], tm.pos[i + 1], tm.pos[i + 2]);
@@ -674,7 +718,7 @@ export class FieldEditor {
     if (!on || !this.active) return;
     const g = new THREE.Group();
     for (const o of this.objs) {
-      if (o.kind !== 'pipe' && o.kind !== 'equip' && this.deleted(o)) continue;
+      if (this.deleted(o)) continue;
       const b = this.curBox(o);
       const h = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)), 0x8090ff);
       (h.material as THREE.Material).depthTest = false;
@@ -828,13 +872,14 @@ export class FieldEditor {
       return;
     }
     // 物の距離関数を、レイの当たる外接箱の物だけでたどる
-    const cand: { o: FObj; inv: M34 | null; k: number; t0: number; t1: number }[] = [];
+    const cand: { o: FObj; sd: (x: number, y: number, z: number) => number; inv: M34 | null; k: number; t0: number; t1: number }[] = [];
     for (const o of this.objs) {
-      if (o.kind !== 'pipe' && o.kind !== 'equip' && (this.deleted(o) || this.viewHidden.has(o.id))) continue;
+      const sd = this.sdOf(o);
+      if (!sd || this.deleted(o) || this.viewHidden.has(o.id)) continue;
       const hit = rayBox(ray.origin, ray.direction, this.curBox(o));
       if (!hit) continue;
-      const x = o.kind === 'pipe' || o.kind === 'equip' ? null : this.dxf(o);
-      cand.push({ o, inv: x ? xfInverse(x, o.pivot) : null, k: x ? Math.min(...x.s.map(Math.abs)) : 1, t0: hit[0], t1: hit[1] });
+      const x = this.ad(o) === 'static' ? this.dxf(o) : null;
+      cand.push({ o, sd, inv: x ? xfInverse(x, o.pivot) : null, k: x ? Math.min(...x.s.map(Math.abs)) : 1, t0: hit[0], t1: hit[1] });
     }
     if (!cand.length) return this.select(null);
     let t = Math.min(...cand.map((c) => c.t0));
@@ -845,7 +890,7 @@ export class FieldEditor {
       let best = Infinity, bo: FObj | null = null;
       for (const c of cand) {
         if (t < c.t0 - 0.05 || t > c.t1 + 0.05) continue;
-        const d = c.inv ? c.o.sd(...mapPoint(c.inv, x, y, z)) * c.k : c.o.sd(x, y, z);
+        const d = c.inv ? c.sd(...mapPoint(c.inv, x, y, z)) * c.k : c.sd(x, y, z);
         if (d < best) {
           best = d;
           bo = c.o;
@@ -854,7 +899,7 @@ export class FieldEditor {
       if (bo && best < 0.01 + t * 0.002) {
         // 配管は近い角を選ぶ
         let pt = -1;
-        if (bo.kind === 'pipe' && this.sel === bo) {
+        if (this.ad(bo) === 'pipe' && this.sel === bo) {
           const pts = this.pipePts(bo.id.slice(5));
           let bd = 0.8;
           pts.forEach((p, j) => {
@@ -1027,7 +1072,7 @@ export class FieldEditor {
 
   private duplicate() {
     const o = this.sel;
-    if (!o || o.kind === 'pipe' || o.kind === 'equip') return this.C.toast('複製できるのは岩・流木・家具・設備の箱です（配管・照明は除く）');
+    if (!o || !o.e.ops.dup) return this.C.toast('この物は複製できません（登録の ops.dup）');
     const src = o.rangeId !== o.id ? this.draft.clones.find((c) => c.id === o.id)?.src ?? o.rangeId : o.id.split('~')[0];
     const srcObj = this.byId.get(src);
     let n = 1;
@@ -1047,7 +1092,7 @@ export class FieldEditor {
 
   private remove() {
     const o = this.sel;
-    if (!o || o.kind === 'pipe' || o.kind === 'equip') return this.C.toast('配管・設備は消せません（配管は点を減らす・設備は位置を変えられます）');
+    if (!o || !o.e.ops.del) return this.C.toast('この物は削除できません（登録の ops.del。配管は点を減らせます）');
     this.change(() => {
       if (this.isClone(o.id)) this.draft.clones = this.draft.clones.filter((c) => c.id !== o.id);
       else this.draft.objects[o.id] = { ...this.draft.objects[o.id], deleted: true };
@@ -1056,13 +1101,10 @@ export class FieldEditor {
 
   private restoreObj(o: FObj) {
     this.change(() => {
-      if (o.kind === 'pipe') delete this.draft.pipes[o.id.slice(5)];
-      else if (o.kind === 'equip') {
-        const keys: FieldEquipKey[] = o.id === 'equip:light' ? ['lightX', 'lightY', 'lightW'] : ['bagX', 'bagZ'];
-        for (const k of keys) delete this.draft.equip[k];
-      } else if (this.isClone(o.id)) {
+      if (this.ad(o) === 'pipe') delete this.draft.pipes[o.id.slice(5)];
+      else if (this.isClone(o.id)) {
         const c = this.draft.clones.find((q) => q.id === o.id);
-        if (c) Object.assign(c, { t: undefined, r: undefined, s: undefined });
+        if (c) Object.assign(c, { t: undefined, r: undefined, s: undefined, a: undefined });
       } else delete this.draft.objects[o.id];
     });
   }
@@ -1070,11 +1112,11 @@ export class FieldEditor {
   private setNum(o: FObj, field: 't' | 'r' | 's', k: number, v: number) {
     if (!Number.isFinite(v)) return;
     this.change(() => {
-      const x = this.dxf(o);
+      const x = this.oxf(o);
       const n: FieldXf = { t: [...x.t], r: [...x.r], s: [...x.s] };
       if (field === 's') v = Math.max(0.05, v);
       n[field][k] = v;
-      if (o.kind === 'cyl' && field === 's' && k === 0) n.s[2] = v;
+      if (o.e.ops.uniformXZ && field === 's' && k === 0) n.s[2] = v;
       this.setXf(o, n);
     });
   }
@@ -1100,7 +1142,7 @@ export class FieldEditor {
     const L: string[] = [];
     if (o) {
       const b = this.curBox(o);
-      if (o.kind === 'pipe') {
+      if (this.ad(o) === 'pipe') {
         const name = o.id.slice(5), pts = this.pipePts(name);
         let len = 0;
         for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1], pts[i + 1][2] - pts[i][2]);
@@ -1109,15 +1151,19 @@ export class FieldEditor {
       } else {
         const c = boxCenter(b);
         L.push(`${o.label}（${o.id}）・中心 (${c.map(f2).join(', ')})`);
-        if (o.kind !== 'equip') {
-          const x = this.dxf(o);
-          L.push(`移動 (${x.t.map(f2).join(', ')})・回転 (${x.r.map((v) => v.toFixed(0)).join(', ')})°・倍率 (${x.s.map(f2).join(', ')})`);
+        const x = this.oxf(o);
+        L.push(`移動 (${x.t.map(f2).join(', ')})・回転 (${x.r.map((v) => v.toFixed(0)).join(', ')})°・倍率 (${x.s.map(f2).join(', ')})`);
+        if (o.e.parent) {
+          const p = parentT(o.id, this.draft);
+          L.push(`親：${this.byId.get(o.e.parent)?.label ?? o.e.parent}（親から引き継ぐ移動 (${p.map(f2).join(', ')})）`);
         }
+        const kids = this.objs.filter((q) => q.e.parent === o.id).length;
+        if (kids) L.push(`子：${kids}（動かすと付いてくる）`);
         const d = this.dims;
         if (d) L.push(`実寸（当たり判定）：幅 ${d.w.toFixed(2)} × 高さ ${d.h.toFixed(2)} × 奥行 ${d.d.toFixed(2)}・上端 y ${d.top.toFixed(2)}（水面 ${d.top >= TANK.waterY ? '+' : ''}${(d.top - TANK.waterY).toFixed(2)}・縁 ${(d.top - TANK.topY).toFixed(2)}）・下端 y ${d.bottom.toFixed(2)}`);
         else L.push(`外接箱：${(b.max[0] - b.min[0]).toFixed(2)} × ${(b.max[1] - b.min[1]).toFixed(2)} × ${(b.max[2] - b.min[2]).toFixed(2)}・上端 y ${b.max[1].toFixed(2)}`);
       }
-      const st = o.kind === 'pipe' || o.kind === 'equip' ? '' : this.deleted(o) ? '削除（未反映）' : o.rangeId !== o.id ? '複製（未反映）' : this.moved(o) ? '変更（未反映）' : '';
+      const st = this.ad(o) !== 'static' ? '' : this.deleted(o) ? '削除（未反映）' : o.rangeId !== o.id ? '複製（未反映）' : this.moved(o) ? '変更（未反映）' : '';
       if (st) L.push(`状態：${st}`);
     } else L.push('物を選んでいません（画面をクリック / たたく、または下の一覧から）');
     const M = this.measure;
@@ -1170,22 +1216,27 @@ export class FieldEditor {
         <label>吸着 <select data-a="snap"><option value="0">なし</option><option value="0.05">0.05</option><option value="0.1">0.1</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="1">1</option></select></label>
         ${b('undo', `元に戻す（Ctrl+Z）${this.undoS.length ? ` ${this.undoS.length}` : ''}`)}${b('redo', `やり直す（Ctrl+Y）${this.redoS.length ? ` ${this.redoS.length}` : ''}`)}</div>`;
       if (o) {
-        h += `<div class="fe-sel"><b>${o.label}</b> <span class="db-note">${o.cat}</span><div class="db-bar">`;
-        if (o.kind !== 'pipe' && o.kind !== 'equip') h += `${b('dup', '複製（Ctrl+D）')}${b('del', '削除（Del）')}${b('hide', this.viewHidden.has(o.id) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
+        const A = this.ad(o), del = this.deleted(o);
+        h += `<div class="fe-sel"><b>${esc(o.label)}</b> <span class="db-note">${esc(o.cat)}・${esc(o.e.kind)}</span><div class="db-bar">`;
+        if (o.e.ops.dup) h += b('dup', '複製（Ctrl+D）');
+        if (o.e.ops.del) h += b('del', '削除（Del）');
+        if (this.hasRange(o)) h += `${b('hide', this.viewHidden.has(o.id) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
+        if (o.e.parent && this.byId.has(o.e.parent)) h += b(`sel:${o.e.parent}`, `親を選ぶ（${esc(this.byId.get(o.e.parent)!.label)}）`);
         h += `${b('reset', 'この物を標準へ')}${b('desel', '選択をやめる（Esc）')}</div>`;
-        if (o.kind === 'pipe') {
+        if (o.e.note) h += `<p class="db-note">${esc(o.e.note)}</p>`;
+        if (A === 'pipe') {
           const name = o.id.slice(5), pts = this.pipePts(name);
           h += `<div class="db-bar"><label>内径（半径）<input type="number" data-a="inner" step="0.01" min="0.1" value="${this.pipeInner(name)}"></label>${b('pt:-1', `管ぜんたい${this.pipePt < 0 ? ' ✓' : ''}`)}</div><div class="fe-pts">`;
           pts.forEach((p, i) => (h += `<div class="db-bar">${b(`pt:${i}`, `点 ${i + 1}${i === this.pipePt ? ' ✓' : ''}`)}${[0, 1, 2].map((k) => `<input type="number" step="0.05" data-a="pp:${i}:${k}" value="${f2(p[k])}">`).join('')}${b(`pins:${i}`, '後ろに足す')}${pts.length > 2 ? b(`pdel:${i}`, '消す') : ''}</div>`));
           h += `</div><p class="db-note">配管の形は「反映してプレイ」で描画・当たり判定・水の流れ・砂の穴に反映されます（橙の線 = 未反映の下書き）。排水管の始点 = 水面の口・給水管の終点 = 吐き出し口・滝へ戻る管の終点 = 滝の口。</p>`;
-        } else if (o.kind === 'equip') {
-          const T = EQUIP_TUNE;
-          const keys: [FieldEquipKey, string][] = o.id === 'equip:light' ? [['lightX', '中心 x'], ['lightY', '下面 y'], ['lightW', '幅']] : [['bagX', '置き場所 x'], ['bagZ', '置き場所 z']];
-          h += `<div class="db-bar">${keys.map(([k, l]) => `<label>${l} <input type="number" step="0.05" data-a="eq:${k}" value="${f2(T[k])}"></label>`).join('')}</div><p class="db-note">設備の値は調整（EQUIP_TUNE）と同じで、すぐ反映されます。袋は「袋を戻す」の置き場所（移すと袋を戻します）。</p>`;
-        } else if (!this.deleted(o)) {
-          const x = this.dxf(o);
-          const row = (f: 't' | 'r' | 's', label: string, ok: boolean[]) => `<div class="db-bar"><span class="fe-l">${label}</span>${[0, 1, 2].map((k) => `<input type="number" step="${f === 'r' ? 5 : 0.05}" data-a="n:${f}:${k}" value="${f === 'r' ? x.r[k].toFixed(1) : f2(x[f][k])}"${ok[k] ? '' : ' disabled'}>`).join('')}</div>`;
-          h += row('t', '移動 x y z', [true, true, true]) + row('r', '回転 x y z（度）', o.rot) + row('s', '倍率 x y z', [o.scale, o.scale, o.scale && o.kind !== 'cyl']);
+        } else if (!del) {
+          const x = this.oxf(o);
+          const row = (f: 't' | 'r' | 's', label: string, ok: B3) => (ok.some(Boolean) ? `<div class="db-bar"><span class="fe-l">${label}</span>${[0, 1, 2].map((k) => `<input type="number" step="${f === 'r' ? 5 : 0.05}" data-a="n:${f}:${k}" value="${f === 'r' ? x.r[k].toFixed(1) : f2(x[f][k])}"${ok[k] ? '' : ' disabled'}>`).join('')}</div>` : '');
+          h += row('t', '移動 x y z', o.move) + row('r', '回転 x y z（度）', o.rot) + row('s', '倍率 x y z', [o.scale[0], o.scale[1], o.scale[2] && !o.e.ops.uniformXZ]);
+          if (!o.move.some(Boolean)) h += `<p class="db-note">この物は単独では動かせません（親と一緒に動く）。</p>`;
+          if (A === 'live') h += `<p class="db-note">すぐ反映されます（live）。</p>`;
+          const ads = this.attrDefs(o);
+          if (ads.length) h += `<div class="fe-attrs"><b>固有の属性</b>${ads.map((d) => this.attrRow(o, d)).join('')}</div>`;
         } else h += `<p class="db-note">削除してあります（「この物を標準へ」で戻す）。</p>`;
         h += `</div>`;
       }
@@ -1216,8 +1267,7 @@ export class FieldEditor {
       const f = (e.target as HTMLInputElement).files?.[0];
       if (!f) return;
       try {
-        const l = parseLayout(await f.text());
-        this.change(() => (this.draft = l));
+        this.importText(await f.text());
         this.C.toast('配置データを読み込みました（下書き）');
       } catch (err) {
         this.C.toast(`読み込めません：${(err as Error).message}`);
@@ -1227,6 +1277,12 @@ export class FieldEditor {
 
   private snapT = 0;
 
+  /** 配置データ（JSON の文字列）を下書きへ読み込む（旧形式は共通の形へ移す） */
+  importText(text: string) {
+    const l = migrateLayout(parseLayout(text));
+    this.change(() => (this.draft = l));
+  }
+
   private listHtml(): string {
     const groups = new Map<string, FObj[]>();
     for (const o of this.objs) {
@@ -1235,15 +1291,46 @@ export class FieldEditor {
       groups.set(o.cat, a);
     }
     let h = '';
-    for (const cat of CAT_ORDER) {
-      const a = groups.get(cat);
-      if (!a) continue;
-      h += `<div class="fe-cat"><b>${cat}</b>（${a.length}）<div class="db-bar">${a.map((o) => {
-        const mark = o.kind === 'pipe' || o.kind === 'equip' ? '' : this.deleted(o) ? '✕' : o.rangeId !== o.id ? '＋' : this.moved(o) ? '＊' : '';
-        return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${o.label}</button>`;
+    const cats = [...FIELD_CATS.filter((c) => groups.has(c)), ...[...groups.keys()].filter((c) => !FIELD_CATS.includes(c))];
+    for (const cat of cats) {
+      const a = groups.get(cat)!;
+      h += `<div class="fe-cat"><b>${esc(cat)}</b>（${a.length}）<div class="db-bar">${a.map((o) => {
+        const ed = this.draftEntry(o.id);
+        const mark = this.deleted(o) ? '✕' : o.rangeId !== o.id ? '＋' : this.moved(o) || (this.ad(o) !== 'static' && ed && (!isIdent(xfOf(ed)) || ed.a)) ? '＊' : '';
+        return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
       }).join('')}</div></div>`;
     }
-    return h + '<p class="db-note">＊ 変更・＋ 複製・✕ 削除（どれも未反映）。水槽本体（ガラス・底板）・濾過槽のアクリル・水草は、このエディターでは動かせません（制限事項は報告書）。</p>';
+    return h + '<p class="db-note">＊ 変更・＋ 複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽本体（ガラス・底板）・濾過槽のアクリル・水草は未登録（制限事項は報告書）。</p>';
+  }
+
+  /** 固有属性の入力欄（属性の定義から作る） */
+  private attrRow(o: FObj, d: AttrDef): string {
+    const v = this.attrVal(o, d), id = `at:${d.key}`;
+    const set = this.draftEntry(o.id)?.a?.[d.key] !== undefined;
+    const num = (val: number, extra = '') => `<input type="number" data-a="${id}${extra}" min="${d.min}" max="${d.max}" step="${d.step}" value="${Number(val.toFixed(4))}">`;
+    let c = '';
+    switch (d.kind) {
+      case 'bool':
+        c = `<input type="checkbox" data-a="${id}"${v === true || v === 1 ? ' checked' : ''}>`;
+        break;
+      case 'enum':
+        c = `<select data-a="${id}">${(d.options ?? []).map(([ov, name]) => `<option value="${ov}"${Number(v) === ov ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>`;
+        break;
+      case 'color':
+        c = `<input type="color" data-a="${id}" value="#${(Number(v) >>> 0).toString(16).padStart(6, '0').slice(-6)}">`;
+        break;
+      case 'text':
+        c = `<input type="text" data-a="${id}" value="${esc(String(v))}">`;
+        break;
+      case 'vec3': {
+        const a = (Array.isArray(v) ? v : [0, 0, 0]) as V3;
+        c = [0, 1, 2].map((k) => num(a[k], `:${k}`)).join('');
+        break;
+      }
+      default:
+        c = `<input type="range" data-a="${id}" min="${d.min}" max="${d.max}" step="${d.step}" value="${Number(v)}">${num(Number(v))}`;
+    }
+    return `<div class="db-bar fe-attr"><span class="fe-l">${esc(d.label)}${set ? ' ＊' : ''}</span>${c}${d.unit ? `<small>${esc(d.unit)}</small>` : ''}<button type="button" data-a="atr:${d.key}" title="標準へ">↺</button><small>${d.live ? 'すぐ反映' : '反映してプレイで反映'}</small></div>${d.desc ? `<p class="db-note">${esc(d.desc)}</p>` : ''}`;
   }
 
   private onClick(e: MouseEvent) {
@@ -1260,6 +1347,7 @@ export class FieldEditor {
       return;
     }
     if (a.startsWith('pt:')) return this.select(o, Number(a.slice(3)));
+    if (a.startsWith('atr:') && o) return this.change(() => this.setAttr(o, a.slice(4), undefined));
     if (a.startsWith('pins:') && o) {
       const i = Number(a.slice(5)), name = o.id.slice(5);
       this.change(() => {
@@ -1350,7 +1438,7 @@ export class FieldEditor {
         void navigator.clipboard?.writeText(JSON.stringify(this.draft, null, 2)).then(() => this.C.toast('配置データをコピーしました'), () => this.C.toast('コピーできませんでした'));
         return;
       case 'std':
-        this.change(() => (this.draft = parseLayout(JSON.stringify(FIELD_STANDARD))));
+        this.change(() => (this.draft = migrateLayout(parseLayout(JSON.stringify(FIELD_STANDARD)))));
         this.C.toast('下書きを標準の配置へ戻しました（「反映してプレイ」で確認・「通常のプレイへ戻る」で標準）');
         return;
     }
@@ -1402,21 +1490,26 @@ export class FieldEditor {
       });
       return;
     }
-    if (a.startsWith('eq:') && Number.isFinite(num)) {
-      const k = a.slice(3) as FieldEquipKey;
-      this.change(() => {
-        (EQUIP_TUNE as Record<FieldEquipKey, number>)[k] = num;
-        this.draft.equip[k] = num;
-      });
-      this.C.equip.light.refresh();
-      if (k === 'bagX' || k === 'bagZ') this.C.equip.resetBag();
-      this.placeHandle();
+    if (a.startsWith('at:')) {
+      const [, key, k] = a.split(':');
+      const d = this.attrDefs(o).find((q) => q.key === key);
+      if (!d) return;
+      let v: FieldAttrValue;
+      if (d.kind === 'bool') v = (t as HTMLInputElement).checked;
+      else if (d.kind === 'text') v = t.value;
+      else if (d.kind === 'color') v = Number.parseInt(t.value.slice(1), 16);
+      else if (d.kind === 'vec3') {
+        const cur = this.attrVal(o, d);
+        const a3 = (Array.isArray(cur) ? [...cur] : [0, 0, 0]) as V3;
+        if (!Number.isFinite(num)) return;
+        a3[Number(k)] = clamp(num, d.min, d.max);
+        v = a3;
+      } else {
+        if (!Number.isFinite(num)) return;
+        v = clamp(d.kind === 'int' || d.kind === 'enum' ? Math.round(num) : num, d.kind === 'enum' ? -Infinity : d.min, d.kind === 'enum' ? Infinity : d.max);
+      }
+      this.change(() => this.setAttr(o, key, v));
     }
-  }
-
-  /** ボードの外（main）から：袋のギズモを離したら袋を置き場所へ戻す */
-  afterEquipDrag() {
-    if (this.sel?.id === 'equip:bag') this.C.equip.resetBag();
   }
 
   /** 読み込み直した後：テストの開始条件（main が成長・位置へ当てる） */

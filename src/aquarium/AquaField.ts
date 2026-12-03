@@ -16,11 +16,16 @@ export interface FieldXf {
   s: V3;
 }
 
+/** 固有属性の値（数・ON/OFF・文字列・座標 / 寸法） */
+export type FieldAttrValue = number | boolean | string | V3;
+
 export interface FieldObjEdit {
   t?: V3;
   r?: V3;
   s?: V3;
   deleted?: boolean;
+  /** 固有属性（登録の attrs の key → 値。省略 = 標準） */
+  a?: Record<string, FieldAttrValue>;
 }
 
 export interface FieldClone {
@@ -30,6 +35,7 @@ export interface FieldClone {
   t?: V3;
   r?: V3;
   s?: V3;
+  a?: Record<string, FieldAttrValue>;
 }
 
 export interface FieldPipeEdit {
@@ -39,7 +45,7 @@ export interface FieldPipeEdit {
   inner?: number;
 }
 
-/** 設備の調整値（照明・エサの袋。EQUIP_TUNE の同じ名前の値） */
+/** 旧形式（PR #46）の設備の調整値（照明・エサの袋。EQUIP_TUNE の同じ名前の値）。読み込むと共通の変換（objects）へ移す（migrateLayout） */
 export type FieldEquipKey = 'lightX' | 'lightW' | 'lightY' | 'bagX' | 'bagZ';
 
 export interface FieldLayout {
@@ -72,13 +78,22 @@ export function parseLayout(text: string): FieldLayout {
   const j = JSON.parse(text) as Partial<FieldLayout>;
   if (!j || j.format !== 'aqua-field') throw new Error('フィールドの配置データ（format: aqua-field）ではありません');
   const v3 = (v: unknown): V3 | undefined => (Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) ? [v[0], v[1], v[2]] : undefined);
+  const attrs = (a: unknown): Record<string, FieldAttrValue> | undefined => {
+    if (!a || typeof a !== 'object') return undefined;
+    const o: Record<string, FieldAttrValue> = {};
+    for (const [k, v] of Object.entries(a as Record<string, unknown>)) {
+      if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || typeof v === 'string') o[k] = v;
+      else if (v3(v)) o[k] = v3(v)!;
+    }
+    return Object.keys(o).length ? o : undefined;
+  };
   const out = emptyLayout();
   out.note = typeof j.note === 'string' ? j.note : undefined;
   for (const [id, e] of Object.entries(j.objects ?? {})) {
     if (!e || typeof e !== 'object') continue;
-    out.objects[id] = { t: v3(e.t), r: v3(e.r), s: v3(e.s), deleted: e.deleted === true || undefined };
+    out.objects[id] = { t: v3(e.t), r: v3(e.r), s: v3(e.s), deleted: e.deleted === true || undefined, a: attrs(e.a) };
   }
-  for (const c of j.clones ?? []) if (c && typeof c.id === 'string' && typeof c.src === 'string') out.clones.push({ id: c.id, src: c.src, t: v3(c.t), r: v3(c.r), s: v3(c.s) });
+  for (const c of j.clones ?? []) if (c && typeof c.id === 'string' && typeof c.src === 'string') out.clones.push({ id: c.id, src: c.src, t: v3(c.t), r: v3(c.r), s: v3(c.s), a: attrs(c.a) });
   for (const [k, p] of Object.entries(j.pipes ?? {})) {
     if (!p) continue;
     const pts = Array.isArray(p.pts) ? p.pts.map(v3).filter((q): q is V3 => !!q) : undefined;
@@ -255,4 +270,189 @@ export function recordRange(id: string | undefined, mesh: FieldMeshKind, i0: num
   let a = FIELD_RANGES.get(id);
   if (!a) FIELD_RANGES.set(id, (a = []));
   a.push({ mesh, i0, n: i1 - i0 });
+}
+
+// ---------------- 共通のオブジェクト登録（2026-12-04。docs/aquarium/field-editor/registry.md） ----------------
+// 物を作る側（AquariumWorld・AquaStand・AquaEquip・AquaFieldProps…）が、組み立てるときに registerField で
+// ID・名前・分類・基準の形（外接箱・距離関数）・できる操作・親・固有属性・接続位置を 1 回だけ登録する。
+// エディターはこの登録だけを読んで一覧・選択・ギズモ・数値・複製 / 削除・属性の入力欄・保存を共通の処理で作る
+// （物ごとの分岐をエディターに足さない）。組み立て側は effXf / attrOf で同じ配置データを読む。
+
+/** 固有属性の入力の種類（数・整数・ON/OFF・選択肢・色・文字列・座標 / 寸法） */
+export type FieldAttrKind = 'num' | 'int' | 'bool' | 'enum' | 'color' | 'text' | 'vec3';
+
+export interface FieldAttr {
+  key: string;
+  /** 名前（param があれば省略可：調整値の名前を使う） */
+  label?: string;
+  kind?: FieldAttrKind;
+  /** 標準の値（param があれば省略可） */
+  def?: FieldAttrValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  desc?: string;
+  options?: readonly (readonly [number, string])[];
+  /**
+   * 反映の方法：'live' = 値を変えるとすぐ set を呼ぶ（設備の調整値など）・
+   * 'rebuild' = 「反映してプレイ」で組み立て直すときに作る側が attrOf で読む（形・色など。標準）
+   */
+  apply?: 'live' | 'rebuild';
+  /** live：書き込む先（param があれば省略可） */
+  set?(v: FieldAttrValue): void;
+  /**
+   * 開発用設定ボードの調整値（DevParams の ID。例 'equip.lightColor'）と同じ値にする：名前・範囲・刻み・単位・標準値・
+   * 書き込み（apply を含む）はボードの登録から取る（属性ごとの UI や保存の処理を新しく書かない）
+   */
+  param?: string;
+}
+
+/**
+ * 物の扱い方（共通アダプター）
+ * - static：距離関数で作る動かない物（岩・流木・家具の箱…）。編集中は元の三角形を隠して影を描き、「反映してプレイ」で組み立てに入る
+ * - live：位置を調整値で持つ物・動く物（照明・エサの袋…）。place でその場で動かす（box / sd は今の位置）
+ * - pipe：配管（折れ線・内径。エディターの配管の拡張で編集）
+ * - group：形を持たない親（棚ぜんたい・別の水槽…）。動かすと子が付いてくる
+ */
+export type FieldAdapter = 'static' | 'live' | 'pipe' | 'group';
+
+export interface FieldOps {
+  /** 動かせる軸（省略 = 3 軸とも） */
+  move?: [boolean, boolean, boolean];
+  /** 回せる軸（省略 = 回せない） */
+  rot?: [boolean, boolean, boolean];
+  /** 拡大できる軸（省略 = できない） */
+  scale?: [boolean, boolean, boolean];
+  /** x と z を同じ倍率にする（円柱） */
+  uniformXZ?: boolean;
+  dup?: boolean;
+  del?: boolean;
+}
+
+export interface FieldEntry {
+  /** 安定した ID（`種類:名前`。複製は `元の ID~番号`） */
+  id: string;
+  label: string;
+  /** 種類（rock・wood・box・cyl・door・tilt・pipe・equip・group・prop…） */
+  kind: string;
+  /** 一覧の分類（FIELD_CATS の順に並ぶ。無い分類は最後） */
+  cat: string;
+  adapter: FieldAdapter;
+  /** 標準の外接箱（live は今の外接箱を返す） */
+  box: BoxLike;
+  /** 基準点（省略 = 標準の外接箱の中心） */
+  pivot?: V3;
+  /** 当たり判定の形（static：標準の座標。live / pipe：今の座標。group：無し） */
+  sd?: (x: number, y: number, z: number) => number;
+  ops: FieldOps;
+  /** 親の ID（親を動かすと付いてくる。いまは移動だけを引き継ぐ） */
+  parent?: string;
+  attrs?: FieldAttr[];
+  /** 接続位置（標準の座標。fieldPoint で編集後の位置になる：コード・配管・場所の基準点） */
+  anchors?: Record<string, V3>;
+  /** 複製の元 */
+  src?: string;
+  /** live：配置データの変換（標準からの移動・回転・倍率）を当てる */
+  place?(x: FieldXf): void;
+  /** live：今の外接箱 */
+  liveBox?(): BoxLike;
+  /** エディターに出す補足（操作の意味など） */
+  note?: string;
+}
+
+/** 一覧の分類の並び */
+export const FIELD_CATS = ['岩', '流木', '配管', '濾過槽の中身', '水槽台', '台の中', '裏の棚', '部屋の家具', '別の水槽', '設備', '置き物', 'まとまり'];
+
+export const FIELD_REG = new Map<string, FieldEntry>();
+
+/** 物を登録する（同じ ID は上書き） */
+export function registerField(e: FieldEntry): FieldEntry {
+  FIELD_REG.set(e.id, e);
+  return e;
+}
+
+export function pivotOf(e: FieldEntry): V3 {
+  return e.pivot ?? boxCenter(e.box);
+}
+
+/** 自分の変換（親を含まない） */
+export function ownEdit(id: string, layout: FieldLayout = FIELD.layout): FieldObjEdit | FieldClone | undefined {
+  return id.includes('~') ? layout.clones.find((c) => c.id === id) : layout.objects[id];
+}
+
+function parentOf(id: string, layout: FieldLayout): string | undefined {
+  const e = FIELD_REG.get(id);
+  if (e) return e.parent;
+  const c = layout.clones.find((q) => q.id === id);
+  return c ? FIELD_REG.get(c.src)?.parent : undefined;
+}
+
+/** 親から引き継ぐ移動（親・祖父… の移動の和） */
+export function parentT(id: string, layout: FieldLayout = FIELD.layout): V3 {
+  const t: V3 = [0, 0, 0];
+  let p = parentOf(id, layout);
+  for (let i = 0; p && i < 8; i++) {
+    const x = xfOf(ownEdit(p, layout));
+    for (let k = 0; k < 3; k++) t[k] += x.t[k];
+    p = parentOf(p, layout);
+  }
+  return t;
+}
+
+/** 組み立てに使う変換：自分の変換 + 親から引き継ぐ移動 */
+export function effXf(id: string, layout: FieldLayout = FIELD.layout): FieldXf {
+  const x = xfOf(ownEdit(id, layout));
+  const p = parentT(id, layout);
+  return { t: [x.t[0] + p[0], x.t[1] + p[1], x.t[2] + p[2]], r: x.r, s: x.s };
+}
+
+/** 標準の座標の点 → 編集後の位置（物の変換・親の移動を含む。接続位置・場所の基準点を物に追従させる） */
+export function fieldPoint(id: string, p: readonly number[], layout: FieldLayout = FIELD.layout): V3 {
+  const e = FIELD_REG.get(id);
+  if (!e) return [p[0], p[1], p[2]];
+  return mapPoint(xfMatrix(effXf(id, layout), pivotOf(e)), p[0], p[1], p[2]);
+}
+
+/** 接続位置（名前）の編集後の位置 */
+export function anchorOf(id: string, name: string, layout: FieldLayout = FIELD.layout): V3 | null {
+  const a = FIELD_REG.get(id)?.anchors?.[name];
+  return a ? fieldPoint(id, a, layout) : null;
+}
+
+/** 固有属性の値（配置データ → 無ければ標準）。組み立て側が「反映してプレイ」の値を読む */
+export function attrOf<T extends FieldAttrValue>(id: string, key: string, def: T, layout: FieldLayout = FIELD.layout): T {
+  const v = ownEdit(id, layout)?.a?.[key];
+  if (v === undefined) return def;
+  if (Array.isArray(def)) return (Array.isArray(v) ? v : def) as T;
+  return (typeof v === typeof def ? v : def) as T;
+}
+
+/**
+ * 組み立てで使う：物の一覧（標準の部品）に配置データをかける。部品ごとに登録（reg）→ 削除・複製・変換（place）。
+ * 登録を先にすべて済ませてから変換する（親の移動を引き継ぐため）
+ */
+export function applyLayoutTo<T extends { fid?: string }>(list: T[], idOf: (p: T) => string, reg: (p: T, id: string) => FieldEntry | null, place: (p: T, x: FieldXf, id: string) => T, layout: FieldLayout = FIELD.layout) {
+  const ids = list.map((p) => {
+    const id = idOf(p);
+    const e = reg(p, id);
+    for (const c of clonesOf(id, layout)) if (e) registerField({ ...e, id: c.id, src: id, label: `${e.label}（複製 ${c.id.split('~')[1] ?? ''}）` });
+    return id;
+  });
+  const out: T[] = [];
+  list.forEach((p, i) => {
+    const id = ids[i];
+    if (!editOf(id, layout)?.deleted) out.push({ ...place(p, effXf(id, layout), id), fid: id });
+    for (const c of clonesOf(id, layout)) out.push({ ...place(p, effXf(c.id, layout), c.id), fid: c.id });
+  });
+  list.length = 0;
+  list.push(...out);
+}
+
+/** 旧形式の値を共通の形へ移す（登録の migrate を順に呼ぶ）。読み込んだ配置データ・下書きに 1 回かける */
+export const FIELD_MIGRATE: ((l: FieldLayout) => void)[] = [];
+
+export function migrateLayout(l: FieldLayout): FieldLayout {
+  for (const f of FIELD_MIGRATE) f(l);
+  return l;
 }

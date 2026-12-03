@@ -1,0 +1,89 @@
+# フィールドの物の共通登録（新しい物の足し方）— 2026-12-04
+
+フィールドエディター（[report.md](report.md)）で扱う物は、**作る側が 1 回だけ登録**し、エディターはその登録だけを読む。
+新しい物を足すときに、エディター本体（`AquaFieldEditor.ts`）・保存の形式・専用の UI を変えない。
+
+## まず選ぶ：どの道で足すか
+
+| 足す物 | やること | 変えるファイル |
+| --- | --- | --- |
+| **新しい置き物（距離関数で形を書ける静的な物）** | `defineFieldProp({...})` を 1 回呼ぶ。描画（三角形）・当たり判定・編集・JSON は自動 | `src/aquarium/AquaFieldProps.ts`（または新しいモジュールを作り、`AquaFieldProps.ts` から import） |
+| 水槽台・家具・濾過槽の中身の**箱 / 円柱 / 開いた扉 / 立てかけた板** | `AquaStand` の一覧（`opaque` / `cyls` / `oriented` / `tilted`）へ足す（`put(...)`）。名前を `STAND_LABEL` に足す | `src/aquarium/AquariumStand.ts` |
+| **岩・流木** | `AquariumWorld` の `rocks` / `woods` へ足す。名前を `ROCK_LABEL` に足す | `src/aquarium/AquariumWorld.ts` |
+| **位置を調整値で持つ物・動く物**（設備・生活用品・物理で動く物） | その物のモジュールで `registerField({ adapter: 'live', place, liveBox, sd, ... })`。照明・エサの袋（`AquaEquip.registerField`）が見本 | その物のモジュールだけ |
+
+どの道でも、ID（`種類:名前`）が付き、一覧・選択・ギズモ・数値・Undo / Redo・JSON・標準へ戻す・反映してプレイが使える。
+
+## 置き物の登録（いちばん簡単な道）
+
+```ts
+// src/aquarium/AquaFieldProps.ts
+defineFieldProp({
+  id: 'prop:mug',               // 安定した ID（変えない。配置データの鍵）
+  label: 'マグカップ',
+  cat: '置き物',                 // 一覧の分類（省略 = 置き物）
+  attrs: [                      // 固有属性：入力欄はエディターが自動で作る
+    { key: 'r', label: '半径', kind: 'num', def: 0.5, min: 0.2, max: 1.2, step: 0.01, unit: 'm' },
+    { key: 'color', label: '色', kind: 'color', def: 0xe8e2d4 },
+  ],
+  ops: { rot: [false, true, false], scale: [true, true, true], dup: true, del: true }, // 省略 = 3 軸の移動・回転・拡大・複製・削除
+  shape(a) {                    // 標準の座標の形（a(key) = 属性の値。「反映してプレイ」の値）
+    const r = a('r') as number, c = [12, -11.4, 21];
+    return {
+      box: { min: [c[0] - r, c[1] - 0.6, c[2] - r], max: [c[0] + r, c[1] + 0.6, c[2] + r] },
+      sd: (x, y, z) => Math.max(Math.hypot(x - c[0], z - c[2]) - r, Math.abs(y - c[1]) - 0.6),
+      color: a('color') as number,
+      solid: true,              // false = 見た目だけ
+    };
+  },
+});
+```
+
+- 見た目は同じ距離関数から `surfaceNets` で作る（`AquariumStandBuild`）ので、**描画と当たり判定は一致**する。
+- 見本：`prop:fieldSample`（`?fieldsample=1` のときだけ置くテスト用の置き物。形・大きさ・丸み・色・当たり判定・メモの 6 種類の属性）。
+- 実在の物を作るときは [../field-design.md](../field-design.md) の原則（人が置く理由・実物の再現・素材の出典）に従う。
+
+## 登録の項目（`FieldEntry`。`src/aquarium/AquaField.ts`）
+
+| 項目 | 意味 |
+| --- | --- |
+| `id` / `label` / `kind` / `cat` | 安定した ID・名前・種類・一覧の分類（`FIELD_CATS` の順。無い分類は最後） |
+| `adapter` | 扱い方：`static`（距離関数の静的な物。編集中は影、反映で組み立て直し）・`live`（`place` でその場で動かす）・`pipe`（配管の拡張）・`group`（形の無い親） |
+| `box` / `pivot` / `sd` | 標準の外接箱・基準点（省略 = 箱の中心）・当たり判定の形（static は標準の座標、live は今の座標） |
+| `ops` | `move` / `rot` / `scale`（軸ごと）・`uniformXZ`（円柱）・`dup`・`del` |
+| `parent` | 親の ID。親を動かすと付いてくる（**移動だけ**を引き継ぐ） |
+| `attrs` | 固有属性（下の表） |
+| `anchors` | 接続位置（標準の座標）。`anchorOf(id, 名前)` / `fieldPoint(id, 点)` で編集後の位置になる（コード・配管・場所の基準点を追従させる） |
+| `place` / `liveBox` | live だけ：配置データの変換を当てる・今の外接箱 |
+| `note` | エディターに出す補足 |
+
+組み立て側は `applyLayoutTo(一覧, ID, 登録, 変換)` を使うと、登録 → 削除 → 複製 → 変換（親の移動を含む `effXf`）をまとめてかけられる。
+
+## 固有属性（`FieldAttr`）
+
+| 項目 | 意味 |
+| --- | --- |
+| `key` | 配置データの `objects[id].a[key]` に入る |
+| `kind` | `num`（スライダー + 数）・`int`・`bool`（ON/OFF）・`enum`（選択肢 `options`）・`color`・`text`・`vec3`（座標・寸法） |
+| `label` / `def` / `min` / `max` / `step` / `unit` / `desc` | 名前・標準値・範囲・刻み・単位・説明 |
+| `apply` | `rebuild`（標準。「反映してプレイ」で作る側が `attrOf` で読む）・`live`（変えるとすぐ `set` を呼ぶ） |
+| `set` | live の書き込み先 |
+| `param` | 開発用設定ボードの調整値の ID（例 `equip.lightColor`）。**名前・範囲・単位・標準値・書き込みはボードの登録から取る**（調整値の登録を再利用。属性ごとの UI・保存を書かない） |
+
+## 配置データ（JSON）
+
+形式は PR #46 と同じ（`format: aqua-field`, `version: 1`）に、物ごとの固有属性 `a` を足しただけ。
+
+```json
+{ "objects": { "prop:fieldSample": { "t": [-2, 0, 0], "a": { "shape": 1, "color": 13647936 } },
+               "equip:light": { "t": [0.7, 0, 0], "s": [1.2, 1, 1], "a": { "color": 16744448 } },
+               "group:rack": { "t": [0, 0.5, 0] } } }
+```
+
+- 旧形式の `equip`（`lightX` など絶対値）は読み込むと `equip:light` / `equip:bag` の変換へ移す（`FIELD_MIGRATE`。照明：移動 x = 中心 x の差・移動 y = 下面の差・倍率 x = 幅の比。袋：置き場所の差）。
+- ゲームのセーブ（版 9）は変えていない。
+
+## 特殊な編集を足すとき
+
+基本の編集（移動・回転・拡大・複製・削除・属性・保存）で足りない物だけ、`adapter` を足してエディターに拡張を書く（いまは `pipe`：折れ線の点の追加・削除・内径）。
+基本の編集に対応させるためだけの専用 UI・専用の保存形式・エディター内の物ごとの分岐は増やさない。
