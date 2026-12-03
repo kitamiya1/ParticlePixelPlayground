@@ -7,7 +7,7 @@ export interface PanelRow {
   /** 2 行目以降（世代・成長段階・能力・欠損・状態） */
   lines: string[];
   /** 外見：体色（0xRRGGBB）・体の大きさ（初期のカニ = 1）・失った部位の id（L0..R3・clawL・clawR）。無ければ絵を出さない */
-  look?: { color: number; size: number; lost: readonly string[] };
+  look?: { color: number; size: number; lost: readonly string[]; pal?: [number, number, number] };
   /** 操作中などの印 */
   tag?: string;
   disabled?: boolean;
@@ -28,8 +28,10 @@ function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look']>) {
   g.clearRect(0, 0, W, H);
   const s = Math.max(0.3, Math.min(1.25, look.size)) * 0.95;
   const cx = W / 2, cy = H * 0.58, rx = 13 * s, ry = 9.5 * s;
-  const col = `#${look.color.toString(16).padStart(6, '0')}`;
-  g.strokeStyle = col;
+  const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+  // （個体の体色：甲羅・ハサミ・歩脚。無ければ 1 色）
+  const col = hex(look.pal ? look.pal[0] : look.color), colC = hex(look.pal ? look.pal[1] : look.color), colL = hex(look.pal ? look.pal[2] : look.color);
+  g.strokeStyle = colL;
   g.lineCap = 'round';
   g.lineWidth = Math.max(1.5, 2.6 * s);
   // 歩脚（左 L0..L3・右 R0..R3。前から後ろへ）
@@ -48,12 +50,13 @@ function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look']>) {
   // ハサミ（体の前 = 上）
   for (const side of [-1, 1]) {
     if (look.lost.includes(side < 0 ? 'clawL' : 'clawR')) continue;
+    g.strokeStyle = colC;
     const x0 = cx + side * rx * 0.6, y0 = cy - ry * 0.7, x1 = x0 + side * 5 * s, y1 = y0 - 7 * s;
     g.beginPath();
     g.moveTo(x0, y0);
     g.lineTo(x1, y1);
     g.stroke();
-    g.fillStyle = col;
+    g.fillStyle = colC;
     g.beginPath();
     g.ellipse(x1 + side * 1.5 * s, y1 - 2.5 * s, 3.4 * s, 4.2 * s, side * 0.4, 0, Math.PI * 2);
     g.fill();
