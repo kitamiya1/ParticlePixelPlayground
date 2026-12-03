@@ -15,6 +15,7 @@ import { sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual
 import { LAMP_DIR, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
+import { boxCenter, clonesOf, editOf, FIELD, xfBox, xfMatrix, xfOf, xfSdf, type V3 } from './AquaField';
 
 export { TANK, LAMP_DIR };
 
@@ -39,6 +40,9 @@ export interface RockFormation {
   rough: number;
   box: Box3Like;
   sdf: Sdf;
+  /** フィールドの配置データ（AquaField）：ID・標準の距離関数と外接箱・基準点（標準の外接箱の中心） */
+  fid?: string;
+  base?: { sdf: Sdf; box: Box3Like; pivot: V3 };
 }
 
 /** 流木（カプセルの枝の集まり。holes で中をくり抜くと中空の倒木になる） */
@@ -49,6 +53,8 @@ export interface Driftwood {
   seed: number;
   box: Box3Like;
   sdf: Sdf;
+  fid?: string;
+  base?: { sdf: Sdf; box: Box3Like; pivot: V3 };
 }
 
 function smax(a: number, b: number, k: number): number {
@@ -180,6 +186,7 @@ export class AquariumWorld {
     }
     this.buildRocks();
     this.buildWoods();
+    this.applyField();
     this.buildForestPath();
     this.airStone = [-16.6, this.groundAt(-16.6, -8.6) + 0.12, -8.6];
   }
@@ -408,6 +415,33 @@ export class AquariumWorld {
     sticks.push({ a: [hx - 1.0, top[1] - 0.8, hz + 0.75], b: [hx + 0.9, top[1] - 0.15, hz - 0.3], ra: 0.09, rb: 0.05 });
     sticks.push({ a: [hx + 0.95, top[1] - 0.9, hz + 0.8], b: [hx - 0.5, top[1] + 0.1, hz - 0.6], ra: 0.08, rb: 0.04 });
     this.woods.push(makeWood('hut', sticks, 8));
+  }
+
+  /**
+   * フィールドの配置データ（AquaField の FIELD）を岩・流木へかける：移動・回転・拡大（距離関数の変換）・削除・複製。
+   * 見た目（AquariumBuild）も当たり判定（solid）も同じ距離関数を使うので一致する。滝の口は滝へ戻る管の口に合わせる
+   */
+  private applyField() {
+    const apply = <T extends RockFormation | Driftwood>(list: T[], kind: 'rock' | 'wood') => {
+      const out: T[] = [];
+      for (const o of list) {
+        const fid = `${kind}:${o.name}`;
+        const base = { sdf: o.sdf, box: o.box, pivot: boxCenter(o.box) };
+        const place = (src: T, id: string, name: string, e: { t?: V3; r?: V3; s?: V3 } | undefined): T => {
+          const x = xfOf(e);
+          return { ...src, name, fid: id, base, sdf: xfSdf(base.sdf, x, base.pivot), box: xfBox(base.box, xfMatrix(x, base.pivot)) };
+        };
+        const e = editOf(fid);
+        if (!e?.deleted) out.push(place(o, fid, o.name, e));
+        for (const c of clonesOf(fid)) out.push(place(o, c.id, `${o.name}~${c.id.split('~')[1] ?? ''}`, c));
+      }
+      list.length = 0;
+      list.push(...out);
+    };
+    apply(this.rocks, 'rock');
+    apply(this.woods, 'wood');
+    const f = this.stand.fall.pts[this.stand.fall.pts.length - 1];
+    if (FIELD.layout.pipes.fall?.pts) this.waterfall.outlet = [f[0], f[1], f[2]];
   }
 
   /** 水草の森の細い通路と、その先の小部屋（植物の配置で作る。当たり判定は無い） */

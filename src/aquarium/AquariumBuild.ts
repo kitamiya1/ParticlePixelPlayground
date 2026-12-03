@@ -20,6 +20,7 @@ import { buildStandMeshes, SLEEVE_PAD } from './AquariumStandBuild';
 import { DIG, type DigView } from './AquariumDig';
 import { crabParts } from './crabModel';
 import { PROP_KIND, type PropKind } from './AquaGrab';
+import { recordRange } from './AquaField';
 
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
@@ -513,6 +514,7 @@ const WET_STONE = hex('#4f4a45');
 function buildRocks(world: AquariumWorld, light: LightGrid): TriMesh {
   const mb = new MeshBuilder();
   for (const r of world.rocks) {
+    const i0 = mb.indexCount;
     surfaceNets(r.sdf, r.box, 0.12, mb, (x, y, z, nx, ny, nz) => {
       const l = Math.hypot(nx, ny, nz) || 1;
       const n = [nx / l, ny / l, nz / l];
@@ -529,6 +531,7 @@ function buildRocks(world: AquariumWorld, light: LightGrid): TriMesh {
       const ao = 0.62 + 0.38 * smoothstep(0.0, 0.35, world.solid(x + n[0] * 0.35, y + n[1] * 0.35, z + n[2] * 0.35));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(ox, oy, oz), 0.6);
     });
+    recordRange(r.fid, 'rocks', i0, mb.indexCount);
   }
   return mb.finish();
 }
@@ -541,6 +544,7 @@ function buildWoods(world: AquariumWorld, light: LightGrid): TriMesh {
   for (const w of world.woods) {
     // 中空の倒木の内壁は暗く（節穴から差す光と、明るい出口との対比を付ける）
     const hollow = w.name === 'hollowlog' ? w.holes[0] : null;
+    const i0 = mb.indexCount;
     surfaceNets(w.sdf, w.box, 0.06, mb, (x, y, z, nx, ny, nz) => {
       const l = Math.hypot(nx, ny, nz) || 1;
       const n = [nx / l, ny / l, nz / l];
@@ -559,6 +563,7 @@ function buildWoods(world: AquariumWorld, light: LightGrid): TriMesh {
       const ao = 0.7 + 0.3 * smoothstep(0, 0.3, world.solid(x + n[0] * 0.3, y + n[1] * 0.3, z + n[2] * 0.3));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(x + n[0] * 0.15, y + n[1] * 0.15, z + n[2] * 0.15), 0.5);
     });
+    recordRange(w.fid, 'woods', i0, mb.indexCount);
   }
   return mb.finish();
 }

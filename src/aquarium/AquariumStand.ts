@@ -11,6 +11,7 @@
 
 import { clamp } from '../core/math';
 import { TANK } from './aquaConst';
+import { boxCenter, clonesOf, editOf, PIPE_BASE, pipeOf, xfOf, type FieldXf } from './AquaField';
 
 export type Vec3 = [number, number, number];
 
@@ -140,6 +141,8 @@ export type PartLook = 'cabinet' | 'door' | 'sponge' | 'wool' | 'basket' | 'pump
 export interface BoxPart extends Box {
   look: PartLook;
   name: string;
+  /** フィールドの配置データの ID（AquaField。組み立て時に付ける） */
+  fid?: string;
   /** 色の番号（同じ種類での色違い） */
   tint?: number;
 }
@@ -148,6 +151,8 @@ export interface BoxPart extends Box {
 export interface CylPart {
   look: PartLook;
   name: string;
+  /** フィールドの配置データの ID（AquaField。組み立て時に付ける） */
+  fid?: string;
   c: [number, number];
   r: number;
   y0: number;
@@ -159,6 +164,8 @@ export interface CylPart {
 export interface OrientedPart {
   look: PartLook;
   name: string;
+  /** フィールドの配置データの ID（AquaField。組み立て時に付ける） */
+  fid?: string;
   c: Vec3;
   half: Vec3;
   rot: number;
@@ -195,6 +202,8 @@ function sdOriented(x: number, y: number, z: number, o: OrientedPart): number {
 export interface TiltPart {
   look: PartLook;
   name: string;
+  /** フィールドの配置データの ID（AquaField。組み立て時に付ける） */
+  fid?: string;
   c: Vec3;
   half: Vec3;
   rot: number;
@@ -444,7 +453,11 @@ export class AquaStand {
     this.drainAxis = [dx, dz];
     this.drainRim = TANK.waterY - 0.85;
     // （内径：小さいカニだけが通れる太さ。通れるかは管の内径と体の大きさで決まる：PIPE_R）
-    this.drain = new Pipe('drain', [[dx, this.drainRim, dz], [dx, -8.1, dz]], PIPE_R.drain, 0.08);
+    // （フィールドの配置データで折れ線・内径を置き換えられる：AquaField の pipeOf。縦穴の軸と上端は折れ線の始点から決める）
+    const dP = this.basePipe('drain', '排水管', [[dx, this.drainRim, dz], [dx, -8.1, dz]], PIPE_R.drain);
+    this.drainAxis = [dP.pts[0][0], dP.pts[0][2]];
+    this.drainRim = dP.pts[0][1];
+    this.drain = new Pipe('drain', dP.pts, dP.inner, 0.08);
     // 吸い込み口（ポンプ室の床ぎわ、手前 +z を向く）→ ポンプ → 上へ → 台の中を奥・左へ → 天板と水槽の底を貫いて上へ → 手前へ吐き出す
     const fy = SUMP.floorTop + 0.5;
     const retPts: Vec3[] = [
@@ -456,22 +469,29 @@ export class AquaStand {
       [1.5, TANK.waterY - 0.95, -9.3],
       [1.5, TANK.waterY - 0.95, -8.2],
     ];
-    this.ret = new Pipe('return', retPts, PIPE_R.ret, 0.07, 0.9);
+    const rP = this.basePipe('ret', '給水管', retPts, PIPE_R.ret);
+    this.ret = new Pipe('return', rP.pts, rP.inner, 0.07, 0.9);
     // 滝へ戻る管：ポンプ室の床ぎわの吸い込み口（手前 +z を向く。下の内壁が床とほぼ同じ高さ）→ 上へ（濾過槽の開いた上を、上縁のつばの内側で抜ける）→
     // 台の中を奥へ → 水槽の裏で天板・台の奥の板を貫いて上へ → ガラスの上を越えて手前へ → 滝の岩の頂上の上で下へ向いて開く（口の位置は従来どおり）
     const fx = 8.6, fz0 = -10.9, fyTop = 14.15, fi = 7.2, fiy = SUMP.floorTop + PIPE_R.fall + 0.06;
     // （台の中の横の区間の高さ：給水管の曲がり角の上を越え、台の天板の下に収まる）
     const hy = -1.75;
-    this.fall = new Pipe('fall', [
+    const fP = this.basePipe('fall', '滝へ戻る管', [
       [fi, fiy, -1.3], [fi, fiy, -2.3], [fi, hy, -2.3], [fi, hy, fz0], [fx, hy, fz0],
       [fx, fyTop, fz0], [fx, fyTop, -9.25], [fx, 12.85, -9.25],
-    ], PIPE_R.fall, 0.08, 0.45);
-    this.outlet = retPts[retPts.length - 1];
-    this.outletDir = [0, 0, 1];
+    ], PIPE_R.fall);
+    this.fall = new Pipe('fall', fP.pts, fP.inner, 0.08, 0.45);
+    const rp = rP.pts;
+    this.outlet = rp[rp.length - 1];
+    const ol = rp[rp.length - 2];
+    const od = Math.hypot(this.outlet[0] - ol[0], this.outlet[1] - ol[1], this.outlet[2] - ol[2]) || 1;
+    this.outletDir = [(this.outlet[0] - ol[0]) / od, (this.outlet[1] - ol[1]) / od, (this.outlet[2] - ol[2]) / od];
+    // 給水管の縦の部分（水槽の底を貫く区間。標準は retPts[4] → [5]）：上端は吐き出し口へ曲がる手前（角の丸めの分だけ下）
+    let rc = rp.findIndex((a, i) => i < rp.length - 1 && Math.abs(a[0] - rp[i + 1][0]) < 1e-3 && Math.abs(a[2] - rp[i + 1][2]) < 1e-3 && Math.min(a[1], rp[i + 1][1]) < DECK.y0 && Math.max(a[1], rp[i + 1][1]) > TANK.floorY);
+    if (rc < 0) rc = Math.min(4, rp.length - 2);
     this.columns = [
-      { x: dx, z: dz, r: this.drain.outer, inner: this.drain.inner, top: this.drainRim },
-      // 給水管の縦の部分の上端（吐き出し口へ曲がる手前。角の丸めの分だけ下）
-      { x: retPts[4][0], z: retPts[4][2], r: this.ret.outer, inner: this.ret.inner, top: retPts[5][1] - 0.9 },
+      { x: this.drainAxis[0], z: this.drainAxis[1], r: this.drain.outer, inner: this.drain.inner, top: this.drainRim },
+      { x: rp[rc][0], z: rp[rc][2], r: this.ret.outer, inner: this.ret.inner, top: Math.max(rp[rc][1], rp[rc + 1][1]) - 0.9 },
     ];
 
     // ---- 底板・天板（管の通る穴は interior で削る） ----
@@ -624,6 +644,50 @@ export class AquaStand {
       box(t2.x0, t2.y0, t2.z0 + g2, t2.x0 + g2, t2.y1, t2.z1 - g2),
       box(t2.x1 - g2, t2.y0, t2.z0 + g2, t2.x1, t2.y1, t2.z1 - g2),
     );
+    this.applyField();
+  }
+
+  /** 配管の標準の折れ線を記録し、配置データがあれば置き換えた折れ線と内径を返す */
+  private basePipe(name: string, label: string, pts: Vec3[], inner: number): { pts: Vec3[]; inner: number } {
+    PIPE_BASE[name] = { pts: pts.map((p) => [...p] as Vec3), inner, label };
+    return pipeOf(name, pts, inner);
+  }
+
+  /**
+   * フィールドの配置データ（AquaField）を箱・円柱・扉・立てかけた板へかける。ID は `種類:名前`（同じ名前が続くときは `#番号`）。
+   * 箱と円柱は移動と大きさ（回転は軸に沿った形のまま扱えないので使わない）、扉は y 軸、板は z 軸の回転も使う
+   */
+  private applyField() {
+    const seen = new Map<string, number>();
+    const idOf = (kind: string, name: string) => {
+      const k = `${kind}:${name}`;
+      const n = (seen.get(k) ?? 0) + 1;
+      seen.set(k, n);
+      return n > 1 ? `${k}#${n}` : k;
+    };
+    const run = <T extends { name: string; fid?: string }>(list: T[], kind: string, place: (p: T, x: FieldXf) => T) => {
+      const out: T[] = [];
+      for (const p of list) {
+        const fid = idOf(kind, p.name);
+        const e = editOf(fid);
+        if (!e?.deleted) out.push({ ...place(p, xfOf(e)), fid });
+        for (const c of clonesOf(fid)) out.push({ ...place(p, xfOf(c)), fid: c.id });
+      }
+      list.length = 0;
+      list.push(...out);
+    };
+    const boxXf = (b: Box, x: FieldXf): Box => {
+      const c = boxCenter(b);
+      const h = [0, 1, 2].map((k) => ((b.max[k] - b.min[k]) / 2) * Math.abs(x.s[k]));
+      return { min: [c[0] + x.t[0] - h[0], c[1] + x.t[1] - h[1], c[2] + x.t[2] - h[2]] as Vec3, max: [c[0] + x.t[0] + h[0], c[1] + x.t[1] + h[1], c[2] + x.t[2] + h[2]] as Vec3 };
+    };
+    run(this.opaque, 'box', (p, x) => ({ ...p, ...boxXf(p, x) }));
+    run(this.cyls, 'cyl', (p, x) => {
+      const cy = (p.y0 + p.y1) / 2, hh = ((p.y1 - p.y0) / 2) * Math.abs(x.s[1]);
+      return { ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[2]] as [number, number], r: p.r * Math.abs(x.s[0]), y0: cy + x.t[1] - hh, y1: cy + x.t[1] + hh };
+    });
+    run(this.oriented, 'door', (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot + (x.r[1] * Math.PI) / 180 }));
+    run(this.tilted, 'tilt', (p, x) => ({ ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[1], p.c[2] + x.t[2]] as Vec3, half: [p.half[0] * x.s[0], p.half[1] * x.s[1], p.half[2] * x.s[2]] as Vec3, rot: p.rot - (x.r[2] * Math.PI) / 180 }));
   }
 
   /** 右の扉の開口部（x の範囲・高さ） */

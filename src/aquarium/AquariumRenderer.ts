@@ -488,6 +488,15 @@ export class AquariumRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly pipeline = new PixelPipeline();
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.05, 320);
+  /**
+   * フィールドの確認・編集（AquaFieldEditor）：null でなければ、このカメラで描く（透視投影 / 正投影。通常のカメラは使わない）。
+   * frame は低解像度ターゲットの大きさ（余白込み）と画面の部分の大きさを受け取り、描くカメラと重ね描き用のカメラ（画面の部分だけ）を返す
+   */
+  fieldView: { frame(lowW: number, lowH: number, canvasLowW: number, canvasLowH: number): { cam: THREE.PerspectiveCamera | THREE.OrthographicCamera; overlay: THREE.Camera } } | null = null;
+  /** 画面の解像度で最後に重ねて描く物（ギズモ・枠線・格子。フィールドの編集のときだけ） */
+  readonly overlay = new THREE.Scene();
+  /** フィールドの編集が隠す・写す・表示を切り替えるメッシュ */
+  fieldMeshes!: Record<'terrain' | 'pebbles' | 'rocks' | 'woods' | 'frame' | 'room' | 'stand' | 'outer' | 'led', THREE.Mesh>;
   /** 共有ユニフォーム（方式 A〜F と同じもの）+ 水中表現 */
   readonly uniforms = Object.assign(createSharedUniforms(), {
     uWaterY: { value: TANK.waterY },
@@ -522,9 +531,9 @@ export class AquariumRenderer {
   /** 断面を塗るときに両面を描くマテリアル（砂と、抜ける岩・流木など） */
   private capMats: THREE.ShaderMaterial[] = [];
   readonly plumbing: AquariumPlumbingFx;
-  private readonly meshScene = new THREE.Scene();
-  private readonly fxScene = new THREE.Scene();
-  private readonly alphaScene = new THREE.Scene();
+  readonly meshScene = new THREE.Scene();
+  readonly fxScene = new THREE.Scene();
+  readonly alphaScene = new THREE.Scene();
   readonly surfel: SurfelRenderer;
   private readonly crabMesh: THREE.Mesh;
   private readonly lift = { uCharLift: { value: 0.22 } };
@@ -655,12 +664,14 @@ export class AquariumRenderer {
     this.capMats = [worldMat, cutMat];
     const cuttable = new Set([meshes.rocks, meshes.woods, meshes.frame, meshes.room, meshes.stand]);
     const geos = new Map<TriMesh, THREE.BufferGeometry>();
+    const tmesh = new Map<TriMesh, THREE.Mesh>();
     for (const m of [meshes.terrain, meshes.pebbles, meshes.rocks, meshes.woods, meshes.frame, meshes.room, meshes.stand, explore.findsMesh]) {
       const geo = triGeometry(m);
       geos.set(m, geo);
       const mesh = new THREE.Mesh(geo, cuttable.has(m) ? cutMat : worldMat);
       mesh.frustumCulled = false;
       this.meshScene.add(mesh);
+      tmesh.set(m, mesh);
       this.stats.tris += m.triCount;
     }
     // 穴掘りで底床の区画を隠す・小石を消すので、底床と小石は頂点番号・位置を書き換えられるようにする
@@ -675,6 +686,10 @@ export class AquariumRenderer {
       m.frustumCulled = false;
       this.meshScene.add(m);
     }
+    this.fieldMeshes = {
+      terrain: tmesh.get(meshes.terrain)!, pebbles: tmesh.get(meshes.pebbles)!, rocks: tmesh.get(meshes.rocks)!, woods: tmesh.get(meshes.woods)!,
+      frame: tmesh.get(meshes.frame)!, room: tmesh.get(meshes.room)!, stand: tmesh.get(meshes.stand)!, outer: outerMesh, led: ledMesh,
+    };
     this.stats.tris += meshes.cabinetOuter.triCount + meshes.emissive.triCount;
     this.crabTri = crab;
     this.crabMesh = new THREE.Mesh(this.acquireGeo(crab), this.meshMaterial(true));
@@ -1659,6 +1674,13 @@ export class AquariumRenderer {
     this.glassClearU.value += (clear - this.glassClearU.value) * (dt > 0 ? 1 - Math.exp(-dt * 6) : 1);
 
     // カメラ（低解像度ターゲットの大きさ = キャンバス + 余白。透視投影なので画素スナップのずれは 0）
+    const fv = this.fieldView?.frame(p.lowW, p.lowH, p.canvasLowW, p.canvasLowH) ?? null;
+    if (fv) {
+      // （通常のカメラ用の手前の抜き・台の透かしは使わない）
+      this.cutU.uCutRange.value.w = 0;
+      this.cutSandU.value.w = 0;
+      this.cutU.uCutaway.value = 0;
+    }
     const c = this.camera;
     // （開発・自動検証用：決めた位置から見る。null なら通常のカメラ）
     const pose = this.debugPose ? { ...cam.pose, pos: this.debugPose.pos, target: this.debugPose.target } : cam.pose;
@@ -1675,6 +1697,11 @@ export class AquariumRenderer {
     c.updateMatrixWorld();
     u.uPxPerUnit.value = c.projectionMatrix.elements[5] * p.lowH * 0.5;
     u.uIsOrtho.value = 0;
+    const rc: THREE.PerspectiveCamera | THREE.OrthographicCamera = fv ? fv.cam : c;
+    if (fv) {
+      u.uPxPerUnit.value = rc.projectionMatrix.elements[5] * p.lowH * 0.5;
+      u.uIsOrtho.value = rc instanceof THREE.OrthographicCamera ? 1 : 0;
+    }
 
     this.crabMesh.matrix.copy(this.rig.root);
     this.crabMesh.matrixWorld.copy(this.rig.root);
@@ -1684,11 +1711,11 @@ export class AquariumRenderer {
 
     const r = this.renderer;
     r.setScissorTest(false);
-    p.renderScene(r, this.meshScene, c);
+    p.renderScene(r, this.meshScene, rc);
     r.setRenderTarget(p.rt);
-    r.render(this.surfel.scene, c);
-    r.render(this.fxScene, c);
-    r.render(this.alphaScene, c);
+    r.render(this.surfel.scene, rc);
+    r.render(this.fxScene, rc);
+    r.render(this.alphaScene, rc);
     r.setRenderTarget(null);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
     const ps = this.postS;
@@ -1699,7 +1726,15 @@ export class AquariumRenderer {
     ps.dither = LOOK.ditherOn ? s.dither : 0;
     ps.ditherMatrix = s.ditherMatrix;
     ps.colorLevels = s.colorLevels;
-    p.composite(r, ps, c, this.zero);
+    p.composite(r, ps, rc, this.zero);
+    // フィールドの編集：ギズモ・枠線・格子を画面の解像度で重ねる（深度は重ね描きの物どうしだけ）
+    if (fv && this.overlay.children.length) {
+      const ac = r.autoClear;
+      r.autoClear = false;
+      r.clearDepth();
+      r.render(this.overlay, fv.overlay);
+      r.autoClear = ac;
+    }
   }
 
   /** 後処理へ渡す値（見た目の調整の入 / 切をかけた後。毎フレーム作らない） */

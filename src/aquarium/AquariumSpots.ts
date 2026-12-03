@@ -94,8 +94,9 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
   const C = CABINET;
   const ret = S.ret;
   // （水面から顔を出したかご：小さな段の 2 段目。2026-12-03 に上縁まで届く 3 段目を外した：濾過槽にはふたがある）
-  const b4 = S.opaque.find((p) => p.name === 'basket3_2')!;
-  const nook = S.opaque.find((p) => p.name === 'spongeWall')!;
+  // （フィールドの編集で消した場合は標準の位置の箱で代える：AquaField）
+  const b4 = S.opaque.find((p) => p.name === 'basket3_2') ?? { min: [2.5, -8.44, 4.6], max: [3.9, -7.96, 7.0] };
+  const nook = S.opaque.find((p) => p.name === 'spongeWall') ?? { min: [-4.4, -11.45, -3.4], max: [-1.45, -8.0, -2.6] };
   spots.push(
     { id: 'drainMouth', name: '縦穴の排水口', kind: 'area', desc: '水面にぽっかり開いた丸い穴。水が渦を巻いて吸い込まれていく', c: [dax, TANK.waterY - 0.45, daz], r: [2.3, 1.1, 2.3] },
     { id: 'dropPipe', name: '落水パイプ', kind: 'area', desc: '透明な管の中を、水といっしょに真下へ落ちていく', c: [dax, (S.drainRim + S.drain.pts[1][1]) / 2, daz], r: [S.drain.inner, (S.drainRim - S.drain.pts[1][1]) / 2, S.drain.inner], shape: 'box' },

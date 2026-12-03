@@ -689,3 +689,18 @@ body:has(#focus-touch.four.show) #hud { z-index: 4; }
 #crab-panel .crab-row .nm { font-weight: 700; font-size: 13px; }
 #crab-panel .crab-row .tag { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #7cd6c4; color: #0a161c; font-size: 11px; }
 #menu .menu-btn.crabs.on { background: rgba(46, 128, 121, 0.85); }
+
+/* フィールドの確認・編集（AquaFieldEditor）：ゲームの HUD・操作ボタン・案内を隠す */
+body.aq-field #hud, body.aq-field #hud-detail, body.aq-field #menu, body.aq-field #spot-labels, body.aq-field #crab-marker, body.aq-field #act-prompt,
+body.aq-field #grab-hint, body.aq-field #grab-cursor, body.aq-field #climb-cue, body.aq-field #focus-tag, body.aq-field #vista-tag, body.aq-field #place-banner,
+body.aq-field [id^="touch"], body.aq-field [class*="touch-"], body.aq-field .pad-ui { display: none !important; }
+#dev-board .fe input[type="number"] { width: 5.2em; }
+#dev-board .fe .fe-sel { margin-top: 6px; padding: 4px 6px; border: 1px solid rgba(255, 208, 64, 0.45); border-radius: 4px; }
+#dev-board .fe .fe-l { min-width: 8.5em; }
+#dev-board .fe .fe-main { font-weight: bold; }
+#dev-board .fe .fe-pend { color: #ffd27a; }
+#dev-board .fe .fe-cat { margin-top: 4px; }
+#dev-board .fe .fe-cat button.on { outline: 2px solid #ffd040; }
+#dev-board .fe .fe-vis label { white-space: nowrap; }
+#dev-board .fe details { margin-top: 6px; }
+#dev-board .fe summary { cursor: pointer; }
