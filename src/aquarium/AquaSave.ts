@@ -22,6 +22,7 @@ import type { GrowthSave } from './AquaGrowth';
 import type { CrabBody, DeathWhy, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
+import type { EquipSave } from './AquaEquip';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
@@ -34,8 +35,11 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  * 版 8（2026-12-03）：死亡（lineage.dead：死んだ個体の記録・lineage.corpses：遺体・lineage.sandBack：まだ地形へ返していない死んだ個体の砂）と、
  *   個体の体色（lineage.crabs[].colors）を足した。
  *   版 7 のデータは全員生きている・元の色・遺体なしとして読む
+ * 版 9（2026-12-03）：水槽の設備と生活用品（equip：電源タップの口ごとのスイッチの入 / 切・台の中のエサの袋の位置・傾き・開封・残りの粒・
+ *   床に出ている粒の餌の位置・滝の侵食で削ってまだ地形へ返していない砂）を足した。
+ *   版 8 のデータは equip = null（ポンプ・照明は入・袋は閉じて元の所・粒なし）として読む
  */
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -151,6 +155,8 @@ export interface SaveData {
   buddies: BuddySave[];
   /** 繁殖・複数の個体（版 7 から） */
   lineage: LineageSave;
+  /** 水槽の設備と生活用品（版 9 から。null = 初期状態） */
+  equip: EquipSave | null;
 }
 
 /** 検証に使うゲーム側の情報（知っている id・範囲） */
@@ -289,7 +295,37 @@ export function migrate(raw: unknown): unknown {
     // 版 7 → 8：死んだ個体・遺体は無い（全員生きている）。体色は元の色
     d = { ...d, version: 8 };
   }
+  if (d.version === 8) {
+    // 版 8 → 9：設備は初期状態（ポンプ・照明は入・袋は閉じて元の所）
+    d = { ...d, version: 9, equip: null };
+  }
   return d;
+}
+
+/** 設備の検証（版 9。形が違う所は初期状態へ戻す：設備の状態で読み込みを失敗させない） */
+function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave | null {
+  if (v === null || v === undefined) return null;
+  const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  if (!isObj(v) || !Array.isArray(v.sw) || !isObj(v.bag)) {
+    warnings.push('設備の状態の形が違うので初期状態にしました');
+    return null;
+  }
+  const sw = v.sw.slice(0, 16).map((b) => b === true);
+  const B = v.bag;
+  const W = ctx.worldBox;
+  const bagOk = fin(B.x) && fin(B.z) && fin(B.phi) && fin(B.left) && B.x >= W.min[0] && B.x <= W.max[0] && B.z >= W.min[2] && B.z <= W.max[2];
+  const pellets: [number, number, number][] = [];
+  if (Array.isArray(v.pellets)) for (const q of v.pellets.slice(0, 64)) {
+    if (Array.isArray(q) && q.length === 3 && q.every(fin) && inBox(q[0], q[1], q[2], W)) pellets.push([q[0], q[1], q[2]]);
+  }
+  const fallSand = fin(v.fallSand) ? Math.min(Math.max(0, v.fallSand), ctx.sandCap) : 0;
+  if (!bagOk) warnings.push('エサの袋の状態が違うので元の所へ戻しました');
+  return {
+    sw,
+    bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
+    pellets,
+    fallSand,
+  };
 }
 
 /** 操作していない個体の体の状態の検証（位置は ctx.tankBox の中・砂・栄養・成長・欠損は player と同じ検証） */
@@ -559,7 +595,8 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
     }
 
     const lineage = readLineage(raw.lineage, ctx);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage } };
+    const equip = readEquip(raw.equip, ctx, warnings);
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };

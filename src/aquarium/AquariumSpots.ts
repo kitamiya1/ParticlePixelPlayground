@@ -93,8 +93,8 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
   };
   const C = CABINET;
   const ret = S.ret;
-  // （水面から顔を出したかご：上縁までの小さな段の 3 段目。2026-12-02 に段を足した）
-  const b4 = S.opaque.find((p) => p.name === 'basket3_3')!;
+  // （水面から顔を出したかご：小さな段の 2 段目。2026-12-03 に上縁まで届く 3 段目を外した：濾過槽にはふたがある）
+  const b4 = S.opaque.find((p) => p.name === 'basket3_2')!;
   const nook = S.opaque.find((p) => p.name === 'spongeWall')!;
   spots.push(
     { id: 'drainMouth', name: '縦穴の排水口', kind: 'area', desc: '水面にぽっかり開いた丸い穴。水が渦を巻いて吸い込まれていく', c: [dax, TANK.waterY - 0.45, daz], r: [2.3, 1.1, 2.3] },

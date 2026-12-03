@@ -29,7 +29,8 @@ import { GROWTH_MUL } from './AquaGrowth';
  * block / slab / rod / pillar = 積み木・物理パズルの検証エリアの物（ハサミ集中モード。形は箱：剛体の回転と、箱どうしの積み重ね）
  */
 /** snailShell = 食べ終えたカワニナの空の殻（2026-12-02。AquaFresh が出す。数に上限がある・保存しない） */
-export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt' | 'limb' | 'corpse';
+/** pellet = エサの袋からこぼれた粒の餌（2026-12-03。AquaEquip。水槽の外の台の中にも転がる・数に上限がある） */
+export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt' | 'limb' | 'corpse' | 'pellet';
 
 /** 箱の形の物（積み木の検証エリア）。semi は箱の半分の大きさ（x = 横, y = 厚み, z = 前後） */
 export const BOX_KINDS: readonly PropKind[] = ['block', 'slab', 'rod', 'pillar', 'floor'];
@@ -66,6 +67,8 @@ export const PROP_KIND: Record<PropKind, PropKindSpec> = {
   // 動かなくなったカニ（遺体。AquaDeath・2026-12-03）：描くのは死んだときの姿勢のカニのメッシュ（部位の描画と同じ）。大きさ 1 = 最初の体
   corpse: { name: '動かなくなったカニ', semi: [0.27, 0.1, 0.22], mass: 0.3, sinkG: 2.6, drag: 3.2, mu: 0.6, bounce: 0.03 },
   pebble: { name: '小石', semi: [0.078, 0.052, 0.068], mass: 0.22, sinkG: 3.8, drag: 1.5, mu: 0.5, bounce: 0.15 },
+  // 粒の餌（エサの袋の中身）：小さく軽い（子ガニも挟んで食べられる）。水中はゆっくり沈む
+  pellet: { name: '粒の餌', semi: [0.042, 0.03, 0.042], mass: 0.02, sinkG: 1.6, drag: 3.0, mu: 0.6, bounce: 0.2 },
   // 重い石：水中ならやっと持ち上がる（重さ × 沈む強さ 0.8 × 6.4 = 5.1 < 握る力 8。ゆっくり）。砂の上なら引きずれる。陸では持ち上がらない
   stone: { name: '重い石', semi: [0.17, 0.115, 0.15], mass: 0.8, sinkG: 6.4, drag: 1.2, mu: 0.35, bounce: 0.05 },
   // ちぎった・抜いた水草：とても軽く、水の抵抗が大きい（離すとゆっくり漂って沈む）
@@ -214,7 +217,7 @@ export class Prop {
    * 食べ物（AquaEat）：種類（null = 食べられない物）・大きさ（栄養と時間の倍率）・残り（0..1。見た目が縮む）。
    * eating = 口元で食べている（カニの体から押し出さない：口に入っている）
    */
-  food: { kind: 'algae' | 'plant'; size: number } | null = null;
+  food: { kind: 'algae' | 'plant' | 'pellet'; size: number } | null = null;
   /** 抜け殻・切り離した部位：描かないカニのボーンの印（ビット。AquariumRenderer） */
   miss = 0;
   left = 1;
@@ -812,7 +815,7 @@ export class PropSystem {
       }
       // （箱は自分を当たりに含めない：地形・ガラス・ほかの箱の中に入ったか）
       this.exclude = pr;
-      const lost = !Number.isFinite(pr.p[0] + pr.p[1] + pr.p[2] + pr.q[0] + pr.q[1] + pr.q[2] + pr.q[3]) || w.regionAt(pr.p[0], pr.p[1], pr.p[2]) !== 'tank' || w.contactSolid(pr.p[0], pr.p[1], pr.p[2]) < -pr.rm;
+      const lost = !Number.isFinite(pr.p[0] + pr.p[1] + pr.p[2] + pr.q[0] + pr.q[1] + pr.q[2] + pr.q[3]) || (pr.kind !== 'pellet' && w.regionAt(pr.p[0], pr.p[1], pr.p[2]) !== 'tank') || w.contactSolid(pr.p[0], pr.p[1], pr.p[2]) < -pr.rm;
       this.exclude = null;
       pr.lostT = lost && !pr.held ? pr.lostT + dt : 0;
       if (pr.lostT > 1.5) {
@@ -2156,7 +2159,8 @@ export class GrabSystem {
     const jump = Math.hypot(crab.x - this.prevCrab[0], crab.y - this.prevCrab[1], crab.z - this.prevCrab[2]);
     this.prevCrab = [crab.x, crab.y, crab.z];
     const teleported = jump > 1.2;
-    const blocked = this.disabled || crab.state === 'ride' || crab.region !== 'tank';
+    // （2026-12-03：水槽の外（台の中・部屋・濾過槽）でも挟める：電源タップのスイッチ・エサの袋・こぼれた餌。管の中だけは挟まない）
+    const blocked = this.disabled || crab.state === 'ride' || crab.region === 'drain' || crab.region === 'return';
     this.blockedNow = blocked;
     if (teleported) this.prevAnchor = null;
     if (this.lastRel && (this.lastRel.t -= dt) <= 0) this.lastRel = null;

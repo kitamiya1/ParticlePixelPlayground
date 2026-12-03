@@ -8,10 +8,10 @@
 import { clamp, hash2, hex, mixRGB, mulberry32, noise3, type RGB } from '../core/math';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { TANK } from './aquaConst';
-import { CABINET, DECK, POWER_STRIP, ROOM, SUMP, type Box, type BoxPart, type OrientedPart } from './AquariumStand';
+import { CABINET, DECK, POWER_STRIP, ROOM, SUMP, type Box, type BoxPart, type OrientedPart, type TiltPart } from './AquariumStand';
 import type { AquariumWorld } from './AquariumWorld';
 
-const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+export const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 export interface StandMeshes {
   stand: TriMesh;
@@ -49,7 +49,7 @@ function gridBox(mb: MeshBuilder, b: Box, cell: number, color: ColorFn, sun: num
 }
 
 /** 単色の箱（面ごとの色）。face の向きを keep で選べる */
-function flatBox(mb: MeshBuilder, b: Box, colorOf: (face: string) => RGB, sun: number, keep: (face: string, n: [number, number, number], center: [number, number, number]) => boolean = () => true, grain = 0.15) {
+export function flatBox(mb: MeshBuilder, b: Box, colorOf: (face: string) => RGB, sun: number, keep: (face: string, n: [number, number, number], center: [number, number, number]) => boolean = () => true, grain = 0.15) {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   const face = (name: string, p: [number, number, number][], n: [number, number, number]) => {
     const cx = (p[0][0] + p[2][0]) / 2, cy = (p[0][1] + p[2][1]) / 2, cz = (p[0][2] + p[2][2]) / 2;
@@ -88,6 +88,36 @@ function orientedBox(mb: MeshBuilder, o: OrientedPart, color: ColorFn, sun: numb
     mb.tri(ids[0], ids[1], ids[2], n[0], n[1], n[2]);
     mb.tri(ids[0], ids[2], ids[3], n[0], n[1], n[2]);
   }
+}
+
+/**
+ * 向きの付いた箱（中心 c・3 本の単位の軸 ax / ay / az・半分の大きさ）。face は 'top' / 'bottom' / '+x' / '-x' / '+z' / '-z'（箱の軸で）。
+ * 棚に立てかけた板・スイッチのシーソー（AquaEquip の見た目）
+ */
+export function frameBox(mb: MeshBuilder, c: readonly number[], ax: readonly number[], ay: readonly number[], az: readonly number[], half: readonly number[], color: (face: string) => RGB, sun: number, keep: (face: string) => boolean = () => true, grain = 0.15) {
+  const [hx, hy, hz] = half;
+  const w = (a: number, b: number, d: number): [number, number, number] => [c[0] + ax[0] * a + ay[0] * b + az[0] * d, c[1] + ax[1] * a + ay[1] * b + az[1] * d, c[2] + ax[2] * a + ay[2] * b + az[2] * d];
+  const faces: [string, [number, number, number][], readonly number[]][] = [
+    ['top', [w(-hx, hy, -hz), w(hx, hy, -hz), w(hx, hy, hz), w(-hx, hy, hz)], ay],
+    ['bottom', [w(-hx, -hy, -hz), w(hx, -hy, -hz), w(hx, -hy, hz), w(-hx, -hy, hz)], [-ay[0], -ay[1], -ay[2]]],
+    ['+z', [w(-hx, -hy, hz), w(hx, -hy, hz), w(hx, hy, hz), w(-hx, hy, hz)], az],
+    ['-z', [w(-hx, -hy, -hz), w(hx, -hy, -hz), w(hx, hy, -hz), w(-hx, hy, -hz)], [-az[0], -az[1], -az[2]]],
+    ['+x', [w(hx, -hy, -hz), w(hx, hy, -hz), w(hx, hy, hz), w(hx, -hy, hz)], ax],
+    ['-x', [w(-hx, -hy, -hz), w(-hx, hy, -hz), w(-hx, hy, hz), w(-hx, -hy, hz)], [-ax[0], -ax[1], -ax[2]]],
+  ];
+  for (const [name, p, n] of faces) {
+    if (!keep(name)) continue;
+    const cc = color(name);
+    const ids = p.map((q) => mb.vertex(q[0], q[1], q[2], n[0], n[1], n[2], u8(cc[0]), u8(cc[1]), u8(cc[2]), sun, grain));
+    mb.tri(ids[0], ids[1], ids[2], n[0], n[1], n[2]);
+    mb.tri(ids[0], ids[2], ids[3], n[0], n[1], n[2]);
+  }
+}
+
+/** z 軸まわりに傾けた箱（棚に立てかけた板） */
+function tiltBox(mb: MeshBuilder, o: TiltPart, color: (face: string) => RGB, sun: number) {
+  const c = Math.cos(o.rot), s = Math.sin(o.rot);
+  frameBox(mb, o.c, [c, -s, 0], [s, c, 0], [0, 0, 1], o.half, color, sun, () => true, 0.3);
 }
 
 /** 縦の円柱（inward = true なら内向きの面：管の内側から見る砂の断面） */
@@ -334,6 +364,8 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     flatBox(outer, p, colorOf, 0.6, (_f, n, c) => !insideCab(probe(n, c)));
   }
   for (const o of S.oriented) orientedBox(outer, o, () => WOOD.door, 0.6);
+  // 棚に立てかけた板（明るい木。上面は少し明るく）
+  for (const o of S.tilted) tiltBox(mb, o, (f) => (f === 'top' ? hex('#c49a6a') : hex('#9a744c')), 0.7);
   // 扉の取っ手
   const hy = (C.floorTop + C.railY) / 2;
   const dw = (C.maxX - C.minX - C.wall * 2) / 3;
@@ -364,7 +396,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     } else if (p.look === 'book') {
       gridBox(mb, p, 0.14, col, sun, 0.3, noBottom);
     } else if (p.look === 'bag') {
-      foodBag(mb, p, p.name === 'cabinetBag' ? [-1, 0, 0] : [0, 0, 1]);
+      foodBag(mb, p, [0, 0, 1]);
     } else if (p.look === 'strip' || p.look === 'switch' || p.look === 'plug') {
       // （powerStrip がまとめて作る）
     } else if (p.look === 'sand2' || p.look === 'rock2') {
@@ -414,7 +446,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
 /**
  * 折れ線に沿った不透明な管（外面だけ）。色は面の上向きの度合い u（−1..1）で決める（上側に明るい光沢の筋）
  */
-function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[], r: number, color: (u: number) => RGB, sun: number, seg = 16) {
+export function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[], r: number, color: (u: number) => RGB, sun: number, seg = 16) {
   let prev: number[] | null = null;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
@@ -448,7 +480,7 @@ function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[], r: num
  * 観賞魚のエサの袋：中身でふくらんだ袋（縁は薄く、真ん中が厚い）・上の熱で閉じた封（細かなギザギザの筋）・黄色の地に赤い帯と
  * 白い文字の印・白い窓に描いた魚の絵（橙色の魚と水色の水）。face = 絵の面の向き（箱の薄い向き）。当たり判定は箱のまま
  */
-function foodBag(mb: MeshBuilder, p: BoxPart, face: [number, number, number]) {
+export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number], opened = false) {
   const cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2;
   const alongX = Math.abs(face[2]) > 0.5;
   // 袋の座標：u = 横（幅）、v = 上、w = 絵の面の向き（厚み）
@@ -473,6 +505,12 @@ function foodBag(mb: MeshBuilder, p: BoxPart, face: [number, number, number]) {
     const sv = yy - (p.min[1] + H - seal / 2);
     const jag = 0.025 * Math.abs((((u * 9) % 1) + 1) % 1 - 0.5);
     const sealD = Math.max(Math.abs(w) - 0.05, Math.abs(u) - hw * 0.98, Math.abs(sv) - seal / 2 + jag);
+    // 開封した袋（2026-12-03）：封は破れて根元の不揃いな切れ端だけ。口（袋の上の端）は開いて中が暗く見える
+    if (opened) {
+      const rag = 0.06 + 0.1 * Math.abs(Math.sin(u * 23) * Math.cos(u * 7));
+      const stub = Math.max(Math.abs(w) - 0.05, Math.abs(u) - hw * 0.98, Math.abs(sv + seal / 2 - rag / 2) - rag / 2);
+      return Math.min(body, stub);
+    }
     return Math.min(body, sealD);
   };
   const Y = hex('#ecbd2c'), Y2 = hex('#d9a41e'), RED = hex('#c8322a'), WHITE = hex('#f4f0e4'), INK = hex('#26334a');
@@ -480,6 +518,7 @@ function foodBag(mb: MeshBuilder, p: BoxPart, face: [number, number, number]) {
     const [u, yy, w] = toLocal(x, y, z);
     const v = (yy - p.min[1]) / H; // 0 = 下, 1 = 上
     const un = u / hw; // −1..1
+    if (opened && v > 1 - seal / H - 0.06 && Math.abs(w) < T * 0.3) return hex('#3a2a1c');
     if (v > 1 - seal / H - 0.01) return ((((u * 18) % 1) + 1) % 1) < 0.5 ? hex('#d8d2c2') : hex('#b9b2a2');
     if (w < 0) {
       // 裏：黄色の地に白い表示の欄と細い文字の行
@@ -535,20 +574,14 @@ function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxP
     flatBox(mb, { min: [cx - 0.36, top, zc - 0.4], max: [cx + 0.36, top + 0.04, zc + 0.4] }, () => PLATE, 0.8, (f) => f !== 'bottom', 0.03);
     flatBox(mb, { min: [cx - 0.2, top + 0.04, zc - 0.17], max: [cx - 0.14, top + 0.046, zc + 0.17] }, () => HOLE, 0.5, (f) => f === 'top');
     flatBox(mb, { min: [cx + 0.14, top + 0.04, zc - 0.13], max: [cx + 0.2, top + 0.046, zc + 0.13] }, () => HOLE, 0.5, (f) => f === 'top');
-    // スイッチ（箱は switchN）：赤いシーソーの板。入は奥側が沈んで手前の上面が光る
-    const sw = parts.find((q) => q.name === `switch${i}`);
-    if (sw) {
-      const on = !(sw.tint ?? 0);
-      flatBox(mb, { min: [sw.min[0] - 0.04, top, sw.min[2] - 0.04], max: [sw.max[0] + 0.04, top + 0.05, sw.max[2] + 0.04] }, () => hex('#cfc9bd'), 0.8, (f) => f !== 'bottom', 0.03);
-      const hz = (sw.min[2] + sw.max[2]) / 2;
-      flatBox(mb, { min: [sw.min[0], top + 0.05, sw.min[2]], max: [sw.max[0], sw.max[1] - (on ? 0 : 0.04), hz] }, () => (on ? hex('#e83a28') : hex('#7a2a22')), 0.8, (f) => f !== 'bottom' && (!on || f !== 'top'), 0.03);
-      flatBox(mb, { min: [sw.min[0], top + 0.05, hz], max: [sw.max[0], sw.max[1] - (on ? 0.05 : 0), sw.max[2]] }, () => (on ? hex('#c42a1e') : hex('#8a3026')), 0.8, (f) => f !== 'bottom', 0.03);
-      if (on) flatBox(emissive, { min: [sw.min[0] + 0.02, sw.max[1] - 0.001, sw.min[2] + 0.02], max: [sw.max[0] - 0.02, sw.max[1] + 0.005, hz - 0.02] }, () => hex('#ff5a3c'), 1, (f) => f === 'top');
-    }
+    // （スイッチ（シーソー）は手前の側面の動く部品：AquaEquip の見た目）
   }
   // 差したプラグ（灰色の箱・刃は口の中）とそのコード：プラグの奥から床へ下り、濾過槽の右の壁を上ってポンプ室のポンプへ
   const pl = parts.find((q) => q.name === 'plug');
   const CORD = hex('#2c2e32');
+  // 照明のプラグ（白。コードは AquaEquip の見た目：照明の位置で引き直す）
+  const pl2 = parts.find((q) => q.name === 'plug2');
+  if (pl2) flatBox(mb, pl2, (f) => (f === 'top' ? hex('#f4f2ec') : hex('#d8d4ca')), 0.75, (f) => f !== 'bottom', 0.05);
   if (pl) {
     flatBox(mb, pl, (f) => (f === 'top' ? hex('#5a5d62') : hex('#46494e')), 0.75, (f) => f !== 'bottom', 0.05);
     const px = (pl.min[0] + pl.max[0]) / 2, py = pl.max[1] - 0.12;

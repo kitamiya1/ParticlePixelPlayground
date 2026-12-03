@@ -44,8 +44,9 @@ import { SUMP, SUMP_IN } from './AquariumStand';
 import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import { FALL_TUNE } from './AquaFall';
+import { EQUIP_TUNE } from './AquaEquip';
 
-function triGeometry(m: TriMesh): THREE.BufferGeometry {
+export function triGeometry(m: TriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(m.nrm, 3));
@@ -1526,7 +1527,9 @@ export class AquariumRenderer {
     {
       const FT = FALL_TUNE, wf = this.world.waterfall;
       this.rebuildWaterfall();
-      const fl = Math.max(0, FT.flow);
+      // （ポンプの流れの強さ：止めると数秒かけて帯・しぶき・泡・波紋が消える。2026-12-03）
+      const fl = Math.max(0, FT.flow) * this.world.stand.power.pumpK;
+      if (this.fallMesh) this.fallMesh.visible = fl > 0.01;
       this.fallMat.uniforms.uFallFx.value.set(FT.speed, FT.foam, Math.min(1.6, fl), 0);
       const wu = this.waterMat.uniforms.uFallFx.value as THREE.Vector2;
       wu.set(FT.ripple * Math.min(1.5, fl), 0.4 + 0.5 * FT.foam * Math.min(1.5, fl) * FT.width / 1.5);
@@ -1702,10 +1705,24 @@ export class AquariumRenderer {
   /** 後処理へ渡す値（見た目の調整の入 / 切をかけた後。毎フレーム作らない） */
   private readonly postS = { palette: '', outline: 0, outlineThresh: 0, outlineDarken: 0, dither: 0, ditherMatrix: 4, colorLevels: 6 };
 
+  /** 設備の見た目（AquaEquipView）：動く部品のメッシュを置く場面と材質（ふつうの面・自ら光る面） */
+  equipHost(): { scene: THREE.Scene; solid: THREE.Material; glow: THREE.Material } {
+    this.equipMats ??= { solid: this.meshMaterial(false, { OCCLUDER_CUT: '' }), glow: new THREE.ShaderMaterial({ vertexShader: meshVertex, fragmentShader: emissiveFragment }) };
+    return { scene: this.meshScene, ...this.equipMats };
+  }
+  private equipMats: { solid: THREE.Material; glow: THREE.Material } | null = null;
+
   /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
   private applyLook() {
     const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
-    u.uSunColor.value.setRGB(...lookRGB(L.sunColor, D.sunColor, O.sun, L.sunPower));
+    // 水槽の照明（AquaEquip。2026-12-03）：点いていれば照明の強さ・色、消すと部屋の明かり（roomLight）だけが残る。
+    // 光の網・光の筋・木漏れ日も照明の光なので一緒に消える
+    const E = EQUIP_TUNE, lk = this.world.stand.power.lampK;
+    const lamp = E.roomLight + (1 - E.roomLight) * lk * E.lightPower;
+    const sc = lookRGB(L.sunColor, D.sunColor, O.sun, L.sunPower * lamp);
+    const lc = E.lightColor;
+    const tint = (ch: number) => 1 + (((lc >> ch) & 255) / 255 - 1) * lk;
+    u.uSunColor.value.setRGB(sc[0] * tint(16), sc[1] * tint(8), sc[2] * tint(0));
     u.uSkyColor.value.setRGB(...lookRGB(L.skyColor, D.skyColor, O.sky));
     u.uGroundColor.value.setRGB(...lookRGB(L.groundColor, D.groundColor, O.ground));
     if (L.sunAz === D.sunAz && L.sunEl === D.sunEl) u.uSunDir.value.set(...LAMP_DIR);
@@ -1714,19 +1731,19 @@ export class AquariumRenderer {
       u.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     }
     (this.shaftMat.uniforms.uShaftDir.value as THREE.Vector3).copy(u.uSunDir.value).negate();
-    this.shaftMat.uniforms.uShaftGain.value = L.shafts;
+    this.shaftMat.uniforms.uShaftGain.value = L.shafts * lk;
     u.uWaterFog.value.set(...lookRGB(L.waterColor, D.waterColor, O.waterFog));
     u.uWaterAbsorb.value.set(...lookRGB(L.absorbColor, D.absorbColor, O.absorb));
     u.uWaterDensity.value = L.density;
     u.uWaterHaze.value = L.hazeOn ? L.haze : 0;
     u.uWaterFogMax.value = 1 - L.clarity;
-    u.uCaustic.value = L.causticOn ? L.caustic : 0;
+    u.uCaustic.value = L.causticOn ? L.caustic * lk : 0;
     u.uWaterAtten.value = L.atten;
     u.uWaveAmp.value = L.waveOn ? L.wave : 0;
     u.uCurrent.value = L.current;
     if (L.landOn) u.uLandTint.value.set(...lookRGB(L.landColor, D.landColor, O.land, L.landColor === D.landColor ? L.landBright / D.landBright : L.landBright));
     else u.uLandTint.value.set(1, 1, 1);
-    u.uDapple.value = L.landOn ? L.dapple : 0;
+    u.uDapple.value = L.landOn ? L.dapple * lk : 0;
     const pu = this.pipeline.post.uniforms;
     pu.uGradeOn.value = L.gradeOn ? 1 : 0;
     if (L.gradeOn) {

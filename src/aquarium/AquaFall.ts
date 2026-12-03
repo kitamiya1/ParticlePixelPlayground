@@ -85,8 +85,10 @@ export class FallErosion {
       this.deposit();
       return;
     }
-    if (T.erode < 0.5 || T.flow <= 0.01) return;
-    this.t += dt * Math.max(0.05, T.flow);
+    // （ポンプが止まっている間は滝が流れない：侵食も止まる。2026-12-03）
+    const pk = w.stand.power.pumpK;
+    if (T.erode < 0.5 || T.flow * pk <= 0.01) return;
+    this.t += dt * Math.max(0.05, T.flow * pk);
     if (this.t < Math.max(0.5, T.erodeEvery)) return;
     this.t = 0;
     if (D.prims.length > DIG.maxPrims - 50 || D.measuring) return;
@@ -124,6 +126,20 @@ export class FallErosion {
     this.stats.events++;
     this.stats.lastMs = performance.now() - t0;
     this.onChange();
+  }
+
+  /** 削って、まだ地形へ返していない砂の体積（保存する。読み込み直した後も返し続ける：操作している個体の手持ちに数えない） */
+  get owed(): number {
+    return Math.max(0, this.pending);
+  }
+
+  /** 保存してあった返していない砂を戻す（読み込み直した直後） */
+  restoreOwed(v: number) {
+    const x = Number.isFinite(v) ? Math.max(0, v) : 0;
+    this.pending = x;
+    this.stats.removed = x;
+    this.stats.placed = 0;
+    this.stats.carry = x;
   }
 
   /** 押しのけた砂を、着水点の下流側の周りへ置く（量 = 削って測った体積。置ききれなければ次へ持ち越す） */

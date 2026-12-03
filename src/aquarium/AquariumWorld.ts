@@ -20,6 +20,9 @@ export { TANK, LAMP_DIR };
 
 export type RockZone = 'water' | 'land';
 
+/** 頂上の尖った岩の上面の高さ（照明の上面 LIGHT_TOP − 段 0.24） */
+export const SPIRE_TOP = 13.26;
+
 /** カニが触れている物の材質（壁登り・表示用。none = 近くに何も無い） */
 export type SurfaceMaterial = 'sand' | 'soil' | 'rock' | 'wood' | 'glass' | 'acrylic' | 'pipe' | 'deck' | 'opaque' | 'none';
 /** 脚を掛けて登れる材質（ガラス・アクリル・滑らかな管・設備・家具は登れない） */
@@ -291,6 +294,11 @@ export class AquariumWorld {
         12.2,
       ),
     );
+    // 頂上の尖った岩（2026-12-03）：頂上の手前に立つ細い岩。上面（SPIRE_TOP）は水槽の上の照明の上面より段 1 つ分低く、
+    // 照明の右の縁のすぐ横にある。岩なので小さな体でも登れるが、照明へ移る段は 3 回脱皮して大きくなった体でないと越えられない
+    // （段を越えられる高さ 0.75 × 半径。濾過槽の旧出口と同じ 0.24）。盛った砂で段を埋めても越えられる（物理の工夫）。
+    // 照明 → 棚 → 立てかけた板 → 部屋の床 → 台の中（電源タップ・エサの袋）が水槽の外への道（AquariumStand・AquaEquip）
+    this.rocks.push(makeRock('spire', 'land', [{ c: [8.6, 11.9, -7.3], r: [0.95, 1.55, 0.95] }], 109, 0.12, [], SPIRE_TOP));
     // 浅瀬の高台：汀線の水中から立ち上がる上の平らな岩（上面は水面より少し上。西の水中を見渡せる）
     this.rocks.push(
       makeRock(

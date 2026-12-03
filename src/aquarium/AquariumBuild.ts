@@ -1511,7 +1511,12 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       out[kind] = mb2.finish();
       continue;
     }
-    if (kind === 'snailShell') {
+    if (kind === 'pellet') {
+      // 粒の餌（2026-12-03）：少しつぶれた丸い粒。赤茶色に濃い斑点（台の中の床・砂の上で見分けやすい）
+      sdf = (x, y, z) => sdEllipsoid(x, y, z, 0, 0, 0, a, b, c) - noise3(x * 60, y * 60, z * 60, 53) * 0.003;
+      const c0 = hex('#9a4a22'), c1 = hex('#c8783c');
+      color = (x, y, z, ny) => (noise3(x * 90, y * 90, z * 90, 57) > 0.35 ? hex('#5a2a12') : mixRGB(c0, c1, clamp(0.4 + ny * 0.4, 0, 1)));
+    } else if (kind === 'snailShell') {
       // カワニナの空の殻（生きたカワニナと同じ塔の形。中心 = 原点、+z が殻の口）
       const sb = [0, -0.006, 0.07], sa = [0, 0.012, -0.1];
       sdf = snailShellSdf(sb, sa);
