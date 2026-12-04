@@ -508,7 +508,7 @@ export class AquariumWorld {
    * 直前の編集（dig.beginEdit から）で取り除いた（負）・足した（正）砂の体積を測り始める（格子 0.12 の点で前後の砂を比べる。
    * 高さ場の砂の距離は列ごとに使い回す）。DigField.measureStep でフレームに分けて進み、終わったら done(体積)
    */
-  startMeasureEdit(done: (v: number) => void) {
+  startMeasureEdit(done: (v: number) => void, h = 0.12) {
     let cx = NaN, cz = NaN, g = 0, ny = 1;
     this.dig.startMeasure((x, y, z, view) => {
       if (x !== cx || z !== cz) {
@@ -517,7 +517,7 @@ export class AquariumWorld {
         ny = this.groundNormal(x, z)[1];
       }
       return this.dig.cut((y - g) * ny, x, y, z, view);
-    }, done);
+    }, done, h);
   }
 
   /**

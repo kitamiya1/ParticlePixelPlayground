@@ -325,12 +325,15 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     if (Array.isArray(q) && q.length === 3 && q.every(fin) && inBox(q[0], q[1], q[2], W)) pellets.push([q[0], q[1], q[2]]);
   }
   const fallSand = fin(v.fallSand) ? Math.min(Math.max(0, v.fallSand), ctx.sandCap) : 0;
+  // （2026-12-04：時間をかけて流れる砂の、まだ地形に入っていない量。無い = 0。版は 10 のまま）
+  const flowSand = fin(v.flowSand) ? Math.min(Math.max(0, v.flowSand), ctx.sandCap) : 0;
   if (!bagOk) warnings.push('エサの袋の状態が違うので元の所へ戻しました');
   return {
     sw,
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
     pellets,
     fallSand,
+    ...(flowSand > 0 ? { flowSand } : {}),
   };
 }
 

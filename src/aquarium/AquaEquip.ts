@@ -659,6 +659,8 @@ export interface EquipSave {
   pellets: [number, number, number][];
   /** 滝の侵食で削って、まだ地形へ返していない砂の体積 */
   fallSand: number;
+  /** 時間をかけて流れる砂（AquaSand.SandFlow）の、落ちている粒・積もる待ち・返す砂の体積（2026-12-04。無い = 0） */
+  flowSand?: number;
 }
 
 export class Equip {
@@ -836,13 +838,14 @@ export class Equip {
     this.switches.set(device === 'pump' ? POWER_STRIP.plug : POWER_STRIP.light, on);
   }
 
-  toSave(fallSand: number): EquipSave {
+  toSave(fallSand: number, flowSand = 0): EquipSave {
     const B = this.bag;
     return {
       sw: this.switches.states,
       bag: { x: B.px, z: B.pz, phi: B.phi, open: B.open, left: B.left },
       pellets: this.pellets.slice(0, Math.max(0, Math.round(EQUIP_TUNE.pelletMax))).map((p) => [p.p[0], p.p[1], p.p[2]] as [number, number, number]),
       fallSand: Math.max(0, fallSand),
+      ...(flowSand > 1e-4 ? { flowSand } : {}),
     };
   }
 

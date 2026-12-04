@@ -45,6 +45,8 @@ import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, 
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
+import { AquaSiltFx } from './AquaSiltFx';
+import { sandFlowRef } from './AquaSand';
 
 export function triGeometry(m: TriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -606,6 +608,8 @@ export class AquariumRenderer {
   /** 起動時の三角形の数（穴掘りで増減する分は digFx.stats から足す） */
   private baseTris = 0;
   readonly digFx: AquariumDigFx;
+  /** 砂煙り・濁り（AquaStir の攪拌を描く。2026-12-04） */
+  readonly siltFx: AquaSiltFx;
   /** 景色の小石・発見物の貝殻のメッシュ（AquaDecor が挟んだ物の頂点を書き換える） */
   readonly decorGeo: { pebbles: THREE.BufferGeometry; finds: THREE.BufferGeometry };
   /** 描画中の円盤の割合（0..1。間引きで軽くする） */
@@ -797,6 +801,7 @@ export class AquariumRenderer {
       pebbles: { geo: geos.get(meshes.pebbles)!, list: meshes.pebbleList },
       surfel: this.surfel, anchors: dig.plantAnchors, uniforms: u,
     });
+    this.siltFx = new AquaSiltFx(world, this.fxScene, u);
 
     // 不透明の効果：滝・浮遊粒子・泡
     this.fallMat = new THREE.ShaderMaterial({ vertexShader: fallVertex, fragmentShader: fallFragment, uniforms: { uTime: u.uTime, uLen: { value: 4 }, uFallFx: { value: new THREE.Vector4(1, 1, 1, 0) } }, side: THREE.DoubleSide });
@@ -1653,6 +1658,10 @@ export class AquariumRenderer {
     this.updateCreatures(crab);
     this.worms?.update(time);
     this.digFx.update(dt, crab);
+    {
+      const cp = this.camera.position;
+      this.siltFx.update(dt, [cp.x, cp.y, cp.z], sandFlowRef.cur);
+    }
     this.stats.tris = this.baseTris + this.digFx.stats.tris - this.digFx.stats.hiddenTris;
     this.plumbing.update(dt, time);
     this.cutU.uCutaway.value = cam.mode === 'diorama' ? 1 : 0;

@@ -17,7 +17,8 @@ import { FRESH_CAP, FRESH_TUNE, SPECIES, type FreshKind, type FreshLife } from '
 import type { GrabCreature } from './AquaGrab';
 import { TANK } from './aquaConst';
 import { DIG, FILL } from './AquariumDig';
-import { SAND_STATS, sandFillEnv } from './AquaSand';
+import { SAND_STATS, sandFillEnv, sandFlowRef } from './AquaSand';
+import { STIR_STATS, stir } from './AquaStir';
 import { DEBUG_EXTRA } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
@@ -186,10 +187,40 @@ export const SPAWN_DEFS: SpawnDef[] = [
       D.beginEdit();
       sandClock += 10;
       const res = D.place([x, g, z], [0, 1, 0], sandClock, () => r, [1, 0, 0], Infinity, sandFillEnv(c.world, false));
+      // （置いた砂山は、まわりの傾きに従ってこれから少しずつ流れる）
+      if (res.changed) sandFlowRef.cur?.activateBox(D.editBox.min, D.editBox.max, 0.05);
       D.endEdit();
       if (!res.changed) return null;
       c.stopSave('テスト用の砂山（地形）を置いた');
       return { label: '砂山', terrain: true };
+    },
+  },
+  {
+    id: 'sandDrop', label: '宙から砂を落とす（1.5 m 上から。地形・保存を止める）', radius: (size) => FILL.rMin * size,
+    make: (c, x, y0, z, size) => {
+      const F = sandFlowRef.cur;
+      if (!F) return null;
+      const g = c.world.contactSurfaceBelow(x, y0, z);
+      const r = Math.min(FILL.rMax, Math.max(0.12, FILL.rStack * size));
+      F.launch([x, g + 1.5, z], [0, 0, 0], (4 / 3) * Math.PI * r * r * r * FILL.aboveK, r);
+      c.stopSave('テスト用に宙から砂を落とした（地形）');
+      return { label: '落とした砂', terrain: true };
+    },
+  },
+  {
+    id: 'stir', label: '砂煙り（1 回。強さ = 大きさ × 0.5）', radius: (size) => 0.3 * size,
+    make: (c, x, y0, z, size) => {
+      const g = c.world.contactSurfaceBelow(x, y0, z);
+      stir('test', x, g + 0.02, z, 0.5 * size, { radius: 0.3 * Math.sqrt(size) });
+      return { label: '砂煙り', drop: () => {} };
+    },
+  },
+  {
+    id: 'stirLong', label: '砂煙り（3 秒続く。強さ = 大きさ × 0.5）', radius: (size) => 0.3 * size,
+    make: (c, x, y0, z, size) => {
+      const g = c.world.contactSurfaceBelow(x, y0, z);
+      stir('test', x, g + 0.02, z, 0.5 * size, { radius: 0.3 * Math.sqrt(size), duration: 3 });
+      return { label: '砂煙り', drop: () => {} };
     },
   },
 ];
@@ -605,7 +636,10 @@ export class DebugOverlay {
       this.dot(c, col, 2.5);
     }
     const S = SAND_STATS;
+    const F = sandFlowRef.cur, Q = STIR_STATS;
     this.label([cr.x, cr.y + 0.9, cr.z], `盛った砂（4m）通常 ${loose}・固めた ${fixed}｜転がった ${S.rolled}・崩れた ${S.collapses}・止まる所 最大 ${S.maxRestMs.toFixed(1)}ms`);
+    this.label([cr.x, cr.y + 1.15, cr.z], `流れる砂：動くかも ${F?.active.size ?? 0}・落下中 ${F?.packets.length ?? 0}・返す砂 ${(F?.owed ?? 0).toFixed(3)}｜流れた ${S.slides}・落ちた ${S.falls}・水流 ${S.pushed}・底砂の縁 ${S.slumps}・最大 ${S.maxFlowMs.toFixed(1)}ms`);
+    this.label([cr.x, cr.y + 1.4, cr.z], `砂煙り：出した ${Q.shown}/${Q.events}・底砂なし ${Q.noSubstrate}・粒 ${Q.grains}・濁り ${Q.clouds}・${Q.lastMs.toFixed(2)}ms`);
   }
 
   private ik() {
