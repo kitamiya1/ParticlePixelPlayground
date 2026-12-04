@@ -68,7 +68,7 @@ import { FIELD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import * as AquaSandMod from './AquaSand';
-import { runLoadCompare } from './AquaLoadCompare';
+import { loadStop, runLoadCompare } from './AquaLoadCompare';
 import { SandFlow, sandFlowRef } from './AquaSand';
 import * as AquaStirMod from './AquaStir';
 import { stir, stirMotion } from './AquaStir';
@@ -2379,6 +2379,7 @@ async function boot() {
     view.surfelDensity = RUNTIME.surfelDensity * (L >= 2 ? 0.75 : 1);
     view.fx = L >= 3 ? Math.min(RUNTIME.fx, 1) : RUNTIME.fx;
     view.particles = RUNTIME.particles * (L >= 3 ? 0.6 : 1);
+    view.pipeline.lowPost = RUNTIME.postLow;
     resize();
   };
   const autoQuality = (dtRaw: number) => {
@@ -2537,7 +2538,21 @@ async function boot() {
   let dbgSaveStop: string | null = null;
   let dbgPaused = false;
   const dbgCtx: DebugCtx = {
-    loadCompare: (onLine) => runLoadCompare({ perf, dig: () => view.digFx.stats, extra: () => ({ 砂煙りの粒: AquaStirMod.STIR_STATS.grains, 泡: AIR_STATS.bubbles, 流れる砂: sandFlow.packets.length }) }, 3, 5, onLine),
+    loadCompare: (o, onLine) => {
+      // 測る間はボードを小さくする（ボードの書き直しを測る値に入れない）。終わったら元の状態へ
+      let was: 'open' | 'min' | 'hidden' | null = null;
+      return runLoadCompare({
+        perf, dig: () => view.digFx.stats, extra: () => ({ 砂煙りの粒: AquaStirMod.STIR_STATS.grains, 泡: AIR_STATS.bubbles, 流れる砂: sandFlow.packets.length }),
+        view, draw: drawStats, applyRender, fpsCap: effectiveFpsCap,
+        quiet: (on) => {
+          if (!board) return;
+          if (on) {
+            was = board.viewState;
+            if (was === 'open') board.setState('min');
+          } else if (was === 'open') board.setState('open');
+        },
+      }, o, onLine);
+    },
     world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
     addCreature: (cr) => {
       grab.creatures.push(cr);
@@ -2981,8 +2996,9 @@ async function boot() {
           let awake = 0;
           for (const pr of props.props) if (pr.awake) awake++;
           return {
-            '描画の解像度': `画面 ${c.width}×${c.height}（倍率 ${view.renderer.getPixelRatio().toFixed(2)}）・ドット ${P.lowW}×${P.lowH}`,
-            '描画の数': `${drawStats.calls} 回・三角形 ${(drawStats.tris / 1000).toFixed(0)}k・点 ${(drawStats.points / 1000).toFixed(1)}k・円盤 ${(view.stats.surfels / 1000).toFixed(0)}k`,
+            '描画の解像度': `画面 ${c.width}×${c.height}（倍率 ${view.renderer.getPixelRatio().toFixed(2)} / 端末 ${window.devicePixelRatio}）・ドット ${P.lowW}×${P.lowH}（1 ドット = 画面 ${P.scale} px）・後処理 ${P.lowPost ? 'ドットごと' : '画面の画素ごと'}`,
+            '描画の数': `${drawStats.calls} 回・パス ${view.stats.passes}・三角形 ${(drawStats.tris / 1000).toFixed(0)}k・点 ${(drawStats.points / 1000).toFixed(1)}k・円盤 ${(view.stats.surfels / 1000).toFixed(0)}k`,
+            'GPU の時間': perf.gpuWhy ? `測れない：${perf.gpuWhy}` : '測れる',
             '物理の数': `動いている物 ${awake} / ${props.props.length}・景色の小石 ${decor.count - decor.stats.thinned} / ${decor.count}・泡 ${view.stats.bubbles}`,
             '生き物': `小魚 ${life.fish.length}（間引き ${life.lodSkipped}）・エビ ${life.shrimp.length}・ゴカイ ${worms.worms.filter((w) => !w.absent).length}${buddy.absent ? '' : '・スナモグリ 1'}・${fresh.counts()}`,
             'カニの三角形': modelTris(),
@@ -3014,6 +3030,8 @@ async function boot() {
   });
   /** フレームの最後：自動の画質・ボード・画面の性能 */
   const afterFrame = (dtRaw: number, cpu: number) => {
+    // GPU の時間は、見ている（ボードを開いている・画面に性能を出している・記録中・負荷の比較中）ときだけ測る
+    if (perf.gpuTimer) perf.gpuTimer.enabled = !!board?.isOpen || RUNTIME.perfHud || loadStop.running || perf.recording !== null;
     autoQuality(dtRaw);
     board?.update(dtRaw);
     perfHudT += dtRaw;
@@ -3603,13 +3621,16 @@ async function boot() {
   const beat = () =>
     diag(`frame ${rendered} fps=${debug.fps.toFixed(0)} gpu=${gpu.state} holes=${world.dig.count} sand=${crab.sandHeld.toFixed(2)} buddy=${buddy.found ? buddy.mode : 'hidden'} worms=${worms.worms.map((w) => w.life).join('/')} pos=${crab.x.toFixed(2)},${crab.z.toFixed(2)} save=${saver.state} writes=${store.stats.writes}`);
   // 描画の上限（RUNTIME.fpsCap・自動の画質）：上限より早く来たフレームは何もしない。物理・操作は 1/60 秒の固定の刻みで進め
-  // （30 FPS なら 1 フレームで 2 回）、描くのは最後だけ。描画の上限を変えても、物の動き・鋏の操作感・ゴカイの体の速さは変わらない
+  // （30 FPS なら 1 フレームで 2 回、45 FPS なら 1・1・2 回）、描くのは最後だけ。描画の上限を変えても、物の動き・鋏の操作感・
+  // ゴカイの体の速さ・砂・水流は変わらない（2026-12-05：経過時間を貯めて刻みの数を決める。以前は 1 フレームの時間を刻みの数で
+  // 割っていたので、45 FPS・120 Hz の画面では 1 回の刻みの長さが 1/60 秒からずれていた）。
+  // 刻みが進まないフレーム（120 Hz の画面など）は描かない（同じ絵を描き直さない）
   const STEP = 1 / 60;
-  let lastDraw = 0;
+  let lastDraw = 0, stepAcc = 0, stepT = performance.now();
   const loop = (now: number) => {
     requestAnimationFrame(loop);
     if (!gpu.canRender) {
-      last = Math.max(last, now);
+      last = stepT = Math.max(last, now);
       return;
     }
     const cap = effectiveFpsCap();
@@ -3619,12 +3640,24 @@ async function boot() {
       if (now - lastDraw < iv - 4) return;
       lastDraw = lastDraw + iv < now - iv ? now : lastDraw + iv;
     } else lastDraw = now;
+    // （画面の更新の揺れ（16.4〜17.0 ms）で刻みが 0 回・2 回に割れないよう、1/4 刻みの余裕を持たせて数える。貯めた残りは次へ持ち越す）
+    stepAcc += Math.min(Math.max((now - stepT) / 1000, 0), 0.25);
+    stepT = Math.max(stepT, now);
+    let n = Math.floor(stepAcc / STEP + 0.25);
+    // 刻みが進まない：描かない（前に描いたフレームからの間隔 dtRaw は次に描くときに数える）
+    if (n < 1) return;
+    stepAcc -= n * STEP;
+    /** 前に描いたフレームからの間隔（FPS・フレーム時間の計測用） */
     const dtRaw = Math.min(Math.max((now - last) / 1000, 0), 0.25);
+    // 重くて遅れたとき：1 フレームで進めるのは 4 回まで（残りは捨てる。15 FPS を下回るほど重いときは、刻みを伸ばさずにゲームの時間をゆっくり進める）
+    if (n > 4) {
+      n = 4;
+      stepAcc = 0;
+    }
     last = Math.max(last, now);
     const tf = rendered < 3 ? performance.now() : 0;
     const t0 = performance.now();
-    const n = Math.max(1, Math.min(4, Math.round(dtRaw / STEP)));
-    for (let i = 0; i < n; i++) tick(dtRaw / n, i === n - 1, dtRaw);
+    for (let i = 0; i < n; i++) tick(STEP, i === n - 1, dtRaw);
     const cpu = performance.now() - t0;
     perf.frame(dtRaw * 1000, cpu, drawStats);
     afterFrame(dtRaw, cpu);

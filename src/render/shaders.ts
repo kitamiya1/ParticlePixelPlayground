@@ -88,6 +88,8 @@ float pppCaustic(vec3 p, vec3 n) {
 }
 /** 水面の揺らぎが底に落とす光の網（段階化の後に足す。段階の境目で模様がつぶれないように） */
 float pppCausticGlow(vec3 p, vec3 n) {
+  // （光の網を切っている・照明が消えている・上を向いていない面（結果が 0 になる）は模様を計算しない。絵は同じ）
+  if (uCaustic <= 0.0 || n.y <= 0.0) return 0.0;
   float top = pppWaterTop(p);
   if (top < -1e3) return 0.0;
   float depth = top - p.y;
@@ -340,6 +342,8 @@ uniform float uPaletteSpread;
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform float uMaskOut;
+// 1 = 低解像度のターゲットへ描く（画素 = 低解像度の画素そのもの。画面へは postBlitFragment で拡大して写す）
+uniform float uLowPass;
 // 見た目の調整（水槽探検。既定は切 = これまでと同じ）。uGrade = (露出の倍率, コントラスト, 彩度, 明るさ)・uTint = 色温度の掛け算
 uniform float uGradeOn;
 uniform vec4 uGrade;
@@ -361,7 +365,8 @@ float sampleLin(vec2 uv) {
 
 void main() {
   // キャンバス画素 → 低解像度画素（整数倍拡大 + サブピクセル補正）
-  vec2 lp = gl_FragCoord.xy / uScale - uCanvasLow * 0.5 + uLowRes * 0.5 + uOffset;
+  // （低解像度で描くときは、この画素がそのまま低解像度の画素。結果は画面へ描くときと同じ）
+  vec2 lp = uLowPass > 0.5 ? gl_FragCoord.xy : gl_FragCoord.xy / uScale - uCanvasLow * 0.5 + uLowRes * 0.5 + uOffset;
   vec2 pix = floor(lp);
   vec2 uv = (pix + 0.5) / uLowRes;
   float d = texture2D(tDepth, uv).r;
@@ -435,5 +440,21 @@ void main() {
     col += dn / 48.0;
   }
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
+/**
+ * 後処理を低解像度で済ませた絵（postFragment の uLowPass = 1）を、画面の画素へ整数倍で拡大して写す（1 画素 1 回読むだけ）。
+ * 画素の対応（サブピクセル補正を含む）は postFragment の画面へ描くときと同じ
+ */
+export const postBlitFragment = /* glsl */ `
+uniform sampler2D tPost;
+uniform vec2 uLowRes;
+uniform vec2 uCanvasLow;
+uniform vec2 uOffset;
+uniform float uScale;
+void main() {
+  vec2 pix = floor(gl_FragCoord.xy / uScale - uCanvasLow * 0.5 + uLowRes * 0.5 + uOffset);
+  gl_FragColor = texture2D(tPost, (pix + 0.5) / uLowRes);
 }
 `;

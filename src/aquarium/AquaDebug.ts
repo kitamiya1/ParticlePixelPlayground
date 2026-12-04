@@ -22,6 +22,7 @@ import { STIR_STATS, stir } from './AquaStir';
 import { DEBUG_EXTRA } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
+import { loadCases, loadPlan, loadStop, type LoadOptions } from './AquaLoadCompare';
 import type { CrabRig } from './CrabRig';
 
 /** デバッグ表示の入 / 切（標準はすべて切 = 描かない） */
@@ -52,8 +53,8 @@ export function registerDebugViews(P: DevParams) {
 
 /** ボードが使うゲームの物（main が渡す） */
 export interface DebugCtx {
-  /** 負荷の比較（AquaLoadCompare。砂の流れ・砂煙り・エアレーション・滝の侵食を 1 つずつ切って測る）。onLine = 1 行ずつ */
-  loadCompare?: (onLine: (s: string) => void) => Promise<string>;
+  /** 負荷の比較（AquaLoadCompare。砂・効果の処理・描画の機能・解像度・描画の上限を選んだ組ごとに切り替えて測る）。onLine = 1 行ずつ */
+  loadCompare?: (o: LoadOptions, onLine: (s: string) => void) => Promise<string>;
   world: AquariumWorld;
   props: PropSystem;
   life: AquaLife;
@@ -372,10 +373,16 @@ export class DebugTools {
       <div class="db-bar"><button type="button" data-d="rcrab">カニを開始地点へ</button><button type="button" data-d="rprops">物を置いた所へ戻す</button><button type="button" data-d="rterrain">地形を最後の保存へ戻す</button></div>
       <div class="dbg-save db-note"></div>
       <h4 class="dbg-h">負荷の比較</h4>
-      <div class="db-bar"><button type="button" data-d="load">測る（約 50 秒。操作しないで待つ）</button><button type="button" data-d="loadcopy">結果をコピー</button></div>
+      <div class="dbg-lcases">${loadCaseHtml()}</div>
+      <div class="db-bar"><label>慣らし <select class="dbg-lwarm"><option value="2">2 秒</option><option value="3" selected>3 秒</option><option value="5">5 秒</option></select></label>
+        <label>測る <select class="dbg-lmeas"><option value="5" selected>5 秒</option><option value="10">10 秒</option></select></label>
+        <label>基準の測り直し <select class="dbg-lrebase"><option value="0">最後だけ</option><option value="3">3 組ごと</option><option value="4" selected>4 組ごと</option></select></label></div>
+      <div class="db-bar"><button type="button" data-d="load">測る</button><button type="button" data-d="loadstop">止める</button><button type="button" data-d="loadcopy">結果をコピー</button>
+        <button type="button" data-d="lsel-def">標準の組</button><button type="button" data-d="lsel-all">すべて</button><button type="button" data-d="lsel-none">基準だけ</button><span class="dbg-lest db-note"></span></div>
       <pre class="dbg-load db-note" style="white-space:pre;overflow-x:auto;max-height:12em"></pre>
-      <p class="db-note">同じ場所・同じ視点で、砂の流れ・砂煙り・エアレーション・滝の侵食を 1 つずつ切り、3 秒慣らしてから 5 秒ずつ測る（測り終えたら元の設定へ戻す）。
-      スマホの発熱は、スマホで同じ手順を行って比べる（PC の結果だけでは判断しない）。</p>
+      <p class="db-note">同じ場所・同じ視点で、選んだ組を 1 つずつ切り替え、慣らしてから測る（測る間は操作しない。ボードは小さくなり、自動の画質は止まる。
+      測り終えたとき・止めたときは元の設定へ戻す。調整値・プリセットの保存は変えない）。「基準比」は直前の基準との差（− が軽い）。
+      GPU の時間を測れない端末（iPhone）は、フレーム時間の差で比べる。スマホの発熱は、スマホで同じ手順を行って比べる（PC の結果だけでは判断しない）。</p>
       <p class="db-note">大きさは物・砂山だけ（生き物は標準の大きさ）。生成した物・生き物は保存しない（水槽の環境に合わない生き物も出せる）。砂山は地形を変えるので、置くと自動保存を止める。
       直近 30 秒の操作と状態は「入出力」の不具合報告に入る。デバッグ表示の入 / 切は「調整」の「デバッグ表示」。</p>`;
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
@@ -384,6 +391,20 @@ export class DebugTools {
       return Number.isFinite(v) ? v : d;
     };
     const C = this.c;
+    const loadOpts = (): LoadOptions => ({
+      ids: [...el.querySelectorAll<HTMLInputElement>('.dbg-lcases input:checked')].map((x) => x.value),
+      warm: Number(q<HTMLSelectElement>('.dbg-lwarm').value),
+      measure: Number(q<HTMLSelectElement>('.dbg-lmeas').value),
+      rebase: Number(q<HTMLSelectElement>('.dbg-lrebase').value),
+    });
+    const estimate = () => {
+      const o = loadOpts();
+      q('.dbg-lest').textContent = `約 ${Math.ceil((loadPlan(o).length * (o.warm + o.measure)) / 5) * 5} 秒`;
+    };
+    el.addEventListener('change', (e) => {
+      if ((e.target as HTMLElement).closest('.dbg-lcases, .dbg-lwarm, .dbg-lmeas, .dbg-lrebase')) estimate();
+    });
+    estimate();
     const confirmDo = (msg: string, f: () => void) => {
       if (window.confirm(msg)) f();
     };
@@ -422,10 +443,18 @@ export class DebugTools {
         C.resetProps();
         this.log.event(this.time(), 'resetProps');
       });
-      else if (a === 'load' && C.loadCompare) {
+      else if (a === 'load' && C.loadCompare && !loadStop.running) {
         const pre = q<HTMLPreElement>('.dbg-load');
         pre.textContent = '';
-        void C.loadCompare((line) => (pre.textContent += `${line}\n`)).then(() => C.toast('負荷の比較を測り終えました'));
+        const o = loadOpts();
+        saveLoadIds(o.ids);
+        void C.loadCompare(o, (line) => (pre.textContent += `${line}
+`)).then(() => C.toast(loadStop.stop ? '負荷の比較を止めました（設定は元へ戻しました）' : '負荷の比較を測り終えました'));
+      } else if (a === 'loadstop') loadStop.stop = true;
+      else if (a.startsWith('lsel-')) {
+        const ids = a === 'lsel-def' ? loadCases().filter((c) => c.def).map((c) => c.id) : a === 'lsel-all' ? loadCases().map((c) => c.id) : [];
+        for (const cb of el.querySelectorAll<HTMLInputElement>('.dbg-lcases input')) cb.checked = ids.includes(cb.value);
+        estimate();
       } else if (a === 'loadcopy') void navigator.clipboard?.writeText(q<HTMLPreElement>('.dbg-load').textContent ?? '').then(() => C.toast('コピーしました'));
       else if (a === 'rterrain') confirmDo('保存せずに読み込み直し、地形（と最後の保存より後の進捗すべて）を最後の保存の状態へ戻しますか？', () => C.reloadNoSave());
       else if (a.startsWith('rm')) {
@@ -738,3 +767,36 @@ function clamp(v: number, a: number, b: number) {
   return Math.min(b, Math.max(a, v));
 }
 
+
+// ---------------- 負荷の比較：組の選択（選んだ組はこの端末に覚える） ----------------
+const LOAD_KEY = 'ppp-aqua:loadIds';
+
+function savedLoadIds(): string[] | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOAD_KEY) ?? 'null') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLoadIds(ids: string[]) {
+  try {
+    localStorage.setItem(LOAD_KEY, JSON.stringify(ids));
+  } catch {
+    /* 覚えられなくても測れる */
+  }
+}
+
+function loadCaseHtml(): string {
+  const saved = savedLoadIds();
+  const groups = new Map<string, string[]>();
+  for (const c of loadCases()) {
+    if (c.id === 'base') continue;
+    const on = saved ? saved.includes(c.id) : c.def;
+    const g = groups.get(c.group) ?? [];
+    g.push(`<label style="display:inline-block;margin-right:.8em"><input type="checkbox" value="${c.id}"${on ? ' checked' : ''}> ${c.label}</label>`);
+    groups.set(c.group, g);
+  }
+  return [...groups].map(([g, l]) => `<div class="db-note"><b>${g}</b>：${l.join('')}</div>`).join('');
+}

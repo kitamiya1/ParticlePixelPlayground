@@ -182,4 +182,7 @@ const a = f.contentWindow.__aqua; console.log(a.buildMs, a.buildPhases, a.plantM
 - 今回は画面の解像度の上限・描画の上限・円盤の量・効果・自動の画質で減らした（[dev-board/report.md](dev-board/report.md) 8 章）。
   次は地形・岩・植物を区画（掘った穴の区画と同じ 1 m 角など）ごとのメッシュに分けて、画面の外・遠くを描かない（遠くは粗い段）ことを検討する。
 - iPhone の実機では GPU の時間が取れない（`EXT_disjoint_timer_query_webgl2` が無い）。ボードの「記録」の FPS・フレーム時間と、端末の熱さで比べる。
+- 2026-12-05 追記（[render-perf/report.md](render-perf/report.md)）：いまは 1 フレーム約 110 万三角形（メッシュ）+ 円盤 17 万個（34 万三角形）。
+  後処理を画面の画素ごとに計算していた無駄を直した（絵は同じ）。区画ごとのメッシュ・遠くの間引きは未着手（iPhone の「負荷の比較」を見てから）。
+  iPhone では「負荷の比較」（描画・解像度の組）のフレーム時間の差で比べる。
 

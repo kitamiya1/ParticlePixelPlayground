@@ -1,9 +1,11 @@
 // 低解像度レンダーターゲットに粒を描き、輪郭・ディザ・減色をかけて整数倍で画面へ拡大する。
+// lowPost = true（水槽探検）：輪郭・ディザ・減色を低解像度の画素ごとに 1 回だけ計算してから拡大する（2026-12-05）。
+// false（変更前・遊び場）：画面の画素ごとに同じ計算をする（ドット 1 つが画面の 4×4 画素なら 16 回同じ計算になる）。どちらも出る絵は同じ。
 
 import * as THREE from 'three';
 import type { RenderSettings } from '../settings';
 import { MAX_PALETTE, paletteById } from './palettes';
-import { postFragment, postVertex } from './shaders';
+import { postBlitFragment, postFragment, postVertex } from './shaders';
 
 export class PixelPipeline {
   rt: THREE.WebGLRenderTarget | null = null;
@@ -20,6 +22,11 @@ export class PixelPipeline {
   readonly post: THREE.ShaderMaterial;
   private readonly paletteTex: THREE.DataTexture;
   private paletteId = '';
+  /** 後処理を低解像度で計算する（上の説明）。結果の低解像度の絵と、画面へ拡大する材質 */
+  lowPost = false;
+  postRt: THREE.WebGLRenderTarget | null = null;
+  readonly blitScene = new THREE.Scene();
+  readonly blit: THREE.ShaderMaterial;
 
   constructor() {
     const data = new Uint8Array(MAX_PALETTE * 4);
@@ -53,6 +60,7 @@ export class PixelPipeline {
         uSkyTop: { value: new THREE.Color('#6fa8dc') },
         uSkyHorizon: { value: new THREE.Color('#d4e8f4') },
         uMaskOut: { value: 0 },
+        uLowPass: { value: 0 },
         // 見た目の調整（水槽探検の AquariumRenderer が書く。既定 = 切）
         uGradeOn: { value: 0 },
         uGrade: { value: new THREE.Vector4(1, 1, 1, 0) },
@@ -67,6 +75,16 @@ export class PixelPipeline {
     const mesh = new THREE.Mesh(tri, this.post);
     mesh.frustumCulled = false;
     this.postScene.add(mesh);
+    this.blit = new THREE.ShaderMaterial({
+      vertexShader: postVertex,
+      fragmentShader: postBlitFragment,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { tPost: { value: null }, uLowRes: { value: new THREE.Vector2() }, uCanvasLow: { value: new THREE.Vector2() }, uOffset: { value: new THREE.Vector2() }, uScale: { value: 1 } },
+    });
+    const bm = new THREE.Mesh(tri, this.blit);
+    bm.frustumCulled = false;
+    this.blitScene.add(bm);
   }
 
   /** キャンバスサイズと画素サイズに合わせてターゲットを用意する */
@@ -79,6 +97,8 @@ export class PixelPipeline {
     const h = Math.ceil(this.canvasLowH) + 4;
     if (this.rt && w === this.lowW && h === this.lowH) return;
     this.rt?.dispose();
+    this.postRt?.dispose();
+    this.postRt = null;
     this.lowW = w;
     this.lowH = h;
     const depthTexture = new THREE.DepthTexture(w, h);
@@ -150,9 +170,35 @@ export class PixelPipeline {
     u.uDitherMatrix.value = s.ditherMatrix;
     u.uLevels.value = s.colorLevels;
     u.uMaskOut.value = mask ? 1 : 0;
+    if (this.lowPost && !raw && !mask) {
+      // 低解像度で 1 回だけ計算 → 画面へは拡大して写すだけ
+      const pr = this.lowPostTarget();
+      u.uLowPass.value = 1;
+      renderer.setRenderTarget(pr);
+      renderer.render(this.postScene, this.postCam);
+      u.uLowPass.value = 0;
+      const b = this.blit.uniforms;
+      b.tPost.value = pr.texture;
+      b.uLowRes.value.set(this.lowW, this.lowH);
+      b.uCanvasLow.value.set(this.canvasLowW, this.canvasLowH);
+      b.uOffset.value.copy(offset);
+      b.uScale.value = this.scale;
+      renderer.setRenderTarget(target);
+      renderer.render(this.blitScene, this.postCam);
+      return;
+    }
     renderer.setRenderTarget(target);
     renderer.render(this.postScene, this.postCam);
     u.uMaskOut.value = 0;
+  }
+
+  /** 後処理の結果を置く低解像度のターゲット（色だけ。深度なし） */
+  lowPostTarget(): THREE.WebGLRenderTarget {
+    if (!this.postRt || this.postRt.width !== this.lowW || this.postRt.height !== this.lowH) {
+      this.postRt?.dispose();
+      this.postRt = new THREE.WebGLRenderTarget(Math.max(1, this.lowW), Math.max(1, this.lowH), { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    }
+    return this.postRt;
   }
 
   /** GPU 資源を解放する（方式 C・D・E が独自に持つ低解像度ターゲット用。方式 A の本体は常駐） */
@@ -160,6 +206,9 @@ export class PixelPipeline {
     this.rt?.depthTexture?.dispose();
     this.rt?.dispose();
     this.rt = null;
+    this.postRt?.dispose();
+    this.postRt = null;
+    this.blit.dispose();
     this.lowW = this.lowH = 0;
     this.paletteTex.dispose();
     this.post.dispose();

@@ -45,11 +45,14 @@ export class PerfMonitor {
   private n = 0;
   private head = 0;
   readonly gpuTimer: GpuTimer | null;
+  /** GPU の時間を測れない理由（測れるなら ''）。表示用 */
+  readonly gpuWhy: string;
   last: FrameExtra = {};
   private rec: { t0: number; until: number; seconds: number; meta: Record<string, unknown>; frames: PerfRecord['frames']; sec: { t: number; dt: number[]; cpu: number[]; gpu: number[]; calls: number; tris: number }[]; done: (r: PerfRecord) => void } | null = null;
 
   constructor(gl: WebGLRenderingContext | WebGL2RenderingContext | null) {
     this.gpuTimer = gl ? GpuTimer.create(gl) : null;
+    this.gpuWhy = this.gpuTimer ? '' : gpuTimerWhy(gl);
   }
 
   get recording(): { elapsed: number; seconds: number } | null {
@@ -130,6 +133,22 @@ export class PerfMonitor {
     };
     R.done(out);
   }
+}
+
+/**
+ * GPU の時間を測れない理由。iPhone・iPad の Safari と WebView（WKWebView。アプリ版も同じ）は、WebGL の時間計測の拡張
+ * （EXT_disjoint_timer_query_webgl2）を提供していない（細かい時間の計測を悪用されないよう WebKit が出していない）。
+ * そのため GPU の時間は「-」になる。代わりの値（フレーム時間 − CPU 時間など）は GPU の時間ではないので出さない
+ */
+export function gpuTimerWhy(gl: WebGLRenderingContext | WebGL2RenderingContext | null): string {
+  if (!gl) return 'WebGL の描画がまだ無い';
+  if (typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext)) return 'WebGL2 でない（時間計測の拡張は WebGL2 だけ）';
+  const exts = gl.getSupportedExtensions() ?? [];
+  if (!exts.includes('EXT_disjoint_timer_query_webgl2')) {
+    const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent);
+    return `このブラウザに時間計測の拡張（EXT_disjoint_timer_query_webgl2）が無い${webkit ? '（Safari・iOS の WebView は提供していない）' : ''}`;
+  }
+  return '拡張はあるが使えない';
 }
 
 function summarize(dts: number[], cpus: number[], gpus: number[], gpuSupported: boolean): PerfSummary {
