@@ -799,8 +799,18 @@ export class PropSystem {
     });
     const w = this.world;
     const edits = w.dig.stats.carves + w.dig.stats.fills;
+    // 掘った・盛った：形が変わった範囲（+ なじませ・縁の丸みの余白 0.5 m）に触れる物だけ起こす（2026-12-05。以前は水槽じゅうの物を
+    // すべて起こし、遠くの積み木まで 1 秒ほど当たり判定を調べ直していた。砂山をいくつも置くと 1 フレーム数十 ms の重さになった）
+    const changed = w.dig.takeChanged();
     if (edits !== this.lastEdits) {
-      if (this.lastEdits >= 0) for (const pr of this.props) pr.wake();
+      if (this.lastEdits >= 0) {
+        const m = 0.5;
+        for (const pr of this.props) {
+          if (pr.awake) continue;
+          const r = pr.rb + m;
+          if (!changed || (pr.p[0] > changed.min[0] - r && pr.p[0] < changed.max[0] + r && pr.p[1] > changed.min[1] - r && pr.p[1] < changed.max[1] + r && pr.p[2] > changed.min[2] - r && pr.p[2] < changed.max[2] + r)) pr.wake();
+        }
+      }
       this.lastEdits = edits;
     }
     const cy = crab.y + crab.radius;

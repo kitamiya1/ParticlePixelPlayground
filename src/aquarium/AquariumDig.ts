@@ -1041,8 +1041,25 @@ export class DigField {
     }
   }
 
+  /** 前に takeChanged してから形が変わった範囲（外接箱。物を起こす範囲：AquaGrab） */
+  private readonly changedBox = { min: [0, 0, 0] as V3, max: [0, 0, 0] as V3, empty: true };
+
+  /** 形が変わった範囲を受け取って空にする（変わっていなければ null） */
+  takeChanged(): { min: V3; max: V3 } | null {
+    const C = this.changedBox;
+    if (C.empty) return null;
+    C.empty = true;
+    return { min: [...C.min] as V3, max: [...C.max] as V3 };
+  }
+
   /** 形が変わった範囲の区画を作り直しの印にする（Surface Nets の重なり 0.1 + 縁の丸みの分だけ広げる） */
   private markDirty(min: V3, max: V3) {
+    const C = this.changedBox;
+    for (let k = 0; k < 3; k++) {
+      C.min[k] = C.empty ? min[k] : Math.min(C.min[k], min[k]);
+      C.max[k] = C.empty ? max[k] : Math.max(C.max[k], max[k]);
+    }
+    C.empty = false;
     const m = 0.25;
     const i0 = this.ci(min[0] - m), i1 = this.ci(max[0] + m), j0 = this.cj(min[2] - m), j1 = this.cj(max[2] + m);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {

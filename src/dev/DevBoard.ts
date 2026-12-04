@@ -147,6 +147,11 @@ export class DevBoard {
     if (s !== 'open') this.o.onHover?.(false);
   }
 
+  /** いまの画面の状態（開いている・小さくしている・隠している） */
+  get viewState(): 'open' | 'min' | 'hidden' {
+    return this.state;
+  }
+
   get isOpen(): boolean {
     return this.state === 'open';
   }

@@ -488,7 +488,8 @@ export const DEBUG_EXTRA = 32;
 
 export class AquariumRenderer {
   readonly renderer: THREE.WebGLRenderer;
-  readonly pipeline = new PixelPipeline();
+  /** （後処理は低解像度で計算する：PixelPipeline.lowPost。RUNTIME.postLow で切り替える） */
+  readonly pipeline = Object.assign(new PixelPipeline(), { lowPost: true });
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.05, 320);
   /**
    * フィールドの確認・編集（AquaFieldEditor）：null でなければ、このカメラで描く（透視投影 / 正投影。通常のカメラは使わない）。
@@ -604,7 +605,14 @@ export class AquariumRenderer {
   private fallBuiltW = -1;
   private rippleSlot = 0;
   private readonly zero = new THREE.Vector2();
-  readonly stats = { tris: 0, surfels: 0, bubbles: 0 };
+  readonly stats = { tris: 0, surfels: 0, bubbles: 0, passes: 0 };
+  /**
+   * 描画のパスを丸ごと描かない（開発用：負荷の比較 AquaLoadCompare だけが使う。ふだんはすべて false）。
+   * surfel = 水草・葉の円盤・fx = 泡・砂煙り・漂う粒などの効果・alpha = 水面・ガラス・光の筋などの半透明
+   */
+  readonly passOff = { surfel: false, fx: false, alpha: false };
+  /** 水槽の水面（負荷の比較で隠す） */
+  waterMesh: THREE.Mesh | null = null;
   /** 起動時の三角形の数（穴掘りで増減する分は digFx.stats から足す） */
   private baseTris = 0;
   readonly digFx: AquariumDigFx;
@@ -862,6 +870,7 @@ export class AquariumRenderer {
     water.position.set((TANK.minX + TANK.maxX) / 2, TANK.waterY, (TANK.minZ + TANK.maxZ) / 2);
     water.renderOrder = 2;
     this.alphaScene.add(water);
+    this.waterMesh = water;
     const glassMat = new THREE.ShaderMaterial({ vertexShader: glassVertex, fragmentShader: glassFragment, uniforms: { uWaterY: u.uWaterY, uGlassClear: this.glassClearU }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     const H = TANK.topY - TANK.floorY + 0.35, cy = (TANK.topY + TANK.floorY - 0.35) / 2, g = TANK.glass * 0.5;
     const W = TANK.maxX - TANK.minX, D = TANK.maxZ - TANK.minZ;
@@ -1435,7 +1444,11 @@ export class AquariumRenderer {
     add(this.surfel.scene, this.camera, p.rt, 'surfel');
     add(this.fxScene, this.camera, p.rt, 'fx');
     add(this.alphaScene, this.camera, p.rt, 'alpha');
-    add(p.postScene, p.postCam, null, 'post');
+    // （後処理を低解像度で計算するときは、後処理 = 低解像度のターゲットへ・拡大 = 画面へ。切り替えたときは最初の描画で作る）
+    if (p.lowPost) {
+      add(p.postScene, p.postCam, p.lowPostTarget(), 'post');
+      add(p.blitScene, p.postCam, null, 'blit');
+    } else add(p.postScene, p.postCam, null, 'post');
     const t0 = performance.now();
     const times: { label: string; ms: number }[] = [];
     const before = r.info.programs?.length ?? 0;
@@ -1719,10 +1732,13 @@ export class AquariumRenderer {
     r.setScissorTest(false);
     p.renderScene(r, this.meshScene, rc);
     r.setRenderTarget(p.rt);
-    r.render(this.surfel.scene, rc);
-    r.render(this.fxScene, rc);
-    r.render(this.alphaScene, rc);
+    const off = this.passOff;
+    if (!off.surfel) r.render(this.surfel.scene, rc);
+    if (!off.fx) r.render(this.fxScene, rc);
+    if (!off.alpha) r.render(this.alphaScene, rc);
     r.setRenderTarget(null);
+    // （描画のパスの数：低解像度へ 1〜4 回 + 後処理 1 回（低解像度で計算するときは + 拡大 1 回）+ 編集の重ね描き）
+    this.stats.passes = 1 + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (p.lowPost ? 2 : 1) + (fv && this.overlay.children.length ? 1 : 0);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
     const ps = this.postS;
     ps.palette = LOOK.quantOn ? s.palette : 'none';

@@ -87,7 +87,9 @@ export function registerCrabModelTunables(P: DevParams, model: { kind: number; l
 
 /**
  * 描画・電力・景色の実行時の値（main が毎フレーム読む。画質の段階で標準値が変わる）
- * - fpsCap：描画の上限（0 = 画面の更新に合わせる、60、30）。物理・操作は 60 回 / 秒の刻みで進めるので、上限を変えても速さは変わらない
+ * - fpsCap：描画の上限（0 = 制限なし、60、45、30）。物理・操作は 1/60 秒の固定の刻みで進めるので、上限を変えても速さ・結果は変わらない
+ *   （刻みが進まないフレームは描かない：120 Hz の画面でも描くのは最大 60 回 / 秒）
+ * - postLow：輪郭・ディザ・減色を低解像度の画素ごとに 1 回だけ計算する（切 = 変更前の画面の画素ごと。比較用。絵は同じ）
  * - dprCap：画面へ出す解像度の上限（端末の画素倍率の頭打ち）・pixelScale：ドットの大きさ（画面の px）
  * - surfelDensity：水草・葉の円盤の量（0.3〜1。少ないほど 1 枚を大きく）・fx：水中の効果（0〜2）・particles：泡の量
  * - lifeLod：遠くの小魚の更新を間引く距離（m。0 = 間引かない）・autoQuality：重いときに自動で画質を下げる
@@ -105,6 +107,7 @@ export const RUNTIME = {
   autoQuality: true,
   pebbleDensity: 0.2,
   perfHud: false,
+  postLow: true,
 };
 
 /** 画質の段階ごとの標準値（DevParams.rebase。開発用設定ボードで個別に変えた値はそのまま） */
@@ -521,13 +524,14 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 描画と電力 ----------------
   const RD = '描画と電力';
   P.bind(RUNTIME, 'render', {
-    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '画面に合わせる'], [60, '60 FPS'], [30, '30 FPS']], desc: '物理・操作は 1 秒 60 回の刻みで進めるので、速さは変わらない', apply: h.onRender },
+    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '制限なし'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS']], desc: '物理・操作は 1/60 秒の固定の刻みで進めるので、速さ・動きの結果は変わらない（刻みが進まないフレームは描かないので、制限なしでも最大 60 回 / 秒）', apply: h.onRender },
     dprCap: { label: '画面の解像度の上限', cat: RD, min: 0.5, max: 3, step: 0.25, unit: '倍', desc: '端末の画素倍率の頭打ち（ドットの大きさは変わらない。後処理の重さが減る）', apply: h.onRender },
     pixelScale: { label: 'ドットの大きさ', cat: RD, kind: 'int', min: 1, max: 6, unit: 'px', desc: '大きいほど描く画素が減る（見た目が粗くなる）', apply: h.onRender },
     surfelDensity: { label: '水草・葉の円盤の量', cat: RD, min: 0.3, max: 1, desc: '少ないほど 1 枚を大きく描く（GPU の負荷が減る）', apply: h.onRender },
     fx: { label: '水中の効果', cat: RD, kind: 'enum', options: [[0, '少ない'], [1, '標準'], [2, 'すべて']], desc: '少ない = 光の筋・漂う粒・花粉・光の輪なし／標準 = 光の筋なし', apply: h.onRender },
     particles: { label: '泡の量', cat: RD, min: 0.2, max: 1, apply: h.onRender },
     lifeLod: { label: '遠くの小魚を間引く距離', cat: RD, min: 0, max: 20, unit: 'm', desc: 'これより遠い小魚は 1 フレームおきに進める（0 = 間引かない）' },
+    postLow: { label: '後処理を低解像度で計算', cat: RD, desc: '輪郭・ディザ・減色をドット 1 つにつき 1 回だけ計算する（切 = 変更前：画面の画素ごとに計算。絵は同じで GPU の負荷だけが違う。比較用）', apply: h.onRender },
     autoQuality: { label: '重いときに自動で下げる', cat: RD, desc: 'フレーム時間が長い状態が続くと、解像度 → 円盤 → 効果 → 30 FPS の順に下げ、軽くなったら戻す' },
   });
   // ---------------- 景色 ----------------
