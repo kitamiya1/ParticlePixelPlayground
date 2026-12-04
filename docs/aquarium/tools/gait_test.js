@@ -31,6 +31,12 @@
     cliff: { label: '崖を降りる（陸の段々の岩）', at: [15.9, -1.4], y: 11, camYaw: Math.PI, walk: [[5, 0, -1], [0.8, 0, 0]] },
     wallStart: { label: '壁へ登り始める', at: [13.3, -1.6], y: 12, camYaw: -Math.PI / 2, walk: [[3, 1, 0], [0.8, 0, 0]] },
     wallCeil: { label: '壁から天井へ（洞窟）', at: [-11.8, -1.45], y: 2.4, camYaw: -Math.PI / 2, walk: [[3, 0, 1], [0.8, 0, 0]] },
+    // （2026-12-04 従来の足運びの地形への追従で足した場所：止まっている間（始めの 1.2 秒）と動いている間の両方を測る）
+    logAlong: { label: '流木の上を縦に歩く（狭い足場）', at: [m[0] - Math.sin(ax) * 1.2, m[2] - Math.cos(ax) * 1.2], y: 5, camYaw: ax + Math.PI / 2, heading: ax, cam: [1.8, 0.6], walk: [[1.2, 0, 0], [2.4, Math.sin(ax), Math.cos(ax)], [0.8, 0, 0]] },
+    mossTop: { label: '丸い岩（苔玉）の頂上から降りる', at: [13.6, 3.6], y: 10, camYaw: Math.PI, cam: [1.8, 0.7], walk: [[1.2, 0, 0], [2.0, 1, 0], [0.8, 0, 0]] },
+    spireTop: { label: '細い岩の頂上', at: [8.6, -7.3], y: 16, camYaw: Math.PI, cam: [1.8, 0.7], walk: [[1.2, 0, 0], [1.0, 1, 0], [1.0, -1, 0], [0.8, 0, 0]] },
+    pillarTop: { label: '凹凸の多い岩の上（水中の柱）', at: [-3.3, -6.6], y: 8, camYaw: Math.PI, cam: [1.8, 0.7], walk: [[1.2, 0, 0], [2.5, 1, 0.4], [0.8, 0, 0]] },
+    ledgeTop: { label: '段々の岩の上（段差・縁）', at: [11.2, -0.6], y: 9, camYaw: Math.PI, cam: [1.8, 0.7], walk: [[1.2, 0, 0], [2.5, 0, -1], [0.8, 0, 0]] },
     tunnel: { label: '掘ったトンネル', at: [-4.6, 8.3], camYaw: -Math.PI / 2, heading: Math.PI / 2, prep: 'tunnel', walk: [[3, 1, 0], [0.8, 0, 0]] },
   };
   const steps = (n, fn) => { for (let i = 0; i < n; i++) { fn?.(i); a.step(1); } };

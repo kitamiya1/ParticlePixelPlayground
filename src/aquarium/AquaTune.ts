@@ -22,7 +22,7 @@ import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { GAIT as FEET_GAIT } from './CrabFeet';
-import { ARM_TUNE, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
+import { ARM_TUNE, CYCLE_FIT, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
 import type { Quality } from './AquaUiPrefs';
 
@@ -236,6 +236,17 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     blendLo: { label: '歩幅を走りへ変え始める速さ', cat: LG, min: 1, max: 4, unit: 'm/秒' },
     blendHi: { label: '歩幅を走りへ変え終える速さ', cat: LG, min: 1.5, max: 6, unit: 'm/秒' },
     runHys: { label: '歩き ↔ 走りの切り替えのすき間', cat: LG, min: 0, max: 0.4, desc: '境目の速さに対する割合（壁沿いを斜めに走ったときに状態が行き来しない）' },
+  });
+  P.bind(CYCLE_FIT, 'cycleFit', {
+    on: { label: '従来の足運び：地形へ合わせる', cat: LG, group: '従来の足運びの地形への追従', desc: '脚ごとに足先の下の地形を測って高さを合わせる（切 = 足先を体の面に置くだけの以前の動き）。移動・操作は変えない' },
+    up: { label: '足先を上げる上限', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 0.2, step: 0.005, unit: 'm', desc: '体の面より高い足場へ足先を上げる上限（体の大きさに比例）' },
+    down: { label: '足先を下げる上限', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 0.3, step: 0.005, unit: 'm', desc: '体の面より低い足場へ足先を伸ばす上限（届かない所へは伸ばさない）' },
+    inMin: { label: '足場を探して体へ寄せる最小', cat: LG, group: '従来の足運びの地形への追従', min: 0.2, max: 1, desc: '休みの位置に足場が無いとき、足先を付け根の方へ寄せて探す（付け根から休みの位置までに対する割合。1 = 寄せない）' },
+    droop: { label: '足場の無い脚を垂らす量', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 0.12, step: 0.005, unit: 'm', desc: '細い岩・崖の縁で足場が無い脚は持ち上げず、宙で少し垂らす' },
+    body: { label: '胴体を足先の面へ寄せる割合', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 1, desc: '胴体の高さ・傾き（0 = 地面の向きだけの以前の姿勢）' },
+    tiltMax: { label: '胴体の傾きの補正の上限', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 30, step: 1, unit: '度' },
+    lower: { label: '胴体を下げる上限', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 0.1, step: 0.005, unit: 'm', desc: '細い足場で体が浮いて見えないよう、足先が低い分だけ下げる' },
+    raise: { label: '胴体を上げる上限', cat: LG, group: '従来の足運びの地形への追従', min: 0, max: 0.1, step: 0.005, unit: 'm' },
   });
   P.bind(FEET_GAIT, 'feet', {
     strideMin: { label: '接地の足運び：歩幅（最小）', cat: LG, min: 0.06, max: 0.3, step: 0.005, unit: 'm', desc: '1 回の接地の間に胴体が進む距離（周期の半分）。足先が体から離れる量もこれで決まる' },
