@@ -17,6 +17,7 @@ import { LIFE_TUNE } from './AquaLife';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { SAND_PHYS } from './AquaSand';
+import { STIR_TUNE } from './AquaStir';
 import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
@@ -380,7 +381,36 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     maxSteps: { label: '通常の砂：転がる歩数の上限', cat: DG, group: '通常の砂の物理', kind: 'int', min: 2, max: 40, unit: '歩', desc: '転がる距離の上限 = 1 歩 × 歩数。斜面の途中で止まるときは増やす' },
     scale2: { label: '通常の砂：塔を見分ける距離', cat: DG, group: '通常の砂の物理', min: 0.4, max: 1.4, step: 0.05, unit: 'm', desc: 'この距離の先で面が安息角より急に下がっていれば、上へ積まずに転がす（大きいほど塔・壁ができにくい）' },
     collapse: { label: '通常の砂：支えを失うと落ちる', cat: DG, group: '通常の砂の物理', kind: 'enum', options: [[1, 'する'], [0, 'しない']], desc: '掘って下の砂・物が無くなった砂山を、落ちる先へ移す（掘った量と一緒に測る：砂は増えない・消えない）' },
-    collapseMax: { label: '通常の砂：1 回に落とす砂山の数', cat: DG, group: '通常の砂の物理', kind: 'int', min: 1, max: 40, unit: '個' },
+    collapseMax: { label: '通常の砂：崩落の速さ（1 回に動かす砂山の数）', cat: DG, group: '通常の砂の物理', kind: 'int', min: 1, max: 40, unit: '個', desc: '流れる処理 1 回（1 歩の間）に落ちる・流れる砂山の数の上限。多いほど一気に崩れる（重い）' },
+    flow: { label: '通常の砂：時間をかけて落ちる・流れる', cat: DG, group: '通常の砂の物理', kind: 'enum', options: [[1, 'する'], [0, 'しない（PR #48：一度に止まる所へ）']] },
+    gWater: { label: '通常の砂：水中の落ちる加速度', cat: DG, group: '通常の砂の物理', min: 0.5, max: 10, step: 0.1, unit: 'm/秒²' },
+    gAir: { label: '通常の砂：空気中の重力', cat: DG, group: '通常の砂の物理', min: 4, max: 20, step: 0.2, unit: 'm/秒²' },
+    dragW: { label: '通常の砂：水の抵抗', cat: DG, group: '通常の砂の物理', min: 0.3, max: 6, step: 0.1, unit: '1/秒', desc: '水中で落ちる速さの上限 = 加速度 ÷ 抵抗' },
+    slide: { label: '通常の砂：斜面を流れる速さ', cat: DG, group: '通常の砂の物理', min: 0.3, max: 5, step: 0.1, unit: 'm/秒', desc: '1 歩ごとの間 = 1 歩 ÷ 速さ（測る処理が終わるまで次は待つ）' },
+    chain: { label: '通常の砂：崩落の連鎖の範囲', cat: DG, group: '通常の砂の物理', min: 0, max: 1, step: 0.05, unit: 'm', desc: '動いた砂山の元の所からこの距離までの砂山も調べ直す' },
+    baseCrumble: { label: '底砂の崩れやすさ', cat: DG, group: '通常の砂の物理', min: 0, max: 1, step: 0.05, desc: '0 = 元の底床は崩れない・1 = 通常の砂と同じ安息角。上が開いた穴の縁だけ（トンネル・巣穴の天井は崩さない）' },
+    current: { label: '通常の砂：水流に対する動きやすさ', cat: DG, group: '通常の砂の物理', min: 0, max: 3, step: 0.1, unit: '倍', desc: '水流の速さに掛ける。0.35 m/秒を越えた分で砂山が流れる向きへ運ばれる' },
+    flowMs: { label: '通常の砂：1 回の流れる処理の時間の上限', cat: DG, group: '通常の砂の物理', min: 0.5, max: 8, step: 0.5, unit: 'ms', desc: '超えた分は次の回へ（スマホの負荷調整。小さいほど崩れるのがゆっくり）' },
+    dropMin: { label: '通常の砂：粒になって落ちる高さ', cat: DG, group: '通常の砂の物理', min: 0.1, max: 1.5, step: 0.02, unit: 'm', desc: '照準の真下の面までこれより遠いと、放した砂は粒になって落ちてから積もる' },
+  });
+  // ---------------- 砂煙り・濁り（AquaStir / AquaSiltFx。2026-12-04） ----------------
+  const SL = '砂煙り・濁り';
+  P.bind(STIR_TUNE, 'stir', {
+    on: { label: '砂煙り・濁り', cat: SL, kind: 'enum', options: [[1, '出す'], [0, '出さない']] },
+    amount: { label: '発生量', cat: SL, min: 0, max: 3, step: 0.05, unit: '倍' },
+    threshold: { label: '発生する強さのしきい値', cat: SL, min: 0, max: 0.8, step: 0.01, desc: 'これより弱い攪拌（軽い接触）は出さない' },
+    grainSize: { label: '砂粒の大きさ', cat: SL, min: 0.3, max: 3, step: 0.05, unit: '倍' },
+    speed: { label: '粒の初速', cat: SL, min: 0.2, max: 3, step: 0.05, unit: '倍' },
+    settle: { label: '沈降の速さ', cat: SL, min: 0.1, max: 3, step: 0.05, unit: '倍' },
+    spread: { label: '濁りの拡散の速さ', cat: SL, min: 0, max: 3, step: 0.05, unit: '倍' },
+    density: { label: '濁りの濃さ', cat: SL, min: 0, max: 1, step: 0.01 },
+    life: { label: '消えるまでの時間', cat: SL, min: 0.2, max: 4, step: 0.05, unit: '倍' },
+    tint: { label: '濁りの色（底の色 → 水の色）', cat: SL, min: 0, max: 1, step: 0.05, desc: '底質の色（砂・土・泥）を水の色へ寄せる割合' },
+    follow: { label: '水流への追従', cat: SL, min: 0, max: 1.5, step: 0.05 },
+    maxGrains: { label: '砂粒の最大数', cat: SL, kind: 'int', min: 16, max: 900, unit: '個' },
+    maxClouds: { label: '濁りの最大数', cat: SL, kind: 'int', min: 8, max: 260, unit: '個' },
+    quality: { label: '品質（量の割合）', cat: SL, min: 0.2, max: 1, step: 0.05, desc: '小さいほど軽い（スマホ向け）' },
+    farDist: { label: '量を減らす距離', cat: SL, min: 3, max: 30, step: 0.5, unit: 'm', desc: 'カメラからこれより遠い所は量を減らし、2 倍より遠い所は出さない' },
   });
   P.bind(CRAB_TUNE, 'crab', {
     gAir: { label: 'カニ：空気中の重力', cat: '物の物理', min: 8, max: 40, unit: 'm/秒²', desc: 'ジャンプ・落ちるときの加速度' },

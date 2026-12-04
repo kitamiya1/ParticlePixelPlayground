@@ -62,11 +62,12 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { ABILITY, GROWTH_MUL, GROWTH_TUNE } from './AquaGrowth';
-import { collapseLoose, sandFillEnv } from './AquaSand';
+import { collapseLoose, sandFillEnv, sandFlowOn, sandFlowRef, SAND_PHYS } from './AquaSand';
+import { stir } from './AquaStir';
 import { LIMB_MUL } from './AquaLimbs';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { ROOM, type Flow, type Region } from './AquariumStand';
-import { DIG, diggable, FILL, SAND, type DigMaterial, type FillEnv, type FillMaxR } from './AquariumDig';
+import { DIG, diggable, FILL, fillVolume, SAND, type DigMaterial, type FillEnv, type FillMaxR } from './AquariumDig';
 import { descentPath, dropOut, FACE, faceBelow, faceCap, gapBelow, LEDGE, scanLedge, type FaceHint, type FaceKind, type Ledge } from './CrabLedge';
 
 /** 床・壁・天井（第 8 段階：接地している足先の組の面の向きから、ヒステリシスを付けて決める） */
@@ -339,6 +340,8 @@ export class CrabController {
   /** 道具（掘る / 盛る）と手持ちの砂（体積。上限なし。盛った量の測り違いで少しだけ負になることがある＝表示は 0） */
   tool: SandTool = 'dig';
   sandHeld = 0;
+  /** 最後に盛った時刻（高い所から放す砂の大きさ：続けて盛っている間は大きめ） */
+  private lastPlaceT = -10;
   /**
    * 砂の所持上限（体積。成長で増える：GROWTH_MUL.sandCap）。上限に届いたら掘れない（盛って減らす）。
    * 掘った量は測った体積をそのまま足すので、最後の 1 回で上限を少し越えることはある（越えた分も捨てない＝砂は消えない）
@@ -742,8 +745,29 @@ export class CrabController {
         if (A.face && A.fillWhy !== 'empty') this.events.push({ kind: 'digBlocked', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.3, dir, material: pr.material });
         return;
       }
+      // 通常の砂を高い所から放す（照準の面の真下の面まで dropMin より遠い：壁・物の側面・高い所の縁）：粒のかたまりになって
+      // 時間をかけて落ち、着いた所に積もる（AquaSand.SandFlow）。手持ちは放したときに盛る見積もりの分だけ減る
+      if (!env.fixed && sandFlowOn() && !this.npc) {
+        const o: [number, number, number] = [pr.p[0] + A.n[0] * 0.08, pr.p[1] + A.n[1] * 0.08, pr.p[2] + A.n[2] * 0.08];
+        const g = w.sandSurfaceBelow(o[0], o[1], o[2]);
+        if (o[1] - g > SAND_PHYS.dropMin && o[1] - g < SAND_PHYS.maxDrop) {
+          const r = Math.min(FILL.rMax, this.clock - this.lastPlaceT <= 0.6 ? FILL.rStack : FILL.rMin);
+          const vol = Math.min(budget, fillVolume(r, 0) * FILL.aboveK);
+          if (vol >= SAND.minPlace) {
+            this.lastPlaceT = this.clock;
+            this.spendSand(vol);
+            sandFlowRef.cur!.launch([o[0] + A.n[0] * r * 0.5, o[1] + Math.max(0, A.n[1]) * r * 0.5, o[2] + A.n[2] * r * 0.5], [dir[0] * 0.5 + A.n[0] * 0.4, 0.1, dir[2] * 0.5 + A.n[2] * 0.4], vol, r);
+            this.sandStats.places++;
+            this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.25, dir, material: 'sand' });
+            return;
+          }
+        }
+      }
       w.dig.beginEdit();
       const res = w.dig.place(pr.p, A.n, this.clock, maxR, side, budget, env);
+      // （通常の砂：置いた砂山は、まわりの傾きに従ってこれから少しずつ流れる）
+      if (res.changed && !env.fixed) sandFlowRef.cur?.activateBox(w.dig.editBox.min, w.dig.editBox.max, 0.05);
+      if (res.changed) this.lastPlaceT = this.clock;
       // 通常の砂が照準の所から転がって離れた所に止まった：こぼれる砂粒を照準の所にも少し出す
       if (res.changed && Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35) this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.15, dir, material: 'sand' });
       // 足した砂の量は、測り終えたとき（数フレーム後）に手持ちから減らす（次に盛る・掘る前には必ず測り終える＝beginEdit）
@@ -753,6 +777,7 @@ export class CrabController {
         this.sandStats.places++;
         A.fillR = res.r;
         const fx = Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35 ? res.at : pr.p;
+        stir('crabFill', fx[0], fx[1], fx[2], 0.25 + 0.4 * (res.r / FILL.rMax), { dir: [dir[0], 0.5, dir[2]], terrain: true });
         this.events.push({ kind: 'fill', x: fx[0], y: fx[1], z: fx[2], power: res.r / FILL.rMax, dir, material: pr.material === 'soil' || fx[1] > TANK.waterY ? 'soil' : 'sand' });
       } else this.sandStats.placeFails++;
       return;
@@ -774,13 +799,17 @@ export class CrabController {
       }
       const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach);
       // 掘った所の上・まわりの通常の砂山は、支えを失えば落ちる（AquaSand。固めた砂は落ちない）。同じ編集の中で測る
-      const fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' })) : 0;
+      let fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' })) : 0;
+      // 上の開いた穴の縁の底砂が急なら、少し崩れて穴の中へ流れ込む（AquaSand.SandFlow.slump。トンネル・巣穴の天井は崩さない）。同じ編集の中で測る
+      if (res.changed && diggable(material) && !this.npc && sandFlowRef.cur) fell += sandFlowRef.cur.slump(res.at, res.r);
       // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0。第 10 段階から上限なし）
       // （測り終えたとき＝数フレーム後に足す）。崩れた砂が掘った穴へ落ちて地形の砂が増えた分は、手持ちから減らす（砂は増えない）
       if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v))));
       else w.dig.endEdit();
       if (res.changed) {
         const at = diggable(material) ? pr.p : res.at;
+        // 砂煙り（AquaStir：底砂がある所だけ描画側が出す。強さ = 掘った空洞の大きさ）
+        stir('crabDig', at[0], at[1], at[2], (0.35 + 0.5 * (res.r / DIG.rMax)) * (A.hit ? 1 : 0.35), { dir: [-dir[0], 0.8, -dir[2]], terrain: true });
         this.events.push({ kind: 'dig', x: at[0], y: at[1], z: at[2], power: (res.r / DIG.rMax) * (A.hit ? 1 : 0.3), dir, material: material === 'none' ? (A.face && diggable(pr.material) ? pr.material : 'sand') : material });
       }
     } else {
@@ -1322,6 +1351,8 @@ export class CrabController {
         const impact = clamp(-this.vy / 7, 0, 1);
         this.landImpact = Math.max(this.landImpact, impact);
         this.events.push({ kind: 'land', x: this.x, y: this.y, z: this.z, power: impact });
+        // 砂地への着地：砂煙り（強さ = 着地の衝撃。底砂が無い所・岩の上では描画側が出さない）
+        stir('crabLand', this.x, this.y, this.z, (impact - 0.06) * 1.2, { radius: 0.3 + 0.2 * Math.min(1, impact), dir: [0, 1, 0] });
       }
       if (this.vy < 0) this.vy = 0;
       this.sinking = false;

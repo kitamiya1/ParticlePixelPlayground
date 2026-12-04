@@ -1124,6 +1124,59 @@ export class DigField {
     return [...out];
   }
 
+  /** 跡（gone）の数（compact で減る） */
+  goneN = 0;
+
+  /**
+   * 跡（gone）を並びから取り除く（2026-12-04。時間をかけて流れる砂が後に掘った穴へ落ちるたびに跡が 1 つ増え、滝の侵食と合わせて
+   * 長く遊ぶと上限 DIG.maxPrims に近づいていた）。形は変わらない（跡は遠くへ移した形）ので作り直さない。
+   * 測っている途中・編集の途中・見直しの途中や、まだ版（live / snap）へ写していない跡は残す。
+   * 返り値 = 古い番号 → 新しい番号（取り除いた物は −1）。何もしなければ null
+   */
+  compact(): Int32Array | null {
+    if (this.job || this.editOld || this.audit || this.goneN === 0) return null;
+    const n = this.prims.length, map = new Int32Array(n);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const drop = this.prims[i].gone && !this.changed.has(i) && !this.staged.has(i);
+      map[i] = drop ? -1 : k++;
+    }
+    if (k === n) return null;
+    const keep = <T>(a: T[]) => {
+      let o = 0;
+      for (let i = 0; i < n; i++) if (map[i] >= 0) a[o++] = a[i];
+      a.length = o;
+    };
+    keep(this.prims);
+    keep(this.live);
+    keep(this.snap);
+    const remapSet = (s: Set<number>) => {
+      const v = [...s];
+      s.clear();
+      for (const i of v) if (map[i] >= 0) s.add(map[i]);
+    };
+    remapSet(this.changed);
+    remapSet(this.staged);
+    this.fillN.fill(0);
+    for (let c = 0; c < this.cells.length; c++) {
+      const L = this.cells[c];
+      let o = 0;
+      for (const i of L) {
+        const j = i < n ? map[i] : -1;
+        if (j < 0) continue;
+        L[o++] = j;
+        if (this.prims[j].fill) this.fillN[c]++;
+      }
+      L.length = o;
+    }
+    const m1 = (i: number) => (i >= 0 && i < n ? map[i] : -1);
+    this.session = { ...this.session, last: m1(this.session.last), recent: this.session.recent.map(m1).filter((i) => i >= 0) };
+    this.fillSession = { ...this.fillSession, last: m1(this.fillSession.last) };
+    this.goneN = this.prims.reduce((a, p) => a + (p.gone ? 1 : 0), 0);
+    this.editSerial++;
+    return map;
+  }
+
   /** 砂山 id を除いた最新の形（'latest'）で fn を調べる（支えの判定。形はすぐ元に戻す） */
   withHidden<T>(id: number, fn: () => T): T {
     const p = this.prims[id];
@@ -1152,6 +1205,7 @@ export class DigField {
     this.markDirty(p.min, p.max);
     this.editSerial++;
     p.gone = true;
+    this.goneN++;
     p.a = [FAR, FAR, FAR];
     p.b = [FAR, FAR, FAR];
     p.min = [FAR, FAR, FAR];
@@ -1161,6 +1215,69 @@ export class DigField {
     if (this.fillSession.last === id) this.fillSession.last = -1;
     // （掘り続けはここで切れる（add）：次のかき出しは新しい層の空洞になり、落ちてきた砂も掘れる）
     return this.add(a, b, r, true, false);
+  }
+
+  /**
+   * 通常の砂山 id を d だけ動かす（時間をかけて落ちる・斜面を流れる：AquaSand.SandFlow。2026-12-04）。
+   * 動いた先に、この砂山より後に掘った空洞が重ならなければ、その場で動かす（番号・層はそのまま。跡を増やさない）。
+   * 重なれば moveLoose（跡にして新しい層へ足す：後に掘った穴の中へも落ちる）。返り値 = 動かした後の番号
+   */
+  shiftLoose(id: number, d: readonly number[], r?: number): number {
+    const p = this.prims[id];
+    // （小さくしながら動かす：砂山どうしの重なりが減って増えた砂の分を返す。AquaSand.SandFlow）
+    if (r !== undefined && r < p.r) {
+      this.touchEdit(id, [...p.min], [...p.max], false);
+      this.markDirty(p.min, p.max);
+      p.r = Math.max(0.05, r);
+    }
+    const nmin: V3 = [p.min[0] + d[0], p.min[1] + d[1], p.min[2] + d[2]], nmax: V3 = [p.max[0] + d[0], p.max[1] + d[1], p.max[2] + d[2]];
+    const m = DIG.rimK + 0.05;
+    const i0 = this.ci(nmin[0] - m), i1 = this.ci(nmax[0] + m), j0 = this.cj(nmin[2] - m), j1 = this.cj(nmax[2] + m);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      for (const k of this.cells[j * this.ncx + i]) {
+        const q = this.prims[k];
+        if (q.fill || q.layer <= p.layer) continue;
+        if (q.max[0] < nmin[0] - m || q.min[0] > nmax[0] + m || q.max[1] < nmin[1] - m || q.min[1] > nmax[1] + m || q.max[2] < nmin[2] - m || q.min[2] > nmax[2] + m) continue;
+        return this.moveLoose(id, d);
+      }
+    }
+    if (this.job) this.measureStep(Infinity);
+    const oldMin: V3 = [...p.min], oldMax: V3 = [...p.max];
+    this.touchEdit(id, oldMin, oldMax, false);
+    this.editSerial++;
+    p.a = [p.a[0] + d[0], p.a[1] + d[1], p.a[2] + d[2]];
+    p.b = [p.b[0] + d[0], p.b[1] + d[1], p.b[2] + d[2]];
+    this.bounds(p);
+    this.changed.add(id);
+    this.register(id);
+    this.touchEdit(id, p.min, p.max, false);
+    this.markDirty(oldMin, oldMax);
+    this.markDirty(p.min, p.max);
+    // （盛り続けの相手がこの砂山なら切る：流れている砂山を太らせない）
+    if (this.fillSession.last === id) this.fillSession.last = -1;
+    return id;
+  }
+
+  /** 通常の砂山（球）を 1 つ足す（底砂の縁が崩れて穴の側へ落ちる砂：AquaSand.SandFlow.slump）。返り値 = 番号 */
+  addLoose(c: V3, r: number): number {
+    const keep = this.fillSession;
+    const id = this.add(c, c, Math.min(r, FILL.rMax), true, false);
+    this.fillSession = keep;
+    return id;
+  }
+
+  /**
+   * 呼ぶ側の盛り続け（カニの fillSession）を切らずに 1 回盛る（落ちてきた砂・崩れた砂を置く：AquaSand.SandFlow）。
+   * 引数は place と同じ
+   */
+  placeDetached(at: V3, n: V3, maxR: FillMaxR, budget: number, env: FillEnv): { changed: boolean; r: number; at: V3; why: FillPlan['why'] } {
+    const keep = this.fillSession;
+    this.fillSession = { last: -1, time: -10, side: [1, 0, 0] };
+    try {
+      return this.place(at, n, 0, maxR, [1, 0, 0], budget, env);
+    } finally {
+      this.fillSession = keep;
+    }
   }
 
   /**

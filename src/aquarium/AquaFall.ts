@@ -8,7 +8,8 @@
 // - 開発用設定ボードの「滝・水流」の欄で調整する。
 
 import { DIG, FILL } from './AquariumDig';
-import { collapseLoose, keepOutMaxR, sandFillEnv } from './AquaSand';
+import { setCurrent } from './AquaCurrent';
+import { collapseLoose, keepOutMaxR, sandFillEnv, sandFlowRef } from './AquaSand';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 
 /**
@@ -75,8 +76,37 @@ export class FallErosion {
     return w.surfaceMaterial(x, y - 0.03, z) === 'sand' ? y : null;
   }
 
+  /** 着水点の底の高さ（ときどき測り直す）・水流の中の砂山を調べ直す間 */
+  private bedY = NaN;
+  private bedT = 0;
+
+  /**
+   * 着水点の水流を共通の水流（AquaCurrent）へ登録する（毎フレーム）：底で外へ広がり、下流へ片寄る。ポンプの電源・水量で強さが変わる。
+   * 砂煙り（AquaSiltFx）・通常の砂山の運ばれ方（AquaSand.SandFlow）・落ちている砂の粒が、この流れを使う
+   */
+  private updateCurrent(dt: number) {
+    const T = FALL_TUNE, w = this.world;
+    const L = this.landing();
+    this.bedT -= dt;
+    if (this.bedT <= 0 || !Number.isFinite(this.bedY)) {
+      this.bedT = 1.5;
+      this.bedY = w.contactSurfaceBelow(L.x, TANK.waterY - 0.05, L.z);
+      // 流れが強い間は、流れの中の通常の砂山を調べ直す（強ければ運ばれる）
+      const sp = 1.6 * T.flow * w.stand.power.pumpK;
+      const R = this.currentR();
+      if (sp > 0.3) sandFlowRef.cur?.activateBox([L.x - R, this.bedY - 1, L.z - R], [L.x + R, this.bedY + 1.5, L.z + R], 0);
+    }
+    setCurrent({ id: 'waterfall', x: L.x, y: this.bedY, z: L.z, dir: [L.dx, 0, L.dz], speed: 1.6 * T.flow * w.stand.power.pumpK, radius: this.currentR(), height: 1.6, shape: 'radial', stir: T.erode > 0.5 ? 1 : 0.6 });
+  }
+
+  private currentR(): number {
+    const T = FALL_TUNE;
+    return Math.max(1.1, Math.min(DIG.rMax - 0.03, Math.max(0.15, T.erodeR)) * Math.max(1.2, T.pushOut) * 1.5);
+  }
+
   update(dt: number) {
     const T = FALL_TUNE, w = this.world, D = w.dig;
+    this.updateCurrent(dt);
     if (this.measuring) return;
     // 削って貯まった量を置く（周りへ押しのける）。砂山はいちばん小さくても DEP_MIN ほどになるので、それだけ貯まってから置き、
     // 置いた量（測った体積）が多ければ次に削る分で埋め合わせる（pending が負＝置きすぎ。長い目で削った量 = 置いた量）
@@ -183,6 +213,8 @@ export class FallErosion {
       this.stats.carry = this.pending;
       return;
     }
+    // （置いた砂山は、まわりの傾き・水流に従ってこれから少しずつ動く）
+    sandFlowRef.cur?.activateBox(D.editBox.min, D.editBox.max, 0.05);
     this.measuring = true;
     w.startMeasureEdit((v) => {
       this.measuring = false;

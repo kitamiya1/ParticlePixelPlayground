@@ -67,6 +67,10 @@ import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
+import * as AquaSandMod from './AquaSand';
+import { SandFlow, sandFlowRef } from './AquaSand';
+import * as AquaStirMod from './AquaStir';
+import { stir, stirMotion } from './AquaStir';
 import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
 import { EquipView } from './AquaEquipView';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
@@ -852,7 +856,10 @@ async function boot() {
   const fallErode = new FallErosion(world, () => saver.markDirty(), () => [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }, ...crab.fillBlockers()]);
   // （死んだカニの砂でまだ地形へ返していない分・操作していない個体の手持ちも、操作している個体の手持ちには数えない）
   const sandBack = new SandReturn(world, () => saver.markDirty(), () => [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }, ...crab.fillBlockers()]);
-  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
+  // 時間をかけて落ちる・流れる通常の砂（AquaSand.SandFlow。2026-12-04）：落ちている粒・積もる待ち・返す砂（owed）は手持ちに数えない
+  const sandFlow = new SandFlow(world, () => saver.markDirty(), () => [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }, ...crab.fillBlockers()]);
+  sandFlowRef.cur = sandFlow;
+  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + Math.max(0, sandFlow.owed) + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
 
   // （レイアウトの大きさで測る：ページが拡大されたまま画面を見えている範囲へ置き直している間も、描画の大きさは変えない）
   const resize = () => {
@@ -914,6 +921,8 @@ async function boot() {
     const tr = performance.now();
     const tank = d.tanks[HOME_TANK];
     if (tank) restoreInfo.prims = world.dig.restore(tank.dig.prims);
+    // 読み込んだ通常の砂山を一度ずつ調べる（フィールドの岩・流木を動かした後は、支えを失った砂が落ちる・急な所が流れる）
+    sandFlow.activateBox([TANK.minX, -Infinity, TANK.minZ], [TANK.maxX, Infinity, TANK.maxZ], 0);
     // 手持ちの砂と道具（版 1 のデータは migrate で 0・掘る）
     crab.sandHeld = d.player.sand;
     crab.tool = d.player.tool;
@@ -946,6 +955,7 @@ async function boot() {
     if (d.equip) {
       equip.restore(d.equip);
       fallErode.restoreOwed(d.equip.fallSand);
+      sandFlow.restoreOwed(d.equip.flowSand ?? 0);
     }
     // プレイヤー：保存した位置が固体の中なら（あり得ないが）スタート地点へ
     const P = d.player;
@@ -1037,7 +1047,7 @@ async function boot() {
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
-    equip: equip.toSave(fallErode.owed),
+    equip: equip.toSave(fallErode.owed, sandFlow.owed),
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
@@ -2046,6 +2056,7 @@ async function boot() {
   const onWormEvents = () => {
     for (const { worm: w, e } of worms.drainEvents()) {
       if (e.kind === 'pop') {
+        stir('creatureBurrow', e.x, e.y, e.z, 0.4 + e.power * 0.6);
         view.puff(e.x, e.y, e.z, e.power > 0.5);
         // 石の隙間：砂は少しだけ（根元の砂がこぼれる）。石にこすれた「カチッ」を重ねる
         view.tugFx('crumble', e.x, e.y, e.z, 4 + Math.round(e.power * 4), null);
@@ -2101,9 +2112,32 @@ async function boot() {
   };
   /** 淡水の小さな生き物の出来事：抜けた（スポッ）・剥がれた（ペリッ）・切れた・見つかった（石の下から逃げ出した） */
   const freshFirst = new Set<string>();
+  // 底質の攪拌（AquaStir）：動きから出す（急な加速・着地・底のそばで暴れる・物を引きずる）。底砂が無い所・底から遠い所は描画側が出さない
+  const stirSources = (dt: number) => {
+    const M = stirMotion;
+    M.begin();
+    // カニ（操作している個体）：砂地を強く蹴る・急に走り出す（着地は CrabController の着地の出来事から）
+    M.check(crab, crab.x, crab.y, crab.z, crab.vx, crab.vy, crab.vz, dt, { kind: 'crabKick', land: null, contact: crab.grounded, kickAccel: 16, thrashSpeed: 99 });
+    // 操作していない個体・繁殖相手
+    lineage.blockers().forEach((b, i) => M.checkPos('lin' + i, b.x, b.y - b.r / 1.6, b.z, dt, { kind: 'crabKick', land: 'crabLand', kickAccel: 16, thrashSpeed: 99, scale: 0.8 }));
+    // ザリガニ：後ろへ跳ねる・急に向かってくる・逃げる
+    const cf = enemy.cf;
+    if (cf.present) M.checkPos(cf, cf.x, cf.y, cf.z, dt, { kind: 'creatureKick', thrash: 'creatureThrash', land: 'objectDrop', kickAccel: 10, thrashSpeed: 1.8, scale: 1.2 });
+    // エビ（逃げる）・小魚（底のそばで逃げる）
+    for (const sh of life.shrimp) M.check(sh, sh.x, sh.y, sh.z, sh.vx, sh.vy, sh.vz, dt, { kind: 'creatureKick', thrash: 'creatureThrash', kickAccel: 14, thrashSpeed: 1.6, scale: 0.5 });
+    for (const f of life.fish) if (!f.eat) M.check(f, f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, { kind: 'creatureKick', thrash: 'creatureThrash', land: null, kickAccel: 22, thrashSpeed: 2.2, scale: 0.45 });
+    // 挟める物・積み木：底へ落ちる・引きずる
+    for (const pr of props.props) {
+      if (!pr.awake || pr.fixed) continue;
+      M.check(pr, pr.p[0], pr.p[1], pr.p[2], pr.v[0], pr.v[1], pr.v[2], dt, { kind: 'objectDrag', thrash: 'objectDrag', land: 'objectDrop', landSpeed: 0.35, contact: pr.contact, foot: pr.semi[1], kickAccel: 99, thrashSpeed: 0.3, scale: Math.min(2, Math.max(0.4, pr.rb / 0.15)) });
+    }
+  };
+
   const onFreshEvents = () => {
     for (const e of fresh.drainEvents()) {
       const [x, y, z] = e.at;
+      // 巣から抜ける・砂にもぐる・顔を出す：底砂を少し乱す（AquaStir）
+      if (e.kind === 'pop' || e.kind === 'burrow' || e.kind === 'reveal') stir('creatureBurrow', x, y, z, e.kind === 'pop' ? 0.6 : 0.3);
       const near = Math.hypot(crab.x - x, crab.z - z) < 4;
       if (e.kind === 'pop') {
         // トビケラが巣から抜けた（スポッ）：巣の口から砂粒が少し舞い、泡が出る。短く軽い音と、鋏の引いた向きへの小さな揺れ
@@ -2156,6 +2190,7 @@ async function boot() {
         // 抜けた瞬間：抵抗が急に消え、「スポン！」の音と文字・衝撃の輪、砂煙・砂粒・泡の柱が舞い、カニは勢い余って後ろへ転ぶ。
         // ほんの一瞬（0.07 秒）時間を遅くして手応えを強める。カメラの揺れは小さめ（カニ・生き物を見失わない）
         view.puff(e.x, e.y, e.z, true);
+        stir('creatureBurrow', e.x, e.y, e.z, 0.6 + e.power * 0.7, { radius: 0.4 });
         view.tugFx('crumble', e.x, e.y, e.z, 18, null);
         view.tugFx('bubble', e.x, e.y, e.z, 12);
         crab.tumble(e.dir[0], e.dir[1], e.power);
@@ -3183,6 +3218,7 @@ async function boot() {
       if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
       if (moltOn) moltBackOut(dt);
       fallErode.update(dt);
+      sandFlow.update(dt);
       corpses.update(dt, enemy.cf.present ? enemy.cf : null);
       sandBack.update(dt);
       // 成長：硬化（濾過槽・管の中では止まる）・体の大きさに応じた倍率・管の口の格子（体が管を通れないときだけ閉じる。管の中では開けたまま）
@@ -3346,6 +3382,7 @@ async function boot() {
       freshGrabR.crab.z = freshGrabL.crab.z = crab.z;
       fresh.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, tips: [rig.pinch, rig.pinchL] });
       onFreshEvents();
+      stirSources(dt);
       tracker.update(dt, crab.x, crab.y + crab.radius, crab.z);
       // 探索目標：滝の頂上に着いた
       if (!flags[FLAG_SUMMIT] && tracker.visited.has('overlook')) {
@@ -3597,7 +3634,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

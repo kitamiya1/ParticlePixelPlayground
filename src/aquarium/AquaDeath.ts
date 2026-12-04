@@ -19,7 +19,7 @@ import { CRAB_BONE_COUNT } from './crabModel';
 import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import { FILL, SAND } from './AquariumDig';
-import { keepOutMaxR, sandFillEnv } from './AquaSand';
+import { keepOutMaxR, sandFillEnv, sandFlowRef } from './AquaSand';
 import { TANK } from './AquariumWorld';
 
 /**
@@ -250,7 +250,7 @@ export class SandReturn {
     const g = w.contactSurfaceBelow(x, TANK.waterY - 0.05, z);
     if (g < TANK.floorY + 0.05 || w.surfaceMaterial(x, g - 0.03, z) !== 'sand') return;
     for (const b of this.keepOut()) if (Math.hypot(b.x - x, b.y - g, b.z - z) < b.r + FILL.rMax + FILL.clearance) return;
-    // （返す砂は通常の砂：置いた所から安息角に従って転がって止まる。AquaSand）
+    // （返す砂は通常の砂：置いた所から安息角に従って転がって止まる。AquaSand。時間をかけて流れるときは置いた後に少しずつ）
     const env = sandFillEnv(w, false);
     D.beginEdit();
     this.clock += 10;
@@ -259,6 +259,8 @@ export class SandReturn {
       D.endEdit();
       return;
     }
+    // （置いた砂山は、まわりの傾きに従ってこれから少しずつ流れる：AquaSand.SandFlow）
+    sandFlowRef.cur?.activateBox(D.editBox.min, D.editBox.max, 0.05);
     this.measuring = true;
     w.startMeasureEdit((v) => {
       this.measuring = false;
