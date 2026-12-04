@@ -22,7 +22,7 @@ import type { GrowthSave } from './AquaGrowth';
 import type { CrabBody, DeathWhy, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
-import type { EquipSave } from './AquaEquip';
+import type { AirSave, EquipSave } from './AquaEquip';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
@@ -328,12 +328,23 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
   // （2026-12-04：時間をかけて流れる砂の、まだ地形に入っていない量。無い = 0。版は 10 のまま）
   const flowSand = fin(v.flowSand) ? Math.min(Math.max(0, v.flowSand), ctx.sandCap) : 0;
   if (!bagOk) warnings.push('エサの袋の状態が違うので元の所へ戻しました');
+  // エアレーション（2026-12-04。版は 10 のまま）：ダイヤルの位置・エアストーンの位置と向き。無い = 初期状態（古い保存）
+  let air: AirSave | null = null;
+  if (v.air !== undefined) {
+    const A = v.air, S = isObj(A) && isObj(A.stone) ? A.stone : null;
+    const p = S && Array.isArray(S.p) && S.p.length === 3 && S.p.every(fin) ? (S.p as number[]) : null;
+    const q = S && Array.isArray(S.q) && S.q.length === 4 && S.q.every(fin) && Math.hypot(...(S.q as number[])) > 0.5 ? (S.q as number[]) : null;
+    if (isObj(A) && fin(A.dial) && p && q && inBox(p[0], p[1], p[2], ctx.tankBox)) {
+      air = { dial: Math.min(1, Math.max(0, A.dial)), stone: { p: [p[0], p[1], p[2]], q: [q[0], q[1], q[2], q[3]] } };
+    } else warnings.push('エアレーションの状態が違うので初期状態にしました');
+  }
   return {
     sw,
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
     pellets,
     fallSand,
     ...(flowSand > 0 ? { flowSand } : {}),
+    ...(air ? { air } : {}),
   };
 }
 

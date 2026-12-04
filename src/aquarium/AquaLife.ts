@@ -9,6 +9,11 @@
 
 import { clamp, lerp, mulberry32, type Rng } from '../core/math';
 import { TANK, type AquariumWorld } from './AquariumWorld';
+import { anyCurrent, currentAt } from './AquaCurrent';
+
+/** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
+const DRIFT = { fish: 0.55, shrimp: 0.6 };
+const curTmp = [0, 0, 0];
 
 export interface Fish {
   /** 遠くで間引いている間に溜めた時間（AquaLife.lodR） */
@@ -329,6 +334,13 @@ export class AquaLife {
       f.x += f.vx * dtF;
       f.y += f.vy * dtF;
       f.z += f.vz * dtF;
+      // 水流に流される（エアレーションの上昇流で少し持ち上がり、水面で外へ流される）
+      if (anyCurrent()) {
+        const c = currentAt(f.x, f.y, f.z, curTmp);
+        f.x += c[0] * DRIFT.fish * dtF;
+        f.y = Math.min(TANK.waterY - 0.15, f.y + c[1] * DRIFT.fish * 0.5 * dtF);
+        f.z += c[2] * DRIFT.fish * dtF;
+      }
       // 岩・流木・底床・透明な管から押し戻す
       const d = w.contactSolid(f.x, f.y, f.z);
       if (d < 0.22) {
@@ -414,6 +426,12 @@ export class AquaLife {
           s.state = 'idle';
           s.timer = (1.5 + rng() * 2) * LIFE_TUNE.shrimpRest;
         }
+      }
+      // 底の水流に流される（底を歩いている・跳ねている間）
+      if (anyCurrent()) {
+        const c = currentAt(s.x, s.y + 0.08, s.z, curTmp);
+        nx += c[0] * DRIFT.shrimp * dt;
+        nz += c[2] * DRIFT.shrimp * dt;
       }
       // 住みかから離れすぎない
       const hx = nx - s.home[0], hz = nz - s.home[1];

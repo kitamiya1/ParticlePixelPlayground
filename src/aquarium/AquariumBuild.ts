@@ -1508,6 +1508,28 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       out[kind] = mb.finish();
       continue;
     }
+    if (PROP_KIND[kind].shape === 'cyl') {
+      // エアストーン（いぶきエアストーン 23φ×60。2026-12-04）：軸 = x。細かな孔の多い淡い灰青のセラミックの円柱、+x の端に濃い灰色の樹脂の継ぎ手と
+      // チューブを差すノズル（当たり判定は円柱だけ：AquaGrab の cyl。ノズルは小さいので当たらない）
+      const MMu = 0.0177, cap = 7 * MMu, nl = 8 * MMu, nr = 2.6 * MMu, rr = 0.012;
+      const cyl = (x: number, y: number, z: number, x0: number, x1: number, r: number) => {
+        const dx = Math.abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + rr, dr = Math.hypot(y, z) - r + rr;
+        return Math.min(Math.max(dx, dr), 0) + Math.hypot(Math.max(dx, 0), Math.max(dr, 0)) - rr;
+      };
+      sdf = (x, y, z) => Math.min(cyl(x, y, z, -a, a - cap, b) + noise3(x * 70, y * 70, z * 70, 61) * 0.0025, cyl(x, y, z, a - cap, a, b * 0.97), cyl(x, y, z, a - 0.01, a + nl, nr));
+      const c0 = hex('#b9c3c8'), c1 = hex('#dfe6e8'), CAP = hex('#4c5258');
+      color = (x, y, z, ny) => {
+        if (x > a - cap - 0.004) return x > a + 0.004 ? hex('#7a8288') : CAP;
+        const m = noise3(x * 120, y * 120, z * 120, 67);
+        return m > 0.55 ? hex('#98a4aa') : mixRGB(c0, c1, clamp(0.45 + ny * 0.35 + m * 0.2, 0, 1));
+      };
+      surfaceNets(sdf, { min: [-a - 0.03, -b - 0.03, -c - 0.03], max: [a + nl + 0.03, b + 0.03, c + 0.03] }, 0.011, mb, (x, y, z, nx, ny, nz) => {
+        const col = color(x, y, z, ny);
+        return mb.vertex(x, y, z, nx, ny, nz, u8(col[0]), u8(col[1]), u8(col[2]), 1, 0);
+      });
+      out[kind] = mb.finish();
+      continue;
+    }
     if (kind === 'molt' || kind === 'limb' || kind === 'corpse') {
       // 脱皮の抜け殻：描くのは AquariumRenderer の抜け殻の描画（操作しているカニのメッシュと脱皮のときの姿勢。2026-12-03）。
       // ここは使われない控えの小さな形だけ（当たり判定は AquaGrab の PROP_SPEC の楕円体）

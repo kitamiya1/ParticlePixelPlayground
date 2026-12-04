@@ -72,6 +72,8 @@ import { SandFlow, sandFlowRef } from './AquaSand';
 import * as AquaStirMod from './AquaStir';
 import { stir, stirMotion } from './AquaStir';
 import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
+import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
+import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
@@ -254,6 +256,8 @@ async function boot() {
   // 挟める物（小石・貝殻・重い石）と、右の大きな鋏で挟む操作
   const props = new PropSystem(world);
   PROPS.forEach(([x, z, kind, s, yaw], i) => props.add(`${kind}${i}`, kind, x, z, 6, s, yaw));
+  // エアレーションのエアストーン（AquaAir。2026-12-04）：挟んで運べる円柱の物。描画の種類ごとのメッシュに入れるため、描画を作る前に足す
+  const airStone = props.add('airstone', 'airstone', -1.6, -9.0, 6, 1, 0.35);
   // 積み木・物理パズルの検証エリア（箱の物。保存する：版 4）
   const blocksArea = addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
   const blocks = blocksArea.list;
@@ -356,6 +360,18 @@ async function boot() {
   const equip = new Equip(world.stand, props);
   for (const g of equip.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const equipView = new EquipView(view.equipHost(), equip);
+  // エアレーション（AquaAir・AquaAirView。2026-12-04）：裏の棚のエアポンプ（電源タップの 1 口目・ダイヤルは鋏で回す）・チューブ・吸盤・
+  // エアストーン。泡の上昇流は共通の水流（AquaCurrent）：カニ・生き物・物・砂・砂煙りが同じ流れを読む
+  const air = new AirSystem(world.stand, props, airStone, {
+    power: () => equip.airOn,
+    waterLevel: (x, y, z) => world.waterLevelAt(x, y, z),
+    sandWake: (min, max) => sandFlowRef.cur?.activateBox(min, max),
+  });
+  for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
+  const airView = new AirView(view.airHost(), air, world);
+  /** 負荷の表示（開発用設定ボードの「設備」）：流れる砂・砂煙り・エアレーションの 1 フレームあたりの時間（ms、平均） */
+  const fxLoad = { sand: 0, silt: 0, prevSand: 0 };
+  let airDialSaved = air.pump.dial;
   // ハサミ集中モード（AquaClawFocus）：カニはその場に留まり、左右の腕を独立して動かす・開閉する
   const focus = new ClawFocus(world, props, rig, crab, camera, grab, grabL);
   // 第 5 段階：水草を挟む・引く・抜く・ちぎる（かけらはそのまま挟んで運べる）と、エビ・小魚を捕まえる（左右の鋏とも）
@@ -957,6 +973,9 @@ async function boot() {
       fallErode.restoreOwed(d.equip.fallSand);
       sandFlow.restoreOwed(d.equip.flowSand ?? 0);
     }
+    // エアレーション（版 10 のまま追加）：無い（古い保存）= ダイヤル 0.6・エアストーンは置き場所
+    air.restore(d.equip?.air ?? null);
+    airDialSaved = air.pump.dial;
     // プレイヤー：保存した位置が固体の中なら（あり得ないが）スタート地点へ
     const P = d.player;
     // （版 8 までは濾過槽の上縁から外へ出られた：上縁の上・濾過槽のふた（2026-12-03）の高さで保存した体は、ふたの上へ載せる）
@@ -1047,7 +1066,7 @@ async function boot() {
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
-    equip: equip.toSave(fallErode.owed, sandFlow.owed),
+    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave() },
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
@@ -2705,6 +2724,11 @@ async function boot() {
     btn(qb, 'ポンプ：入 / 切', equipTest(() => equip.setPower('pump', !equip.pumpOn)));
     btn(qb, '照明：入 / 切', equipTest(() => equip.setPower('light', !equip.lightOn)));
     btn(qb, '袋を戻す（中身も満タン）', equipTest(() => equip.resetBag()));
+    btn(qb, 'エアポンプ：入 / 切', equipTest(() => equip.setPower('air', !equip.airOn)));
+    btn(qb, 'ダイヤル：最小', equipTest(() => (air.pump.dial = 0)));
+    btn(qb, 'ダイヤル：中', equipTest(() => (air.pump.dial = 0.5)));
+    btn(qb, 'ダイヤル：最大', equipTest(() => (air.pump.dial = 1)));
+    btn(qb, 'エアストーンを戻す', equipTest(() => air.resetStone()));
     btn(qb, '保存せずに読み込み直す', () => dbgCtx.reloadNoSave());
     const tp = (x: number, z: number, y: number) => {
       crab.teleport(x, z, world.contactSurfaceBelow(x, y, z) + 0.02);
@@ -2715,6 +2739,8 @@ async function boot() {
     btn(qt, '照明の上へ', equipTest(() => tp(EQUIP_TUNE.lightX, -3, equip.light.top + 0.5)));
     btn(qt, '裏の棚の上へ', equipTest(() => tp(RACK.x0 + 9, (RACK.z0 + RACK.z1) / 2, RACK.top + 0.5)));
     btn(qt, '電源タップの前へ', equipTest(() => tp(P.x0 + P.pitch * 1.5, P.z1 + 0.7, CABINET.floorTop + 0.5)));
+    btn(qt, 'エアポンプの前へ', equipTest(() => tp(air.pump.x + 1.2, air.pump.z + 1.4, RACK.top + 0.5)));
+    btn(qt, 'エアストーンの前へ', equipTest(() => tp(air.stone.p[0] + 0.4, air.stone.p[2] + 1.6, TANK.waterY)));
     btn(qt, '袋の前へ', equipTest(() => tp(equip.bag.px - BAG.W / 2, equip.bag.pz + BAG.D / 2 + 0.6, CABINET.floorTop + 0.5)));
     btn(qt, '開いた扉の前へ', equipTest(() => tp(world.stand.doorway.x1 - 2, CABINET.maxZ + 3.2, ROOM.floorY + 0.5)));
     for (const n of [0, 2, 3, 5]) btn(qt, `脱皮 ${n} 回の大きさ`, equipTest(() => setMolts(n)));
@@ -2728,7 +2754,13 @@ async function boot() {
 `
       + `床の粒 ${equip.pellets.length} / ${EQUIP_TUNE.pelletMax}・こぼれた ${st.spilled}・食べた ${st.eaten}・開封 ${st.opened} 回・滝の侵食で返していない砂 ${fallErode.owed.toFixed(3)}
 `
-      + `カニ (${crab.x.toFixed(1)}, ${crab.y.toFixed(2)}, ${crab.z.toFixed(1)})・${crab.region}・半径 ${crab.radius.toFixed(3)}・脱皮 ${growth.molts} 回`;
+      + `カニ (${crab.x.toFixed(1)}, ${crab.y.toFixed(2)}, ${crab.z.toFixed(1)})・${crab.region}・半径 ${crab.radius.toFixed(3)}・脱皮 ${growth.molts} 回
+`
+      + `エアポンプ ${equip.airOn ? '入' : '切'}・ダイヤル ${(air.pump.dial * 100).toFixed(0)}%（設定 ${air.pump.setFlow.toFixed(2)} L/分）・風量 ${air.pump.air.toFixed(2)} L/分（水深の割合 ${(air.depthK * 100).toFixed(0)}%）・水流 ${(air.curK * 100).toFixed(0)}%・上昇流 ${air.upSpeed().toFixed(2)} m/秒・底 ${air.bedSpeed().toFixed(2)} m/秒
+`
+      + `エアストーン (${air.stone.p.map((v) => v.toFixed(2)).join(', ')})・${air.submerged ? '水中' : '水の外'}・${air.stone.held ? '挟まれている' : air.stone.awake ? '動いている' : '止まっている'}・チューブが張った ${air.stats.taut} 回・砂を起こした ${AIR_STATS.sandWakes} 回
+`
+      + `負荷（1 フレームの平均）：流れる砂 ${fxLoad.sand.toFixed(2)}ms・砂煙り ${fxLoad.silt.toFixed(2)}ms・エアレーション ロジック ${AIR_STATS.logicMs.toFixed(2)}ms / 描画の準備 ${AIR_STATS.viewMs.toFixed(2)}ms・泡 ${AIR_STATS.bubbles} 個`;
   };
   const enemyTabTick = () => {
     if (enemyInfo) enemyInfo.textContent = `${enemy.debugText()}\nザリガニの大きさ ${CRAY_TUNE.size.toFixed(2)} 倍・三角形 ${enemy.view.triCount.toLocaleString('ja-JP')}`;
@@ -3298,7 +3330,7 @@ async function boot() {
           audio.click(e.on);
           audio.clawTouch('shell', pan, 0.6);
           saver.markDirty();
-          if (e.device !== 'none') guideToast(`${e.device === 'pump' ? 'ポンプ' : '照明'}のスイッチを${e.on ? '入れた' : '切った'}`);
+          if (e.device !== 'none') guideToast(`${e.device === 'pump' ? 'ポンプ' : e.device === 'light' ? '照明' : 'エアポンプ'}のスイッチを${e.on ? '入れた' : '切った'}`);
         } else if (e.kind === 'thud') audio.clawTouch('wood', pan, Math.min(1, 0.4 + e.power));
         else if (e.kind === 'rip') {
           audio.tear();
@@ -3308,6 +3340,26 @@ async function boot() {
         } else if (e.kind === 'spill') audio.clawTouch('stone', pan, 0.25);
       }
       equipView.update(dt);
+      // エアレーション：電源・ダイヤル → 風量 → 共通の水流・エアストーンのチューブの長さ・底の砂。見た目（泡・チューブ）と音
+      air.update(dt);
+      for (const e of air.drain()) {
+        const pan = Math.max(-1, Math.min(1, (e.at[0] - crab.x) * 0.2));
+        if (e.kind === 'dialStop') audio.clawTouch('shell', pan, 0.3);
+      }
+      if (Math.abs(air.pump.dial - airDialSaved) > 0.01 && !air.pump.held) {
+        airDialSaved = air.pump.dial;
+        saver.markDirty();
+      }
+      airView.update(dt);
+      {
+        const P = air.pump, s = air.stone.p;
+        const dp = Math.hypot(P.x - crab.x, P.y - crab.y, P.z - crab.z), ds = Math.hypot(s[0] - crab.x, s[1] - crab.y, s[2] - crab.z);
+        const near = (d: number, r: number) => Math.max(0, 1 - d / r) ** 1.5;
+        audio.setAir(P.vib * AIR_TUNE.hum * (0.25 + 0.75 * near(dp, 14)), air.curK * AIR_TUNE.hum * near(ds, 16) * (crab.submerged > 0.5 ? 1 : 0.5));
+      }
+      fxLoad.sand += (AquaSandMod.SAND_STATS.flowMs - fxLoad.prevSand - fxLoad.sand) * 0.05;
+      fxLoad.prevSand = AquaSandMod.SAND_STATS.flowMs;
+      fxLoad.silt += (AquaStirMod.STIR_STATS.lastMs - fxLoad.silt) * 0.05;
       // 食べる：挟んだまま「掘る」を押している間（根の付いた水草を挟んでいる・抜いた直後の押し下げを除く）。
       // 口元へ運ぶ・噛み取る・ちぎる・確かめて押し戻す（AquaEat）。食べ終えた物は鋏を空にして世界から消える
       // （押しているかだけを渡す：食べ終えた後は、押したままでは次の物を食べ始めない＝一度離すまで待つ）
@@ -3634,7 +3686,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

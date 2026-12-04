@@ -16,6 +16,10 @@ import { LAMP_DIR, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
 import { applyLayoutTo, boxCenter, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type V3 } from './AquaField';
+import { anyCurrent, currentAt } from './AquaCurrent';
+
+/** 水槽の中の局所的な流れ（AquaCurrent）に、泳いでいる・沈んでいるカニの速さを寄せる強さ（1/秒。接地中は CrabController が弱める） */
+export const CURRENT_COUPLE = 0.9;
 
 export { TANK, LAMP_DIR };
 
@@ -157,8 +161,6 @@ export class AquariumWorld {
   readonly waterfall = { outlet: [8.6, 12.85, -9.25] as [number, number, number], source: [8.6, -9.25] as [number, number], top: [5.9, 10.3, -8.3] as [number, number, number], bottom: [3.9, TANK.waterY, -8.0] as [number, number, number], width: 1.2 };
   /** 滝の頂上（最初の探索の目的地）：見晴らしの平らな所の中心と、着いたとみなす半径 */
   readonly summit = { c: [9.4, 12.2, -8.6] as [number, number, number], r: 1.6 };
-  /** エアストーン（泡が出る所） */
-  readonly airStone: [number, number, number];
   /**
    * 探索スポットの基準点（AquariumSpots・AquariumBuild が参照する。地形を作るときに決まる位置）
    * - forestPath：水草の森の奥へ続く細い通路（折れ線。x, z）、forestRoom：通路の先の小部屋（x, z, 半径）
@@ -195,7 +197,7 @@ export class AquariumWorld {
     this.buildWoods();
     this.applyField();
     this.buildForestPath();
-    this.airStone = [-16.6, this.groundAt(-16.6, -8.6) + 0.12, -8.6];
+    // （以前の見えないエアストーンの泡の湧き場所 (-16.6, -8.6) は廃止。エアストーンは AquaAir の物：2026-12-04）
   }
 
   /** 底床の形：水中の砂地（手前が低く奥が高い）→ 曲がった汀線の緩やかな斜面 → 陸地 */
@@ -827,8 +829,24 @@ export class AquariumWorld {
   }
 
   flowAt(x: number, y: number, z: number, out: Flow): Flow {
-    return this.stand.flowAt(x, y, z, out);
+    this.stand.flowAt(x, y, z, out);
+    out.open = false;
+    // 水槽の中の局所的な流れ（AquaCurrent：エアレーションの上昇流・滝の着水点。2026-12-04）。管・渦の流れの無い所だけ。
+    // open = 開いた水の流れ（CrabController：接地中は脚で踏ん張って弱く受け、縦の流れは宙・水中だけ受ける。体が大きいほど受けにくい）
+    if (out.k === 0 && anyCurrent() && y < TANK.waterY && this.insideTank(x, z)) {
+      const c = currentAt(x, y, z, this.curTmp);
+      if (Math.abs(c[0]) + Math.abs(c[1]) + Math.abs(c[2]) > 0.01) {
+        out.vx = c[0];
+        out.vy = c[1];
+        out.vz = c[2];
+        out.k = CURRENT_COUPLE;
+        out.open = true;
+      }
+    }
+    return out;
   }
+
+  private readonly curTmp = [0, 0, 0];
 
   /** 縦の管からの水平の余白（植物・小石を管に重ねない） */
   pipeClear(x: number, z: number): number {

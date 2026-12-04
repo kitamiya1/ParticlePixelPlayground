@@ -22,6 +22,7 @@ import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
+import { AIR_TUNE } from './AquaAir';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, CYCLE_FIT, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -224,6 +225,33 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     pelletMax: { label: '床に出ている粒の上限', cat: EQ, group: '粒の餌', kind: 'int', min: 4, max: 32, step: 1, desc: 'スマホの負荷のため（描画の予備は 32 個）' },
     spill: { label: 'こぼれる速さ', cat: EQ, group: '粒の餌', min: 0, max: 4, step: 0.05, unit: '倍' },
     burst: { label: '破れた瞬間にこぼれる数', cat: EQ, group: '粒の餌', kind: 'int', min: 0, max: 20, step: 1 },
+  });
+  // ---------------- エアレーション（AquaAir・AquaAirView。2026-12-04） ----------------
+  // 設備・物理（水流・エアストーン）と、描画・負荷（泡・水面）は別のグループ。描画の値を下げても水流・物理は変わらない
+  const AR = 'エアレーション';
+  P.bind(AIR_TUNE, 'air', {
+    flowMin: { label: '最小の風量（ダイヤル 0）', cat: AR, group: '設備・物理', min: 0.1, max: 2, step: 0.05, unit: 'L/分', desc: '電源の切（0）とは別。製品の資料に最小の値が無いので仮の値' },
+    flowMax: { label: '最大の風量（ダイヤル 1）', cat: AR, group: '設備・物理', min: 0.5, max: 5, step: 0.1, unit: 'L/分', desc: '水心 SSPP-3S の最大吐出量 2.5 L/分（水深 25 cm で 1.5 L/分）' },
+    depthLoss: { label: '水深による風量の減り', cat: AR, group: '設備・物理', min: 0, max: 3, step: 0.05, unit: '/m', desc: '風量 × (1 − 減り × 水深)。25 cm で 2.5 → 1.5 L/分 = 1.6' },
+    dialResist: { label: 'ダイヤルの固さ（回すのに要るトルク）', cat: AR, group: '設備・物理', min: 0, max: 3, step: 0.02 },
+    dialSpeed: { label: 'ダイヤルの回る速さ', cat: AR, group: '設備・物理', min: 0.2, max: 12, step: 0.1 },
+    current: { label: '上昇流・水面の流れの強さ', cat: AR, group: '設備・物理', min: 0, max: 3, step: 0.05, unit: '倍', desc: 'カニ・小魚・エビ・軽い物・砂煙りが読む共通の水流（AquaCurrent）' },
+    currentR: { label: '水流の届く範囲', cat: AR, group: '設備・物理', min: 0.3, max: 3, step: 0.05, unit: '倍' },
+    stir: { label: '底を洗う強さ（砂煙り）', cat: AR, group: '設備・物理', min: 0, max: 3, step: 0.05, unit: '倍', desc: '強い風量のときだけ底砂を少し巻き上げる（AquaStir・AquaSiltFx）' },
+    fade: { label: '電源を切った後に水流が弱まる時間', cat: AR, group: '設備・物理', min: 0.1, max: 8, step: 0.1, unit: '秒' },
+    stoneMass: { label: 'エアストーンの重さ', cat: AR, group: '設備・物理', min: 0.2, max: 4, step: 0.05, desc: 'カニ = 1' },
+    stoneSink: { label: 'エアストーンの沈む強さ', cat: AR, group: '設備・物理', min: 0.5, max: 12, step: 0.1, desc: '浮力を引いた重さ。小さいほど水の中で軽い（泡で浮かないよう 2 以上を勧める）' },
+    tubeLen: { label: 'チューブの長さ（最後の吸盤から）', cat: AR, group: '設備・物理', min: 1, max: 10, step: 0.1, unit: 'm', desc: 'エアストーンはこの長さより遠くへは動かせない' },
+    hum: { label: '作動音の大きさ', cat: AR, group: '設備・物理', min: 0, max: 1, step: 0.05 },
+    bubbleOn: { label: '泡を描く', cat: AR, group: '描画・負荷', kind: 'enum', options: [[1, '描く'], [0, '描かない']], desc: '見た目だけ（水流・物理は変わらない）' },
+    bubbleRate: { label: '泡の数', cat: AR, group: '描画・負荷', min: 0, max: 3, step: 0.05, unit: '倍' },
+    bubbleMax: { label: '同時に出ている泡の上限', cat: AR, group: '描画・負荷', kind: 'int', min: 0, max: 400, step: 10, desc: '置き場は 400 個で固定（増え続けない）' },
+    bubbleSize: { label: '泡の大きさ', cat: AR, group: '描画・負荷', min: 0.3, max: 3, step: 0.05, unit: '倍' },
+    bubbleRise: { label: '泡の上る速さ', cat: AR, group: '描画・負荷', min: 0.3, max: 3, step: 0.05, unit: '倍' },
+    bubbleWobble: { label: '泡の揺れ', cat: AR, group: '描画・負荷', min: 0, max: 3, step: 0.05, unit: '倍' },
+    bubbleAlpha: { label: '泡の濃さ', cat: AR, group: '描画・負荷', min: 0, max: 1, step: 0.05, desc: '描く泡の割合（不透明の点を間引く：半透明の重ね描きをしない）' },
+    ripple: { label: '水面の泡立ち・波紋', cat: AR, group: '描画・負荷', min: 0, max: 3, step: 0.05, unit: '倍' },
+    quality: { label: '泡の品質', cat: AR, group: '描画・負荷', min: 0.1, max: 1, step: 0.05, desc: '泡の数と上限に掛ける。遠い・画面外は自動で減らす' },
   });
   // ---------------- カニの脚・歩行 ----------------
   // （接地 IK の可視化・接地診断は「表示」の欄の「接地の診断」。足運びの切り替えは表示の設定の「歩き方」）
@@ -542,6 +570,9 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   for (const [n, v] of [['100', 1], ['50', 0.5], ['20', 0.2], ['10', 0.1]] as const) {
     P.addBuiltin({ name: `pebbles${n}`, label: `小石 ${n}%`, cat: '景色', desc: `景色の小石を ${n}%（100% = 変更前）`, values: { 'scene.pebbleDensity': v } });
   }
+  // エアレーションの泡の描画（水流・物理は変えない）
+  P.addBuiltin({ name: 'air-light', label: '泡：軽い（スマホ向け）', cat: 'エアレーション', desc: '泡の上限 80・品質 0.5・水面の泡立ち 0.6（水流・物理は同じ）', values: { 'air.bubbleMax': 80, 'air.quality': 0.5, 'air.ripple': 0.6 } });
+  P.addBuiltin({ name: 'air-std', label: '泡：標準', cat: 'エアレーション', desc: '泡の上限 240・品質 1・水面の泡立ち 1', values: { 'air.bubbleMax': 240, 'air.quality': 1, 'air.ripple': 1, 'air.bubbleOn': 1 } });
   for (const q of ['power', 'standard', 'high'] as const) {
     P.addBuiltin({ name: `quality-${q}`, label: { power: '省電力', standard: '標準', high: '高品質' }[q], cat: RD, desc: '画質の段階の値（表示の設定の「画質と電力」と同じ組）', values: QUALITY_PROFILE[q] });
   }

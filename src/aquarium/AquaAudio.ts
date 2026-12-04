@@ -84,7 +84,10 @@ export class AquaAudio {
     this.prefs.muted = m;
     this.applyVolume();
     writePrefs(this.prefs);
-    if (m) this.setTug(null);
+    if (m) {
+      this.setTug(null);
+      this.setAir(0, 0);
+    }
     this.onChange();
   }
 
@@ -111,6 +114,59 @@ export class AquaAudio {
 
   private canPlay(): boolean {
     return this.ready && !this.prefs.muted && this.prefs.volume > 0.001;
+  }
+
+  private airLoop: { hum: OscillatorNode; hf: BiquadFilterNode; hg: GainNode; src: AudioBufferSourceNode; bf: BiquadFilterNode; bg: GainNode } | null = null;
+
+  /**
+   * エアレーションの音（毎フレーム。AquaAir）：ポンプの小さな唸り（ダイヤフラムの約 50 Hz の倍音）と、泡のぷくぷくという水音。
+   * hum / bubble = 0..1（距離で弱めた後）。両方 0 なら止める（ノードを捨てる：電源を切っている間は何も鳴らさない）
+   */
+  setAir(hum: number, bubble: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    if ((hum < 0.002 && bubble < 0.002) || !this.canPlay()) {
+      if (this.airLoop) {
+        const a = this.airLoop;
+        this.airLoop = null;
+        a.hg.gain.setTargetAtTime(0, now, 0.08);
+        a.bg.gain.setTargetAtTime(0, now, 0.08);
+        a.hum.stop(now + 0.5);
+        a.src.stop(now + 0.5);
+      }
+      return;
+    }
+    if (!this.airLoop) {
+      const hum = ctx.createOscillator();
+      hum.type = 'triangle';
+      hum.frequency.value = 100;
+      const hf = ctx.createBiquadFilter();
+      hf.type = 'lowpass';
+      hf.frequency.value = 320;
+      const hg = ctx.createGain();
+      hg.gain.value = 0;
+      hum.connect(hf).connect(hg).connect(this.master);
+      hum.start();
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      src.playbackRate.value = 0.7;
+      const bf = ctx.createBiquadFilter();
+      bf.type = 'bandpass';
+      bf.frequency.value = 900;
+      bf.Q.value = 2.2;
+      const bg = ctx.createGain();
+      bg.gain.value = 0;
+      src.connect(bf).connect(bg).connect(this.master);
+      src.start();
+      this.airLoop = { hum, hf, hg, src, bf, bg };
+    }
+    const a = this.airLoop;
+    a.hg.gain.setTargetAtTime(Math.min(0.05, hum * 0.05), now, 0.1);
+    // （泡の水音：帯域を少し揺らして、ぷくぷくと粒立たせる）
+    a.bg.gain.setTargetAtTime(Math.min(0.08, bubble * 0.08) * (0.7 + 0.3 * Math.random()), now, 0.05);
+    a.bf.frequency.setTargetAtTime(700 + Math.random() * 700, now, 0.04);
   }
 
   /**

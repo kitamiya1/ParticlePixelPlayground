@@ -26,6 +26,7 @@ uniform vec4 uRipple;   // x, z, 開始時刻, 強さ
 uniform vec4 uRipple2;
 uniform vec3 uFall;     // 滝壺の x, z, 半径
 uniform vec2 uFallFx;   // 滝壺の波紋・乱れの強さ, 泡の広がり（半径に 1 + y を掛ける。どちらも 0 = 従来）
+uniform vec4 uAir;      // エアレーションの泡の柱が水面へ着く所 x, z, 半径, 強さ（0 = 無し。AquaAirView）
 uniform vec3 uCharPos;
 uniform vec3 uDrain;    // 排水口の x, z, 水面の穴の半径（0 なら無し）
 uniform float uDrainRim; // 管の口の高さ（漏斗の暗さ）
@@ -69,6 +70,14 @@ void main() {
     float chop = sin(vWorld.x * 23.0 + uTime * 17.0) * sin(vWorld.z * 19.0 - uTime * 15.0);
     rp += uFallFx.x * (rings * exp(-max(fd - fr * 0.5, 0.0) * 0.9) + chop * 1.2 * (1.0 - smoothstep(fr * 0.3, fr * 1.1, fd)));
   }
+  // エアレーション：泡が水面で弾けて、細かく乱れる水面と、外へ広がる小さな波紋（風量に比例）
+  float ad = length(vWorld.xz - uAir.xy);
+  if (uAir.w > 0.0 && ad < uAir.z * 3.0) {
+    float aa = atan(vWorld.z - uAir.y, vWorld.x - uAir.x);
+    float arings = sin(ad * 22.0 - uTime * 10.0 + sin(aa * 3.0 + uTime * 1.3) * 1.2) * exp(-ad / max(uAir.z, 0.05) * 1.1);
+    float achop = sin(vWorld.x * 37.0 + uTime * 23.0) * sin(vWorld.z * 31.0 - uTime * 19.0) * (1.0 - smoothstep(0.0, uAir.z * 0.7, ad));
+    rp += uAir.w * (arings * 0.55 + achop * 0.9);
+  }
   vec3 n = normalize(vec3(-g.x - rp * 0.25, 1.0, -g.y - rp * 0.25));
   float shimmer = 0.5 + 0.5 * sin(dot(vWorld.xz, vec2(3.1, 2.3)) + g.x * 40.0 + uTime);
   vec3 col;
@@ -78,6 +87,11 @@ void main() {
   float foam = (1.0 - smoothstep(fr * 0.3, fr, fd + sin(fang * 7.0 + uTime * 3.0) * 0.12 * (1.0 + uFallFx.y) + sin(fang * 13.0 - uTime * 5.0) * 0.06 * uFallFx.y));
   // （泡の輪の外側へ流れていく白い筋：まだらに切れる）
   if (uFallFx.y > 0.0) foam = max(foam, step(0.72, sin(fd * 6.0 - uTime * 2.4 + sin(fang * 5.0) * 1.5)) * (1.0 - smoothstep(fr, fr * 1.9, fd)) * 0.55);
+  // （エアレーション：弾ける泡の白い粒。まばらに点いては消える）
+  if (uAir.w > 0.0) {
+    float sp = fract(sin(dot(floor(vWorld.xz * 26.0) + floor(uTime * 9.0) * vec2(3.1, 7.7), vec2(12.9898, 78.233))) * 43758.5453);
+    foam = max(foam, step(1.0 - 0.35 * min(uAir.w, 1.5), sp) * (1.0 - smoothstep(0.0, uAir.z * 0.6, ad)) * 0.8);
+  }
   if (!below) {
     float cosV = max(dot(n, V), 0.0);
     float fres = 0.04 + 0.96 * pow(1.0 - cosV, 5.0);
