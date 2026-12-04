@@ -1258,12 +1258,36 @@ export class DigField {
     return id;
   }
 
-  /** 通常の砂山（球）を 1 つ足す（底砂の縁が崩れて穴の側へ落ちる砂：AquaSand.SandFlow.slump）。返り値 = 番号 */
-  addLoose(c: V3, r: number): number {
+  /**
+   * 通常の砂山（球。b を渡せば両端 c〜b のカプセル）を 1 つ足す（底砂の縁が崩れて穴の側へ落ちる砂・流れ着いた砂山：AquaSand.SandFlow）。
+   * 呼ぶ側の盛り続けは切らない。返り値 = 番号
+   */
+  addLoose(c: V3, r: number, b: V3 = c): number {
     const keep = this.fillSession;
-    const id = this.add(c, c, Math.min(r, FILL.rMax), true, false);
+    const id = this.add(c, b, Math.min(r, FILL.rMax), true, false);
     this.fillSession = keep;
     return id;
+  }
+
+  /**
+   * 通常の砂山 id を形から取り除く（跡にする。AquaSand.SandFlow：崩れる・流れる砂山は、いったん取り除いて粒の流れとして運び、
+   * 止まる所に addLoose で積もらせる。2026-12-05）。測る処理（編集の記録）に入る
+   */
+  removeLoose(id: number) {
+    if (this.job) this.measureStep(Infinity);
+    const p = this.prims[id];
+    if (!p || p.gone) return;
+    this.touchEdit(id, [...p.min], [...p.max], false);
+    this.markDirty(p.min, p.max);
+    this.editSerial++;
+    p.gone = true;
+    this.goneN++;
+    p.a = [FAR, FAR, FAR];
+    p.b = [FAR, FAR, FAR];
+    p.min = [FAR, FAR, FAR];
+    p.max = [FAR, FAR, FAR];
+    this.changed.add(id);
+    if (this.fillSession.last === id) this.fillSession.last = -1;
   }
 
   /**

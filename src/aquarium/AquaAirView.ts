@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { clamp, hex, mixRGB, type RGB } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
-import { AIR_STATS, AIR_TUNE, CUP, DIAL_SPAN, MM, PUMP, sdRoundBox, STONE, TUBE_R, type AirSystem } from './AquaAir';
+import { AIR_STATS, AIR_TUNE, CUP, cupBox, cupSd, DIAL_SPAN, MM, PUMP, sdRoundBox, STONE, TUBE_R, type AirSystem } from './AquaAir';
 import { qrot } from './AquaGrab';
 import { currentAt } from './AquaCurrent';
 import { TANK } from './aquaConst';
@@ -202,14 +202,8 @@ export class AirView {
     // ---- 吸盤（透明に近い白いシリコン：ガラスに付く円盤と、チューブを抱える爪） ----
     const gz = TANK.minZ;
     for (const c of A.cups) {
-      const sdf = (x: number, y: number, z: number) => {
-        const lx = x - c.x, ly = y - c.y, lz = z - gz;
-        const disc = Math.max(Math.hypot(lx, ly) - CUP.r + lz * 0.6, Math.abs(lz - 0.02) - 0.02);
-        const clip = Math.max(Math.abs(lx) - 0.05, Math.abs(ly) - 0.035, Math.abs(lz - CUP.t * 0.5 - 0.02) - CUP.t * 0.5 - 0.02);
-        const ring = Math.max(Math.abs(Math.hypot(ly, lz - (CUP.t + TUBE_R)) - TUBE_R - 0.012) - 0.014, Math.abs(lx) - 0.05);
-        return Math.min(disc, clip, ring);
-      };
-      surfaceNets(sdf, { min: [c.x - CUP.r - 0.04, c.y - CUP.r - 0.04, gz - 0.02], max: [c.x + CUP.r + 0.04, c.y + CUP.r + 0.04, gz + CUP.t + 2 * TUBE_R + 0.08] }, 0.014, mb, (x, y, z, nx, ny, nz) => {
+      const b = cupBox(c);
+      surfaceNets((x, y, z) => cupSd(c, x, y, z), b, 0.014, mb, (x, y, z, nx, ny, nz) => {
         const k = 0.9 + 0.1 * Math.max(0, nz);
         return mb.vertex(x, y, z, nx, ny, nz, u8(0.86 * k), u8(0.95 * k), u8(0.96 * k), 1, 0);
       });
@@ -322,12 +316,12 @@ export class AirView {
     al.needsUpdate = true;
   }
 
-  update(dt: number) {
-    const t0 = performance.now();
-    const A = this.air, P = A.pump, T = AIR_TUNE;
-    this.t += dt;
-    this.frame++;
-    // ---- ポンプ：位置・向き・ダイヤル・振動（電源が入っている間、ごく小さく震える）----
+  /**
+   * 形の引き直し：ポンプ・吸盤・チューブが動いた（フィールドエディターの編集・エアストーンの移動）ときだけ作り直す。
+   * 一時停止中（フィールドエディター）も main から呼ぶ（2026-12-05：以前は動いている間だけで、編集が見えなかった）
+   */
+  syncShape() {
+    const A = this.air, P = A.pump;
     if (P.rev !== this.pumpRev || A.tubeRev !== this.tubeRev) {
       this.pumpRev = P.rev;
       this.tubeRev = A.tubeRev;
@@ -336,9 +330,6 @@ export class AirView {
     }
     this.pumpG.position.set(P.x, P.y, P.z);
     this.pumpG.rotation.set(0, P.yaw, 0);
-    const vib = P.vib * 0.006;
-    this.body.position.set(Math.sin(this.t * 97) * vib, Math.abs(Math.sin(this.t * 131)) * vib * 0.5, Math.cos(this.t * 89) * vib);
-    this.dialM.rotation.z = -P.dial * DIAL_SPAN;
     // ---- チューブ：エアストーンが動いたら、最後の吸盤からの垂れた部分を引き直す ----
     const N = A.stoneNipple(this.tmp);
     if (Math.hypot(N[0] - this.lastN[0], N[1] - this.lastN[1], N[2] - this.lastN[2]) > 0.004) {
@@ -347,6 +338,18 @@ export class AirView {
       this.lastN[2] = N[2];
       this.rebuildTube();
     }
+  }
+
+  update(dt: number) {
+    const t0 = performance.now();
+    const A = this.air, P = A.pump, T = AIR_TUNE;
+    this.t += dt;
+    this.frame++;
+    // ---- ポンプ：位置・向き・ダイヤル・振動（電源が入っている間、ごく小さく震える）----
+    this.syncShape();
+    const vib = P.vib * 0.006;
+    this.body.position.set(Math.sin(this.t * 97) * vib, Math.abs(Math.sin(this.t * 131)) * vib * 0.5, Math.cos(this.t * 89) * vib);
+    this.dialM.rotation.z = -P.dial * DIAL_SPAN;
     this.updateBubbles(dt);
     const ms = performance.now() - t0;
     AIR_STATS.viewMs += (ms - AIR_STATS.viewMs) * 0.05;

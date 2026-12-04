@@ -871,50 +871,117 @@ export class FieldEditor {
       this.renderPanel();
       return;
     }
-    // 物の距離関数を、レイの当たる外接箱の物だけでたどる
-    const cand: { o: FObj; sd: (x: number, y: number, z: number) => number; inv: M34 | null; k: number; t0: number; t1: number }[] = [];
+    const hit = this.pickAt(ray);
+    if (!hit) return this.select(null);
+    // 配管は近い角を選ぶ
+    let pt = -1;
+    const bo = hit.o, [x, y, z] = hit.p;
+    if (this.ad(bo) === 'pipe' && this.sel === bo) {
+      const pts = this.pipePts(bo.id.slice(5));
+      let bd = 0.8;
+      pts.forEach((p, j) => {
+        const dd = Math.hypot(p[0] - x, p[1] - y, p[2] - z);
+        if (dd < bd) {
+          bd = dd;
+          pt = j;
+        }
+      });
+    }
+    this.select(bo, pt);
+  }
+
+  /**
+   * 画面の点で選ぶ物（2026-12-05：いちばん手前に見えている物）。
+   * - 三角形の範囲を持つ static の物（岩・流木・家具）は、描いている三角形（編集後の位置）にレイを当てる。それ以外（live・配管）は
+   *   当たり判定の形を 1 つずつたどる（以前は全部の物の距離の最小でたどり、外接箱の外では 0.2 ずつ進んだので、薄い物を飛び越えて
+   *   奥の物を選ぶことがあった）。
+   * - 断面（手前を切る距離）より手前・非表示の物・分類ごと非表示の三角形・削除した物は選ばない。表示中の砂（水槽の中の地形）より
+   *   奥の物も選ばない（地形は選べないが手前を隠す）。ガラス・水・濾過槽のアクリルは登録されていないので邪魔をしない。
+   * - 透過（枠線）にした物は、その奥に選べる物が無いときだけ選ぶ（中の物を選ぶための透過）。
+   */
+  private pickAt(ray: THREE.Ray): { o: FObj; p: V3 } | null {
+    // 描いている範囲の手前の面（断面 = 手前を切る距離。正投影の切らないときは目の後ろ 400 まで描く）から調べる
+    // （three のレイの始点は目の位置なので、始点を手前の面へ移す）
+    const cam = this.tc.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, fwd = new THREE.Vector3();
+    cam.getWorldDirection(fwd);
+    const D = ray.direction, dn = Math.max(0.05, D.dot(fwd));
+    const O = ray.origin.clone().addScaledVector(D, (cam.near - ray.origin.clone().sub(cam.position).dot(fwd)) / dn);
+    const tMin = 0;
+    // 手前の砂
+    let tSand = Infinity;
+    if (this.catVis.terrain !== false) {
+      const W = this.C.world;
+      let t = tMin;
+      for (let i = 0; i < 600 && t < 400; i++) {
+        const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
+        const inTank = x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y < TANK.topY && y > TANK.floorY - 0.5;
+        const d = inTank ? W.sandSolid(x, y, z) : Infinity;
+        if (d < 0.01) {
+          tSand = t;
+          break;
+        }
+        if (!inTank) {
+          // 水槽の外：水槽の外接箱まで進む
+          const hb = rayBox(O, D, { min: [TANK.minX, TANK.floorY - 0.5, TANK.minZ], max: [TANK.maxX, TANK.topY, TANK.maxZ] });
+          if (!hb || hb[1] <= t) break;
+          t = Math.max(t + 0.01, hb[0] + 0.001);
+          continue;
+        }
+        t += Math.max(d * 0.8, 0.01);
+      }
+    }
+    const tri = new THREE.Vector3(), ra = new THREE.Vector3(), rb = new THREE.Vector3(), rc = new THREE.Vector3(), lr = new THREE.Ray();
+    let best: { o: FObj; t: number } | null = null, bestX: { o: FObj; t: number } | null = null;
     for (const o of this.objs) {
-      const sd = this.sdOf(o);
-      if (!sd || this.deleted(o) || this.viewHidden.has(o.id)) continue;
-      const hit = rayBox(ray.origin, ray.direction, this.curBox(o));
-      if (!hit) continue;
-      const x = this.ad(o) === 'static' ? this.dxf(o) : null;
-      cand.push({ o, sd, inv: x ? xfInverse(x, o.pivot) : null, k: x ? Math.min(...x.s.map(Math.abs)) : 1, t0: hit[0], t1: hit[1] });
-    }
-    if (!cand.length) return this.select(null);
-    let t = Math.min(...cand.map((c) => c.t0));
-    const tEnd = Math.max(...cand.map((c) => c.t1));
-    const O = ray.origin, D = ray.direction;
-    for (let i = 0; i < 700 && t <= tEnd; i++) {
-      const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
-      let best = Infinity, bo: FObj | null = null;
-      for (const c of cand) {
-        if (t < c.t0 - 0.05 || t > c.t1 + 0.05) continue;
-        const d = c.inv ? c.sd(...mapPoint(c.inv, x, y, z)) * c.k : c.sd(x, y, z);
-        if (d < best) {
-          best = d;
-          bo = c.o;
+      if (this.deleted(o) || this.viewHidden.has(o.id)) continue;
+      const bx = rayBox(O, D, this.curBox(o));
+      if (!bx || bx[1] < tMin) continue;
+      const lim = Math.min(tSand + 0.02, best ? best.t : Infinity);
+      if (bx[0] > lim) continue;
+      let th = Infinity;
+      const ranges = this.ad(o) === 'static' ? FIELD_RANGES.get(o.rangeId) : undefined;
+      if (ranges && ranges.length) {
+        // 描いている三角形（標準の位置の三角形を編集後の位置へ写す行列の逆でレイを戻す）
+        const M = this.ghostMatrix(o), Mi = M.clone().invert();
+        lr.set(O, D).applyMatrix4(Mi);
+        for (const r of ranges) {
+          if (!this.C.view.fieldMeshes[r.mesh].visible) continue;
+          const pos = this.C.view.fieldMeshes[r.mesh].geometry.getAttribute('position'), idx = this.orig(r.mesh);
+          for (let i = r.i0; i < r.i0 + r.n; i += 3) {
+            ra.fromBufferAttribute(pos, idx[i]);
+            rb.fromBufferAttribute(pos, idx[i + 1]);
+            rc.fromBufferAttribute(pos, idx[i + 2]);
+            if (!lr.intersectTriangle(ra, rb, rc, false, tri)) continue;
+            tri.applyMatrix4(M);
+            const t = tri.sub(O).dot(D);
+            if (t >= tMin && t < th) th = t;
+          }
+        }
+      } else {
+        const sd = this.sdOf(o);
+        const x = this.ad(o) === 'static' ? this.dxf(o) : null;
+        const inv = x ? xfInverse(x, o.pivot) : null, k = x ? Math.min(...x.s.map(Math.abs)) : 1;
+        let t = Math.max(bx[0], tMin);
+        // 形の無い live の物（ポンプなど）は外接箱で選ぶ（まとまりは選ばない：子を選ぶ）
+        if (!sd && this.ad(o) === 'live') th = t;
+        for (let i = 0; sd && i < 400 && t <= bx[1] + 0.05; i++) {
+          const px = O.x + D.x * t, py = O.y + D.y * t, pz = O.z + D.z * t;
+          const d = inv ? sd(...mapPoint(inv, px, py, pz)) * k : sd(px, py, pz);
+          if (d < 0.01 + t * 0.002) {
+            th = t;
+            break;
+          }
+          t += Math.max(d * 0.8, 0.008);
         }
       }
-      if (bo && best < 0.01 + t * 0.002) {
-        // 配管は近い角を選ぶ
-        let pt = -1;
-        if (this.ad(bo) === 'pipe' && this.sel === bo) {
-          const pts = this.pipePts(bo.id.slice(5));
-          let bd = 0.8;
-          pts.forEach((p, j) => {
-            const dd = Math.hypot(p[0] - x, p[1] - y, p[2] - z);
-            if (dd < bd) {
-              bd = dd;
-              pt = j;
-            }
-          });
-        }
-        return this.select(bo, pt);
-      }
-      t += Math.max(best === Infinity ? 0.2 : best * 0.8, 0.008);
+      if (th > tSand + 0.02) continue;
+      if (this.xray.has(o.id)) {
+        if (th < Infinity && (!bestX || th < bestX.t)) bestX = { o, t: th };
+      } else if (th < Infinity && (!best || th < best.t)) best = { o, t: th };
     }
-    this.select(null);
+    const h = best ?? bestX;
+    if (!h) return null;
+    return { o: h.o, p: [O.x + D.x * h.t, O.y + D.y * h.t, O.z + D.z * h.t] };
   }
 
   /** レイが当たる面（組み立て済みの当たり判定 contactSolid） */

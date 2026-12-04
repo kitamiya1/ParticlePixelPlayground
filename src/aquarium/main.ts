@@ -68,6 +68,7 @@ import { FIELD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import * as AquaSandMod from './AquaSand';
+import { runLoadCompare } from './AquaLoadCompare';
 import { SandFlow, sandFlowRef } from './AquaSand';
 import * as AquaStirMod from './AquaStir';
 import { stir, stirMotion } from './AquaStir';
@@ -2536,6 +2537,7 @@ async function boot() {
   let dbgSaveStop: string | null = null;
   let dbgPaused = false;
   const dbgCtx: DebugCtx = {
+    loadCompare: (onLine) => runLoadCompare({ perf, dig: () => view.digFx.stats, extra: () => ({ 砂煙りの粒: AquaStirMod.STIR_STATS.grains, 泡: AIR_STATS.bubbles, 流れる砂: sandFlow.packets.length }) }, 3, 5, onLine),
     world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
     addCreature: (cr) => {
       grab.creatures.push(cr);
@@ -3458,7 +3460,11 @@ async function boot() {
       saver.update(dt);
     }
     // 開発用設定ボードの一時停止中もカメラは動かせる
-    if (debug.freeze && dbgPaused) camera.update(Math.min(dtRaw, 0.05), input, crab);
+    if (debug.freeze && dbgPaused) {
+      camera.update(Math.min(dtRaw, 0.05), input, crab);
+      // フィールドエディターで動かした設備の形（吸盤・チューブ・ポンプ）は止めている間も引き直す
+      airView.syncShape();
+    }
     if (bannerT > 0) {
       bannerT -= dtRaw;
       if (bannerT <= 0) banner.classList.remove('show');
