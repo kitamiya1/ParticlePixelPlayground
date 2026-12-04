@@ -88,6 +88,18 @@ export const LEG_TUNE = { yawRange: 0.34, hipMin: -0.45, hipMax: 0.85, kneeMin: 
 export const LEG_OFFSET = { out0: 0, fwd0: 0, out1: 0, fwd1: 0, out2: 0, fwd2: 0, out3: 0, fwd3: 0 };
 const offKey = () => Object.values(LEG_OFFSET).join(',');
 
+/**
+ * 従来の足運び（'cycle'）の地形への追従（2026-12-04。開発用設定ボード「カニの脚・歩行」）。従来は足先を体の面（地面の向きへ
+ * 傾けた 1 枚の平面）の上に置くだけだったので、凹凸・細い岩・流木の上では足先が宙に浮く・岩にめり込む・坂の下側の脚が
+ * 持ち上がって見えた。足運び（位相・歩幅・持ち上げ）と移動はそのままで、脚ごとに足先の下の地形の高さを測って合わせる：
+ * - up / down：足先を体の面から上げる / 下げる上限（m。体の大きさに比例。届かない所へは伸ばさない）
+ * - inMin：休みの位置に足場が無いとき、足先を付け根の方へ寄せて探す最小（付け根から休みの位置までに対する割合）
+ * - droop：寄せても足場が無い脚を、宙で少し垂らす量（m。持ち上げない）
+ * - body：胴体の高さ・傾きを足先の面へ寄せる割合（0 = 従来のまま）・tiltMax：その傾きの上限（度）・
+ *   lower / raise：胴体を下げる / 上げる上限（m）
+ */
+export const CYCLE_FIT = { on: true, up: 0.09, down: 0.2, inMin: 0.55, droop: 0.05, body: 0.5, tiltMax: 14, lower: 0.04, raise: 0.05 };
+
 /** 挟む鋏の状態（AquaGrab.rigGrip が毎フレーム書く） */
 export interface RigGrip {
   on: boolean;
@@ -268,6 +280,25 @@ export class CrabRig {
   /** 関節の制限の強さ（1 = 地上・壁。宙・水中では 0 へ） */
   private limW = 1;
 
+  /**
+   * 従来の足運びの地形への追従（CYCLE_FIT）：使う割合（接地で 1、宙・水中で 0。平滑化）・脚ごとの足場（世界）・
+   * 状態（−1 = まだ測っていない、0 = 足場が無い、1 = 足場がある、2 = 足先が固体の中（壁際・狭い所。従来のまま））・
+   * 付け根の方へ寄せる割合（目標・平滑値）・足先の高さ（根の座標。平滑値）・胴体の補正（上へ・傾き。平滑値）
+   */
+  private world: AquariumWorld | null = null;
+  fitW = 0;
+  private readonly fitHit = new Float32Array(24);
+  private readonly fitOk = new Int8Array(8).fill(-1);
+  private readonly fitPullT = new Float32Array(8).fill(1);
+  private readonly fitPull = new Float32Array(8).fill(1);
+  private readonly fitY = new Float32Array(8);
+  private fitUp = 0;
+  private readonly fitQ = new THREE.Quaternion();
+  private fitTick = 0;
+  private readonly fitLast = new THREE.Vector3();
+  /** 数え（検証用）：距離関数を引いた回数・時間（ms。このフレーム）・足場が無かった脚・寄せた脚 */
+  readonly fitStats = { evals: 0, ms: 0, none: 0, pulled: 0 };
+
   constructor(private shape: CrabShape = LEGACY_SHAPE) {}
 
   private get legs(): readonly CrabShape['legs'][number][] {
@@ -283,6 +314,7 @@ export class CrabRig {
     this.shape = shape;
     this.feet?.reset();
     this.hOff.fill(0);
+    this.fitOk.fill(-1);
     this.tS = this.tSL = null;
   }
 
@@ -312,6 +344,7 @@ export class CrabRig {
 
   attachFeet(world: AquariumWorld) {
     this.feet = new CrabFeet(world);
+    this.world = world;
   }
 
   update(dt: number, c: CrabController) {
@@ -419,7 +452,6 @@ export class CrabRig {
       this.qTmp.identity().slerp(o.q, this.visW);
       this.root.multiply(this.m1.makeTranslation(0, o.up * this.visW, 0)).multiply(this.m2.makeRotationFromQuaternion(this.qTmp));
     }
-    this.rootInv.copy(this.root).invert();
 
     // 移動方向（体の座標）
     const sp = Math.hypot(c.localVX, c.localVZ);
@@ -431,6 +463,17 @@ export class CrabRig {
       this.dirX /= l;
       this.dirZ /= l;
     }
+    // 歩幅・持ち上げは速さでなめらかに（歩き ↔ 走りの状態の重みでは変えない：境目で脚の動きが跳ばない。GAIT_TUNE）
+    const G = GAIT_TUNE, rb = runBlend(c.speed);
+    const amp = strideLen(c.speed) * move + 0.06 * digMove + 0.07 * climbMove;
+    const lift = lerp(G.liftWalk, G.liftRun, rb) * move + 0.045 * digMove + 0.06 * climbMove;
+    // 前後へ歩くときは振れを小さく（前後に並んだ脚が交差しない）
+    const ampF = amp * lerp(1, G.fwdScale, Math.abs(this.dirZ));
+
+    // 従来の足運び：脚ごとに足先の下の地形を測り、胴体の高さ・傾きを足先の面へ少し寄せる（CYCLE_FIT）
+    if (this.gait === 'cycle') this.fitCycle(dt, c, W, tumble, ph, ampF);
+    else this.fitW = 0;
+    this.rootInv.copy(this.root).invert();
 
     // 待機中の脚の踏み直し
     for (let i = 0; i < 8; i++) this.tap[i] = Math.max(0, this.tap[i] - dt);
@@ -441,12 +484,6 @@ export class CrabRig {
     }
 
     // 歩脚
-    // 歩幅・持ち上げは速さでなめらかに（歩き ↔ 走りの状態の重みでは変えない：境目で脚の動きが跳ばない。GAIT_TUNE）
-    const G = GAIT_TUNE, rb = runBlend(c.speed);
-    const amp = strideLen(c.speed) * move + 0.06 * digMove + 0.07 * climbMove;
-    const lift = lerp(G.liftWalk, G.liftRun, rb) * move + 0.045 * digMove + 0.06 * climbMove;
-    // 前後へ歩くときは振れを小さく（前後に並んだ脚が交差しない）
-    const ampF = amp * lerp(1, G.fwdScale, Math.abs(this.dirZ));
     this.limW = clamp(1 - W.air - W.swim - W.sink - tumble, 0, 1);
     for (const sx of [1, -1] as const) {
       this.legs.forEach((L, i) => {
@@ -503,6 +540,15 @@ export class CrabRig {
         // ハイブリッドで A の足運びを使っている間：足先の高さだけ、接地している足場の高さへ合わせる（浮き・めり込みを抑える。
         // 前後・左右の振りは A のまま）
         const k8 = (sx === 1 ? 0 : 4) + i;
+        // 従来の足運び：足先の高さを足先の下の地形へ合わせ、足場の無い脚は付け根の方へ寄せる・宙で少し垂らす（fitCycle）。
+        // 前後・左右の振り（位相・歩幅）と持ち上げは従来のまま。掘っている間の前脚は従来の動きのまま
+        const kF = this.fitW * (i === 0 ? 1 - W.dig : 1);
+        if (kF > 1e-3) {
+          const p = 1 + (this.fitPull[k8] - 1) * kF, hx = sx * L.hip[0], hz = L.hip[2];
+          fx = hx + (fx - hx) * p;
+          fz = hz + (fz - hz) * p;
+          fy += this.fitY[k8] * kF;
+        }
         if (this.gait === 'hybrid' && this.feet) {
           const ly = this.feet.localY[k8];
           if (Number.isFinite(ly)) this.hOff[k8] += (clamp(ly, -HYBRID.hMax, HYBRID.hMax) - this.hOff[k8]) * (1 - Math.exp(-dt * 12));
@@ -708,6 +754,162 @@ export class CrabRig {
     this.footW += (this.hyTarget - this.footW) * k;
     this.hyStats.t += dt;
     if (this.footW > 0.5) this.hyStats.bT += dt;
+  }
+
+  /**
+   * 従来の足運びの地形への追従（CYCLE_FIT）。足先の休みの位置 + 歩幅の振り（体の面の上）ごとに、体の上の向きの少し上から
+   * 下へ距離関数を進めて地形の高さを測る（1 フレームに 4 本ずつ交互。初めと瞬間移動の後は 8 本）。
+   * - 足場が上げ / 下げの範囲（up / down）にある：その高さ。無い：付け根の方へ寄せた所（inMin まで 2 段）で探し直す。
+   *   それでも無い：寄せたまま宙で少し垂らす（droop。持ち上げない）。足先が固体の中（壁際・狭い穴）なら従来のまま
+   * - 胴体：測れた足場（3 本以上）へ平面を当てはめ、その高さ・傾きへ body の割合だけ寄せる（上限 lower / raise・tiltMax。平滑化）
+   * 足場（世界）は胴体を補正した後の根の座標へ直して fitY に平滑化して持つ（脚の IK の目標の高さに足す）
+   */
+  private fitCycle(dt: number, c: CrabController, W: Weights, tumble: number, ph: number, ampF: number) {
+    const F = CYCLE_FIT, wd = this.world;
+    const want = F.on && wd && (c.nearGround || c.climbing) && c.state !== 'swim' && c.tumbleT <= 0 ? clamp(1 - W.air - W.swim - W.sink - tumble, 0, 1) : 0;
+    this.fitW += (want - this.fitW) * (1 - Math.exp(-dt * 10));
+    const st = this.fitStats;
+    st.evals = 0;
+    st.ms = 0;
+    if (!wd || this.fitW < 1e-3) {
+      this.fitOk.fill(-1);
+      this.fitUp = 0;
+      this.fitQ.identity();
+      return;
+    }
+    const t0 = performance.now();
+    const e = this.root.elements;
+    // 瞬間移動・大きく飛んだ：全部の脚を測り直し、平滑化せずに置く
+    const jumped = this.fitLast.distanceTo(this.vTmp.set(e[12], e[13], e[14])) > 0.5;
+    this.fitLast.copy(this.vTmp);
+    if (jumped) this.fitOk.fill(-1);
+    const s = this.shape.radius / LEGACY_SHAPE.radius;
+    const upM = F.up * s, dnM = F.down * s, inMin = clamp(F.inMin, 0.2, 1);
+    const scales = [1, (1 + inMin) / 2, inMin];
+    this.fitTick++;
+    let none = 0, pulled = 0;
+    for (let k = 0; k < 8; k++) {
+      const sx = k < 4 ? 1 : -1, i = k % 4, L = this.legs[i];
+      if (this.fitOk[k] >= 0 && (k + this.fitTick) % 2) {
+        if (this.fitOk[k] === 0) none++;
+        if (this.fitPullT[k] < 1) pulled++;
+        continue;
+      }
+      const first = this.fitOk[k] < 0;
+      // 足先の休みの位置 + 歩幅の振り（体の面の上。CrabRig.update の歩脚と同じ式）
+      const phi = ph + ((i + (sx === 1 ? 0 : 1)) % 2) * Math.PI;
+      const bx = sx * L.rest.out + this.dirX * ampF * Math.sin(phi), bz = L.rest.fwd + this.dirZ * ampF * Math.sin(phi);
+      const hx = sx * L.hip[0], hz = L.hip[2];
+      let ok = 2, pull = 1, gap = false;
+      for (const sc of scales) {
+        const px = hx + (bx - hx) * sc, pz = hz + (bz - hz) * sc;
+        const h = this.groundAt(px, pz, upM, dnM);
+        // 範囲に面が無い（gap）・始めが固体の中（寄せた所も全部固体なら従来のまま：ok = 2）
+        if (h === null) gap = true;
+        if (h === null || Number.isNaN(h)) continue;
+        this.vTmp.set(px, h, pz).applyMatrix4(this.root);
+        this.fitHit[k * 3] = this.vTmp.x;
+        this.fitHit[k * 3 + 1] = this.vTmp.y;
+        this.fitHit[k * 3 + 2] = this.vTmp.z;
+        ok = 1;
+        pull = sc;
+        break;
+      }
+      if (ok === 2 && gap) ok = 0;
+      if (ok === 0) {
+        pull = inMin;
+        none++;
+      }
+      if (pull < 1) pulled++;
+      this.fitOk[k] = ok;
+      this.fitPullT[k] = pull;
+      if (first) this.fitPull[k] = pull;
+    }
+    st.none = none;
+    st.pulled = pulled;
+    // 胴体：測れた足場（根の座標）へ平面 y = a + gx·x + gz·z を当てはめる（最小二乗）
+    let n = 0, sx_ = 0, sz_ = 0, sy_ = 0, sxx = 0, szz = 0, sxz = 0, sxy = 0, szy = 0;
+    this.m1.copy(this.root).invert();
+    for (let k = 0; k < 8; k++) {
+      if (this.fitOk[k] !== 1) continue;
+      const v = this.vTmp.set(this.fitHit[k * 3], this.fitHit[k * 3 + 1], this.fitHit[k * 3 + 2]).applyMatrix4(this.m1);
+      n++;
+      sx_ += v.x; sz_ += v.z; sy_ += v.y;
+      sxx += v.x * v.x; szz += v.z * v.z; sxz += v.x * v.z; sxy += v.x * v.y; szy += v.z * v.y;
+    }
+    let upT = 0;
+    const qT = this.qTmp.identity();
+    if (n >= 3 && F.body > 0) {
+      // 正規方程式 [n sx sz; sx sxx sxz; sz sxz szz][a gx gz] = [sy sxy szy]（クラメルの公式）
+      const A = [n, sx_, sz_, sx_, sxx, sxz, sz_, sxz, szz], b = [sy_, sxy, szy];
+      const det3 = (M: number[]) => M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6]);
+      const D = det3(A);
+      if (Math.abs(D) > 1e-6) {
+        const sol = [0, 0, 0];
+        for (let j = 0; j < 3; j++) {
+          const M = A.slice();
+          for (let r = 0; r < 3; r++) M[r * 3 + j] = b[r];
+          sol[j] = det3(M) / D;
+        }
+        upT = clamp(sol[0] * F.body, -F.lower * s, F.raise * s);
+        const nx = -sol[1], nz = -sol[2], nl = Math.hypot(nx, 1, nz);
+        const tilt = Math.min(Math.acos(1 / nl) * F.body, (F.tiltMax * Math.PI) / 180);
+        const hl = Math.hypot(nx, nz);
+        if (hl > 1e-6 && tilt > 1e-4) qT.setFromAxisAngle(this.vF.set(nz / hl, 0, -nx / hl), tilt);
+      }
+    }
+    const kb = 1 - Math.exp(-dt * 8);
+    this.fitUp += (upT - this.fitUp) * kb;
+    this.fitQ.slerp(qT, kb);
+    this.qTmp.identity().slerp(this.fitQ, this.fitW);
+    this.root.multiply(this.m1.makeTranslation(0, this.fitUp * this.fitW, 0)).multiply(this.m2.makeRotationFromQuaternion(this.qTmp));
+    // 足場を補正した後の根の座標の高さへ（足場の無い脚は宙で少し垂らす・固体の中は従来のまま 0）
+    this.m1.copy(this.root).invert();
+    const ky = 1 - Math.exp(-dt * 14), kp = 1 - Math.exp(-dt * 8);
+    for (let k = 0; k < 8; k++) {
+      const ok = this.fitOk[k];
+      const ty = ok === 1 ? this.vTmp.set(this.fitHit[k * 3], this.fitHit[k * 3 + 1], this.fitHit[k * 3 + 2]).applyMatrix4(this.m1).y : ok === 0 ? -F.droop * s : 0;
+      if (jumped) this.fitY[k] = ty;
+      else this.fitY[k] += (ty - this.fitY[k]) * ky;
+      this.fitPull[k] += (this.fitPullT[k] - this.fitPull[k]) * kp;
+    }
+    st.ms = performance.now() - t0;
+  }
+
+  /**
+   * 根の座標の (x, z) の真上（体の上の向き）から下へ、上げの上限 + 少しの所から下げの上限まで距離関数を進め、最初の面の
+   * 高さ（根の座標の y）を返す。範囲に面が無ければ null、始めの所が固体の中なら NaN
+   */
+  private groundAt(x: number, z: number, upM: number, dnM: number): number | null {
+    const w = this.world!, e = this.root.elements;
+    const top = upM + 0.04;
+    const ox = e[0] * x + e[4] * top + e[8] * z + e[12], oy = e[1] * x + e[5] * top + e[9] * z + e[13], oz = e[2] * x + e[6] * top + e[10] * z + e[14];
+    const ux = e[4], uy = e[5], uz = e[6];
+    const st = this.fitStats;
+    let prev = w.contactSolid(ox, oy, oz);
+    st.evals++;
+    if (prev <= 0) return NaN;
+    const total = top + dnM;
+    let d = 0;
+    while (d < total) {
+      const step = Math.max(0.01, Math.min(0.04, prev * 0.9));
+      d = Math.min(total, d + step);
+      const q = w.contactSolid(ox - ux * d, oy - uy * d, oz - uz * d);
+      st.evals++;
+      if (q <= 0) {
+        let lo = d - step, hi = d;
+        for (let b = 0; b < 4; b++) {
+          const mid = (lo + hi) / 2;
+          st.evals++;
+          if (w.contactSolid(ox - ux * mid, oy - uy * mid, oz - uz * mid) > 0) lo = mid;
+          else hi = mid;
+        }
+        return top - (lo + hi) / 2;
+      }
+      prev = q;
+      if (d >= total) break;
+    }
+    return null;
   }
 
   /** 右の鋏の、挟む構えを混ぜる前の角（このフレームのふだんの動き）と掌の傾き */
