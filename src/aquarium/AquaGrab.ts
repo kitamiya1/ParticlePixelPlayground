@@ -156,7 +156,12 @@ export const CLAW_TUNE = {
  * - restSpeed / restSpin / restT：止まったとみなす速さ（m/秒）・回る速さ（rad/秒）と、その状態が続いたら眠らせる時間（秒）
  * - boxIter：箱（積み木）の当たりの押し戻しの回数（多いほど積み重ねが安定するが重い）
  */
-export const PROP_TUNE = { gAir: 24, sink: 1, drag: 1, mu: 1, bounce: 1, mass: 1, restSpeed: 0.04, restSpin: 0.15, restT: 0.5, boxIter: 2 };
+/**
+ * maxStep（2026-12-05）：剛体の物（箱・円柱）の表面の点が 1 小刻みに動ける距離の上限（m。並進 + 回転）。いちばん薄い動かない物
+ * （ガラス・管の壁）の厚みの半分より小さくする：越えると、表面の点が薄い物の向こう側の半分へ入り、押し戻しが向こう側へ押し出して
+ * 貫いた（以前の上限は「いちばん小さな半分の大きさ × 1.5」= エアストーンで 0.3 m）
+ */
+export const PROP_TUNE = { gAir: 24, sink: 1, drag: 1, mu: 1, bounce: 1, mass: 1, restSpeed: 0.04, restSpin: 0.15, restT: 0.5, boxIter: 2, maxStep: 0.04 };
 
 /** 地面の近くで調べる支点の向き（真下・横 4 方向・斜め下 4 方向） */
 const PROBE_DIRS: readonly (readonly [number, number, number])[] = [
@@ -733,6 +738,42 @@ export class PropSystem {
     if (pr.box) this.boxBounds();
   }
 
+  /**
+   * 剛体の物（箱・円柱）を d だけ動かす（物の外から引く：チューブの長さなど。2026-12-05）。maxStep ずつに分け、1 歩ごとに表面の点が
+   * 動かない物（地形・ガラス・管・家具）へ入っていれば外へ押し戻す（並進だけ）。ガラス・管の中へ押し込まない。返り値 = 実際に動いた量
+   */
+  moveSafe(pr: Prop, d: readonly number[]): number {
+    const L = Math.hypot(d[0], d[1], d[2]);
+    if (L < 1e-6) return 0;
+    const n = Math.min(400, Math.ceil(L / PROP_TUNE.maxStep)), p = pr.p, p0 = [p[0], p[1], p[2]];
+    const nn: V3 = [0, 0, 0], r: V3 = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      p[0] += d[0] / n; p[1] += d[1] / n; p[2] += d[2] / n;
+      if (!pr.box) continue;
+      for (let it = 0; it < 4; it++) {
+        let deep = 0, nx = 0, ny = 0, nz = 0;
+        const SM = pr.samples;
+        for (let k = 0; k < SM.length; k += 3) {
+          qrot(pr.q, SM[k], SM[k + 1], SM[k + 2], r);
+          const dd = this.world.staticContactSolid(p[0] + r[0], p[1] + r[1], p[2] + r[2]);
+          if (dd >= SKIN || SKIN - dd <= deep) continue;
+          deep = SKIN - dd;
+          const e = 0.02, x = p[0] + r[0], y = p[1] + r[1], z = p[2] + r[2], W = this.world;
+          nn[0] = W.staticContactSolid(x + e, y, z) - W.staticContactSolid(x - e, y, z);
+          nn[1] = W.staticContactSolid(x, y + e, z) - W.staticContactSolid(x, y - e, z);
+          nn[2] = W.staticContactSolid(x, y, z + e) - W.staticContactSolid(x, y, z - e);
+          const l = Math.hypot(nn[0], nn[1], nn[2]) || 1;
+          nx = nn[0] / l; ny = nn[1] / l; nz = nn[2] / l;
+        }
+        if (deep <= 0) break;
+        p[0] += nx * deep; p[1] += ny * deep; p[2] += nz * deep;
+      }
+    }
+    pr.wake();
+    if (pr.box) this.boxBounds();
+    return Math.hypot(p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]);
+  }
+
   /** 近くの物を起こす（カニが触れた・掘った・盛った所） */
   wakeNear(x: number, y: number, z: number, r: number) {
     for (const pr of this.props) if (!pr.awake && Math.hypot(pr.p[0] - x, pr.p[1] - y, pr.p[2] - z) < r + pr.rb) pr.wake();
@@ -1106,8 +1147,12 @@ export class PropSystem {
   // ---------------- 箱（積み木）：剛体 ----------------
 
   /**
-   * 箱の当たりを速く調べる下ごしらえ（1 つの小刻みに 1 回）：近くの箱（外接球が届く物だけ）と、中心での地形の距離と向き
-   * （地形を平面で近似して、明らかに離れている点は正確に調べない）
+   * 箱の当たりを速く調べる下ごしらえ（1 つの小刻みに 1 回）：近くの箱（外接球が届く物だけ）と、地形の距離と向き
+   * （地形を平面で近似して、明らかに離れている点は正確に調べない）。
+   * 2026-12-05：長い物（いちばん長い半分の大きさが 0.3 を越える：エアストーンの円柱・長い板）は、中心に加えて長い軸の両側にも
+   * 近似の基準の点を置き、表面の点ごとにいちばん近い基準で近似する。基準から 0.35 より遠い点は近似せず正確に調べる。
+   * 以前は中心の 1 点だけで近似していたので、中心の下の床の平面が「端の横のガラス・管の壁」を隠し、円柱の端が壁に入っても
+   * 気づかず（正確に調べず）、ガラス・管を貫いた
    */
   private prepFast(pr: Prop) {
     const F = this.fastS, c = pr.p, w = this.world;
@@ -1117,26 +1162,51 @@ export class PropSystem {
     const d0 = w.staticContactSolid(c[0], c[1], c[2]);
     F.d0 = d0;
     F.far = d0 > pr.rb * 1.8 + 0.08;
+    F.n = 0;
     if (F.far) return;
     const e = 0.03;
-    const gx = w.staticContactSolid(c[0] + e, c[1], c[2]) - w.staticContactSolid(c[0] - e, c[1], c[2]);
-    const gy = w.staticContactSolid(c[0], c[1] + e, c[2]) - w.staticContactSolid(c[0], c[1] - e, c[2]);
-    const gz = w.staticContactSolid(c[0], c[1], c[2] + e) - w.staticContactSolid(c[0], c[1], c[2] - e);
-    F.gx = gx / (2 * e); F.gy = gy / (2 * e); F.gz = gz / (2 * e);
+    const anchor = (x: number, y: number, z: number, d: number) => {
+      const A = F.anc[F.n++];
+      A[0] = x; A[1] = y; A[2] = z; A[3] = d;
+      A[4] = (w.staticContactSolid(x + e, y, z) - w.staticContactSolid(x - e, y, z)) / (2 * e);
+      A[5] = (w.staticContactSolid(x, y + e, z) - w.staticContactSolid(x, y - e, z)) / (2 * e);
+      A[6] = (w.staticContactSolid(x, y, z + e) - w.staticContactSolid(x, y, z - e)) / (2 * e);
+    };
+    anchor(c[0], c[1], c[2], d0);
+    const S = pr.semi, ax = S[0] >= S[1] && S[0] >= S[2] ? 0 : S[1] >= S[2] ? 1 : 2;
+    if (pr.box && S[ax] > 0.3) {
+      const u: V3 = [0, 0, 0];
+      u[ax] = S[ax] * 0.7;
+      const o = qrot(pr.q, u[0], u[1], u[2]);
+      for (const sg of [-1, 1]) {
+        const x = c[0] + o[0] * sg, y = c[1] + o[1] * sg, z = c[2] + o[2] * sg;
+        anchor(x, y, z, w.staticContactSolid(x, y, z));
+      }
+    }
   }
 
-  private readonly fastS = { on: false, cx: 0, cy: 0, cz: 0, d0: 0, gx: 0, gy: 0, gz: 0, far: false, cand: [] as Prop[] };
+  private readonly fastS = { on: false, cx: 0, cy: 0, cz: 0, d0: 0, far: false, cand: [] as Prop[], n: 0, anc: Array.from({ length: 3 }, () => new Float64Array(7)) };
 
   /** 地形（動かない物）までの距離（箱の小刻みの中では平面の近似で離れた点を飛ばす） */
   private staticAt(x: number, y: number, z: number, need = 0.02): number {
     const F = this.fastS;
     if (F.on) {
       if (F.far) return 1e3;
-      const dx = x - F.cx, dy = y - F.cy, dz = z - F.cz;
-      const da = F.d0 + F.gx * dx + F.gy * dy + F.gz * dz;
-      // 平面の近似が十分離れていれば正確に調べない（曲がった地形・岩の角を見落とさないよう、中心から離れるほど広めに。
-      // need = これより近い面だけが要る：箱の面が既にこれより近ければ、地形は調べなくてよい）
-      if (da > need + 0.02 + 0.25 * Math.hypot(dx, dy, dz)) return da;
+      // いちばん近い基準の点の平面で近似
+      let best: Float64Array | null = null, bd = Infinity;
+      for (let i = 0; i < F.n; i++) {
+        const A = F.anc[i], dd = Math.hypot(x - A[0], y - A[1], z - A[2]);
+        if (dd < bd) {
+          bd = dd;
+          best = A;
+        }
+      }
+      if (best && bd < 0.35) {
+        const da = best[3] + best[4] * (x - best[0]) + best[5] * (y - best[1]) + best[6] * (z - best[2]);
+        // 平面の近似が十分離れていれば正確に調べない（曲がった地形・岩の角を見落とさないよう、基準から離れるほど広めに。
+        // need = これより近い面だけが要る：箱の面が既にこれより近ければ、地形は調べなくてよい）
+        if (da > need + 0.02 + 0.25 * bd) return da;
+      }
     }
     return this.world.staticContactSolid(x, y, z);
   }
@@ -1346,6 +1416,17 @@ export class PropSystem {
       }
       const wl = Math.hypot(wv[0], wv[1], wv[2]);
       if (wl > 25) for (let i = 0; i < 3; i++) wv[i] *= 25 / wl;
+      // 表面の点が 1 小刻みに動く距離（並進 + 回転 × 外接球の半径）を maxStep まで（薄いガラス・管の壁をすり抜けない：2026-12-05）
+      {
+        const disp = (Math.hypot(v[0], v[1], v[2]) + Math.min(25, wl) * pr.rb) * h;
+        if (disp > PROP_TUNE.maxStep) {
+          const k = PROP_TUNE.maxStep / disp;
+          for (let i = 0; i < 3; i++) {
+            v[i] *= k;
+            wv[i] *= k;
+          }
+        }
+      }
       this.boxPrevP.splice(0, 3, p[0], p[1], p[2]);
       this.boxPrevQ.splice(0, 4, q[0], q[1], q[2], q[3]);
       this.boxPrevV.splice(0, 3, v[0], v[1], v[2]);

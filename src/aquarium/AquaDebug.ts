@@ -52,6 +52,8 @@ export function registerDebugViews(P: DevParams) {
 
 /** ボードが使うゲームの物（main が渡す） */
 export interface DebugCtx {
+  /** 負荷の比較（AquaLoadCompare。砂の流れ・砂煙り・エアレーション・滝の侵食を 1 つずつ切って測る）。onLine = 1 行ずつ */
+  loadCompare?: (onLine: (s: string) => void) => Promise<string>;
   world: AquariumWorld;
   props: PropSystem;
   life: AquaLife;
@@ -369,6 +371,11 @@ export class DebugTools {
       <h4 class="dbg-h">リセット（確認あり）</h4>
       <div class="db-bar"><button type="button" data-d="rcrab">カニを開始地点へ</button><button type="button" data-d="rprops">物を置いた所へ戻す</button><button type="button" data-d="rterrain">地形を最後の保存へ戻す</button></div>
       <div class="dbg-save db-note"></div>
+      <h4 class="dbg-h">負荷の比較</h4>
+      <div class="db-bar"><button type="button" data-d="load">測る（約 50 秒。操作しないで待つ）</button><button type="button" data-d="loadcopy">結果をコピー</button></div>
+      <pre class="dbg-load db-note" style="white-space:pre;overflow-x:auto;max-height:12em"></pre>
+      <p class="db-note">同じ場所・同じ視点で、砂の流れ・砂煙り・エアレーション・滝の侵食を 1 つずつ切り、3 秒慣らしてから 5 秒ずつ測る（測り終えたら元の設定へ戻す）。
+      スマホの発熱は、スマホで同じ手順を行って比べる（PC の結果だけでは判断しない）。</p>
       <p class="db-note">大きさは物・砂山だけ（生き物は標準の大きさ）。生成した物・生き物は保存しない（水槽の環境に合わない生き物も出せる）。砂山は地形を変えるので、置くと自動保存を止める。
       直近 30 秒の操作と状態は「入出力」の不具合報告に入る。デバッグ表示の入 / 切は「調整」の「デバッグ表示」。</p>`;
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
@@ -415,6 +422,11 @@ export class DebugTools {
         C.resetProps();
         this.log.event(this.time(), 'resetProps');
       });
+      else if (a === 'load' && C.loadCompare) {
+        const pre = q<HTMLPreElement>('.dbg-load');
+        pre.textContent = '';
+        void C.loadCompare((line) => (pre.textContent += `${line}\n`)).then(() => C.toast('負荷の比較を測り終えました'));
+      } else if (a === 'loadcopy') void navigator.clipboard?.writeText(q<HTMLPreElement>('.dbg-load').textContent ?? '').then(() => C.toast('コピーしました'));
       else if (a === 'rterrain') confirmDo('保存せずに読み込み直し、地形（と最後の保存より後の進捗すべて）を最後の保存の状態へ戻しますか？', () => C.reloadNoSave());
       else if (a.startsWith('rm')) {
         const s = this.spawned[Number(a.slice(2))];

@@ -322,6 +322,26 @@ export class AirDial implements GrabCreature {
 export interface AirCup {
   x: number;
   y: number;
+  /** ガラスの面の中での向き（z 軸まわり・ラジアン。0 = チューブを抱える爪の輪が x 向き）。フィールドエディターの回転 z で変える */
+  a: number;
+}
+
+/**
+ * 吸盤の形（ガラスに付く円盤・チューブを挟む爪・チューブを抱える輪）の距離。見た目（AquaAirView）とフィールドエディターの選択が
+ * 同じ形を使う（2026-12-05）
+ */
+export function cupSd(c: AirCup, x: number, y: number, z: number): number {
+  const ca = Math.cos(c.a), sa = Math.sin(c.a), dx = x - c.x, dy = y - c.y;
+  const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca, lz = z - GLASS_Z;
+  const disc = Math.max(Math.hypot(lx, ly) - CUP.r + lz * 0.6, Math.abs(lz - 0.02) - 0.02);
+  const clip = Math.max(Math.abs(lx) - 0.05, Math.abs(ly) - 0.035, Math.abs(lz - CUP.t * 0.5 - 0.02) - CUP.t * 0.5 - 0.02);
+  const ring = Math.max(Math.abs(Math.hypot(ly, lz - (CUP.t + TUBE_R)) - TUBE_R - 0.012) - 0.014, Math.abs(lx) - 0.05);
+  return Math.min(disc, clip, ring);
+}
+
+/** 吸盤の外接箱（輪の先まで） */
+export function cupBox(c: AirCup): Box {
+  return { min: [c.x - CUP.r - 0.04, c.y - CUP.r - 0.04, GLASS_Z - 0.02], max: [c.x + CUP.r + 0.04, c.y + CUP.r + 0.04, GLASS_Z + CUP.t + 2 * TUBE_R + 0.08] };
 }
 
 export type AirEvent = { kind: 'dialStop'; at: V3 } | { kind: 'tubeTaut'; at: V3 };
@@ -329,9 +349,10 @@ export type AirEvent = { kind: 'dialStop'; at: V3 } | { kind: 'tubeTaut'; at: V3
 export class AirSystem {
   readonly pump = new AirPump();
   readonly dial: AirDial;
-  readonly cups: AirCup[] = STD.cups.map(([x, y]) => ({ x, y }));
+  readonly cups: AirCup[] = STD.cups.map(([x, y]) => ({ x, y, a: 0 }));
   /** エアストーンの置き場所（「エアストーンを戻す」・フィールドエディター）：中心 x, z と向き（y まわり） */
   readonly home = { ...STD.stone };
+  private readonly tmpU: V3 = [0, 0, 0];
   /** チューブの形の版（吸盤・ポンプ・置き場所が変わった：AquaAirView が固定の部分を作り直す） */
   tubeRev = 0;
   /** 水流の強さ（0..1。電源を切ると fade 秒かけて弱まる）・エアストーンが水中か・水深による風量の割合 */
@@ -343,6 +364,7 @@ export class AirSystem {
   readonly stats = { dialTurns: 0, taut: 0 };
   private sandT = 0;
   private lastSand: V3 = [1e9, 0, 0];
+  private lastBed = 0;
   private atStop = 0;
   private taut = false;
   private readonly tmp: V3 = [0, 0, 0];
@@ -441,9 +463,9 @@ export class AirSystem {
     const dx = N[0] - C[0], dy = N[1] - C[1], dz = N[2] - C[2], d = Math.hypot(dx, dy, dz), L = Math.max(0.5, T.tubeLen);
     if (d > L) {
       const ux = dx / d, uy = dy / d, uz = dz / d, over = d - L;
-      s.p[0] -= ux * over;
-      s.p[1] -= uy * over;
-      s.p[2] -= uz * over;
+      // （当たり判定を通して引き戻す：ガラス・管の中へ押し込まない。2026-12-05：以前は位置を直接書き換え、ガラス際で引くと
+      //  エアストーンがガラス・管に入り、次の押し戻しで向こう側へ抜けた）
+      this.props.moveSafe(s, [-ux * over, -uy * over, -uz * over]);
       const vn = s.v[0] * ux + s.v[1] * uy + s.v[2] * uz;
       if (vn > 0) {
         s.v[0] -= ux * vn;
@@ -462,8 +484,12 @@ export class AirSystem {
     this.sandT -= dt;
     const bed = this.bedSpeed();
     const moved = Math.hypot(s.p[0] - this.lastSand[0], s.p[2] - this.lastSand[2]) > 0.4;
-    if (this.sandT <= 0 && bed > 0.35 && (moved || this.sandT < -2.5)) {
+    // （エアストーンが動いた・流れが強くなったときだけ。同じ流れの中で止まった砂は調べ直さない：2026-12-05。以前は 2.5 秒ごと）
+    const stronger = bed > this.lastBed * 1.1 + 0.02;
+    if (bed <= 0.35) this.lastBed = 0;
+    if (this.sandT <= 0 && bed > 0.35 && (moved || stronger)) {
       this.sandT = 0;
+      this.lastBed = bed;
       this.lastSand = [s.p[0], s.p[1], s.p[2]];
       const R = 0.9 * T.currentR;
       this.hooks.sandWake([s.p[0] - R, s.p[1] - 0.6, s.p[2] - R], [s.p[0] + R, s.p[1] + 0.8, s.p[2] + R]);
@@ -550,6 +576,14 @@ export class AirSystem {
         const s = this.stone, R = STONE.half + STONE.nipL;
         return { min: [s.p[0] - R, s.p[1] - R, s.p[2] - R], max: [s.p[0] + R, s.p[1] + R, s.p[2] + R] };
       },
+      // 選ぶ形：今の円柱（2026-12-05）
+      sd: (x, y, z) => {
+        const s = this.stone, u = qrot(s.q, 1, 0, 0, this.tmpU);
+        const dx = x - s.p[0], dy = y - s.p[1], dz = z - s.p[2], ax = dx * u[0] + dy * u[1] + dz * u[2];
+        const rad = Math.hypot(dx - ax * u[0], dy - ax * u[1], dz - ax * u[2]);
+        const qa = Math.abs(ax) - STONE.half, qr = rad - STONE.r;
+        return Math.min(Math.max(qa, qr), 0) + Math.hypot(Math.max(qa, 0), Math.max(qr, 0));
+      },
       ops: { move: [true, false, true], rot: [false, true, false] },
       place: (xf) => {
         H.x = stoneStd.x + xf.t[0];
@@ -561,18 +595,20 @@ export class AirSystem {
       note: '「エアストーンを戻す」の置き場所（底の砂の上へ置き直す）。チューブの長さ（最後の吸盤から）より遠くへは置けない',
     });
     this.cups.forEach((c, i) => {
-      const s0 = { x: c.x, y: c.y };
+      const s0 = { x: c.x, y: c.y, a: c.a };
       registerField({
         id: `equip:airCup${i + 1}`, label: `エアチューブの吸盤 ${i + 1}`, kind: 'equip', cat: '設備', adapter: 'live',
-        box: { min: [c.x - CUP.r, c.y - CUP.r, GLASS_Z], max: [c.x + CUP.r, c.y + CUP.r, GLASS_Z + CUP.t] },
-        liveBox: () => ({ min: [c.x - CUP.r, c.y - CUP.r, GLASS_Z], max: [c.x + CUP.r, c.y + CUP.r, GLASS_Z + CUP.t] }),
-        ops: { move: [true, true, false], dup: false, del: false },
+        box: cupBox(c),
+        liveBox: () => cupBox(c),
+        sd: (x, y, z) => cupSd(c, x, y, z),
+        ops: { move: [true, true, false], rot: [false, false, true], dup: false, del: false },
         place: (xf) => {
           c.x = clamp(s0.x + xf.t[0], TANK.minX + 0.3, TANK.maxX - 0.3);
           c.y = clamp(s0.y + xf.t[1], TANK.floorY + 0.5, TANK.topY - 0.3);
+          c.a = s0.a + (xf.r[2] * Math.PI) / 180;
           this.tubeRev++;
         },
-        note: '後ろのガラスの内側の面に沿って動かす（x・y）。チューブは順に吸盤を通る。最後の吸盤からエアストーンまでがチューブの長さ',
+        note: '後ろのガラスの内側の面に沿って動かす（x・y）・ガラスの面の中で回す（回転 z：チューブを抱える輪の向き）。チューブは順に吸盤を通る。最後の吸盤からエアストーンまでがチューブの長さ',
       });
     });
   }

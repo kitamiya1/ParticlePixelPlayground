@@ -78,6 +78,8 @@ export class FallErosion {
 
   /** 着水点の底の高さ（ときどき測り直す）・水流の中の砂山を調べ直す間 */
   private bedY = NaN;
+  /** 最後に砂を調べ直した時の流れ（速さ・着水点・半径） */
+  private wakeSig: number[] | null = null;
   private bedT = 0;
 
   /**
@@ -91,10 +93,16 @@ export class FallErosion {
     if (this.bedT <= 0 || !Number.isFinite(this.bedY)) {
       this.bedT = 1.5;
       this.bedY = w.contactSurfaceBelow(L.x, TANK.waterY - 0.05, L.z);
-      // 流れが強い間は、流れの中の通常の砂山を調べ直す（強ければ運ばれる）
+      // 流れが強くなった・着水点が動いたときだけ、流れの中の通常の砂山を調べ直す（強ければ運ばれる）。
+      // 同じ流れの中で止まった砂山は調べ直さない（2026-12-05：以前は 1.5 秒ごとに調べ直し、止まった砂の計算が続いていた）。
+      // 侵食で形が変わった所は、侵食の編集（erode）が調べ直す
       const sp = 1.6 * T.flow * w.stand.power.pumpK;
       const R = this.currentR();
-      if (sp > 0.3) sandFlowRef.cur?.activateBox([L.x - R, this.bedY - 1, L.z - R], [L.x + R, this.bedY + 1.5, L.z + R], 0);
+      const sig = [sp, L.x, L.z, R];
+      if (sp > 0.3 && (!this.wakeSig || sp > this.wakeSig[0] * 1.1 + 0.02 || Math.hypot(L.x - this.wakeSig[1], L.z - this.wakeSig[2]) > 0.2 || Math.abs(R - this.wakeSig[3]) > 0.1)) {
+        sandFlowRef.cur?.activateBox([L.x - R, this.bedY - 1, L.z - R], [L.x + R, this.bedY + 1.5, L.z + R], 0);
+        this.wakeSig = sig;
+      } else if (sp <= 0.3) this.wakeSig = null;
     }
     setCurrent({ id: 'waterfall', x: L.x, y: this.bedY, z: L.z, dir: [L.dx, 0, L.dz], speed: 1.6 * T.flow * w.stand.power.pumpK, radius: this.currentR(), height: 1.6, shape: 'radial', stir: T.erode > 0.5 ? 1 : 0.6 });
   }
