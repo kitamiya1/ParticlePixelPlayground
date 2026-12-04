@@ -16,7 +16,7 @@ import type { AquariumWorld } from './AquariumWorld';
 /** 節穴の光の筋を、節穴の外側どれだけ手前から描くか（光が穴へ入っていく所が分かる程度の短さ） */
 const KNOT_LEAD = 0.35;
 
-const pipeVertex = /* glsl */ `
+export const pipeVertex = /* glsl */ `
 attribute float aAlong;
 attribute float aLayer;
 varying vec3 vWorld;
@@ -34,7 +34,7 @@ void main() {
 `;
 
 /** 透明な管：aLayer = 0 外壁, 1 内壁, 2 切り口 */
-const pipeFragment = /* glsl */ `
+export const pipeFragment = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uTint;

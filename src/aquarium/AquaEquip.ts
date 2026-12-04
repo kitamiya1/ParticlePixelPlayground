@@ -70,10 +70,14 @@ export const EQUIP_TUNE = {
 export const LIGHT_Z = { z0: RACK.z1 + 0.06, z1: TANK.maxZ + TANK.glass + 0.18 } as const;
 
 /** 電源タップの口の機器の名前（スイッチの案内） */
-const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : '空き');
+const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : i === POWER_STRIP.air ? 'エアポンプ' : '空き');
+
+/** 口の機器（スイッチの出来事） */
+export type OutletDevice = 'pump' | 'light' | 'air' | 'none';
+const OUTLET_DEVICE = (i: number): OutletDevice => (i === POWER_STRIP.plug ? 'pump' : i === POWER_STRIP.light ? 'light' : i === POWER_STRIP.air ? 'air' : 'none');
 
 export type EquipEvent =
-  | { kind: 'switch'; i: number; on: boolean; device: 'pump' | 'light' | 'none'; at: V3 }
+  | { kind: 'switch'; i: number; on: boolean; device: OutletDevice; at: V3 }
   | { kind: 'thud'; at: V3; power: number }
   | { kind: 'rip'; at: V3 }
   | { kind: 'spill'; at: V3; n: number }
@@ -284,7 +288,7 @@ export class SwitchBank {
         r.ang = r.side * A * 0.7;
         r.latched = true;
         const at = r.toWorld([0, 0, ROCKER.z1], [0, 0, 0]);
-        out.push({ kind: 'switch', i: r.i, on: r.on, device: r.i === POWER_STRIP.plug ? 'pump' : r.i === POWER_STRIP.light ? 'light' : 'none', at });
+        out.push({ kind: 'switch', i: r.i, on: r.on, device: OUTLET_DEVICE(r.i), at });
       }
       r.tau = 0;
     }
@@ -661,6 +665,13 @@ export interface EquipSave {
   fallSand: number;
   /** 時間をかけて流れる砂（AquaSand.SandFlow）の、落ちている粒・積もる待ち・返す砂の体積（2026-12-04。無い = 0） */
   flowSand?: number;
+  /** エアレーション（AquaAir。2026-12-04。無い = 初期配置・初期設定）：風量のダイヤルの位置（0..1）・エアストーンの位置と向き */
+  air?: AirSave;
+}
+
+export interface AirSave {
+  dial: number;
+  stone: { p: [number, number, number]; q: [number, number, number, number] };
 }
 
 export class Equip {
@@ -678,6 +689,10 @@ export class Equip {
   }
   get lightOn(): boolean {
     return this.switches.rockers[POWER_STRIP.light].on;
+  }
+  /** エアポンプの電源（1 口目のスイッチ。2026-12-04。AquaAir が読む） */
+  get airOn(): boolean {
+    return this.switches.rockers[POWER_STRIP.air].on;
   }
   /** 照明の明るさ（0..1。点く / 消えるの途中も） */
   get lampK(): number {
@@ -834,8 +849,8 @@ export class Equip {
     this.burstLeft = 0;
   }
 
-  setPower(device: 'pump' | 'light', on: boolean) {
-    this.switches.set(device === 'pump' ? POWER_STRIP.plug : POWER_STRIP.light, on);
+  setPower(device: 'pump' | 'light' | 'air', on: boolean) {
+    this.switches.set(device === 'pump' ? POWER_STRIP.plug : device === 'air' ? POWER_STRIP.air : POWER_STRIP.light, on);
   }
 
   toSave(fallSand: number, flowSand = 0): EquipSave {

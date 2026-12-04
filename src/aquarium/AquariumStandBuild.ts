@@ -614,6 +614,9 @@ function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxP
   // 照明のプラグ（白。コードは AquaEquip の見た目：照明の位置で引き直す）
   const pl2 = parts.find((q) => q.name === 'plug2');
   if (pl2) flatBox(mb, pl2, (f) => (f === 'top' ? hex('#f4f2ec') : hex('#d8d4ca')), 0.75, (f) => f !== 'bottom', 0.05);
+  // エアポンプのプラグ（白。コードは AquaAirView：エアポンプの位置で引き直す）
+  const pl3 = parts.find((q) => q.name === 'plug3');
+  if (pl3) flatBox(mb, pl3, (f) => (f === 'top' ? hex('#f2f0ea') : hex('#d4d0c6')), 0.75, (f) => f !== 'bottom', 0.05);
   if (pl) {
     flatBox(mb, pl, (f) => (f === 'top' ? hex('#5a5d62') : hex('#46494e')), 0.75, (f) => f !== 'bottom', 0.05);
     const px = (pl.min[0] + pl.max[0]) / 2, py = pl.max[1] - 0.12;

@@ -93,3 +93,5 @@ defineFieldProp({
 - 通常の砂の流れ（[sand-flow-stir/report.md](../sand-flow-stir/report.md)）は当たり判定の形だけを読むので、登録した物に砂の専用の処理は要らない（上面が平らなら砂が積もり、側面・傾いた面からは落ちる）。
 - 置き物が動く・落ちる・引きずられると、まわりの通常の砂を調べ直し（支えを失えば落ちる）、底質があれば砂煙り（`objectDrop`・`objectDrag`）が出る。
 - 水を動かす設備（エアレーション・吐出口など）は、登録とは別に `setCurrent`（`AquaCurrent.ts`）で流れを出す。
+- エアレーション（`AquaAir.registerField`）：`equip:airPump`（移動・向き y）・`equip:airStone`（置き場所 x, z・向き y）・`equip:airCup1`〜`4`（ガラスに沿った x, y）を live で登録した。
+  チューブ・電源コードは登録した位置から引き直す（専用の保存形式は無し）。[aeration/report.md](../aeration/report.md) 6 章。

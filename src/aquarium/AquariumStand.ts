@@ -118,9 +118,9 @@ export interface Box {
  * スイッチ付きの電源タップ（水槽台の中の床。ポンプ室の右のアクリル越し・開いた扉から見える）：範囲・床の高さ・本体の高さ・
  * 口の数と間隔・プラグを差した口・切ってある口（初期状態）。
  * 2026-12-03：スイッチ（シーソー）は手前の側面に付け替えた（床に立ったカニのハサミが届く）。動く部品は AquaEquip の SwitchBank。
- * 口ごとの機器：plug = ポンプ（濾過）、light = 水槽の照明。ほかの口は何も差していない
+ * 口ごとの機器：plug = ポンプ（濾過）、light = 水槽の照明、air = エアポンプ（2026-12-04。AquaAir）。4 口目は何も差していない
  */
-export const POWER_STRIP = { x0: 10.2, x1: 17.4, z0: 2.7, z1: 3.75, y0: -11.6, h: 0.62, n: 4, pitch: 1.8, plug: 1, light: 2, off: [3] as number[] } as const;
+export const POWER_STRIP = { x0: 10.2, x1: 17.4, z0: 2.7, z1: 3.75, y0: -11.6, h: 0.62, n: 4, pitch: 1.8, plug: 1, light: 2, air: 0, off: [3] as number[] } as const;
 
 /**
  * 濾過槽の蓋（2026-12-03）：上縁に載せた透明なアクリルの板。配管（排水管・給水管・滝へ戻る管）の通る所だけ丸く開いている
@@ -186,8 +186,8 @@ const STAND_LABEL: Record<string, string> = {
   sponge1: 'スポンジ 1', sponge2: 'スポンジ 2', wool: 'ウールマット', spongeWall: 'スポンジの壁', basket1: 'ろ材かご 1', basket2: 'ろ材かご 2', basket3: 'ろ材かご 3',
   basket3_1: 'かごの段 1', basket3_2: 'かごの段 2', basket5: '奥の低いかご', wool2: '帰り道の段 1', wool3: '帰り道の段 2', basketR1: '帰り道のかご 1', basketR2: '帰り道のかご 2', basketR3: '帰り道のかご 3',
   pump: 'ポンプ', motor: 'モーター', rug: 'ラグ', books1: '本の山', books2: '本の山（上）', carton: '段ボール箱', bucket: 'バケツ', foodcan: 'エサの缶',
-  rackTop: '棚の天板', rackMid: '棚の中段', rackPost: '棚の柱', foodBag: '棚の上のエサの袋', rackBox: '棚の箱', ramp: '立てかけた板', doormat: '足ふき', magazine: '雑誌',
-  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', tank2Stand: '別の水槽の台', tank2Sand: '別の水槽の砂', tank2Rock: '別の水槽の岩', tank2Rock2: '別の水槽の岩 2',
+  rackTop: '棚の天板', rackMid: '棚の中段', rackPost: '棚の柱', rackBox: '棚の箱', ramp: '立てかけた板', doormat: '足ふき', magazine: '雑誌',
+  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', plug3: 'プラグ（エアポンプ）', tank2Stand: '別の水槽の台', tank2Sand: '別の水槽の砂', tank2Rock: '別の水槽の岩', tank2Rock2: '別の水槽の岩 2',
 };
 
 /** 一覧の分類（見た目の種類と名前から） */
@@ -417,6 +417,8 @@ export interface Flow {
   vz: number;
   k: number;
   ride: boolean;
+  /** 水槽の中の開いた水の流れ（AquaCurrent。AquariumWorld.flowAt が立てる）：接地中のカニは弱く受ける */
+  open?: boolean;
 }
 
 // ---------------- 全体 ----------------
@@ -631,13 +633,12 @@ export class AquaStand {
     this.cyls.push({ look: 'bucket', name: 'bucket', c: [-24, 16], r: 1.6, y0: fl, y1: fl + 2.8 });
     this.cyls.push({ look: 'can', name: 'foodcan', c: [3.5, 17.5], r: 0.7, y0: fl, y1: fl + 1.4 });
     // ---- 水槽の外の、あとで触って遊びたくなる物（2026-12-02。滝の頂上・濾過槽のアクリル越しに見える） ----
-    // 水槽の裏の背の高い棚（2026-12-03：天板を照明の後ろの端と同じ高さへ下げた。照明の上を伝って渡れる）。上にエサの袋
+    // 水槽の裏の背の高い棚（2026-12-03：天板を照明の後ろの端と同じ高さへ下げた。照明の上を伝って渡れる）。
+    // 天板の上はエアポンプ（2026-12-04：以前の袋を置いていた所。AquaAir の動く物。エサの袋は台の中の袋だけ）
     const rk = RACK;
     put('rack', 'rackTop', box(rk.x0, rk.top - 0.3, rk.z0, rk.x1, rk.top, rk.z1));
     put('rack', 'rackMid', box(rk.x0, 4.7, rk.z0, rk.x1, 5.0, rk.z1));
     for (const [x, z] of [[rk.x0, rk.z0], [rk.x1 - 0.4, rk.z0], [rk.x0, rk.z1 - 0.4], [rk.x1 - 0.4, rk.z1 - 0.4]] as const) put('rack', 'rackPost', box(x, fl, z, x + 0.4, rk.top - 0.3, z + 0.4));
-    // （袋の形は AquariumStandBuild の foodBag：ふくらんだ袋・上の封・魚の絵。当たり判定はこの箱。絵は水槽の側 +z を向く）
-    put('bag', 'foodBag', box(3.2, rk.top, -14.5, 6.4, rk.top + 3.9, -13.2));
     put('box', 'rackBox', box(10.5, 5.0, -16.0, 14.5, 7.4, -12.4), 1);
     // 棚の右の端に立てかけた長い板（2026-12-03）：部屋の床 ↔ 棚の天板の坂道（約 40°。どの大きさの体でも歩いて上り下りできる）。
     // 上の端は天板の右の縁に掛かり、下の端は床に埋まって段が無い
@@ -655,10 +656,11 @@ export class AquaStand {
     put('rug', 'doormat', box(this.doorway.x0 + 0.3, fl, CABINET.maxZ, this.doorway.x1, fl + 0.13, CABINET.maxZ + 2.6));
     put('book', 'magazine', box(this.doorway.x0 + 0.8, fl + 0.13, CABINET.maxZ - 0.05, this.doorway.x1 - 0.6, fl + 0.26, CABINET.maxZ + 1.2), 1);
     // エサの袋（台の中の袋）・スイッチ（シーソー）は動く部品（AquaEquip）。ここは差したプラグだけ：
-    // 2 口目 = ポンプ（コードは濾過槽のポンプへ）、3 口目 = 照明（コードは扉から部屋を回って水槽の裏の照明へ。AquaEquip の見た目）
+    // 2 口目 = ポンプ（コードは濾過槽のポンプへ）、3 口目 = 照明（コードは扉から部屋を回って水槽の裏の照明へ。AquaEquip の見た目）、
+    // 1 口目 = エアポンプ（コードは照明のコードと並んで裏の棚のエアポンプへ。AquaAirView）
     const ps = POWER_STRIP, py0 = ps.y0;
     put('strip', 'powerStrip', box(ps.x0, py0, ps.z0, ps.x1, py0 + ps.h, ps.z1));
-    for (const [i, name] of [[ps.plug, 'plug'], [ps.light, 'plug2']] as const) {
+    for (const [i, name] of [[ps.plug, 'plug'], [ps.light, 'plug2'], [ps.air, 'plug3']] as const) {
       const cx = ps.x0 + ps.pitch * (i + 0.5) - 0.12;
       put('plug', name, box(cx - 0.26, py0 + ps.h, (ps.z0 + ps.z1) / 2 - 0.3, cx + 0.26, py0 + ps.h + 0.42, (ps.z0 + ps.z1) / 2 + 0.3), i === ps.light ? 1 : 0);
     }
@@ -703,10 +705,10 @@ export class AquaStand {
     };
     // まとまり（形を持たない親）
     const groups: Record<string, { label: string; cat: string; kids: (n: string) => boolean }> = {
-      'group:rack': { label: '裏の棚ぜんたい', cat: '裏の棚', kids: (n) => n.startsWith('rack') || n === 'foodBag' || n === 'ramp' },
+      'group:rack': { label: '裏の棚ぜんたい', cat: '裏の棚', kids: (n) => n.startsWith('rack') || n === 'ramp' },
       'group:tank2': { label: '別の水槽ぜんたい', cat: '別の水槽', kids: (n) => n.startsWith('tank2') },
     };
-    const parentOfName = (n: string) => (n === 'plug' || n === 'plug2' ? 'box:powerStrip' : Object.keys(groups).find((g) => groups[g].kids(n)));
+    const parentOfName = (n: string) => (n === 'plug' || n === 'plug2' || n === 'plug3' ? 'box:powerStrip' : Object.keys(groups).find((g) => groups[g].kids(n)));
     const all: Box[] = [];
     const reg = (kind: string, p: { name: string; look: PartLook }, id: string, b: Box, sd: (x: number, y: number, z: number) => number, ops: FieldOps): FieldEntry => {
       all.push(b);
@@ -715,7 +717,7 @@ export class AquaStand {
         const g = groups[parent] as { label: string; cat: string; kids: (n: string) => boolean; box?: Box };
         g.box = g.box ? { min: g.box.min.map((v, k) => Math.min(v, b.min[k])) as Vec3, max: g.box.max.map((v, k) => Math.max(v, b.max[k])) as Vec3 } : { min: [...b.min] as Vec3, max: [...b.max] as Vec3 };
       }
-      const strip = p.name === 'powerStrip' || p.name === 'plug' || p.name === 'plug2';
+      const strip = p.name === 'powerStrip' || p.name === 'plug' || p.name === 'plug2' || p.name === 'plug3';
       return registerField({
         id, label: STAND_LABEL[p.name] ?? p.name, kind, cat: standCat(p.name, p.look), adapter: 'static', box: b, sd, parent,
         ops: strip ? { del: false, dup: false, ...(p.name === 'powerStrip' ? {} : { move: [false, false, false] }) } : { dup: true, del: true, ...ops },

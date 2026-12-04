@@ -23,6 +23,7 @@ import { TANK, type AquariumWorld, type SurfaceMaterial } from './AquariumWorld'
 import type { CrabController } from './CrabController';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { GROWTH_MUL } from './AquaGrowth';
+import { anyCurrent, currentAt } from './AquaCurrent';
 
 /**
  * weed = ちぎった・抜いた水草（第 5 段階。形は円盤の集まり：AquaCatch.ts。静的なメッシュは持たない）。
@@ -30,14 +31,20 @@ import { GROWTH_MUL } from './AquaGrowth';
  */
 /** snailShell = 食べ終えたカワニナの空の殻（2026-12-02。AquaFresh が出す。数に上限がある・保存しない） */
 /** pellet = エサの袋からこぼれた粒の餌（2026-12-03。AquaEquip。水槽の外の台の中にも転がる・数に上限がある） */
-export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt' | 'limb' | 'corpse' | 'pellet';
+/** airstone = エアレーションのエアストーン（2026-12-04。AquaAir。円柱の剛体：転がる・立つ・引きずられる。チューブの長さの範囲で動く） */
+export type PropKind = 'pebble' | 'shell' | 'snailShell' | 'stone' | 'weed' | 'block' | 'slab' | 'rod' | 'pillar' | 'floor' | 'molt' | 'limb' | 'corpse' | 'pellet' | 'airstone';
 
 /** 箱の形の物（積み木の検証エリア）。semi は箱の半分の大きさ（x = 横, y = 厚み, z = 前後） */
 export const BOX_KINDS: readonly PropKind[] = ['block', 'slab', 'rod', 'pillar', 'floor'];
+/** 円柱の縁の丸み（当たり・見た目） */
+const CYL_ROUND = 0.012;
 
 export interface PropKindSpec {
-  /** 形：省略 = 楕円体（従来の小石・貝殻）、box = 箱（剛体：慣性で回り、角・辺・面で接して積み重なる） */
-  shape?: 'box';
+  /**
+   * 形：省略 = 楕円体（従来の小石・貝殻）、box = 箱（剛体：慣性で回り、角・辺・面で接して積み重なる）、
+   * cyl = 円柱（箱と同じ剛体の解き方。軸は物の x、semi = [長さの半分, 半径, 半径]。側面で転がる）
+   */
+  shape?: 'box' | 'cyl';
   name: string;
   /** 大きさ 1 のときの楕円体の半径（x = 横, y = 厚み, z = 前後） */
   semi: [number, number, number];
@@ -81,6 +88,10 @@ export const PROP_KIND: Record<PropKind, PropKindSpec> = {
   pillar: { name: '石の台', semi: [0.075, 0.09, 0.075], mass: 2.2, sinkG: 6.4, drag: 1.2, mu: 0.9, bounce: 0.02, shape: 'box' },
   // 検証エリアの石の床（動かない・挟めない：Prop.fixed。大きさは置くときに決める。平らな床で積み木の安定を確かめる）
   floor: { name: '石の床', semi: [0.8, 0.12, 1.2], mass: 1000, sinkG: 6.4, drag: 1, mu: 0.85, bounce: 0, shape: 'box' },
+  // エアストーン（いぶきエアストーン 23φ×60。2026-12-04）：セラミックの円柱（直径 23 mm = 0.41・長さ 60 mm + 端の継ぎ手 = 1.06）。
+  // 水中の重さ 0.9 × 5.0 = 4.5 < 腕の力 8：水中ならやっと持ち上がり、砂の上は引きずる・転がす。泡の上昇流（約 0.35 m/秒）では浮かない
+  // （沈む速さの上限 = 沈む強さ / 抵抗 ≈ 3.8 m/秒）。重さ・沈む強さは AIR_TUNE（開発用設定ボード）で変える
+  airstone: { name: 'エアストーン', semi: [0.53, 0.205, 0.205], mass: 0.9, sinkG: 5.0, drag: 1.3, mu: 0.6, bounce: 0.05, shape: 'cyl' },
 };
 
 /** 握る力の上限の倍率（強く握る = 1 で従来どおり。弱いほど物が滑る）：握る強さ s（0..1）→ 摩擦で支えられる力 / 腕の力 */
@@ -199,6 +210,8 @@ export class Prop {
   holders = 0;
   /** 箱（積み木の検証エリア）：剛体として解く。invI = 体の座標の慣性モーメントの逆数、samples = 当たりを調べる表面の点（体の座標） */
   readonly box: boolean;
+  /** 円柱（箱と同じ剛体の解き方。軸は物の x） */
+  readonly cyl: boolean;
   readonly invI: V3 = [0, 0, 0];
   readonly samples: Float32Array;
   /** 箱：保存する物（積み木の検証エリアの物） */
@@ -239,8 +252,29 @@ export class Prop {
     this.home = [...p];
     this.homeQ = [...this.q];
     this.label = opts.name ?? this.spec.name;
-    this.box = this.spec.shape === 'box';
-    if (this.box) {
+    this.box = this.spec.shape === 'box' || this.spec.shape === 'cyl';
+    this.cyl = this.spec.shape === 'cyl';
+    if (this.cyl) {
+      this.setInertia();
+      // 表面の点：側面の輪（軸に沿って 5 列 × まわり 12 点）と両端の円板（中心 + 6 点）。端の縁からは少し内側
+      const [hl, r] = this.semi, pts: number[] = [];
+      const nl = 5, na = 12, ins = Math.min(0.012, hl * 0.2);
+      for (let i = 0; i < nl; i++) {
+        const x = (i / (nl - 1) * 2 - 1) * (hl - ins);
+        for (let j = 0; j < na; j++) {
+          const a = (j / na) * Math.PI * 2;
+          pts.push(x, Math.cos(a) * r, Math.sin(a) * r);
+        }
+      }
+      for (const sg of [-1, 1]) {
+        pts.push(sg * hl, 0, 0);
+        for (let j = 0; j < 6; j++) {
+          const a = (j / 6) * Math.PI * 2 + 0.26;
+          pts.push(sg * hl, Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62);
+        }
+      }
+      this.samples = new Float32Array(pts);
+    } else if (this.box) {
       this.setInertia();
       // 表面の点：6 つの面ごとに、面の中の格子（約 5 cm ごと）。面の縁からは少し内側（ins：角の丸みより内側）に置く
       // （同じ大きさの箱をぴったり重ねたとき、上の箱の点が下の箱の丸い縁に乗ると、押し戻す向きが斜めになって横へ揺れ、
@@ -270,9 +304,22 @@ export class Prop {
   /** 箱の慣性モーメント（半分の大きさ a, b, c）：I = m / 3 · (b² + c², a² + c², a² + b²) */
   private setInertia() {
     const [a, b, c] = this.semi, m = this.mass;
+    if (this.cyl) {
+      // 円柱（軸 x）：I = (m r² / 2, m (3 r² + L²) / 12, 同)
+      this.invI[0] = 2 / (m * b * b);
+      this.invI[1] = this.invI[2] = 12 / (m * (3 * b * b + 4 * a * a));
+      return;
+    }
     this.invI[0] = 3 / (m * (b * b + c * c));
     this.invI[1] = 3 / (m * (a * a + c * c));
     this.invI[2] = 3 / (m * (a * a + b * b));
+  }
+
+  /** 重さ（掛ける前）を変える（エアストーンの重さの調整。開発用設定ボード） */
+  setBaseMass(m: number) {
+    if (Math.abs(m - this.baseMass) < 1e-9) return;
+    (this as { baseMass: number }).baseMass = m;
+    this.rescaleMass();
   }
 
   /** 重さを PROP_TUNE.mass で掛け直す（開発用設定ボード） */
@@ -360,10 +407,45 @@ function boxNormalLocal(h: readonly number[], x: number, y: number, z: number, o
   return out;
 }
 
+/** 円柱（軸 x、半分の長さ h[0]・半径 h[1]、縁の丸み CYL_ROUND）の符号付き距離（物の座標の点） */
+export function cylSd(h: readonly number[], x: number, y: number, z: number): number {
+  const dx = Math.abs(x) - h[0] + CYL_ROUND, dr = Math.hypot(y, z) - h[1] + CYL_ROUND;
+  return Math.min(Math.max(dx, dr), 0) + Math.hypot(Math.max(dx, 0), Math.max(dr, 0)) - CYL_ROUND;
+}
+
+/** 円柱の外向きの法線（物の座標） */
+function cylNormalLocal(h: readonly number[], x: number, y: number, z: number, out: V3): V3 {
+  const rr = Math.hypot(y, z), dx = Math.abs(x) - h[0], dr = rr - h[1];
+  const uy = rr > 1e-6 ? y / rr : 1, uz = rr > 1e-6 ? z / rr : 0;
+  if (dx > 0 && dr > 0) {
+    const l = Math.hypot(dx, dr) || 1;
+    out[0] = (Math.sign(x) * dx) / l; out[1] = (uy * dr) / l; out[2] = (uz * dr) / l;
+  } else if (dx > dr) {
+    out[0] = Math.sign(x) || 1; out[1] = 0; out[2] = 0;
+  } else {
+    out[0] = 0; out[1] = uy; out[2] = uz;
+  }
+  return out;
+}
+
+/** 剛体の物（箱・円柱）の符号付き距離（物の座標の点） */
+export function propSd(pr: Prop, x: number, y: number, z: number): number {
+  return pr.cyl ? cylSd(pr.semi, x, y, z) : boxSd(pr.semi, x, y, z);
+}
+
+/** 剛体の物（箱・円柱）の外向きの法線（物の座標） */
+function propNormalLocal(pr: Prop, x: number, y: number, z: number, out: V3): V3 {
+  return pr.cyl ? cylNormalLocal(pr.semi, x, y, z, out) : boxNormalLocal(pr.semi, x, y, z, out);
+}
+
 /** 楕円体の面のうち、世界の向き d（単位）へ最も出ている点の、中心からの位置（世界）。箱は角 */
 function support(pr: Prop, dx: number, dy: number, dz: number, out: V3 = [0, 0, 0]): V3 {
   const l = qinv(pr.q, dx, dy, dz);
   const [a, b, c] = pr.semi;
+  if (pr.cyl) {
+    const rr = Math.hypot(l[1], l[2]);
+    return qrot(pr.q, Math.sign(l[0]) * a, rr > 1e-6 ? (l[1] / rr) * b : 0, rr > 1e-6 ? (l[2] / rr) * b : 0, out);
+  }
   if (pr.box) return qrot(pr.q, Math.sign(l[0]) * a, Math.sign(l[1]) * b, Math.sign(l[2]) * c, out);
   const sx = a * l[0], sy = b * l[1], sz = c * l[2];
   const k = 1 / (Math.hypot(sx, sy, sz) || 1);
@@ -374,6 +456,12 @@ function support(pr: Prop, dx: number, dy: number, dz: number, out: V3 = [0, 0, 
 function surfaceLocal(pr: Prop, x: number, y: number, z: number): V3 {
   const l = qinv(pr.q, x - pr.p[0], y - pr.p[1], z - pr.p[2]);
   const [a, b, c] = pr.semi;
+  if (pr.cyl) {
+    const rr = Math.hypot(l[1], l[2]), uy = rr > 1e-6 ? l[1] / rr : 1, uz = rr > 1e-6 ? l[2] / rr : 0;
+    if (Math.abs(l[0]) > a || rr > b) return [clamp(l[0], -a, a), uy * Math.min(rr, b), uz * Math.min(rr, b)];
+    // 内側：端の面か側面のうち近い方へ
+    return a - Math.abs(l[0]) < b - rr ? [Math.sign(l[0] || 1) * a, l[1], l[2]] : [l[0], uy * b, uz * b];
+  }
   if (pr.box) {
     const cx = clamp(l[0], -a, a), cy = clamp(l[1], -b, b), cz = clamp(l[2], -c, c);
     if (cx !== l[0] || cy !== l[1] || cz !== l[2]) return [cx, cy, cz];
@@ -392,7 +480,7 @@ function surfaceLocal(pr: Prop, x: number, y: number, z: number): V3 {
 function surfaceDist(pr: Prop, x: number, y: number, z: number): number {
   if (pr.box) {
     const l = qinv(pr.q, x - pr.p[0], y - pr.p[1], z - pr.p[2]);
-    return boxSd(pr.semi, l[0], l[1], l[2]);
+    return propSd(pr, l[0], l[1], l[2]);
   }
   const s = surfaceLocal(pr, x, y, z);
   const w = qrot(pr.q, s[0], s[1], s[2]);
@@ -523,7 +611,7 @@ export class PropSystem {
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
       if (Math.hypot(dx, dy, dz) - b.rb * 1.75 > d) continue;
       const l = qinv(b.q, dx, dy, dz, this.tmpL);
-      d = Math.min(d, boxSd(b.semi, l[0], l[1], l[2]));
+      d = Math.min(d, propSd(b, l[0], l[1], l[2]));
     }
     return d;
   }
@@ -537,7 +625,7 @@ export class PropSystem {
       const c = Math.hypot(dx, dy, dz) - b.rb * 1.75;
       if (c > d) continue;
       const l = qinv(b.q, dx, dy, dz, this.tmpL);
-      d = Math.min(d, boxSd(b.semi, l[0], l[1], l[2]));
+      d = Math.min(d, propSd(b, l[0], l[1], l[2]));
     }
     return d;
   }
@@ -548,7 +636,7 @@ export class PropSystem {
     for (const b of this.boxes) {
       if (b === this.exclude) continue;
       const l = qinv(b.q, x - b.p[0], y - b.p[1], z - b.p[2], this.tmpL);
-      const d = boxSd(b.semi, l[0], l[1], l[2]);
+      const d = propSd(b, l[0], l[1], l[2]);
       if (d < bd) {
         bd = d;
         best = b;
@@ -556,7 +644,7 @@ export class PropSystem {
     }
     if (best) {
       const l = qinv(best.q, x - best.p[0], y - best.p[1], z - best.p[2], this.tmpL);
-      boxNormalLocal(best.semi, l[0], l[1], l[2], this.tmpN);
+      propNormalLocal(best, l[0], l[1], l[2], this.tmpN);
       qrot(best.q, this.tmpN[0], this.tmpN[1], this.tmpN[2], n);
     }
     return best;
@@ -588,7 +676,7 @@ export class PropSystem {
         for (const b of this.boxes) {
           if (sk.includes(b)) continue;
           const l = qinv(b.q, x - b.p[0], py - b.p[1], z - b.p[2], this.tmpL);
-          d = Math.min(d, boxSd(b.semi, l[0], l[1], l[2]));
+          d = Math.min(d, propSd(b, l[0], l[1], l[2]));
         }
       }
       return d;
@@ -685,6 +773,17 @@ export class PropSystem {
       else for (const t of tips) if (t.skip !== pr && Math.hypot(pr.p[0] - t.p[0], pr.p[1] - t.p[1], pr.p[2] - t.p[2]) < pr.rb + t.r + 0.03) pr.wake();
     }
     for (const h of holds) h.prop.wake();
+    // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。
+    // 抵抗 = 水の抵抗 × 流れの速さ、摩擦 = 摩擦の係数 × 沈む強さ（重い石・エアストーン自身は起きない＝毎回起きて眠るを繰り返さない）
+    this.curWakeT -= dt;
+    if (this.curWakeT <= 0 && anyCurrent()) {
+      this.curWakeT = 0.5;
+      for (const pr of this.props) {
+        if (pr.awake || pr.fixed || pr.held) continue;
+        const c = currentAt(pr.p[0], pr.p[1], pr.p[2], this.curTmp), S = pr.spec;
+        if (Math.hypot(c[0], c[1], c[2]) * S.drag * PROP_TUNE.drag > S.mu * PROP_TUNE.mu * S.sinkG * PROP_TUNE.sink * 0.8) pr.wake();
+      }
+    }
     // 動いている箱の上・横の箱も起こす（下の箱を引き抜いたら上の箱が落ちる）
     // （止まりかけている箱は起こさない：眠った箱と起きている箱が互いに起こし合って、いつまでも眠れない）
     for (const a of this.boxes) {
@@ -797,6 +896,23 @@ export class PropSystem {
     return k;
   }
 
+  private curWakeT = 0;
+  private readonly curTmp: V3 = [0, 0, 0];
+
+  /**
+   * 水の抵抗：物の速さを水の速さ（AquaCurrent の局所的な流れ。無ければ 0）へ寄せる。kd = 抵抗で残る割合、s = 水中の割合。
+   * 軽く抵抗の大きい物（水草・貝殻）ほど流れに乗り、重い物（石・エアストーン）はほとんど動かない
+   */
+  private dragToWater(p: V3, v: V3, kd: number, s: number) {
+    if (s > 0.02 && anyCurrent()) {
+      const c = currentAt(p[0], p[1], p[2], this.curTmp);
+      const cx = c[0] * s, cy = c[1] * s, cz = c[2] * s;
+      v[0] = cx + (v[0] - cx) * kd; v[1] = cy + (v[1] - cy) * kd; v[2] = cz + (v[2] - cz) * kd;
+    } else {
+      v[0] *= kd; v[1] *= kd; v[2] *= kd;
+    }
+  }
+
   /** 刻みを進めた後：止まった物を眠らせる・水槽の外や固体の中へ迷い込んだ物を置いた所へ戻す */
   private afterStep(dt: number) {
     const w = this.world;
@@ -838,7 +954,7 @@ export class PropSystem {
     v[1] -= g * dt;
     // 水の抵抗（空気中は弱い）
     const kd = Math.exp(-dt * lerp(0.15, S.drag * PROP_TUNE.drag, s));
-    v[0] *= kd; v[1] *= kd; v[2] *= kd;
+    this.dragToWater(p, v, kd, s);
     if (hs && hs.length) {
       // 向きの目標の角速度（ぶら下がる・引きずる + 1 本で強く握っている間は鋏と一緒に回る）
       const wt: V3 = [0, 0, 0];
@@ -1032,7 +1148,7 @@ export class PropSystem {
     let d = 1e3;
     for (const b of F.cand) {
       const l = qinv(b.q, x - b.p[0], y - b.p[1], z - b.p[2], this.tmpL);
-      d = Math.min(d, boxSd(b.semi, l[0], l[1], l[2]));
+      d = Math.min(d, propSd(b, l[0], l[1], l[2]));
     }
     return d;
   }
@@ -1177,7 +1293,7 @@ export class PropSystem {
       const s = smoothstep(level + pr.rm, level - pr.rm, p[1]);
       v[1] -= lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s) * h;
       const kd = Math.exp(-h * lerp(0.15, S.drag * PROP_TUNE.drag, s));
-      v[0] *= kd; v[1] *= kd; v[2] *= kd;
+      this.dragToWater(p, v, kd, s);
       const kwd = Math.exp(-h * lerp(0.6, 2.4, s));
       wv[0] *= kwd; wv[1] *= kwd; wv[2] *= kwd;
       // 鋏のばね（つかみ点に力 → 中心の加速 + 力のモーメントで回る）
@@ -1251,7 +1367,11 @@ export class PropSystem {
           const up = qrot(q, 0, 1, 0, tmp), uy = up[1], ux = qrot(q, 1, 0, 0)[1], uz = qrot(q, 0, 0, 1)[1];
           const held = !!hs && hs.length > 0;
           for (let k = 0; k < SM.length; k += 3) {
-            if (!held) {
+            if (!held && pr.cyl) {
+              // 円柱：点の面の外向き（世界）が上を向いていれば調べない
+              const nl = cylNormalLocal(pr.semi, SM[k], SM[k + 1], SM[k + 2], this.tmpN);
+              if (ux * nl[0] + uy * nl[1] + uz * nl[2] > 0.75) continue;
+            } else if (!held) {
               // 点の面の外向き（体の座標の軸のうち、半分の大きさに一致する成分）
               const fy = Math.abs(Math.abs(SM[k + 1]) - pr.semi[1]) < 1e-6 ? Math.sign(SM[k + 1]) * uy : 0;
               const fx = Math.abs(Math.abs(SM[k]) - pr.semi[0]) < 1e-6 ? Math.sign(SM[k]) * ux : 0;
@@ -1282,10 +1402,10 @@ export class PropSystem {
               const sx = C.p[0] + s[0], sy = C.p[1] + s[1], sz = C.p[2] + s[2];
               if (Math.hypot(sx - p[0], sy - p[1], sz - p[2]) > pr.rb * 1.75) continue;
               const l = qinv(q, sx - p[0], sy - p[1], sz - p[2], this.tmpL);
-              const d = boxSd(pr.semi, l[0], l[1], l[2]);
+              const d = propSd(pr, l[0], l[1], l[2]);
               if (d >= SKIN) continue;
               // 押す向き = この箱の表面の外向きの逆（点を箱の外へ出す向きに、箱を動かす）
-              const nl = boxNormalLocal(pr.semi, l[0], l[1], l[2], this.tmpN);
+              const nl = propNormalLocal(pr, l[0], l[1], l[2], this.tmpN);
               const nw = qrot(q, -nl[0], -nl[1], -nl[2]);
               if (nw[1] < -0.55) continue;
               const J = this.jac[m++];
@@ -1337,16 +1457,23 @@ export class PropSystem {
           const corr = tl < lim * 1.2 ? tl : tl * Math.min(1, (S.mu * PROP_TUNE.mu * 0.8 * Math.abs(c.lam) / pr.mass) / tl);
           if (corr > 0) this.correct(pr, r, -tx / tl, -ty / tl, -tz / tl, corr);
         }
-        if (nc > 0) contactAny = true;
+        if (nc > 0) {
+          contactAny = true;
+          // 円柱（エアストーン）：転がりの抵抗。砂の上では少し沈み込んで、軸まわりにはひとりでに転がり続けない（押せば転がる）
+          if (pr.cyl && !(hs && hs.length)) {
+            const a = qrot(q, 1, 0, 0, tmp), wa = wv[0] * a[0] + wv[1] * a[1] + wv[2] * a[2], k = 1 - Math.exp(-h * 7);
+            wv[0] -= a[0] * wa * k; wv[1] -= a[1] * wa * k; wv[2] -= a[2] * wa * k;
+          }
+        }
       }
       this.fastS.on = false;
       // カニの体（球）：横から押されたら動く（軽い物だけ。上に乗っているときは押さない）
       const cy = crab.y + crab.radius;
       if (pr.mass < 1 && !pr.eating) {
         const l = qinv(q, crab.x - p[0], cy - p[1], crab.z - p[2], this.tmpL);
-        const d = boxSd(pr.semi, l[0], l[1], l[2]);
+        const d = propSd(pr, l[0], l[1], l[2]);
         if (d < crab.radius + 0.012) {
-          boxNormalLocal(pr.semi, l[0], l[1], l[2], tmp);
+          propNormalLocal(pr, l[0], l[1], l[2], tmp);
           qrot(q, tmp[0], tmp[1], tmp[2], n);
           if (Math.abs(n[1]) < 0.7) {
             const push = crab.radius + 0.012 - d;
@@ -1358,9 +1485,9 @@ export class PropSystem {
       for (const t of tips) {
         if (t.skip === pr) continue;
         const l = qinv(q, t.p[0] - p[0], t.p[1] - p[1], t.p[2] - p[2], this.tmpL);
-        const d = boxSd(pr.semi, l[0], l[1], l[2]);
+        const d = propSd(pr, l[0], l[1], l[2]);
         if (d >= t.r) continue;
-        boxNormalLocal(pr.semi, l[0], l[1], l[2], tmp);
+        propNormalLocal(pr, l[0], l[1], l[2], tmp);
         qrot(q, tmp[0], tmp[1], tmp[2], n);
         const sl = surfaceLocal(pr, t.p[0], t.p[1], t.p[2]);
         qrot(q, sl[0], sl[1], sl[2], r);
@@ -1449,11 +1576,11 @@ export class PropSystem {
    */
   private collideBoxBall(bx: Prop, b: Prop) {
     const l = qinv(bx.q, b.p[0] - bx.p[0], b.p[1] - bx.p[1], b.p[2] - bx.p[2], this.tmpL);
-    const d = boxSd(bx.semi, l[0], l[1], l[2]);
+    const d = propSd(bx, l[0], l[1], l[2]);
     if (d >= b.rm * 0.9) return;
     bx.wake();
     b.wake();
-    const n = boxNormalLocal(bx.semi, l[0], l[1], l[2], this.tmpN);
+    const n = propNormalLocal(bx, l[0], l[1], l[2], this.tmpN);
     const nw = qrot(bx.q, n[0], n[1], n[2]);
     const push = (b.rm * 0.9 - d) * (b.mass / (bx.mass + b.mass));
     const sl = surfaceLocal(bx, b.p[0], b.p[1], b.p[2]);

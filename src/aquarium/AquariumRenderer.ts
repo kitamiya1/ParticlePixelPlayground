@@ -594,7 +594,7 @@ export class AquariumRenderer {
   private readonly v4 = new THREE.Vector3();
   private readonly s4 = new THREE.Vector3(1, 1, 1);
   private readonly life: AquaLife;
-  private airStoneT = 0;
+  private bubbleMat!: THREE.ShaderMaterial;
   private mouthT = 2;
   private fallSprayT = 0;
   private fallBubbleT = 0;
@@ -812,7 +812,8 @@ export class AquariumRenderer {
     this.bubbleGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxBubbles * 3), 3).setUsage(THREE.DynamicDrawUsage));
     this.bubbleGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(this.maxBubbles), 1).setUsage(THREE.DynamicDrawUsage));
     this.bubbleGeo.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(this.maxBubbles), 1).setUsage(THREE.DynamicDrawUsage));
-    const bubblePts = new THREE.Points(this.bubbleGeo, new THREE.ShaderMaterial({ vertexShader: bubbleVertex, fragmentShader: bubbleFragment, uniforms: { ...u, uMaxPx: { value: 14 } }, defines: { PPP_WATER: '' } }));
+    this.bubbleMat = new THREE.ShaderMaterial({ vertexShader: bubbleVertex, fragmentShader: bubbleFragment, uniforms: { ...u, uMaxPx: { value: 14 } }, defines: { PPP_WATER: '' } });
+    const bubblePts = new THREE.Points(this.bubbleGeo, this.bubbleMat);
     bubblePts.frustumCulled = false;
     this.fxScene.add(bubblePts);
 
@@ -847,6 +848,8 @@ export class AquariumRenderer {
         uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], 0.8) },
         // 滝の着水点の波紋・乱れの強さと、泡の広がり（AquaFall の FALL_TUNE。0 なら従来どおり）
         uFallFx: { value: new THREE.Vector2(1, 0.4) },
+        // エアレーション（AquaAirView）：泡の柱が水面へ着く所の泡立ち（x, z, 半径, 強さ。0 = 無し）
+        uAir: { value: new THREE.Vector4(0, 0, 0.5, 0) },
         // 縦穴式の排水口：水面に丸い穴（この中は水面を描かない）
         uDrain: { value: new THREE.Vector3(world.stand.drainAxis[0], world.stand.drainAxis[1], world.stand.mouthR) },
         uDrainRim: { value: world.stand.drainRim },
@@ -1508,13 +1511,7 @@ export class AquariumRenderer {
 
   private updateBubbles(dt: number, crab: CrabController) {
     const wl = TANK.waterY;
-    // エアストーン：細かな泡が絶えず上る
-    this.airStoneT -= dt;
-    while (this.airStoneT < 0) {
-      this.airStoneT += 0.11 / this.particles;
-      const [x, y, z] = this.world.airStone;
-      this.spawn(0, x, y, z, 1, 0.08, 0.035, 1.2);
-    }
+    // （エアストーンの泡は AquaAirView：エアポンプの電源・風量・エアストーンの位置に合わせて出す。2026-12-04）
     // 泡の湧き場所：砂の底から細かな泡がまとまって上る
     for (const sp of this.springs) {
       sp.t -= dt;
@@ -1755,6 +1752,15 @@ export class AquariumRenderer {
     return { scene: this.meshScene, ...this.equipMats };
   }
   private equipMats: { solid: THREE.Material; glow: THREE.Material } | null = null;
+
+  /** エアレーションの見た目（AquaAirView）：不透明・効果・半透明の場面、泡の材質（共有）、水面の泡立ちのユニフォーム、カメラ */
+  airHost() {
+    const e = this.equipHost();
+    return {
+      scene: e.scene, solid: e.solid, fx: this.fxScene, alpha: this.alphaScene, uniforms: this.uniforms as Record<string, THREE.IUniform>,
+      bubbleMaterial: this.bubbleMat as THREE.Material, water: this.waterMat.uniforms.uAir.value as THREE.Vector4, camera: () => this.camera as THREE.Camera,
+    };
+  }
 
   /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
   private applyLook() {

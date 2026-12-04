@@ -1105,10 +1105,13 @@ export class CrabController {
 
       // 水の流れへ寄せる（縦は流れに縦の成分がある所だけ。渦の外側で沈むのを止めない）
       if (fl.k > 0) {
-        const kf = 1 - Math.exp(-fl.k * dt);
+        // （水槽の中の開いた水の流れ（エアレーション・滝の着水点。AquaCurrent）：体が大きいほど受けにくく、接地中は脚で踏ん張って
+        //   横は弱く・縦は受けない。上昇流で成体が水面まで持ち上がらない：沈む強さが上昇流の寄せる強さよりずっと大きい）
+        const open = !!fl.open, grip = open && this.grounded && !this.swimming;
+        const kf = 1 - Math.exp(-fl.k * (open ? (grip ? 0.22 : 1) * Math.min(1.4, 0.24 / Math.max(0.12, this.radius)) : 1) * dt);
         this.vx += (fl.vx - this.vx) * kf;
         this.vz += (fl.vz - this.vz) * kf;
-        if (ride || Math.abs(fl.vy) > 0.05) this.vy += (fl.vy - this.vy) * kf;
+        if (!grip && (ride || Math.abs(fl.vy) > 0.05)) this.vy += (fl.vy - this.vy) * kf;
       }
 
       // 上へ掘っている穴を登る：掘っている間、スティックの水平の向きが掘る方位に近ければ（移動の向きは変えない）、
