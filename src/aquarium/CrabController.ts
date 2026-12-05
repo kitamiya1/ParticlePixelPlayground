@@ -275,6 +275,23 @@ const CLIMB_STUCK_T = 0.3;
 const GRAB_COOLDOWN = 0.6;
 const CLIMB_GRAB_T = 0.1;
 const CLIMB_INTO = 0.35;
+/** 張り付いてから、体の中心の面がまだ急なら床へ戻らない時間（秒。exitTooSoon） */
+const CLIMB_EXIT_HOLD = 0.4;
+
+/**
+ * 引っ掛かりの診断（2026-12-05）：移動入力があるのに、入力の向きへ進むはずの量の 25% 未満しか進めない状態が t 秒続いたら、
+ * on のとき（開発者モード。main が決める）その場の状態を CrabController.stuckLog に記録する（最大 max 件。不具合報告の JSON に入る）。
+ * extra = main が足す情報（歩き方・鋏の把持・描画の上限・区画の詳細度など）。切のときは数を足すだけで、地形を測らない
+ */
+export const STUCK_DIAG: { on: boolean; t: number; max: number; extra: (() => Record<string, unknown>) | null } = { on: false, t: 0.6, max: 10, extra: null };
+
+/** 引っ掛かりの記録 1 件（captureStuck） */
+export interface StuckRecord {
+  why: 'auto' | 'manual';
+  /** 推定：wall = 登れない壁（ガラス・管など）・step = 越えられない高さの段・climb = 壁登り中・air = 空中 / 水中・unknown = 見た目に障害物が無い（疑わしい） */
+  likely: 'wall' | 'step' | 'climb' | 'air' | 'unknown';
+  [k: string]: unknown;
+}
 const CLIMB_SPEED = 1.6;
 /**
  * 天井歩きの安定化（2026-11-26、iPhone の実機の報告「小さな出っ張りで意図せず裏返る」から）：
@@ -408,10 +425,27 @@ export class CrabController {
   private grabT = 0;
   private grabWait = 0;
   private stuckT = 0;
+  /** 張り付いてからの時間（exitTooSoon） */
+  private climbAge = 0;
   /** 張り出しの下から跳んで離れた直後の、移動入力で水平の速さを変えない残り時間（縁の下へ引き戻されない） */
   private hopT = 0;
   /** 歩いていて、押している向きへ進めない時間（縁の下のくぼみから回り込む） */
   private pushT = 0;
+  /**
+   * 移動の診断（引っ掛かり。2026-12-05。STUCK_DIAG）：md = このフレームの刻みの合計（入力の向きへ進むはずの量・進んだ量・押し戻し・
+   * 段の乗り越え・吸着・登れない壁・縁で止めた・水の流れ）、ep = 進めない状態が続いている間の合計。数を足すだけ（毎フレーム軽い）
+   */
+  private readonly md = { exp: 0, prog: 0, pushes: 0, push: 0, pushN: [0, 0, 0], minD: Infinity, snap: 0, stepUps: 0, wall: 0, guard: 0, flow: [0, 0, 0], dir: [0, 0], mag: 0, run: false, want: 0 };
+  private readonly ep = { t: 0, exp: 0, prog: 0, pushes: 0, push: 0, pushN: [0, 0, 0], minD: Infinity, snap: 0, stepUps: 0, wall: 0, guard: 0 };
+  /** 移動入力があるのに進めない状態が続いている時間（秒）と、この間に記録したか・記録した回数（診断の切 / 入に関わらず数える） */
+  private blockT = 0;
+  private blockLogged = false;
+  blockCount = 0;
+  /** 引っ掛かりの記録（新しい順ではなく起きた順。STUCK_DIAG.max 件まで） */
+  readonly stuckLog: StuckRecord[] = [];
+  get blockedFor(): number {
+    return this.blockT;
+  }
   /** 張り出しの縁を回り込んでいる途中（折れ線の道・進んだ距離・全長・回り込んだ先の面の法線） */
   /** （崖を降り始める道は、速さ sp と、始めの面の向き n0 → 着いた所の面の向き n を道の進み具合に合わせて回す） */
   /** （接地主導では、道の進み具合を、道の先の面に掛かった脚の数で止める：hold / creep は xfer と同じ） */
@@ -601,6 +635,7 @@ export class CrabController {
     this.xferCool = Math.max(0, this.xferCool - dt);
     if (inp.lead) this.updateSurf(inp.support ?? null, dt);
     for (let i = 0; i < steps; i++) this.step(h, inp, i === 0);
+    this.trackBlocked(dt);
     if (!this.hintSeen) this.faceHint = null;
     else if (this.faceHint) this.faceHint.t += dt;
     // 掘った・盛った砂の量を測る処理を少し進める（1 フレームに MEASURE_MS まで。スマホでも画面を止めない）
@@ -626,6 +661,118 @@ export class CrabController {
       if (this.digPitch !== 0) this.digPitch *= Math.exp(-dt * 6);
       this.digWhiff *= Math.exp(-dt * 8);
     }
+  }
+
+  /** 最後に歩こうとした入力（引っ掛かりの記録用：向き・倒し量・走る・進みたい速さ・時刻）と、最後に受けた水の流れ */
+  private readonly lastMove = { dir: [0, 0], mag: 0, run: false, want: 0, t: -1 };
+  private readonly lastFlow = [0, 0, 0];
+
+  /**
+   * 移動の診断（STUCK_DIAG）：このフレームに入力の向きへ進んだ量が、進むはずの量の 25% 未満なら「進めない」を数え、STUCK_DIAG.t 秒
+   * 続いたら 1 回記録する（壁登り・遊泳・転倒・引っ張っている間・接地も接触もしていない間は数えない）。数を足すだけ（地形は測らない）
+   */
+  private trackBlocked(dt: number) {
+    const md = this.md, ep = this.ep;
+    if (md.exp > 0) {
+      const L = this.lastMove;
+      L.dir[0] = md.dir[0];
+      L.dir[1] = md.dir[1];
+      L.mag = md.mag;
+      L.run = md.run;
+      L.want = md.want;
+      L.t = this.clock;
+    }
+    if (md.flow[2] > 0) for (let i = 0; i < 3; i++) this.lastFlow[i] = md.flow[i];
+    const counts = md.exp > 1e-5 && (this.grounded || md.pushes > 0) && !this.climbing && !this.swimming && this.tumbleT <= 0 && !this.pulling;
+    if (counts && md.prog < 0.25 * md.exp) {
+      this.blockT += dt;
+      ep.t += dt;
+      ep.exp += md.exp;
+      ep.prog += md.prog;
+      ep.pushes += md.pushes;
+      ep.push += md.push;
+      if (md.pushes > 0) for (let i = 0; i < 3; i++) ep.pushN[i] = md.pushN[i];
+      ep.minD = Math.min(ep.minD, md.minD);
+      ep.snap += md.snap;
+      ep.stepUps += md.stepUps;
+      ep.wall += md.wall;
+      ep.guard += md.guard;
+      if (this.blockT >= STUCK_DIAG.t && !this.blockLogged) {
+        this.blockLogged = true;
+        this.blockCount++;
+        if (STUCK_DIAG.on && !this.npc) this.captureStuck('auto');
+      }
+    } else if (this.blockT > 0) {
+      this.blockT = 0;
+      this.blockLogged = false;
+      ep.t = ep.exp = ep.prog = ep.pushes = ep.push = ep.snap = ep.stepUps = ep.wall = ep.guard = 0;
+      ep.minD = Infinity;
+    }
+    md.exp = md.prog = md.pushes = md.push = md.snap = md.stepUps = md.wall = md.guard = 0;
+    md.minD = Infinity;
+    md.flow[2] = 0;
+  }
+
+  /**
+   * 引っ掛かりの記録（STUCK_DIAG。why = 'auto'：進めない状態が続いた / 'manual'：開発用設定ボードの「テスト」から）。
+   * 位置・向き・体の大きさ・入力・接地 / 壁登りの状態・体の中心と入力の向きの少し先での当たり判定の部品ごとの距離（AquariumWorld.contactParts）と
+   * 面の向き・前の上面の高さの差（越えられる段の高さと比べる）・進めない間の押し戻し / 段の乗り越え / 吸着 / 登れない壁の回数・水の流れ・
+   * 掘った / 盛った砂の数と距離・main が足す情報（STUCK_DIAG.extra）。likely = 推定の原因（StuckRecord）
+   */
+  captureStuck(why: 'auto' | 'manual'): StuckRecord {
+    const w = this.world, r = this.radius, cy = this.y + r, ep = this.ep, L = this.lastMove;
+    const r3 = (v: number) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
+    const v3 = (a: readonly number[]) => a.map(r3);
+    // 向き：最後に歩こうとした入力（無ければ体の向き）
+    let ux = L.dir[0], uz = L.dir[1];
+    if (L.t < 0 || Math.hypot(ux, uz) < 0.5) {
+      ux = Math.sin(this.heading);
+      uz = Math.cos(this.heading);
+    }
+    const stepH = STEP_TUNE.height * r * GROWTH_MUL.step * LIMB_MUL.step;
+    const ax = this.x + ux * r * 0.25, az = this.z + uz * r * 0.25;
+    const fx = this.x + ux * (r + 0.15), fz = this.z + uz * (r + 0.15);
+    const rise = w.contactSurfaceBelow(fx, this.y + 1.2, fz) - this.y;
+    const likely: StuckRecord['likely'] = this.climbing ? 'climb' : this.wallBlocked || ep.wall > 0 ? 'wall' : !this.grounded && ep.pushes === 0 ? 'air' : rise > stepH + 0.01 ? 'step' : 'unknown';
+    const rec: StuckRecord = {
+      why,
+      likely,
+      t: r3(this.clock),
+      blockedFor: r3(this.blockT),
+      pos: v3([this.x, this.y, this.z]),
+      heading: r3(this.heading),
+      radius: r3(r),
+      region: this.region,
+      state: this.state,
+      grounded: this.grounded,
+      climbing: this.climbing,
+      swimming: this.swimming,
+      digging: this.digging,
+      slowWalk: this.slowWalk,
+      pulling: this.pulling,
+      tumble: r3(this.tumbleT),
+      wallBlocked: this.wallBlocked,
+      input: { dir: v3([ux, uz]), mag: r3(L.mag), run: L.run, wantSpeed: r3(L.want), secondsAgo: L.t < 0 ? null : r3(this.clock - L.t) },
+      vel: v3([this.vx, this.vy, this.vz]),
+      speed: r3(this.speed),
+      groundN: v3(this.groundN),
+      episode: {
+        t: r3(ep.t), progress: ep.exp > 0 ? r3(ep.prog / ep.exp) : null, moved: r3(ep.prog), expected: r3(ep.exp),
+        pushes: ep.pushes, push: r3(ep.push), lastPushN: v3(ep.pushN), minContact: r3(ep.minD), snapDown: r3(ep.snap), stepUps: ep.stepUps, wallFrames: ep.wall, edgeGuards: ep.guard,
+      },
+      flow: v3(this.lastFlow),
+      center: { d: r3(w.contactSolid(this.x, cy, this.z)), n: v3(w.contactNormal(this.x, cy, this.z)), climbD: r3(w.climbSolid(this.x, cy, this.z)), parts: w.contactParts(this.x, cy, this.z) },
+      ahead: {
+        at: v3([ax, cy, az]), d: r3(w.contactSolid(ax, cy, az)), n: v3(w.contactNormal(ax, cy, az)), climbN: v3(w.climbNormal(ax, cy, az)), parts: w.contactParts(ax, cy, az),
+        rise: r3(rise), stepH: r3(stepH), material: w.surfaceMaterial(ax + ux * r, cy, az + uz * r),
+      },
+      below: { gap: r3(this.y - w.contactSurfaceBelow(this.x, cy, this.z)), material: w.surfaceMaterial(this.x, this.y - 0.05, this.z) },
+      dig: { prims: w.dig.count, uncommitted: w.dig.uncommitted, carve: r3(w.dig.carve(this.x, cy, this.z)), fill: r3(w.dig.fillDist(this.x, cy, this.z)) },
+      ...(STUCK_DIAG.extra ? { game: STUCK_DIAG.extra() } : {}),
+    };
+    this.stuckLog.push(rec);
+    if (this.stuckLog.length > STUCK_DIAG.max) this.stuckLog.shift();
+    return rec;
   }
 
   /** 掘るボタンを押していて、掘れる状態か（step が決める） */
@@ -974,6 +1121,8 @@ export class CrabController {
     // 移動と当たり判定（壁に張り付いている間は climbMove。重力・浮力・水流は効かない）
     const wasGrounded = this.grounded;
     let px: number, py: number, pz: number;
+    /** 移動の診断：入力の向きへ進みたい速さ（壁登り・空中以外の歩き。STUCK_DIAG） */
+    let want = 0;
     if (this.climbing) {
       this.ledge = null;
       this.slowWalk = false;
@@ -1008,6 +1157,7 @@ export class CrabController {
       // 接地 IK：脚が追いつかない間は遅く（地上だけ。泳いでいる・空中では使わない）
       if (inp.support && this.grounded && !this.swimming) maxSpeed *= inp.support.speed;
       let tvx = mx * maxSpeed, tvz = mz * maxSpeed;
+      if (hasInput) want = maxSpeed * mag;
       const dashing = this.dashT > 0 && !digging;
       if (dashing) {
         tvx = this.dashV[0];
@@ -1042,6 +1192,7 @@ export class CrabController {
         }
       }
       if (!this.wallBlocked) this.wallInto = 0;
+      else this.md.wall++;
       // 入力が無いとき：地上ではすぐ止まり、水中・空中ではゆっくり減速する
       const k = 1 - Math.exp(-(dashing ? 30 : hasInput ? accel : this.grounded ? CRAB_TUNE.stop : lerp(0.6, 2.2, s)) * dt);
       if (this.hopT > 0 && !this.grounded) this.hopT -= dt;
@@ -1111,6 +1262,9 @@ export class CrabController {
         const kf = 1 - Math.exp(-fl.k * (open ? (grip ? 0.22 : 1) * Math.min(1.4, 0.24 / Math.max(0.12, this.radius)) : 1) * dt);
         this.vx += (fl.vx - this.vx) * kf;
         this.vz += (fl.vz - this.vz) * kf;
+        this.md.flow[0] = fl.vx;
+        this.md.flow[1] = fl.vz;
+        this.md.flow[2] = fl.k;
         if (!grip && (ride || Math.abs(fl.vy) > 0.05)) this.vy += (fl.vy - this.vy) * kf;
       }
 
@@ -1156,6 +1310,7 @@ export class CrabController {
           if (this.vy > 0) this.vy = 0;
           this.wallHoldT = 0;
           this.stepUps++;
+          this.md.stepUps++;
         }
       }
       // 歩いていて床と高い壁の隅へ押し付けている（2026-12-03）：隅では距離の勾配（数値微分）が床と壁の間の斜め上を向き、
@@ -1184,6 +1339,13 @@ export class CrabController {
         const R = GROWTH_MUL.squeeze > 0 && (n[1] < 0.5 || ride || w.contactSolid(px, py - this.radius * 0.9, pz) > 0.06) ? this.radius * (1 - GROWTH_MUL.squeeze) : this.radius;
         if (d >= R) break;
         const push = R - d;
+        const md = this.md;
+        md.pushes++;
+        md.push += push;
+        md.pushN[0] = n[0];
+        md.pushN[1] = n[1];
+        md.pushN[2] = n[2];
+        if (d < md.minD) md.minD = d;
         px += n[0] * push;
         py += n[1] * push;
         pz += n[2] * push;
@@ -1228,6 +1390,7 @@ export class CrabController {
         const held = !!this.ledge && !this.ledge.stepOff && t > 0.06;
         if (nf && nf[1] > floorNY && !held) {
           py -= t;
+          this.md.snap += t;
           this.grounded = true;
           const n = w.contactNormal(px, py - this.radius * 0.5, pz);
           if (n[1] > floorNY) this.groundN.splice(0, 3, ...n);
@@ -1279,6 +1442,7 @@ export class CrabController {
         const g = this.edgeGuard(px, py, pz, ride);
         if (g) {
           px = g[0];
+          this.md.guard++;
           py = g[1];
           pz = g[2];
         }
@@ -1338,6 +1502,17 @@ export class CrabController {
     pz = clamp(pz, ROOM.minZ + this.radius, ROOM.maxZ - this.radius);
     py = clamp(py, ROOM.floorY + this.radius, ROOM.ceilY - this.radius);
     this.region = w.regionAt(px, py, pz);
+    // 移動の診断：入力の向きへ進むはずの量と進んだ量（STUCK_DIAG。update が進めない状態の続きを数える）
+    if (want > 0) {
+      const md = this.md, ux = dx / mag, uz = dz / mag;
+      md.exp += want * dt;
+      md.prog += (px - this.x) * ux + (pz - this.z) * uz;
+      md.dir[0] = ux;
+      md.dir[1] = uz;
+      md.mag = mag;
+      md.run = !!inp.run;
+      md.want = want;
+    }
 
     // 実際に動いた量から水平の速さを再計算（壁に当たった時に足踏みしない）
     const mvx = (px - this.x) / Math.max(dt, 1e-4);
@@ -1881,6 +2056,7 @@ export class CrabController {
    */
   private beginClimb(n: readonly number[], cameraYaw: number) {
     this.grabT = 0;
+    this.climbAge = 0;
     // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
     if (!LIMB_MUL.canClimb) return;
     this.stuckT = 0;
@@ -2234,6 +2410,7 @@ export class CrabController {
    * - 押しても進めないまま CLIMB_STUCK_T 経ったら、縁を回り込む道（findMantle）を探す（継ぎ目の棚の段など）。
    */
   private climbMove(dt: number, inp: CrabInput, hasInput: boolean, s: number, cy: number): [number, number, number] {
+    this.climbAge += dt;
     const w = this.world;
     const n = this.climbN;
     // 接地主導：面の移りの途中（床 → 壁・壁 → 天井）
@@ -2426,7 +2603,7 @@ export class CrabController {
       this.climbStats.blocked++;
       const path = this.findMantle(px, py, pz, n);
       if (path) this.startMantle(path);
-    } else if (m[1] > CLIMB_EXIT_NY && this.exitOk(inp, dt)) {
+    } else if (m[1] > CLIMB_EXIT_NY && (inp.lead || !this.exitTooSoon(px, py, pz)) && this.exitOk(inp, dt)) {
       // 床とみなせる面へ来た：歩きへ戻る
       this.releaseClimb('exits');
       this.grounded = true;
@@ -2473,6 +2650,15 @@ export class CrabController {
    * 歩きへ戻ってよいか（接地主導：体の面だけでなく、足先の組の面も床（法線の y > 0.5）になってから。凸の角を越えて上の床へ出るとき、
    * 脚がまだ壁にある間は張り付いたまま。0.5 秒待っても足先の面が床にならなければ戻る）
    */
+  /**
+   * 張り付いた直後（CLIMB_EXIT_HOLD 秒）で、体の中心で触れている登れる面がまだ床とみなせない急な面なら、平均した面の向き（6 点）が
+   * 床でも床へ戻らない（2026-12-05）：床と流木・岩の側面（約 57〜60°）の隅で張り付くと、平均に足元の床が混ざって床へ戻り、
+   * また張り付く、を 0.12 秒ごとに繰り返して、登れも歩けもしなかった（従来の歩き方だけで使う。接地主導は exitOk が脚で決める）
+   */
+  private exitTooSoon(px: number, py: number, pz: number): boolean {
+    return this.climbAge < CLIMB_EXIT_HOLD && this.world.climbNormal(px, py, pz)[1] <= 0.55;
+  }
+
   private exitOk(inp: CrabInput, dt: number): boolean {
     const S = inp.support;
     if (!inp.lead || !S || (S.fnN ?? 0) < 4 || !S.fn || S.fn[1] > 0.5 || this.exitWait > 0.5) {
