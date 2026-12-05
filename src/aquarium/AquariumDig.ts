@@ -155,6 +155,14 @@ export interface FillEnv {
 
 /** 近くに空洞が無いときの下限（区画への登録の余白と同じ） */
 const PAD = 0.45;
+/**
+ * 盛った砂山の区画への登録の余白（2026-12-05）。盛った層は元の砂と smin（FILL.blendK）でなじませるので、地表から体の半径ほど
+ * 離れた所（カニの球の中心・カメラ）の値は、砂山から PAD より遠くても変わる。区画の一覧に入っていない砂山は区画の境目で急に
+ * 効かなくなり、見えない段になる：余白を広げ、地表からこの値 − (FILL.blendK + DIG.unionK / 2) まで（約 0.55）の値が続くようにする
+ */
+const FILL_PAD = 0.87;
+/** 盛った層の始めの値（近くに砂山が無い） */
+const FILL_NONE = 1e3;
 /** 打ち切り（clip）を調べるのは空洞の値がこれより小さい所だけ */
 const CLIP_NEAR = 0.4;
 /**
@@ -519,9 +527,11 @@ export class DigField {
    * 砂（底床）の距離 d に、区画の一覧 list の編集を層の順に当てる（AquariumDig の先頭の説明）。
    * 掘った層：空洞の値（ガラスの内側の面から GLASS_ROW より近い所は面から GLASS_ROW の所の値を GLASS_SLOPE で下げる。
    * 角では両方の面から。ガラスの外へは glassClip で打ち切る）を carveSand で当てる。層の物がこの版にまだ無くても
-   * PAD で当てる（従来の cut と同じ値にする）。盛った層：盛った砂の値（打ち切りの外だけ）を smin で足す（この版に無ければ何もしない）
+   * PAD で当てる（従来の cut と同じ値にする）。盛った層：盛った砂の値（打ち切りの外だけ）を smin で足す（この版に無ければ何もしない）。
+   * exactFill = false（三角形にするとき）：盛った層も外接箱から 0.3 より遠い砂山は箱までの距離で済ませる（地表から 0.08 以内の値は
+   * exactFill = true と同じ＝見た目の面は当たり判定と同じ。それより上の値の続き方は当たり判定（cut）だけが要る）
    */
-  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[]): number {
+  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true): number {
     const V = this.arr(view), P = this.prims;
     const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
     const nearGlass = e < GLASS_ROW;
@@ -533,14 +543,22 @@ export class DigField {
       const head = P[list[i]];
       const L = head.layer, fill = head.fill;
       const px = fill ? x : qx, pz = fill ? z : qz;
-      let u = PAD, any = false;
+      // 外接箱までの距離（下限）で済ませてよい遠さ（2 乗）。掘った層は 0.3（地表より上では値が変わらない）。
+      // 盛った層は smin(d, u, FILL.blendK) が u < d + blendK（層の中の unionK のなじませの分も見込む）まで効くので、それより近い
+      // 砂山は正確に測る（2026-12-05：以前は盛った層も 0.3 で下限に替えていた。地表では同じ値だが、体の半径ほど上（カニの球の
+      // 中心）では値が外接箱から 0.3 の所で跳び、見た目に何も無い所に越えられない段ができて、カニが進めなくなっていた）
+      const reach = fill && exactFill ? d + FILL.blendK + DIG.unionK * 0.5 : 0;
+      const far2 = reach > 0.3 ? reach * reach : 0.09;
+      // （盛った層の始めの値は「無い」= 遠く。PAD から始めると、地表から 0.25 より上で元の砂と PAD がなじみ、層が区画の一覧に
+      //   入っている所だけ値が下がる）
+      let u = fill ? FILL_NONE : PAD, any = false;
       for (; i < list.length && P[list[i]].layer === L; i++) {
         const p = V[list[i]];
         if (!p) continue;
         any = true;
         const b2 = boxDist2(p.min, p.max, px, y, pz);
         // 外接箱から離れていれば箱までの距離（下限）で十分（つなぎの丸みが届かない）。今の u 以上なら何も変わらない
-        if (b2 > 0.09) {
+        if (b2 > far2) {
           if (u > 0 && b2 < u * u) u = Math.sqrt(b2);
         } else u = smin(u, fill ? fillDist(p, px, y, pz) : primDist(p, px, y, pz), DIG.unionK);
       }
@@ -569,7 +587,8 @@ export class DigField {
   }
 
   /**
-   * 区画を三角形にするときの値（buildDigChunk の Surface Nets 用）。符号と、表面のすぐ近く（|値| < 0.25）の値は cut と同じ。
+   * 区画を三角形にするときの値（buildDigChunk の Surface Nets 用）。符号と、表面のすぐ近く（|値| < 0.25）の値は cut と同じ
+   * （盛った砂山の近くは、表面から 0.08 より上で cut より少しだけ小さいことがある：compose の exactFill）。
    * 表面から離れた所は cut の代わりに砂の距離 d をそのまま返し、4×4×4 のブロックをまとめて飛ばせるようにする：
    * - 地表より 0.25 以上上：cut ≥ d（smax は max 以上）なので符号は同じ
    * - 近くに空洞が無い（carve が PAD = 空洞まで PAD 以上）深い砂：cut は −PAD 付近に張り付き（|値| < 飛ばす閾値）、
@@ -582,7 +601,7 @@ export class DigField {
     if (this.prims.length === 0) return d;
     const list = this.cells[id];
     if (list.length === 0) return d;
-    const v = this.compose(d, x, y, z, view, list);
+    const v = this.compose(d, x, y, z, view, list, false);
     // 近くに空洞が無い深い砂：盛った砂は値を下げるだけなので、符号は d と同じ
     if (!this.carveNear && d < -0.6) return d;
     return v;
@@ -1023,7 +1042,8 @@ export class DigField {
    */
   private register(id: number) {
     const p = this.prims[id];
-    const i0 = this.ci(p.min[0] - PAD), i1 = this.ci(p.max[0] + PAD), j0 = this.cj(p.min[2] - PAD), j1 = this.cj(p.max[2] + PAD);
+    const m = p.fill ? FILL_PAD : PAD;
+    const i0 = this.ci(p.min[0] - m), i1 = this.ci(p.max[0] + m), j0 = this.cj(p.min[2] - m), j1 = this.cj(p.max[2] + m);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const cid = j * this.ncx + i;
       const list = this.cells[cid];

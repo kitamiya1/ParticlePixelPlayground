@@ -724,6 +724,34 @@ export class AquariumWorld {
     return gradient((a, b, c) => this.contactSolid(a, b, c), x, y, z);
   }
 
+  /**
+   * contactSolid の部品ごとの距離（引っ掛かりの診断・不具合報告用。2026-12-05）：near より近い物だけ（m、小数 3 桁）。
+   * sand = 底砂と掘った・盛った砂（当たり判定の版 'live'）、sandBase = 編集の前の高さ場、sandLatest = まだ見た目に入っていない編集まで、
+   * rock:名前・wood:名前 = 岩・流木、box = 動く箱（積み木・エアストーン）。重い（岩・流木をすべて測る）ので毎フレームは使わない
+   */
+  contactParts(x: number, y: number, z: number, near = 0.6): Record<string, number> {
+    const S = this.stand, out: Record<string, number> = {};
+    const add = (k: string, v: number) => {
+      if (v < near) out[k] = Math.round(v * 1000) / 1000;
+    };
+    add('deck', S.deck(x, y, z));
+    add('glass', S.glassSolid(x, y, z));
+    add('acrylic', S.acrylicSolid(x, y, z));
+    add('opaque', S.opaqueSolid(x, y, z));
+    add('pipe', S.pipeWalls(x, y, z));
+    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) {
+      const base = (y - this.groundAt(x, z)) * this.groundNormal(x, z)[1];
+      add('sandBase', base);
+      add('sand', this.dig.cut(base, x, y, z, 'live'));
+      add('sandLatest', this.dig.cut(base, x, y, z, 'latest'));
+      for (const r of this.rocks) add(`rock:${r.name}`, r.sdf(x, y, z));
+      for (const wd of this.woods) add(`wood:${wd.name}`, wd.sdf(x, y, z));
+    }
+    if (this.dyn) add('box', this.dyn.dist(x, y, z));
+    add('contact', this.contactSolid(x, y, z));
+    return out;
+  }
+
   // ---------------- 壁登り（登れる面だけの距離関数） ----------------
 
   /**

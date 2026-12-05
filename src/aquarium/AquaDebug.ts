@@ -21,7 +21,7 @@ import { SAND_STATS, sandFillEnv, sandFlowRef } from './AquaSand';
 import { STIR_STATS, stir } from './AquaStir';
 import { DEBUG_EXTRA } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
-import { CRAB_STATE_LABEL, type CrabController } from './CrabController';
+import { CRAB_STATE_LABEL, STUCK_DIAG, type CrabController, type StuckRecord } from './CrabController';
 import { loadCases, loadPlan, loadStop, type LoadOptions } from './AquaLoadCompare';
 import type { CrabRig } from './CrabRig';
 
@@ -228,6 +228,9 @@ export const SPAWN_DEFS: SpawnDef[] = [
   },
 ];
 
+/** 引っ掛かりの記録の推定の表示名 */
+const STUCK_LABEL: Record<StuckRecord['likely'], string> = { wall: '登れない壁', step: '越えられない段', climb: '壁登り中', air: '空中', unknown: '障害物が見当たらない' };
+
 /** 直近の操作入力と内部状態（10 回 / 秒・最大 300 件 = 30 秒） */
 export class DebugLog {
   private readonly buf: unknown[][] = [];
@@ -372,6 +375,12 @@ export class DebugTools {
       <h4 class="dbg-h">リセット（確認あり）</h4>
       <div class="db-bar"><button type="button" data-d="rcrab">カニを開始地点へ</button><button type="button" data-d="rprops">物を置いた所へ戻す</button><button type="button" data-d="rterrain">地形を最後の保存へ戻す</button></div>
       <div class="dbg-save db-note"></div>
+      <h4 class="dbg-h">引っ掛かりの記録</h4>
+      <div class="db-bar"><button type="button" data-d="stuck">いまの状態を記録</button><button type="button" data-d="stuckcopy">記録をコピー</button><button type="button" data-d="stuckclear">記録を消す</button></div>
+      <div class="dbg-stuck db-note"></div>
+      <p class="db-note">移動の入力があるのに ${STUCK_DIAG.t} 秒進めないと自動で記録する（最大 ${STUCK_DIAG.max} 件）。引っ掛かった所でボードを開いて「いまの状態を記録」でも残せる。
+      記録は「入出力」の不具合報告の JSON（state.stuck）に入る：位置・向き・体の大きさ・歩き方・入力・接地 / 壁登り・当たり判定の部品ごとの距離と面の向き（体の中心と進む向きの少し先）・
+      前の段の高さ・押し戻し / 段の乗り越え / 吸着の回数・水の流れ・鋏の把持。推定（likely）：wall = 登れない壁・step = 越えられない段・climb = 壁登り中・air = 空中・unknown = 障害物が見当たらない（疑わしい）</p>
       <h4 class="dbg-h">負荷の比較</h4>
       <div class="dbg-lcases">${loadCaseHtml()}</div>
       <div class="db-bar"><label>慣らし <select class="dbg-lwarm"><option value="2">2 秒</option><option value="3" selected>3 秒</option><option value="5">5 秒</option></select></label>
@@ -456,6 +465,12 @@ export class DebugTools {
         for (const cb of el.querySelectorAll<HTMLInputElement>('.dbg-lcases input')) cb.checked = ids.includes(cb.value);
         estimate();
       } else if (a === 'loadcopy') void navigator.clipboard?.writeText(q<HTMLPreElement>('.dbg-load').textContent ?? '').then(() => C.toast('コピーしました'));
+      else if (a === 'stuck') {
+        const r = C.crab.captureStuck('manual');
+        this.log.event(this.time(), `stuck ${r.likely}`);
+        C.toast(`いまの移動の状態を記録しました（推定：${STUCK_LABEL[r.likely]}）`);
+      } else if (a === 'stuckcopy') void navigator.clipboard?.writeText(JSON.stringify(C.crab.stuckLog, null, 1)).then(() => C.toast('引っ掛かりの記録をコピーしました'));
+      else if (a === 'stuckclear') C.crab.stuckLog.length = 0;
       else if (a === 'rterrain') confirmDo('保存せずに読み込み直し、地形（と最後の保存より後の進捗すべて）を最後の保存の状態へ戻しますか？', () => C.reloadNoSave());
       else if (a.startsWith('rm')) {
         const s = this.spawned[Number(a.slice(2))];
@@ -484,6 +499,11 @@ export class DebugTools {
     if (list.innerHTML !== html) list.innerHTML = html;
     const sv = this.c.saveStopped();
     el.querySelector('.dbg-save')!.textContent = sv ? `自動保存を停止中：${sv}` : '';
+    const cr = this.c.crab, L = cr.stuckLog, last = L[L.length - 1];
+    const pos = last?.pos as number[] | undefined;
+    const st = `進めなかった回数 ${cr.blockCount}・記録 ${L.length} 件${cr.blockedFor > 0 ? `・いま進めない ${cr.blockedFor.toFixed(1)} 秒` : ''}${last && pos ? `・最新：${STUCK_LABEL[last.likely]}（${pos[0]}, ${pos[2]}・${last.why === 'auto' ? '自動' : '手動'}）` : ''}`;
+    const se = el.querySelector('.dbg-stuck')!;
+    if (se.textContent !== st) se.textContent = st;
   }
 }
 
@@ -749,6 +769,7 @@ export class DebugOverlay {
       `向き ${((cr.heading * 180) / Math.PI).toFixed(0)}°`,
       `状態 ${CRAB_STATE_LABEL[cr.state] ?? cr.state}${cr.grounded ? '・接地' : '・空中'}${cr.climbing ? '・壁 / 天井' : ''}${this.c.focusOn() ? '・集中モード' : ''}`,
       `道具 ${cr.tool === 'fill' ? '盛る' : '掘る'}・手持ちの砂 ${cr.sandHeld.toFixed(2)}${this.c.paused() ? '・一時停止中' : ''}`,
+      `進めない ${cr.blockedFor > 0 ? `${cr.blockedFor.toFixed(1)} 秒` : '—'}（これまで ${cr.blockCount} 回・記録 ${cr.stuckLog.length} 件）`,
     ];
     g.font = '12px ui-monospace, monospace';
     const w = Math.max(...lines.map((l) => g.measureText(l).width)) + 14;

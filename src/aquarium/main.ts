@@ -30,7 +30,7 @@ import { AquariumRenderer } from './AquariumRenderer';
 import { buildSpots, DiscoveryTracker, type Spot } from './AquariumSpots';
 import { AquariumWorld, SPIRE_TOP } from './AquariumWorld';
 import { CABINET, POWER_STRIP, RACK, REGION_LABEL, SUMP } from './AquariumStand';
-import { CRAB_STATE_LABEL, CrabController, FILL_BLOCK_LABEL } from './CrabController';
+import { CRAB_STATE_LABEL, CrabController, FILL_BLOCK_LABEL, STUCK_DIAG } from './CrabController';
 import { DIG, DIG_MATERIAL_LABEL, diggable, SAND } from './AquariumDig';
 import { CrabRig } from './CrabRig';
 import { ROOM } from './AquariumStand';
@@ -2991,6 +2991,14 @@ async function boot() {
   const dbgTools = devOn ? new DebugTools(dbgCtx) : null;
   const dbgOverlay = devOn ? new DebugOverlay(dbgCtx) : null;
   if (dbgTools) dbgTools.time = () => time;
+  // 引っ掛かりの診断（CrabController.STUCK_DIAG）：開発者モードだけ、進めない状態が続いたら記録する。記録に足すゲームの情報
+  // （歩き方・鋏の把持・集中モード・描画の上限・自動の画質・区画と詳細度（AquaScale）・水槽の外の場所）
+  STUCK_DIAG.on = devOn;
+  if (devOn) STUCK_DIAG.extra = () => ({
+    gait: rig.gait, focus: focus.on, touch,
+    clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
+    enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
+  });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({
@@ -3046,6 +3054,8 @@ async function boot() {
           debug: { paused: dbgPaused, saveStopped: dbgSaveStop, spawned: dbgTools?.spawned.map((s) => s.label) ?? [] },
           // 直近の操作入力と内部状態（10 回 / 秒・30 秒分。cols の順の配列）とボードの操作
           debugLog: dbgTools?.log.dump() ?? null,
+          // 引っ掛かりの記録（移動入力があるのに進めない状態が続いた・ボードの「テスト」で記録した。CrabController.captureStuck）
+          stuck: { count: crab.blockCount, blockedFor: crab.blockedFor, log: crab.stuckLog },
         }),
         perfInfo: () => {
           const c = view.renderer.domElement, P = view.pipeline, SS = SCALE_STATS;
