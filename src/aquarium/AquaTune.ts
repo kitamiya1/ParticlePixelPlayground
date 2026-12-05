@@ -7,6 +7,7 @@
 // 新しい機能・生き物を足すとき：その機能のモジュールに `export const XXX_TUNE = { ... }` を置いて毎フレーム読み、
 // register() の中で `P.bind(XXX_TUNE, 'xxx', { 名前: { label, cat, min, max, unit, desc } })` を 1 行ずつ足す（範囲は物理が壊れない所まで）。
 
+import { SCALE } from './AquaScale';
 import type { DevParams, ParamSpec } from '../dev/DevParams';
 import { TOUCH_TUNE } from '../ui/TouchControls';
 import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
@@ -92,7 +93,8 @@ export function registerCrabModelTunables(P: DevParams, model: { kind: number; l
  * - postLow：輪郭・ディザ・減色を低解像度の画素ごとに 1 回だけ計算する（切 = 変更前の画面の画素ごと。比較用。絵は同じ）
  * - dprCap：画面へ出す解像度の上限（端末の画素倍率の頭打ち）・pixelScale：ドットの大きさ（画面の px）
  * - surfelDensity：水草・葉の円盤の量（0.3〜1。少ないほど 1 枚を大きく）・fx：水中の効果（0〜2）・particles：泡の量
- * - lifeLod：遠くの小魚の更新を間引く距離（m。0 = 間引かない）・autoQuality：重いときに自動で画質を下げる
+ * - lifeLod：遠くの生き物の更新を間引く距離（m。0 = 間引かない。AquaScale.SIM の近く。遠くはその 2 倍）・autoQuality：重いときに自動で画質を下げる
+ * - autoMax・autoTarget：自動の画質の下限（段の数）と目標の FPS・lodBias：遠くを粗く描く許容の倍率（AquaScale）
  * - pebbleDensity：景色の小石の量（1 = 変更前の約 520 個）
  * - perfHud：画面の左下に FPS・フレーム時間を小さく出す
  */
@@ -105,6 +107,11 @@ export const RUNTIME = {
   particles: 1,
   lifeLod: 0,
   autoQuality: true,
+  /** 自動の画質で下げてよい段の数（0〜6。使う人が決める下限）・目標の FPS（0 = 描画の上限） */
+  autoMax: 6,
+  autoTarget: 0,
+  /** 遠くを粗く描く許容の倍率（AquaScale.SCALE.bias の基準。自動の画質がさらに掛ける） */
+  lodBias: 1,
   pebbleDensity: 0.2,
   perfHud: false,
   postLow: true,
@@ -112,9 +119,9 @@ export const RUNTIME = {
 
 /** 画質の段階ごとの標準値（DevParams.rebase。開発用設定ボードで個別に変えた値はそのまま） */
 export const QUALITY_PROFILE: Record<Quality, Record<string, number>> = {
-  power: { 'render.fpsCap': 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1 },
-  standard: { 'render.fpsCap': 60, 'render.dprCap': 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 9, 'render.autoQuality': 1 },
-  high: { 'render.fpsCap': 0, 'render.dprCap': 3, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 0, 'render.autoQuality': 0 },
+  power: { 'render.fpsCap': 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1, 'render.lodBias': 1.4 },
+  standard: { 'render.fpsCap': 60, 'render.dprCap': 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 9, 'render.autoQuality': 1, 'render.lodBias': 1 },
+  high: { 'render.fpsCap': 0, 'render.dprCap': 3, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 0, 'render.autoQuality': 0, 'render.lodBias': 1 },
 };
 
 export interface TuneHooks {
@@ -530,9 +537,21 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     surfelDensity: { label: '水草・葉の円盤の量', cat: RD, min: 0.3, max: 1, desc: '少ないほど 1 枚を大きく描く（GPU の負荷が減る）', apply: h.onRender },
     fx: { label: '水中の効果', cat: RD, kind: 'enum', options: [[0, '少ない'], [1, '標準'], [2, 'すべて']], desc: '少ない = 光の筋・漂う粒・花粉・光の輪なし／標準 = 光の筋なし', apply: h.onRender },
     particles: { label: '泡の量', cat: RD, min: 0.2, max: 1, apply: h.onRender },
-    lifeLod: { label: '遠くの小魚を間引く距離', cat: RD, min: 0, max: 20, unit: 'm', desc: 'これより遠い小魚は 1 フレームおきに進める（0 = 間引かない）' },
+    lifeLod: { label: '遠くの生き物の更新を間引く距離', cat: RD, min: 0, max: 20, unit: 'm', desc: '操作しているカニからこれより遠い小魚・小エビ・水生昆虫の幼虫は 2 フレームおき、2 倍より遠いと 4 フレームおきに、溜めた時間でまとめて進める（ゲームの時間は止めない。0 = 間引かない）' },
     postLow: { label: '後処理を低解像度で計算', cat: RD, desc: '輪郭・ディザ・減色をドット 1 つにつき 1 回だけ計算する（切 = 変更前：画面の画素ごとに計算。絵は同じで GPU の負荷だけが違う。比較用）', apply: h.onRender },
-    autoQuality: { label: '重いときに自動で下げる', cat: RD, desc: 'フレーム時間が長い状態が続くと、解像度 → 円盤 → 効果 → 30 FPS の順に下げ、軽くなったら戻す' },
+    autoQuality: { label: '重いときに自動で下げる', cat: RD, desc: 'フレーム時間が長い状態が 3 秒続くと、遠くの詳細度 → 円盤の量 → 水中の効果 → 解像度 1.5 倍 → 1 倍 → 30 FPS の順に 1 段ずつ下げ、軽い状態が続くと戻す。切 = 手動の設定に戻す（いま下げている項目は「性能」の「自動の画質」）' },
+    autoMax: { label: '自動で下げてよい段', cat: RD, kind: 'int', min: 0, max: 6, desc: '自動の画質が下げる段の上限（1 = 遠くの詳細度だけ・2 = 円盤まで・3 = 水中の効果まで・4・5 = 解像度・6 = 30 FPS まで）', apply: h.onRender },
+    autoTarget: { label: '自動の画質の目標', cat: RD, kind: 'enum', options: [[0, '描画の上限'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS']], desc: 'これより遅い状態が続いたら下げる' },
+    lodBias: { label: '遠くを粗く描く強さ', cat: RD, min: 0.5, max: 3, step: 0.1, desc: '大きいほど近くから粗い形・少ない円盤に切り替える（1 = 見た目がほぼ変わらない値。省電力 1.4）', apply: h.onRender },
+  });
+  // ---------------- 規模に依存しにくい描画（AquaScale。2026-12-05） ----------------
+  P.bind(SCALE, 'scale', {
+    on: { label: '区画・視野外・詳細度（新しい方式）', cat: RD, desc: '切 = 変更前の方式（1 枚のメッシュ・生き物はすべて描く。比較用）' },
+    cull: { label: '視野外を描かない', cat: RD },
+    lod: { label: '遠くを粗く描く', cat: RD },
+    meshPx: { label: '粗い形にする三角形の大きさ（岩・流木）', cat: RD, min: 1, max: 8, step: 0.1, unit: 'ドット' },
+    bodyPx: { label: '粗い形にする三角形の大きさ（生き物・物）', cat: RD, min: 0.5, max: 6, step: 0.1, unit: 'ドット' },
+    surfelPx: { label: '円盤を間引く大きさ', cat: RD, min: 0.3, max: 3, step: 0.1, unit: 'ドット', desc: '水草・葉の円盤が画面でこれより小さい区画は、間引いて 1 枚を大きく描く' },
   });
   // ---------------- 景色 ----------------
   P.add('scene.pebbleDensity', { label: '景色の小石の量', cat: '景色', min: 0, max: 1, step: 0.05, desc: '1 = 変更前（約 520 個）。積み木・検証エリアの物・名前の付いた挟める物・挟んで動かした小石は変わらない' }, () => RUNTIME.pebbleDensity, (v) => {

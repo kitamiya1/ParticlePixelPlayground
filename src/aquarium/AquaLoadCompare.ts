@@ -9,6 +9,7 @@
 // GPU の時間は測れる環境（PC の Chrome など）だけ。測れない環境（iPhone）は理由を出し、フレーム時間の差で比べる
 // （フレーム時間 − CPU 時間 を GPU の時間として出すことはしない）。PC の結果だけでスマホの発熱は判断しない。
 
+import { SCALE, SIM } from './AquaScale';
 import type { PerfMonitor } from '../dev/PerfMonitor';
 import { AIR_STATS, AIR_TUNE } from './AquaAir';
 import { FALL_TUNE } from './AquaFall';
@@ -30,6 +31,8 @@ export interface LoadCompareDeps {
     stats: { surfels: number; passes: number };
     pipeline: { lowW: number; lowH: number };
     renderer: { domElement: HTMLCanvasElement; getPixelRatio(): number };
+    /** 大規模化の負荷テスト（部屋の外へ水槽の中身の写しを n 組。0 = 消す） */
+    scaleTest?: (n: number) => string;
   };
   /** 直近のフレームの描画呼び出し・三角形（renderer.info） */
   draw: { calls: number; tris: number };
@@ -41,7 +44,7 @@ export interface LoadCompareDeps {
   quiet?: (on: boolean) => void;
 }
 
-export type LoadGroup = '基準' | '砂・効果の処理' | '描画' | '解像度' | '描画の上限';
+export type LoadGroup = '基準' | '砂・効果の処理' | '描画' | '規模・詳細度' | '解像度' | '描画の上限';
 
 export interface LoadCase {
   id: string;
@@ -89,6 +92,14 @@ export function loadCases(): LoadCase[] {
     { id: 'wave', group: '描画', label: '水面の揺らぎ 切', def: false, apply: () => (LOOK.waveOn = false), same: offIf(() => LOOK.waveOn, '水面の揺らぎ') },
     { id: 'haze', group: '描画', label: '水中の霞 切', def: false, apply: () => (LOOK.hazeOn = false), same: offIf(() => LOOK.hazeOn, '水中の霞') },
     // ---------------- 解像度 ----------------
+    // 規模に依存しにくい描画・更新（AquaScale。2026-12-05）：変更前の方式と、部分ごとの効き目
+    { id: 'scaleOff', group: '規模・詳細度', label: '区画・視野外・詳細度を切（変更前の方式）', def: true, apply: () => (SCALE.on = false), same: offIf(() => SCALE.on, '新しい方式') },
+    { id: 'cullOff', group: '規模・詳細度', label: '視野外を描く（視野外の省略だけ切）', def: false, apply: () => (SCALE.cull = false), same: offIf(() => SCALE.on && SCALE.cull, '視野外の省略') },
+    { id: 'lodOff', group: '規模・詳細度', label: '遠くも細かく描く（詳細度だけ切）', def: true, apply: () => (SCALE.lod = false), same: offIf(() => SCALE.on && SCALE.lod, '詳細度') },
+    { id: 'lodMore', group: '規模・詳細度', label: '遠くをもっと粗く（自動の画質 2 段と同じ強さ）', def: false, apply: () => (RUNTIME.lodBias *= 2.2) },
+    { id: 'field8', group: '規模・詳細度', label: '大規模化：見えない所（部屋の外）に水槽の中身を 8 組', def: false, apply: () => scaleTest(8) },
+    { id: 'field8old', group: '規模・詳細度', label: '大規模化：8 組・変更前の方式', def: false, apply: () => { scaleTest(8); SCALE.on = false; } },
+    { id: 'simOff', group: '規模・詳細度', label: '生き物の更新を間引かない', def: false, apply: () => (SIM.on = false), same: offIf(() => SIM.on && SIM.near > 0, '更新の間引き') },
     { id: 'px+1', group: '解像度', label: 'ドットを 1 px 大きく（内部解像度を下げる）', def: true, apply: () => (RUNTIME.pixelScale = Math.min(6, RUNTIME.pixelScale + 1)), same: offIf(() => RUNTIME.pixelScale < 6, 'ドットは最大') },
     { id: 'px+2', group: '解像度', label: 'ドットを 2 px 大きく', def: false, apply: () => (RUNTIME.pixelScale = Math.min(6, RUNTIME.pixelScale + 2)), same: offIf(() => RUNTIME.pixelScale < 5, 'ドットは最大') },
     { id: 'px-1', group: '解像度', label: 'ドットを 1 px 小さく（内部解像度を上げる。重くなる）', def: false, apply: () => (RUNTIME.pixelScale = Math.max(1, RUNTIME.pixelScale - 1)), same: offIf(() => RUNTIME.pixelScale > 1, 'ドットは最小') },
@@ -103,6 +114,7 @@ export function loadCases(): LoadCase[] {
 // （loadCases の apply が触る描画の切り替え。runLoadCompare が測る間だけ deps から差し込む）
 let passOff: LoadCompareDeps['view']['passOff'] = { surfel: false, fx: false, alpha: false };
 let waterOff = () => {};
+let scaleTest = (_n: number) => {};
 
 /** 測る組の設定 */
 export interface LoadOptions {
@@ -134,13 +146,16 @@ export function loadPlan(o: LoadOptions): LoadCase[] {
 /** 比べる（onLine で途中経過）。返り値 = 表（タブ区切り。# の行は説明） */
 export async function runLoadCompare(d: LoadCompareDeps, o: LoadOptions, onLine?: (s: string) => void): Promise<string> {
   passOff = d.view.passOff;
+  scaleTest = (n) => void d.view.scaleTest?.(n);
   const water = d.view.waterMesh;
   waterOff = () => {
     if (water) water.visible = false;
   };
   // 測る前の値（すべての組が触る値）
   const LK = ['outlineOn', 'ditherOn', 'quantOn', 'bloomOn', 'shaftsOn', 'causticOn', 'waveOn', 'hazeOn'] as const;
-  const RK = ['postLow', 'pixelScale', 'dprCap', 'surfelDensity', 'fx', 'fpsCap', 'autoQuality'] as const;
+  const RK = ['postLow', 'pixelScale', 'dprCap', 'surfelDensity', 'fx', 'fpsCap', 'autoQuality', 'lodBias'] as const;
+  const SK = ['on', 'cull', 'lod'] as const;
+  const keepScale = { s: SK.map((k) => SCALE[k]), sim: SIM.on };
   const keep = {
     flow: SAND_PHYS.flow, stir: STIR_TUNE.on, bubble: AIR_TUNE.bubbleOn, cur: AIR_TUNE.current, erode: FALL_TUNE.erode,
     look: LK.map((k) => LOOK[k]), run: RK.map((k) => RUNTIME[k]), pass: { ...passOff }, water: water?.visible ?? true,
@@ -154,6 +169,9 @@ export async function runLoadCompare(d: LoadCompareDeps, o: LoadOptions, onLine?
     LK.forEach((k, i) => (LOOK[k] = keep.look[i]));
     RK.forEach((k, i) => ((RUNTIME as Record<string, unknown>)[k] = keep.run[i]));
     Object.assign(passOff, keep.pass);
+    SK.forEach((k, i) => (SCALE[k] = keepScale.s[i]));
+    scaleTest(0);
+    SIM.on = keepScale.sim;
     if (water) water.visible = keep.water;
     // 測る間は自動の画質を止める（途中で画質が変わらないように）
     if (forMeasure) RUNTIME.autoQuality = false;

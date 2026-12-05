@@ -49,6 +49,7 @@ uniform vec4 uPush[8];      // 押す球（中心, 半径）。半径 0 = 使わ
 uniform vec4 uPlantKeep[5]; // 種類ごと：(押された所より上に残る割合, 曲がりの上限, 太さ, 震えの強さ)
 #endif
 uniform float uSurfelRadius; // 直径 → 半径の換算と「円盤の大きさ」「密度補正」を掛けた係数
+uniform float uCellK;        // 区画ごとの円盤の大きさの倍率（区画の間引き enableCells。ふだんは 1）
 uniform float uBillboard;
 uniform float uSnap;
 uniform vec2 uRes;
@@ -143,7 +144,7 @@ void main() {
     T = normalize(cross(ref, wn));
     B = cross(wn, T);
   }
-  float r = iMisc.x * uSurfelRadius;
+  float r = iMisc.x * uSurfelRadius * uCellK;
   vQ = position.xy;
   vec4 clip = projectionMatrix * viewMatrix * vec4(wp.xyz + (T * position.x + B * position.y) * r, 1.0);
   if (uSnap > 0.5) {
@@ -207,6 +208,22 @@ function instancedFrom(set: { pos: Float32Array; col: Uint8Array; nrm: Float32Ar
   return g;
 }
 
+/** 区画の円盤の束（SurfelRenderer.enableCells） */
+export interface SurfelCell {
+  start: number;
+  n: number;
+  /** 円盤の中心の外接箱（揺れ・かき分けの余裕込み） */
+  box: THREE.Box3;
+  /** 円盤の直径の平均（ワールド） */
+  size: number;
+  mesh: THREE.Mesh;
+  geo: THREE.InstancedBufferGeometry;
+  /** 描く数・大きさの倍率・詳細度の段（呼ぶ側が書く） */
+  count: number;
+  k: number;
+  level: number;
+}
+
 export class SurfelRenderer {
   readonly scene = new THREE.Scene();
   /** 方式 C 専用の低解像度ターゲットと後処理（中身は方式 A と同じ PixelPipeline） */
@@ -226,7 +243,18 @@ export class SurfelRenderer {
     uBillboard: { value: 0 },
     uSnap: { value: 1 },
     uRes: { value: new THREE.Vector2(1, 1) },
+    uCellK: { value: 1 },
   };
+  /**
+   * 区画（enableCells）：世界の円盤を空間の区画ごとの束に分けて描く。束の中は元の並び（シャッフル済み）のままなので、
+   * 先頭から count 個描けば区画の中で均一に間引ける。k = その区画の円盤の大きさの倍率。呼ぶ側が毎フレーム count・k・visible を決める
+   */
+  readonly cells: SurfelCell[] = [];
+  /** 元の番号 → 区画で並べ替えた番号（null = 区画を使わない） */
+  private perm: Int32Array | null = null;
+  /** 並べ替えた番号 → 区画 */
+  private cellOf: Uint16Array | null = null;
+  private sorted: Record<string, Float32Array | Uint8Array> = {};
   private disposed = false;
   drawn = 0;
 
@@ -318,11 +346,167 @@ export class SurfelRenderer {
   }
 
   /**
+   * 世界の円盤を空間の区画（横 cell・縦 cellY）ごとの束に分ける（水槽ゲーム。2026-12-05）。margin = 揺れ・かき分けで動く分の余裕。
+   * 元の番号で使う関数（hideWorldPoints・worldSizes・setWorldSizes・addPiece・enablePlantBend）はそのまま使える（中で並べ替えた番号へ直す）。
+   * 呼ぶ側は毎フレーム cells の count・k・mesh.visible を決める（視野外・遠くの間引き）
+   */
+  enableCells(cell: number, cellY: number, margin: number, minN = 1500) {
+    if (this.perm || this.isGrass) return;
+    const g = this.worldGeo, n = this.worldTotal;
+    const P = (g.getAttribute('iPos') as THREE.InstancedBufferAttribute).array as Float32Array;
+    const keyId = new Map<string, number>(), key = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = `${Math.floor(P[i * 3] / cell)},${Math.floor(P[i * 3 + 1] / cellY)},${Math.floor(P[i * 3 + 2] / cell)}`;
+      let id = keyId.get(k);
+      if (id === undefined) keyId.set(k, (id = keyId.size));
+      key[i] = id;
+    }
+    // 円盤の少ない区画（minN 未満）は、中心のいちばん近い大きな区画へまとめる（描く回数を増やしすぎない）
+    {
+      const m0 = keyId.size, c0 = new Int32Array(m0), cx = new Float64Array(m0 * 3);
+      for (let i = 0; i < n; i++) {
+        c0[key[i]]++;
+        for (let k = 0; k < 3; k++) cx[key[i] * 3 + k] += P[i * 3 + k];
+      }
+      const bigs: number[] = [];
+      for (let c = 0; c < m0; c++) if (c0[c] >= minN) bigs.push(c);
+      const to = new Int32Array(m0).map((_, c) => c);
+      if (bigs.length) for (let c = 0; c < m0; c++) {
+        if (c0[c] >= minN) continue;
+        let best = bigs[0], bd = Infinity;
+        for (const b of bigs) {
+          let d = 0;
+          for (let k = 0; k < 3; k++) d += (cx[c * 3 + k] / c0[c] - cx[b * 3 + k] / c0[b]) ** 2;
+          if (d < bd) {
+            bd = d;
+            best = b;
+          }
+        }
+        to[c] = best;
+      }
+      // 番号を詰め直す
+      const id2 = new Map<number, number>();
+      for (let i = 0; i < n; i++) {
+        const t = to[key[i]];
+        let j = id2.get(t);
+        if (j === undefined) id2.set(t, (j = id2.size));
+        key[i] = j;
+      }
+      keyId.clear();
+      for (const j of id2.values()) keyId.set(String(j), j);
+    }
+    const nc = keyId.size, cnt = new Int32Array(nc), off = new Int32Array(nc);
+    for (let i = 0; i < n; i++) cnt[key[i]]++;
+    for (let c = 1; c < nc; c++) off[c] = off[c - 1] + cnt[c - 1];
+    const fill = off.slice();
+    const perm = new Int32Array(n), cellOf = new Uint16Array(n);
+    for (let i = 0; i < n; i++) {
+      const j = fill[key[i]]++;
+      perm[i] = j;
+      cellOf[j] = key[i];
+    }
+    const names = Object.keys(g.attributes).filter((a) => (g.getAttribute(a) as THREE.InstancedBufferAttribute).isInstancedBufferAttribute);
+    for (const a of names) this.sorted[a] = this.permute(g.getAttribute(a) as THREE.InstancedBufferAttribute, perm);
+    this.perm = perm;
+    this.cellOf = cellOf;
+    const M = this.sorted.iMisc as Float32Array, SP = this.sorted.iPos as Float32Array;
+    for (let c = 0; c < nc; c++) {
+      const start = off[c], m = cnt[c];
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.setAttribute('position', g.getAttribute('position'));
+      geo.setIndex(g.getIndex());
+      for (const a of names) this.cellAttr(geo, a, start, m);
+      geo.instanceCount = m;
+      const box = new THREE.Box3();
+      let sz = 0, sn = 0, big = 0;
+      for (let j = start; j < start + m; j++) {
+        box.expandByPoint(new THREE.Vector3(SP[j * 3], SP[j * 3 + 1], SP[j * 3 + 2]));
+        if (M[j * 3] > 0) {
+          sz += M[j * 3];
+          sn++;
+          big = Math.max(big, M[j * 3]);
+        }
+      }
+      box.expandByScalar(margin + big);
+      const mesh = new THREE.Mesh(geo, this.worldMat);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      const cellRec: SurfelCell = { start, n: m, box, size: sn ? sz / sn : 0.08, mesh, geo, count: m, k: 1, level: 0 };
+      // 区画ごとの円盤の大きさ（共有の材質のユニフォームを、この区画を描く直前に書き換える）
+      mesh.onBeforeRender = () => {
+        this.own.uCellK.value = cellRec.k;
+        this.worldMat.uniformsNeedUpdate = true;
+      };
+      this.cells.push(cellRec);
+      this.scene.add(mesh);
+    }
+    this.scene.remove(this.worldMesh);
+  }
+
+  /** 区画の写し（負荷テスト：形の属性は共有・dx, dy, dz だけずらして描く）。cells には入らない（呼ぶ側が count・k を決める） */
+  cloneCell(c: SurfelCell, dx: number, dy: number, dz: number): SurfelCell {
+    const geo = new THREE.InstancedBufferGeometry();
+    for (const [k, a] of Object.entries(c.geo.attributes)) geo.setAttribute(k, a);
+    geo.setIndex(c.geo.getIndex());
+    geo.instanceCount = c.n;
+    const mesh = new THREE.Mesh(geo, this.worldMat);
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.makeTranslation(dx, dy, dz);
+    mesh.matrixWorld.copy(mesh.matrix);
+    const rec: SurfelCell = { ...c, box: c.box.clone().translate(new THREE.Vector3(dx, dy, dz)), mesh, geo, level: 0 };
+    mesh.onBeforeRender = () => {
+      this.own.uCellK.value = rec.k;
+      this.worldMat.uniformsNeedUpdate = true;
+    };
+    this.scene.add(mesh);
+    return rec;
+  }
+
+  removeClone(c: SurfelCell) {
+    // （形の属性は元の区画と共有なので捨てない）
+    this.scene.remove(c.mesh);
+  }
+
+  /** 区画を使うか */
+  get cellsOn(): boolean {
+    return this.perm !== null;
+  }
+
+  private permute(a: THREE.InstancedBufferAttribute, perm: Int32Array): Float32Array | Uint8Array {
+    const src = a.array as Float32Array | Uint8Array, w = a.itemSize;
+    const out = new (src.constructor as Float32ArrayConstructor | Uint8ArrayConstructor)(src.length);
+    for (let i = 0; i < perm.length; i++) for (let k = 0; k < w; k++) out[perm[i] * w + k] = src[i * w + k];
+    return out;
+  }
+
+  private cellAttr(geo: THREE.InstancedBufferGeometry, name: string, start: number, m: number) {
+    const src = this.worldGeo.getAttribute(name) as THREE.InstancedBufferAttribute, w = src.itemSize;
+    const view = this.sorted[name].subarray(start * w, (start + m) * w);
+    geo.setAttribute(name, new THREE.InstancedBufferAttribute(view, w, src.normalized));
+  }
+
+  /** 元の番号 → 属性の配列と、その中の番号（区画を使うときは並べ替えた配列）。changed を呼ぶと、書き換えた束を送り直す */
+  private at(name: string, i: number): { a: ArrayLike<number> & { [k: number]: number }; j: number; changed: () => void } {
+    if (!this.perm) {
+      const attr = this.worldGeo.getAttribute(name) as THREE.InstancedBufferAttribute;
+      return { a: attr.array as Float32Array, j: i, changed: () => (attr.needsUpdate = true) };
+    }
+    const j = this.perm[i];
+    const c = this.cells[this.cellOf![j]];
+    return { a: this.sorted[name] as Float32Array, j, changed: () => ((c.geo.getAttribute(name) as THREE.InstancedBufferAttribute).needsUpdate = true) };
+  }
+
+  /**
    * 植物をかき分ける変形（PLANT_BEND）を有効にする（水槽ゲーム）。plantId = 円盤ごとの植物の番号（−1 = 曲がらない）、
    * uniforms = uPlantInfo・uPlantBend などのユニフォーム（呼んだ側が値を書き換える）
    */
   enablePlantBend(plantId: Float32Array, uniforms: Record<string, THREE.IUniform>) {
     this.worldGeo.setAttribute('iPlant', new THREE.InstancedBufferAttribute(plantId, 1));
+    if (this.perm) {
+      this.sorted.iPlant = this.permute(this.worldGeo.getAttribute('iPlant') as THREE.InstancedBufferAttribute, this.perm);
+      for (const c of this.cells) this.cellAttr(c.geo, 'iPlant', c.start, c.n);
+    }
     Object.assign(this.worldMat.uniforms, uniforms);
     this.worldMat.defines.PLANT_BEND = '';
     this.worldMat.needsUpdate = true;
@@ -335,10 +519,11 @@ export class SurfelRenderer {
    */
   addPiece(indices: readonly number[], pivot: readonly number[]): THREE.Mesh {
     const n = indices.length;
-    const src = (k: string) => (this.worldGeo.getAttribute(k) as THREE.InstancedBufferAttribute).array as ArrayLike<number>;
+    const src = (k: string) => (this.perm ? this.sorted[k] : (this.worldGeo.getAttribute(k) as THREE.InstancedBufferAttribute).array) as ArrayLike<number>;
     const P = src('iPos'), C = src('iColor'), N = src('iNormal'), M = src('iMisc');
     const pos = new Float32Array(n * 3), col = new Uint8Array(n * 3), nrm = new Float32Array(n * 3), misc = new Float32Array(n * 3);
-    indices.forEach((i, o) => {
+    indices.forEach((i0, o) => {
+      const i = this.perm ? this.perm[i0] : i0;
       for (let k = 0; k < 3; k++) {
         pos[o * 3 + k] = P[i * 3 + k] - pivot[k];
         col[o * 3 + k] = C[i * 3 + k];
@@ -353,6 +538,11 @@ export class SurfelRenderer {
     const mesh = new THREE.Mesh(g, this.worldMat);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
+    // （区画の円盤の大きさの倍率を戻す）
+    if (this.perm) mesh.onBeforeRender = () => {
+      this.own.uCellK.value = 1;
+      this.worldMat.uniformsNeedUpdate = true;
+    };
     this.scene.add(mesh);
     return mesh;
   }
@@ -367,30 +557,32 @@ export class SurfelRenderer {
    * 戻り値は新たに隠した数（すでに隠れていたものは数えない）
    */
   hideWorldPoints(indices: Iterable<number>): number {
-    const attr = this.worldGeo.getAttribute('iMisc') as THREE.InstancedBufferAttribute;
-    const a = attr.array as Float32Array;
     let n = 0;
     for (const i of indices) {
-      if (a[i * 3] === 0) continue;
-      a[i * 3] = 0;
+      const r = this.at('iMisc', i);
+      if (r.a[r.j * 3] === 0) continue;
+      r.a[r.j * 3] = 0;
+      r.changed();
       n++;
     }
-    if (n > 0) attr.needsUpdate = true;
     return n;
   }
 
   /** 世界の円盤の直径（0 = 隠れている）。水槽ゲーム：食べた藻を隠す前に覚えて、あとで生え戻す */
   worldSizes(indices: readonly number[]): Float32Array {
-    const a = (this.worldGeo.getAttribute('iMisc') as THREE.InstancedBufferAttribute).array as Float32Array;
-    return Float32Array.from(indices, (i) => a[i * 3]);
+    return Float32Array.from(indices, (i) => {
+      const r = this.at('iMisc', i);
+      return r.a[r.j * 3];
+    });
   }
 
   /** 世界の円盤の直径を sizes × k にする（隠した円盤を戻す・少しずつ育てる） */
   setWorldSizes(indices: readonly number[], sizes: ArrayLike<number>, k = 1) {
-    const attr = this.worldGeo.getAttribute('iMisc') as THREE.InstancedBufferAttribute;
-    const a = attr.array as Float32Array;
-    indices.forEach((i, o) => (a[i * 3] = sizes[o] * k));
-    attr.needsUpdate = true;
+    indices.forEach((i, o) => {
+      const r = this.at('iMisc', i);
+      r.a[r.j * 3] = sizes[o] * k;
+      r.changed();
+    });
   }
 
   /** 設定・キャラクターの姿勢を反映する（countScale：密度にさらに掛ける割合。方式 F の草の層の密度） */
@@ -398,7 +590,15 @@ export class SurfelRenderer {
     const frac = Math.max(0, Math.min(1, s.density * countScale));
     this.worldGeo.instanceCount = Math.max(this.isGrass ? 0 : 1, Math.round(this.worldTotal * frac));
     this.worldMesh.visible = this.worldGeo.instanceCount > 0;
-    this.drawn = this.worldGeo.instanceCount + this.charTotal;
+    if (this.perm) {
+      // 区画：描く数は呼ぶ側が cells に書いた値
+      let d = 0;
+      for (const c of this.cells) {
+        c.geo.instanceCount = c.count;
+        if (c.mesh.visible) d += c.count;
+      }
+      this.drawn = d + this.charTotal;
+    } else this.drawn = this.worldGeo.instanceCount + this.charTotal;
     this.grassU.uDrawFrac.value = frac;
     this.own.uSurfelRadius.value = 0.5 * s.surfelScale * densityComp * (this.isGrass ? this.grassSize : 1);
     this.own.uBillboard.value = s.surfelBillboard ? 1 : 0;
@@ -450,6 +650,10 @@ export class SurfelRenderer {
     this.disposed = true;
     this.scene.remove(this.worldMesh);
     if (this.charMesh) this.scene.remove(this.charMesh);
+    for (const c of this.cells) {
+      this.scene.remove(c.mesh);
+      c.geo.dispose();
+    }
     this.worldGeo.dispose();
     this.charGeo?.dispose();
     this.worldMat.dispose();

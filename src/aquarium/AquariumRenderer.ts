@@ -47,6 +47,8 @@ import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { AquaSiltFx } from './AquaSiltFx';
 import { sandFlowRef } from './AquaSand';
+import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, ZONES } from './AquaScale';
+import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
 export function triGeometry(m: TriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -642,6 +644,41 @@ export class AquariumRenderer {
   private readonly bonesU: { value: THREE.Matrix4[] };
   /** SurfelRenderer に渡す人型のリグ（キャラクターを持たないので使われない） */
   private readonly noRig = new CharacterRig();
+  /**
+   * 規模に依存しにくい描画（AquaScale。2026-12-05）：描くカメラの情報・区画に分けた静的なメッシュ（岩・流木・台）・
+   * インスタンスの束の詳細度・ボーンで動かすメッシュ（ほかのカニ）の詳細度
+   */
+  readonly scaleView = new ScaleView();
+  readonly cellSets: MeshCells[] = [];
+  private readonly instLods: InstLod[] = [];
+  private readonly instLodSpecs: { im: THREE.InstancedMesh; lods: TriMesh[]; base: TriMesh; done?: boolean }[] = [];
+  private readonly bonedLods = new Map<THREE.Mesh, { tris: TriMesh[]; detail: number[]; level: number; held: Set<TriMesh> }>();
+  private baseGeos!: Record<'rocks' | 'woods', THREE.BufferGeometry>;
+  private baseLods!: AquariumMeshes['lods'];
+
+  /**
+   * 遠くで使う粗い形を差し込む（起動の後に少しずつ。起動の時間を延ばさない）：岩・流木を物ごとの区画（段 0・1）に分ける
+   */
+  attachFieldLod(k: 'rocks' | 'woods', L1: { mesh: TriMesh; groups: { i0: number; n: number }[]; detail: number }) {
+    if (this.cellSets.some((c) => c.name === k)) return;
+    const L0 = this.baseLods[k][0];
+    const cs = new MeshCells(this.fieldMeshes[k], [{ geo: this.baseGeos[k], groups: L0.groups, detail: L0.detail }, { geo: triGeometry(L1.mesh), groups: L1.groups, detail: L1.detail }], 6, 8, k);
+    this.cellSets.unshift(cs);
+    this.meshScene.add(cs.group);
+  }
+  /** 小さな生き物・挟める物の束に粗い形の束を付ける（base = 元の形） */
+  attachInstLods(inst: Map<TriMesh, TriMesh[]>) {
+    for (const sp of this.instLodSpecs) if (!sp.done) sp.lods = inst.get(sp.base) ?? [];
+    this.finishInstLods();
+  }
+
+  /** ボーンで動かすメッシュに、あとから粗い形を付ける（起動時からいるほかのカニ） */
+  setBonedLods(mesh: THREE.Mesh, lods: TriMesh[]) {
+    const b = this.bonedLods.get(mesh);
+    if (!b || b.tris.length > 1) return;
+    b.tris = [b.tris[0], ...lods];
+    b.detail = b.tris.map(meanEdge);
+  }
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -703,6 +740,14 @@ export class AquariumRenderer {
       frame: tmesh.get(meshes.frame)!, room: tmesh.get(meshes.room)!, stand: tmesh.get(meshes.stand)!, outer: outerMesh, led: ledMesh,
     };
     this.stats.tris += meshes.cabinetOuter.triCount + meshes.emissive.triCount;
+    // 水槽台・部屋の中身（三角形ごと）を区画に分ける（通常のプレイ。編集中は元のメッシュ）。岩・流木は粗い段ができてから（attachLods）
+    this.baseGeos = { rocks: geos.get(meshes.rocks)!, woods: geos.get(meshes.woods)! };
+    this.baseLods = meshes.lods;
+    this.cellSets.push(new MeshCells(this.fieldMeshes.stand, [{ geo: geos.get(meshes.stand)!, detail: 1 }], 12, 12, 'stand'));
+    for (const cs of this.cellSets) this.meshScene.add(cs.group);
+    // 閉じた部屋（buildRoom の内向きの箱。窓・扉の開口は無い）：カメラが中なら外の物は見えない
+    ZONES.length = 0;
+    ZONES.push(new THREE.Box3(new THREE.Vector3(-80, -12, -42), new THREE.Vector3(80, 48, 80)));
     this.crabTri = crab;
     this.crabMesh = new THREE.Mesh(this.acquireGeo(crab), this.meshMaterial(true));
     this.crabMesh.frustumCulled = false;
@@ -779,6 +824,8 @@ export class AquariumRenderer {
 
     // C 側：既存の SurfelRenderer（キャラクターは持たない = 方式 F と同じ）。水中表現だけ定義で足す
     this.surfel = new SurfelRenderer(u, this.noRig, plants, null);
+    // 水草・葉の円盤を区画（横 6・縦 8）ごとの束に分ける（視野外を描かない・遠くは間引いて 1 枚を大きく。揺れ・かき分けの余裕 0.6）
+    this.surfel.enableCells(6, 8, 0.6);
     this.surfel.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
       if (m?.defines) {
@@ -932,7 +979,38 @@ export class AquariumRenderer {
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     im.frustumCulled = false;
     this.meshScene.add(im);
+    // 粗い形ができたら、描く直前に遠い個体を移す束を作る（属性が揃ってから：attachLods → finishInstLods）
+    this.instLodSpecs.push({ im, lods: [], base: m });
     return im;
+  }
+
+  /** インスタンスの束の詳細度（粗い形の束は元の束と同じ材質・同じインスタンスの属性を持つ） */
+  private finishInstLods() {
+    for (const sp of this.instLodSpecs) {
+      const { im, lods, base } = sp;
+      if (!lods.length || sp.done) continue;
+      sp.done = true;
+      const cap = im.instanceMatrix.count;
+      const coarse = lods.map((t) => {
+        const g = triGeometry(t);
+        for (const [k, a] of Object.entries(im.geometry.attributes)) {
+          const ia = a as THREE.InstancedBufferAttribute;
+          if (!ia.isInstancedBufferAttribute) continue;
+          g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(cap * ia.itemSize), ia.itemSize).setUsage(THREE.DynamicDrawUsage));
+        }
+        const c = new THREE.InstancedMesh(g, im.material, cap);
+        c.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        c.frustumCulled = false;
+        this.meshScene.add(c);
+        return c;
+      });
+      im.geometry.computeBoundingSphere();
+      const bs = im.geometry.boundingSphere!;
+      // （泳ぐ・揺れる・浮かせる分の余裕）
+      const r = (bs.center.length() + bs.radius) * 1.3 + 0.02;
+      this.instLods.push(new InstLod(im, coarse, [base, ...lods].map(meanEdge), r));
+    }
+    this.instLodSpecs.length = 0;
   }
 
   private readonly bx = new THREE.Vector3();
@@ -1725,7 +1803,9 @@ export class AquariumRenderer {
     this.crabMesh.matrix.copy(this.rig.root);
     this.crabMesh.matrixWorld.copy(this.rig.root);
     const sd = { ...s, density: clamp(this.surfelDensity, 0.05, 1) };
-    this.surfel.update(sd, this.noRig, Math.min(2.2, 1 / Math.sqrt(sd.density)), p.lowW, p.lowH);
+    // 規模に依存しにくい描画（AquaScale）：区画・視野外・詳細度を、描くカメラ（編集中は編集のカメラ）で決める
+    const restore = this.applyScale(rc, p.lowH, sd.density, !!fv);
+    this.surfel.update(sd, this.noRig, this.surfel.cellsOn ? 1 : Math.min(2.2, 1 / Math.sqrt(sd.density)), p.lowW, p.lowH);
     this.stats.surfels = this.surfel.drawn;
 
     const r = this.renderer;
@@ -1737,6 +1817,7 @@ export class AquariumRenderer {
     if (!off.fx) r.render(this.fxScene, rc);
     if (!off.alpha) r.render(this.alphaScene, rc);
     r.setRenderTarget(null);
+    restore();
     // （描画のパスの数：低解像度へ 1〜4 回 + 後処理 1 回（低解像度で計算するときは + 拡大 1 回）+ 編集の重ね描き）
     this.stats.passes = 1 + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (p.lowPost ? 2 : 1) + (fv && this.overlay.children.length ? 1 : 0);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
@@ -1757,6 +1838,95 @@ export class AquariumRenderer {
       r.render(this.overlay, fv.overlay);
       r.autoClear = ac;
     }
+  }
+
+  private static readonly KEEP = [1, 0.5, 0.25, 0.125];
+  /** 大規模化の負荷テスト：水槽の岩・流木・水槽台・水草の写し（scaleTest） */
+  private readonly testSurf: SurfelCell[] = [];
+  private testSets: MeshCells[] = [];
+  /**
+   * 大規模化の負荷テスト（開発用。保存・フィールドは変えない）：岩・流木・水槽台・水草の円盤の写しを n 組、部屋の外（奥の壁の向こう）に並べる。
+   * 見えない物・区画が増えたときに描く量が増えないかを確かめる（変更前の方式では写しもすべて描く）。n = 0 で消す
+   */
+  scaleTest(n: number): string {
+    for (const cs of this.testSets) {
+      this.meshScene.remove(cs.group);
+      this.cellSets.splice(this.cellSets.indexOf(cs), 1);
+    }
+    this.testSets = [];
+    for (const c of this.testSurf) this.surfel.removeClone(c);
+    this.testSurf.length = 0;
+    const base = this.cellSets.slice();
+    for (let i = 0; i < n; i++) {
+      const dx = ((i % 4) - 1.5) * 40, dz = -42 - 25 - Math.floor(i / 4) * 30;
+      for (const cs of base) {
+        const c = cs.cloneAt(dx, 0, dz);
+        this.meshScene.add(c.group);
+        this.cellSets.push(c);
+        this.testSets.push(c);
+      }
+      for (const c of this.surfel.cells) this.testSurf.push(this.surfel.cloneCell(c, dx, 0, dz));
+    }
+    const tris = this.testSets.reduce((a, c) => a + c.cells.reduce((b, cl) => b + cl.tris[0], 0), 0);
+    return `写し ${n} 組：区画 ${this.testSets.reduce((a, c) => a + c.count, 0)}・三角形 ${(tris / 1000).toFixed(0)}k・円盤の区画 ${this.testSurf.length}`;
+  }
+  private readonly hiddenSrc: THREE.Mesh[] = [];
+
+  /**
+   * 区画・視野外の省略・詳細度を決める（描く直前に 1 回）。editing = フィールドの編集中（元のメッシュを描き、段は最も細かく）。
+   * 戻り値は描き終えた後に呼ぶ（区画に置き換えた元のメッシュの表示を戻す）
+   */
+  private applyScale(rc: THREE.PerspectiveCamera | THREE.OrthographicCamera, lowH: number, density: number, editing: boolean): () => void {
+    const v = this.scaleView, S = SCALE_STATS;
+    S.reset();
+    v.set(rc, lowH);
+    SCALE.freeze = editing;
+    const on = SCALE.on;
+    // 静的なメッシュの区画（持ち主・編集が決めた元のメッシュの表示を、区画の表示にする）
+    const hid = this.hiddenSrc;
+    hid.length = 0;
+    v.zonesOn = !editing && this.fieldMeshes.room.visible;
+    for (const cs of this.cellSets) {
+      const want = cs.src.visible;
+      if (cs.copy) {
+        // 負荷テストの写し：変更前の方式ではすべて描く
+        cs.group.visible = want;
+        if (want) on ? cs.update(v) : cs.showAll();
+        continue;
+      }
+      const use = want && on && !editing;
+      cs.group.visible = use;
+      if (use) {
+        cs.update(v);
+        cs.src.visible = false;
+        hid.push(cs.src);
+      }
+    }
+    // 水草・葉の円盤の区画：視野外は描かない・円盤が画面で小さい区画は間引いて 1 枚を大きく（先頭から描くので選ばれる円盤は毎フレーム同じ）
+    const K = AquariumRenderer.KEEP, tol = SCALE.surfelPx * SCALE.bias;
+    for (const c of this.testSurf) c.geo.instanceCount = 0;
+    for (const c of this.testSurf.length ? [...this.surfel.cells, ...this.testSurf] : this.surfel.cells) {
+      S.surfelCells++;
+      let L = 0;
+      if (on) {
+        c.mesh.visible = v.boxVisible(c.box);
+        if (!c.mesh.visible) continue;
+        const k = v.pxAt(c.box.distanceToPoint(v.cam));
+        L = c.level = pickLevel(c.level, K.map((q) => c.size / Math.sqrt(q)), k, tol);
+      } else c.mesh.visible = true;
+      S.surfelCellsDrawn++;
+      S.surfelLod[L]++;
+      const frac = density * K[L];
+      c.count = Math.min(c.n, Math.max(1, Math.round(c.n * frac)));
+      c.k = Math.min(L ? 3 : 2.2, 1 / Math.sqrt(frac));
+      if (this.testSurf.length) c.geo.instanceCount = c.count;
+    }
+    // インスタンスの束（小さな生き物・挟める物）・ボーンで動かすメッシュ（ほかのカニなど）
+    for (const il of this.instLods) on ? il.apply(v) : il.off();
+    this.updateBonedLods(v);
+    return () => {
+      for (const m of hid) m.visible = true;
+    };
   }
 
   /** 後処理へ渡す値（見た目の調整の入 / 切をかけた後。毎フレーム作らない） */
@@ -1846,7 +2016,7 @@ export class AquariumRenderer {
    * ボーンで動かすメッシュ（外敵のザリガニなど）：カニと同じシェーダー・光。bones は CRAB_BONE_COUNT 個（足りない分は単位行列で埋める）。
    * 位置・向きは mesh.matrix を呼ぶ側が毎フレーム書く
    */
-  addBonedMesh(tri: TriMesh, bones: THREE.Matrix4[]): THREE.Mesh {
+  addBonedMesh(tri: TriMesh, bones: THREE.Matrix4[], lods: TriMesh[] = []): THREE.Mesh {
     while (bones.length < CRAB_BONE_COUNT) bones.push(new THREE.Matrix4());
     const mat = this.meshMaterial(true);
     mat.uniforms.uBones = { value: bones };
@@ -1859,6 +2029,8 @@ export class AquariumRenderer {
     mesh.matrixAutoUpdate = false;
     this.meshScene.add(mesh);
     this.stats.tris += tri.triCount;
+    // 視野外を描かない・遠くは粗い形（lods）で描く（updateBonedLods）
+    this.bonedLods.set(mesh, { tris: [tri, ...lods], detail: [tri, ...lods].map(meanEdge), level: 0, held: new Set([tri]) });
     return mesh;
   }
 
@@ -1866,8 +2038,44 @@ export class AquariumRenderer {
     this.meshScene.remove(mesh);
     const tri = mesh.userData.tri as TriMesh;
     this.stats.tris -= tri.triCount;
-    this.releaseGeo(tri);
+    const b = this.bonedLods.get(mesh);
+    if (b) for (const t of b.held) this.releaseGeo(t);
+    else this.releaseGeo(tri);
+    this.bonedLods.delete(mesh);
     (mesh.material as THREE.Material).dispose();
+  }
+
+  /** ボーンで動かすメッシュ（ほかのカニ・ザリガニ・卵）：視野外は描かない（three.js の視錐台の判定）・遠くは粗い形 */
+  private updateBonedLods(view: ScaleView) {
+    const S = SCALE_STATS, c = this.v4;
+    for (const [mesh, b] of this.bonedLods) {
+      if (!mesh.visible) continue;
+      S.boned++;
+      const g = mesh.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      const e = mesh.matrixWorld.elements, s = Math.hypot(e[0], e[1], e[2]);
+      c.copy(g.boundingSphere!.center).applyMatrix4(mesh.matrixWorld);
+      // （脚・鋏はボーンで動くので、静止姿勢の球より 1.5 倍の余裕）
+      const r = g.boundingSphere!.radius * s * 1.5;
+      const vis = view.sphereVisible(c.x, c.y, c.z, r);
+      // three.js の判定は使わず、描くかを layers で決める（visible は持ち主が決める）
+      mesh.layers.set(vis || !SCALE.on ? 0 : 31);
+      if (!vis && SCALE.on) {
+        S.bonedCulled++;
+        continue;
+      }
+      const L = SCALE.on ? pickLevel(b.level, b.detail, view.pxAt(Math.max(0, c.distanceTo(view.cam) - r)) * s, SCALE.bodyPx * SCALE.bias) : 0;
+      S.bonedLod[Math.min(3, L)]++;
+      if (L !== b.level) {
+        b.level = L;
+        const t = b.tris[L];
+        if (!b.held.has(t)) {
+          b.held.add(t);
+          this.acquireGeo(t);
+        }
+        mesh.geometry = this.geoCache.get(t)!.geo;
+      }
+    }
   }
 
   /** いまのカニの姿勢（全部のボーン。失った部位も含む）と、根（世界）。切り離した部位を作るとき */
