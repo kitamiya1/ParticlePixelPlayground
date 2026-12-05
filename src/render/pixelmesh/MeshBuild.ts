@@ -126,7 +126,23 @@ const CUBE_EDGES: [number, number][] = (() => {
  * この裏返りが原因だった（裏返った三角形はカニで約 200 → 7 枚、岩で約 240 → 1 枚。残りはほぼ真横を向いた極小の面）。
  * false = 従来どおり a–c で分ける。
  */
+/**
+ * 低詳細度（LOD）のメッシュを作るための格子の倍率（2026-12-05）。withCellScale の中で作るメッシュは、surfaceNets の格子を
+ * この倍だけ粗くする（同じ SDF・同じ色付けから、三角形がおよそ 1/k² の形ができる）。ふだんは 1
+ */
+let cellScale = 1;
+export function withCellScale<T>(k: number, build: () => T): T {
+  const prev = cellScale;
+  cellScale = k;
+  try {
+    return build();
+  } finally {
+    cellScale = prev;
+  }
+}
+
 export function surfaceNets(sdf: Sdf, box: Box3Like, h: number, mb: MeshBuilder, vertex: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number, foldSafe = true) {
+  h *= cellScale;
   const [ox, oy, oz] = box.min;
   const nx = Math.max(2, Math.ceil((box.max[0] - ox) / h) + 1);
   const ny = Math.max(2, Math.ceil((box.max[1] - oy) / h) + 1);

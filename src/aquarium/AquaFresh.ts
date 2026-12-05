@@ -28,6 +28,7 @@ import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type PropKind, ty
 import type { Eaten } from './AquaLife';
 import { BurrowTug, type TugSpec } from './AquaTug';
 import { TANK, type AquariumWorld } from './AquariumWorld';
+import { SimClock, simTier } from './AquaScale';
 
 // ---------------- 生息環境 ----------------
 
@@ -87,6 +88,8 @@ export type FreshKind = 'caddis' | 'mayfly' | 'snail' | 'planaria';
 export type FreshState = 'case' | 'hidden' | 'forage' | 'flee' | 'seek' | 'crawl' | 'hide' | 'held' | 'fall';
 
 export interface Critter {
+  /** 遠くで間引いている間に溜めた時間（AquaScale.SimClock。更新の細かさ） */
+  clk?: SimClock;
   kind: FreshKind;
   state: FreshState;
   x: number;
@@ -565,8 +568,20 @@ export class FreshLife {
   update(dt: number, t: FreshThreat) {
     if (dt <= 0) return;
     this.frame++;
-    for (const c of this.larvae) if (this.active(c) && !this.caught.has(c)) this.updateLarva(c, dt, t);
-    for (const c of this.mayflies) if (this.active(c) && !this.caught.has(c)) this.updateMayfly(c, dt, t);
+    // 遠くのトビケラ・カゲロウの幼虫は間引いて溜めた時間で進める（共通の更新の細かさ AquaScale.SIM。食べられている個体は毎フレーム）
+    let ci = 0;
+    const tick = (c: Critter) => {
+      c.clk ??= new SimClock();
+      return c.clk.step(dt, simTier(Math.hypot(c.x - t.x, c.z - t.z), !!c.eat), ci++, this.frame);
+    };
+    for (const c of this.larvae) if (this.active(c) && !this.caught.has(c)) {
+      const d = tick(c);
+      if (d > 0) this.updateLarva(c, d, t);
+    }
+    for (const c of this.mayflies) if (this.active(c) && !this.caught.has(c)) {
+      const d = tick(c);
+      if (d > 0) this.updateMayfly(c, d, t);
+    }
     let budget = 8;
     for (let i = 0; i < this.snails.length; i++) {
       const c = this.snails[i];

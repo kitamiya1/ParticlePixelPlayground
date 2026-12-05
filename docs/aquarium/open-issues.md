@@ -185,4 +185,6 @@ const a = f.contentWindow.__aqua; console.log(a.buildMs, a.buildPhases, a.plantM
 - 2026-12-05 追記（[render-perf/report.md](render-perf/report.md)）：いまは 1 フレーム約 110 万三角形（メッシュ）+ 円盤 17 万個（34 万三角形）。
   後処理を画面の画素ごとに計算していた無駄を直した（絵は同じ）。区画ごとのメッシュ・遠くの間引きは未着手（iPhone の「負荷の比較」を見てから）。
   iPhone では「負荷の比較」（描画・解像度の組）のフレーム時間の差で比べる。
+- 2026-12-05 追記 2（[scale-perf/report.md](scale-perf/report.md)）：岩・流木・水槽台・水草を区画に分け、視野外・部屋の外を描かず、遠くは粗い段にした
+  （PC の近くの視点で約 155 万 → 89 万三角形）。残り：地形・小石は区画の詳細度なし。
 

@@ -10,14 +10,15 @@
 import { clamp, lerp, mulberry32, type Rng } from '../core/math';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { anyCurrent, currentAt } from './AquaCurrent';
+import { SimClock, simTier } from './AquaScale';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
 const DRIFT = { fish: 0.55, shrimp: 0.6 };
 const curTmp = [0, 0, 0];
 
 export interface Fish {
-  /** 遠くで間引いている間に溜めた時間（AquaLife.lodR） */
-  lodAcc?: number;
+  /** 遠くで間引いている間に溜めた時間（AquaScale.SimClock。更新の細かさ） */
+  clk?: SimClock;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   heading: number;
@@ -60,6 +61,7 @@ interface School {
 export type ShrimpState = 'idle' | 'walk' | 'dart';
 
 export interface Shrimp {
+  clk?: SimClock;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   heading: number;
@@ -166,7 +168,6 @@ export class AquaLife {
   }
 
   /** 遠くの小魚の更新を間引く距離（0 = 間引かない。画質の設定）・間引いた数（検証） */
-  lodR = 0;
   lodSkipped = 0;
   private frameNo = 0;
 
@@ -283,18 +284,15 @@ export class AquaLife {
     this.frameNo++;
     let fi = 0;
     for (const f of this.fish) {
-      // 遠くの小魚（カニから lodR より遠い）は 1 フレームおきに、溜めた時間でまとめて進める（交互に半分ずつ。近くは毎フレーム）
-      let dtF = dt;
+      // 遠くの小魚は数フレームおきに、溜めた時間でまとめて進める（共通の更新の細かさ AquaScale.SIM：近く = 毎フレーム・中 = 2・遠く = 4 フレームおき。
+      // 食べられている・掴まれている個体は毎フレーム）
       fi++;
-      if (this.lodR > 0 && Math.hypot(f.x - t.x, f.z - t.z) > this.lodR) {
-        f.lodAcc = (f.lodAcc ?? 0) + dt;
-        if (((this.frameNo + fi) & 1) !== 0) {
-          this.lodSkipped++;
-          continue;
-        }
-        dtF = Math.min(0.1, f.lodAcc);
-        f.lodAcc = 0;
-      } else f.lodAcc = 0;
+      f.clk ??= new SimClock();
+      const dtF = f.clk.step(dt, simTier(Math.hypot(f.x - t.x, f.z - t.z), !!f.eat || this.caught.has(f)), fi, this.frameNo);
+      if (dtF <= 0) {
+        this.lodSkipped++;
+        continue;
+      }
       if (this.caught.has(f) || (!this.fishOn && !f.debug)) continue;
       if (f.eat) {
         this.sinkEaten(dtF, f, 0.03);
@@ -373,8 +371,15 @@ export class AquaLife {
   private updateShrimp(dt: number, t: Threat) {
     const w = this.world;
     const rng = this.rng;
+    let si = 0;
+    const dt0 = dt;
     for (const s of this.shrimp) {
       if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
+      // （遠くの小エビは間引いて溜めた時間で進める：AquaScale.SIM。跳ねて逃げている・食べられている個体は毎フレーム）
+      s.clk ??= new SimClock();
+      const dtS = s.clk.step(dt0, simTier(Math.hypot(s.x - t.x, s.z - t.z), !!s.eat || s.state === 'dart'), si++, this.frameNo);
+      if (dtS <= 0) continue;
+      dt = dtS;
       if (s.eat) {
         this.sinkEaten(dt, s, 0);
         continue;

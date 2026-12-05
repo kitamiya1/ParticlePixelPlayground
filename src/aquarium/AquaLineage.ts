@@ -186,6 +186,8 @@ export interface LineageDeps {
   /** 体の大きさ（初期のカニに対する倍率）の形・メッシュ（正式採用の従来モデルを縮める） */
   shapeFor: (size: number) => CrabShape;
   triFor: (size: number) => TriMesh;
+  /** 遠くで使う粗い形（大きさごと。AquaScale の詳細度。無ければ使わない） */
+  lodFor?: (size: number) => TriMesh[];
   /** 外敵（ザリガニ）の位置（いなければ null） */
   foe: () => { x: number; z: number } | null;
 }
@@ -229,7 +231,7 @@ export class NpcCrab {
     // （接地 IK の脚の欠損。Limbs.restoreSave は操作している個体の倍率 LIMB_MUL を書き換えるので使わない）
     if (this.rig.feet) for (const id of LEG_IDS) this.rig.feet.missing[footIndex(id)] = body.limbs.lost.includes(id);
     this.bones = this.rig.bones.map((m) => m.clone());
-    this.mesh = d.view.addBonedMesh(d.triFor(this.size), this.bones);
+    this.mesh = d.view.addBonedMesh(d.triFor(this.size), this.bones, d.lodFor?.(this.size) ?? []);
     this.tint = ((this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabSoft.value as THREE.Vector4);
     this.setTint(color, body.growth.soft);
     this.palU = (this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabPal.value as THREE.Vector4[];

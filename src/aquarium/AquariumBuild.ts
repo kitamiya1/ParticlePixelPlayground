@@ -11,7 +11,7 @@
 // 植物の円盤の根元（anchors）も記録し、根元の砂が無くなったものを描画側で消す。
 
 import { clamp, fbm2, hash2, hash3, hex, lerp, mixRGB, mulberry32, noise2, noise3, smoothstep, type RGB, type Rng } from '../core/math';
-import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
+import { MeshBuilder, surfaceNets, withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { SplatPointSet } from '../render/shared/PointSet';
 import { sampleSdfSurface, sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual/sdf/sdf';
 import type { Find } from './AquariumSpots';
@@ -21,6 +21,7 @@ import { DIG, type DigView } from './AquariumDig';
 import { crabParts } from './crabModel';
 import { PROP_KIND, type PropKind } from './AquaGrab';
 import { recordRange } from './AquaField';
+import { meanEdge } from './AquaScale';
 
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
@@ -97,6 +98,8 @@ export interface AquariumMeshes {
   terrain: TriMesh;
   terrainChunks: TerrainChunks;
   pebbleList: PebbleInfo[];
+  /** 区画分けと詳細度の段（段 0 = rocks・woods そのもの。AquaScale.MeshCells） */
+  lods: Record<'rocks' | 'woods', { mesh: TriMesh; groups: MeshGroups; detail: number }[]>;
   pebbles: TriMesh;
   rocks: TriMesh;
   woods: TriMesh;
@@ -511,7 +514,10 @@ const ALGAE = hex('#5d6b45');
 const ROCK_MOSS = hex('#4d6b32');
 const WET_STONE = hex('#4f4a45');
 
-function buildRocks(world: AquariumWorld, light: LightGrid): TriMesh {
+/** 物ごとの三角形の番号の範囲（区画分け AquaScale.MeshCells。段どうしで同じ順） */
+export type MeshGroups = { i0: number; n: number }[];
+
+function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true): TriMesh {
   const mb = new MeshBuilder();
   for (const r of world.rocks) {
     const i0 = mb.indexCount;
@@ -531,14 +537,15 @@ function buildRocks(world: AquariumWorld, light: LightGrid): TriMesh {
       const ao = 0.62 + 0.38 * smoothstep(0.0, 0.35, world.solid(x + n[0] * 0.35, y + n[1] * 0.35, z + n[2] * 0.35));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(ox, oy, oz), 0.6);
     });
-    recordRange(r.fid, 'rocks', i0, mb.indexCount);
+    if (record) recordRange(r.fid, 'rocks', i0, mb.indexCount);
+    groups.push({ i0, n: mb.indexCount - i0 });
   }
   return mb.finish();
 }
 
 const BARK = [hex('#4e3a2a'), hex('#6e5139'), hex('#8a6a4a')];
 
-function buildWoods(world: AquariumWorld, light: LightGrid): TriMesh {
+function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true): TriMesh {
   const mb = new MeshBuilder();
   const { logA, logB } = world.landmarks;
   for (const w of world.woods) {
@@ -563,9 +570,19 @@ function buildWoods(world: AquariumWorld, light: LightGrid): TriMesh {
       const ao = 0.7 + 0.3 * smoothstep(0, 0.3, world.solid(x + n[0] * 0.3, y + n[1] * 0.3, z + n[2] * 0.3));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(x + n[0] * 0.15, y + n[1] * 0.15, z + n[2] * 0.15), 0.5);
     });
-    recordRange(w.fid, 'woods', i0, mb.indexCount);
+    if (record) recordRange(w.fid, 'woods', i0, mb.indexCount);
+    groups.push({ i0, n: mb.indexCount - i0 });
   }
   return mb.finish();
+}
+
+/**
+ * 岩・流木の粗い段（同じ SDF・色付けを格子 2 倍で。物ごとの範囲は段 0 と同じ順）。起動の後に作る（起動の時間を延ばさない。AquaScale.MeshCells）
+ */
+export function buildMeshLod(world: AquariumWorld, light: LightGrid, k: 'rocks' | 'woods'): { mesh: TriMesh; groups: MeshGroups; detail: number } {
+  const groups: MeshGroups = [];
+  const mesh = withCellScale(2, () => (k === 'rocks' ? buildRocks : buildWoods)(world, light, groups, false));
+  return { mesh, groups, detail: meanEdge(mesh) };
 }
 
 /** 直方体（outward = false なら内向き：部屋の壁） */
@@ -638,15 +655,19 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   lap('terrain');
   const { mesh: pebbles, list: pebbleList } = buildPebbles(world, light, rng);
   lap('pebbles');
-  const rocks = buildRocks(world, light);
+  // 岩・流木：物ごとの範囲と、遠くで使う粗い段（同じ SDF・色付けを格子 2 倍で。AquaScale.MeshCells）
+  const rockG: MeshGroups = [], woodG: MeshGroups = [];
+  const rocks = buildRocks(world, light, rockG);
   lap('rocks');
-  const woods = buildWoods(world, light);
+  const woods = buildWoods(world, light, woodG);
   lap('woods');
+  // （粗い段は起動の後に作る：buildMeshLods）
+  const lods = { rocks: [{ mesh: rocks, groups: rockG, detail: meanEdge(rocks) }], woods: [{ mesh: woods, groups: woodG, detail: meanEdge(woods) }] };
   const frame = buildFrame();
   const room = buildRoom();
   const st = buildStandMeshes(world);
   lap('frame');
-  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, frame, room, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive }, light, ms };
+  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, frame, room, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
 }
 
 /** カニ：部位の SDF をボーンごとに三角形にする（頂点はボーンのローカル座標） */

@@ -11,7 +11,9 @@ import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
-import { buildAquariumMeshes, buildAquariumSurfels, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
+import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
+import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
+import { buildAquariumMeshes, buildAquariumSurfels, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
 import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, livesHere, registerFreshTunables, SPECIES, type Critter } from './AquaFresh';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
@@ -279,17 +281,33 @@ async function boot() {
   grab.creatures.push(buddy.tug);
   const findRanges: ({ v0: number; vn: number } | null)[] = [];
   const findsMesh = buildFindsMesh(finds, built.light, findRanges);
+  // 遠くで使う粗い形（同じ形の作り方を SDF の格子 2 倍・4 倍で。AquaScale：描く直前に遠い個体を移す）。
+  // 起動の時間を延ばさないよう、起動の後に 1 フレームに 1 つずつ作って差し込む（lodJobs。それまでは元の形のまま）
+  const lodJobs: (() => void)[] = [];
+  const lodInst = new Map<TriMesh, TriMesh[]>();
+  const withLod = <T extends TriMesh>(build: () => T): T => {
+    const base = build();
+    lodJobs.push(() => lodInst.set(base, lodLevels(base, build)));
+    return base;
+  };
+  const propMeshes = buildPropMeshes();
+  lodJobs.push(() => {
+    const p2 = withCellScale(2, buildPropMeshes), p4 = withCellScale(4, buildPropMeshes);
+    for (const k of Object.keys(propMeshes) as (keyof typeof propMeshes)[]) lodInst.set(propMeshes[k], keepCoarse(propMeshes[k], [p2[k], p4[k]]));
+  });
+  const freshMeshes = { case: withLod(buildCaddisCaseMesh), caddis: withLod(buildCaddisLarvaMesh), mayfly: withLod(buildMayflyMesh), snail: withLod(buildSnailMesh), planaria: withLod(buildPlanariaMesh) };
+  const fishMesh = withLod(buildFishMesh), shrimpMesh = withLod(buildShrimpMesh);
   const view = new AquariumRenderer(canvas, world, built.meshes, crabMesh, plants.set, rig, {
     finds,
     findsMesh,
     glowMesh: buildGlowMesh(finds),
-    fishMesh: buildFishMesh(),
-    shrimpMesh: buildShrimpMesh(),
+    fishMesh,
+    shrimpMesh,
     life,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
-    props: { sys: props, meshes: buildPropMeshes() },
+    props: { sys: props, meshes: propMeshes },
     worms,
-    fresh: { sys: fresh, meshes: { case: buildCaddisCaseMesh(), caddis: buildCaddisLarvaMesh(), mayfly: buildMayflyMesh(), snail: buildSnailMesh(), planaria: buildPlanariaMesh() }, cap: FRESH_CAP },
+    fresh: { sys: fresh, meshes: freshMeshes, cap: FRESH_CAP },
   }, { light: built.light, plantAnchors: plants.anchors });
   view.crabMeshScale = effScale();
   {
@@ -459,6 +477,8 @@ async function boot() {
   // ---------------- 繁殖・複数の個体（AquaLineage） ----------------
   // 操作していない個体は、正式採用の従来モデルを体の大きさに縮めて描く（大きさごとに 1 つの形）
   const npcTris = new Map<string, ReturnType<typeof buildCrabMesh>>();
+  const npcLods = new Map<string, TriMesh[]>();
+  let legacyLods: TriMesh[] | null = null;
   const lineage = new Lineage({
     world, view,
     shapeFor: (size) => scaledLegacyShape(model.legacyScale * size),
@@ -471,8 +491,26 @@ async function boot() {
       }
       return t;
     },
+    lodFor: (size) => npcLodFor(size),
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
   }, MATE_XZ);
+  // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く（起動の後に作る：lodJobs。それまでは元の形）
+  function npcLodFor(size: number): TriMesh[] {
+    if (!legacyLods) return [];
+    const k = (model.legacyScale * size).toFixed(3);
+    let t = npcLods.get(k);
+    if (!t) {
+      const sc = Number(k);
+      npcLods.set(k, (t = legacyLods.map((m) => ({ ...m, pos: m.pos.map((v) => v * sc) }))));
+    }
+    return t;
+  }
+  lodJobs.push(
+    () => (legacyLods = keepCoarse(readLegacyMesh(), [withCellScale(2, buildCrabMesh), withCellScale(3.5, buildCrabMesh)])),
+    () => view.attachFieldLod('rocks', buildMeshLod(world, built.light, 'rocks')),
+    () => view.attachFieldLod('woods', buildMeshLod(world, built.light, 'woods')),
+  );
+  let lodMs = 0, lodMax = 0;
   // ---------------- 死亡・遺体・砂の返却（AquaDeath） ----------------
   // 捕食された（ザリガニ）・テストで死んだカニは、そのときの姿勢・大きさ・欠損・体色の遺体を残す（ザリガニが食べに来る・数と寿命の上限）。
   // 持っていた砂は遺体のそばへ盛って地形へ返す
@@ -2367,20 +2405,34 @@ async function boot() {
   view.renderer.info.autoReset = false;
   const drawStats = { calls: 0, tris: 0, points: 0 };
   /**
-   * 自動の画質（RUNTIME.autoQuality）：描画の間隔が上限の 1.3 倍より長い状態が 3 秒続いたら 1 段下げる（解像度 1.5 → 1・円盤 75%・
-   * 効果を標準へ・泡 60%・30 FPS の順）。下げた後 12 秒（下げ直すたびに長く）経ったら 1 段戻して試す
+   * 自動の画質（RUNTIME.autoQuality。2026-12-05 に段を見直し）：フレームの間隔が目標（RUNTIME.autoTarget。0 = 描画の上限）の 1.3 倍より
+   * 長い状態が 3 秒続いたら 1 段下げる。見た目の変化が目立ちにくい順：① 遠くの詳細度を早めに粗く ② 水草・葉の円盤 75% と遠くの間引きを強く
+   * ③ 水中の効果を標準へ・泡 60% ④ 画面の解像度 1.5 倍 ⑤ 1 倍 ⑥ 30 FPS。下げるのは RUNTIME.autoMax 段まで（使う人が決める下限）。
+   * 下げた後 12 秒（下げ直すたびに長く）軽い状態が続いたら 1 段戻して試す。上げるのは使う人の設定（段 0）まで。
+   * カニの操作・物理の結果は変えない（描画だけ）。発熱を防ぐ保証ではない（省電力の段階・描画の上限は使う人が選ぶ）
    */
   const autoQ = { level: 0, badT: 0, upT: 0, backoff: 0, changes: 0 };
-  const effectiveFpsCap = () => (RUNTIME.autoQuality && autoQ.level >= 4 ? (RUNTIME.fpsCap === 0 ? 30 : Math.min(RUNTIME.fpsCap, 30)) : RUNTIME.fpsCap);
+  /** 直前のフレームの更新の細かさの数（1 刻みあたり。毎刻み・間引く・休む） */
+  const simLast = [0, 0, 0];
+  const AUTO_STEPS = ['遠くの詳細度', '円盤の量・間引き', '水中の効果・泡', '解像度 1.5 倍', '解像度 1 倍', '30 FPS'];
+  /** いま自動で下げている項目 */
+  const autoItems = () => AUTO_STEPS.slice(0, RUNTIME.autoQuality ? autoQ.level : 0);
+  const effectiveFpsCap = () => (RUNTIME.autoQuality && autoQ.level >= 6 ? (RUNTIME.fpsCap === 0 ? 30 : Math.min(RUNTIME.fpsCap, 30)) : RUNTIME.fpsCap);
   const applyRender = () => {
     const L = RUNTIME.autoQuality ? autoQ.level : 0;
     settings.pixelScale = RUNTIME.pixelScale;
-    view.dprCap = L >= 2 ? Math.min(RUNTIME.dprCap, 1) : L >= 1 ? Math.min(RUNTIME.dprCap, 1.5) : RUNTIME.dprCap;
+    SCALE.bias = RUNTIME.lodBias * (L >= 2 ? 2.2 : L >= 1 ? 1.6 : 1);
     view.surfelDensity = RUNTIME.surfelDensity * (L >= 2 ? 0.75 : 1);
     view.fx = L >= 3 ? Math.min(RUNTIME.fx, 1) : RUNTIME.fx;
     view.particles = RUNTIME.particles * (L >= 3 ? 0.6 : 1);
+    view.dprCap = L >= 5 ? Math.min(RUNTIME.dprCap, 1) : L >= 4 ? Math.min(RUNTIME.dprCap, 1.5) : RUNTIME.dprCap;
     view.pipeline.lowPost = RUNTIME.postLow;
     resize();
+  };
+  /** 自動の調整を戻す（使う人の設定どおりの画質へ） */
+  const resetAutoQ = () => {
+    autoQ.level = autoQ.badT = autoQ.upT = autoQ.backoff = 0;
+    applyRender();
   };
   const autoQuality = (dtRaw: number) => {
     if (!RUNTIME.autoQuality || debug.freeze) {
@@ -2390,12 +2442,16 @@ async function boot() {
       }
       return;
     }
-    const cap = effectiveFpsCap() || 60;
+    const cap = RUNTIME.autoTarget || effectiveFpsCap() || 60;
     const s = perf.summary(1);
     if (s.samples < 10) return;
     const budget = 1000 / cap;
     autoQ.badT = s.frameAvg > budget * 1.3 ? autoQ.badT + dtRaw : 0;
-    if (autoQ.badT > 3 && autoQ.level < 4) {
+    if (autoQ.level > RUNTIME.autoMax) {
+      autoQ.level = RUNTIME.autoMax;
+      applyRender();
+    }
+    if (autoQ.badT > 3 && autoQ.level < Math.min(AUTO_STEPS.length, RUNTIME.autoMax)) {
       autoQ.level++;
       autoQ.badT = 0;
       autoQ.upT = 0;
@@ -2992,7 +3048,7 @@ async function boot() {
           debugLog: dbgTools?.log.dump() ?? null,
         }),
         perfInfo: () => {
-          const c = view.renderer.domElement, P = view.pipeline;
+          const c = view.renderer.domElement, P = view.pipeline, SS = SCALE_STATS;
           let awake = 0;
           for (const pr of props.props) if (pr.awake) awake++;
           return {
@@ -3003,6 +3059,10 @@ async function boot() {
             '生き物': `小魚 ${life.fish.length}（間引き ${life.lodSkipped}）・エビ ${life.shrimp.length}・ゴカイ ${worms.worms.filter((w) => !w.absent).length}${buddy.absent ? '' : '・スナモグリ 1'}・${fresh.counts()}`,
             'カニの三角形': modelTris(),
             '描画の上限': `${effectiveFpsCap() || '画面'}${autoQ.level ? `（自動で ${autoQ.level} 段下げ中）` : ''}・画質 ${uiPrefs.prefs.quality}`,
+            '自動の画質': RUNTIME.autoQuality ? (autoQ.level ? `下げ中：${autoItems().join('・')}（変更 ${autoQ.changes} 回・下限 ${RUNTIME.autoMax} 段・目標 ${RUNTIME.autoTarget || '描画の上限'}）` : `入（下げていない・下限 ${RUNTIME.autoMax} 段）`) : '切（手動の設定）',
+            '区画・視野外': SCALE.on ? `静的な物 ${SS.cellsDrawn} / ${SS.cells} 区画（視野外 ${SS.cellsCulled}・段 ${SS.cellLod.slice(0, 2).join(' / ')}）・円盤 ${SS.surfelCellsDrawn} / ${SS.surfelCells} 区画（段 ${SS.surfelLod.join(' / ')}）` : '切（変更前の方式）',
+            '生き物の描画': SCALE.on ? `個体 ${SS.inst - SS.instCulled} / ${SS.inst}（視野外 ${SS.instCulled}・段 ${SS.instLod.slice(0, 3).join(' / ')}）・ほかのカニ等 ${SS.boned - SS.bonedCulled} / ${SS.boned}（段 ${SS.bonedLod.slice(0, 3).join(' / ')}）` : '切',
+            '更新の細かさ': `毎刻み ${simLast[0]}・間引く ${simLast[1]}・休む ${simLast[2]}（1 フレームあたり・近く ${SIM.near || '間引かない'} m / 遠く ${SIM.far} m）・物 動いている ${awake} / 止まって眠る ${props.props.length - awake}`,
           };
         },
         meta: () => ({ ua: navigator.userAgent, dpr: window.devicePixelRatio, view: `${window.innerWidth}x${window.innerHeight}`, app: IS_APP, touch, quality: uiPrefs.prefs.quality, autoLevel: autoQ.level, fpsCap: effectiveFpsCap() }),
@@ -3039,7 +3099,7 @@ async function boot() {
     if (RUNTIME.perfHud && perfHudT > 0.25) {
       perfHudT = 0;
       const s = perf.summary(1);
-      perfHud.textContent = `${s.fps.toFixed(0)} FPS ${s.frameAvg.toFixed(1)}ms CPU ${cpu.toFixed(1)}ms${s.gpuAvg !== null ? ` GPU ${s.gpuAvg.toFixed(1)}ms` : ''}${autoQ.level ? ` 自動${autoQ.level}` : ''}`;
+      perfHud.textContent = `${s.fps.toFixed(0)} FPS ${s.frameAvg.toFixed(1)}ms CPU ${cpu.toFixed(1)}ms${s.gpuAvg !== null ? ` GPU ${s.gpuAvg.toFixed(1)}ms` : ''}${autoQ.level ? ` 自動${autoQ.level}（${autoItems().at(-1)}）` : ''}`;
     }
   };
   let grabHeldLNow = false;
@@ -3433,7 +3493,9 @@ async function boot() {
       focusTouch?.tick();
       audio.setClawStrain('R', grab.warn, clawPan(grab));
       audio.setClawStrain('L', grabL.warn, clawPan(grabL));
-      life.lodR = RUNTIME.lifeLod;
+      // 共通の更新の細かさ（AquaScale.SIM）：「遠くの生き物の更新を間引く距離」から近く・遠くの境を決める（0 = 間引かない）
+      SIM.near = RUNTIME.lifeLod;
+      SIM.far = RUNTIME.lifeLod * 2;
       drawMarks();
       // 積み木が動いた（止まった後）：保存する
       const bsig = blocks.reduce((s, b) => s + b.p[0] * 3.1 + b.p[1] * 7.3 + b.p[2] * 1.7 + b.q[0] + b.q[1] * 2 + b.q[3] * 5, 0);
@@ -3660,8 +3722,24 @@ async function boot() {
     for (let i = 0; i < n; i++) tick(STEP, i === n - 1, dtRaw);
     const cpu = performance.now() - t0;
     perf.frame(dtRaw * 1000, cpu, drawStats);
+    if (n > 0) {
+      for (let i = 0; i < 3; i++) simLast[i] = Math.round(SIM_STATS.tier[i] / n);
+      SIM_STATS.reset();
+    }
     afterFrame(dtRaw, cpu);
     rendered++;
+    // 起動の後（30 フレーム目から）、遠くで使う粗い形を 1 フレームに 1 つずつ作る
+    if (rendered >= 30 && lodJobs.length) {
+      const tj = performance.now();
+      lodJobs.shift()!();
+      if (!lodJobs.length) {
+        view.attachInstLods(lodInst);
+        for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size));
+      }
+      lodMs += performance.now() - tj;
+      if (!lodJobs.length) diag(`lod meshes ${lodMs.toFixed(0)}ms (after boot, 1 job/frame, max ${lodMax.toFixed(0)}ms)`);
+      lodMax = Math.max(lodMax, performance.now() - tj);
+    }
     if (tf) diag(`frame ${rendered} took ${(performance.now() - tf).toFixed(0)}ms programs=${view.renderer.info.programs?.length ?? 0}`);
     // 最初の 60 秒（自動検証の間は 4 分）は 5 秒ごとに記録する
     beatT += dtRaw;
@@ -3725,7 +3803,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る
