@@ -860,7 +860,7 @@ export class Equip {
       bag: { x: B.px, z: B.pz, phi: B.phi, open: B.open, left: B.left },
       pellets: this.pellets.slice(0, Math.max(0, Math.round(EQUIP_TUNE.pelletMax))).map((p) => [p.p[0], p.p[1], p.p[2]] as [number, number, number]),
       fallSand: Math.max(0, fallSand),
-      ...(flowSand > 1e-4 ? { flowSand } : {}),
+      ...(Number.isFinite(flowSand) && flowSand !== 0 ? { flowSand } : {}),
     };
   }
 

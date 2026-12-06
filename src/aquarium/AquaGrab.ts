@@ -562,8 +562,9 @@ export class PropSystem {
   /** 箱の全体の外接箱（遠い点は箱を調べない） */
   private readonly bmin: V3 = [0, 0, 0];
   private readonly bmax: V3 = [0, 0, 0];
+  private readonly sandPose = new WeakMap<Prop, { p: V3; q: readonly number[] }>();
 
-  constructor(private readonly world: AquariumWorld) {
+  constructor(private readonly world: AquariumWorld, private readonly sandWake?: (min: V3, max: V3) => void) {
     world.dyn = this;
   }
 
@@ -575,6 +576,7 @@ export class PropSystem {
     this.props.push(pr);
     this.boxes.push(pr);
     this.boxBounds();
+    this.notifySand(pr);
     return pr;
   }
 
@@ -587,6 +589,7 @@ export class PropSystem {
     if (pr.box) {
       this.boxes.push(pr);
       this.boxBounds();
+      this.notifySand(pr);
     }
     return pr;
   }
@@ -598,6 +601,26 @@ export class PropSystem {
     for (const b of this.boxes) for (let i = 0; i < 3; i++) {
       this.bmin[i] = Math.min(this.bmin[i], b.p[i] - b.rb);
       this.bmax[i] = Math.max(this.bmax[i], b.p[i] + b.rb);
+    }
+  }
+
+  private notifySand(pr: Prop, removed = false) {
+    if (!pr.box || !this.sandWake) return;
+    const old = this.sandPose.get(pr), p = pr.p, q = pr.q;
+    if (old && !removed && Math.hypot(p[0] - old.p[0], p[1] - old.p[1], p[2] - old.p[2]) + pr.rb * Math.min(
+      Math.hypot(q[0] - old.q[0], q[1] - old.q[1], q[2] - old.q[2], q[3] - old.q[3]),
+      Math.hypot(q[0] + old.q[0], q[1] + old.q[1], q[2] + old.q[2], q[3] + old.q[3]),
+    ) * 2 < 0.02) return;
+    // 離れた所へ置き直した場合も、移動の両端の近傍だけを起こす。
+    const wake = ([x, y, z]: V3) => {
+      const r = pr.rb;
+      this.sandWake!([x - r, y - r, z - r], [x + r, y + r, z + r]);
+    };
+    if (old) wake(old.p);
+    if (removed) this.sandPose.delete(pr);
+    else {
+      wake(p);
+      this.sandPose.set(pr, { p: [...p], q: [...q] });
     }
   }
 
@@ -633,6 +656,14 @@ export class PropSystem {
       d = Math.min(d, propSd(b, l[0], l[1], l[2]));
     }
     return d;
+  }
+
+  /** 下向き探索が手前の箱を飛び越えないよう、箱の範囲までの下限を返す。 */
+  sandDist(x: number, y: number, z: number): number {
+    if (!this.boxes.length) return Infinity;
+    const lo = this.bmin, hi = this.bmax;
+    const d = Math.max(lo[0] - x, x - hi[0], lo[1] - y, y - hi[1], lo[2] - z, z - hi[2]);
+    return d > 0.5 ? d : this.dist(x, y, z);
   }
 
   /** いちばん近い箱と、その外向きの法線（世界）。exclude の箱は除く */
@@ -707,7 +738,11 @@ export class PropSystem {
     const k = this.props.indexOf(pr);
     if (k >= 0) this.props.splice(k, 1);
     const kb = this.boxes.indexOf(pr);
-    if (kb >= 0) this.boxes.splice(kb, 1);
+    if (kb >= 0) {
+      this.notifySand(pr, true);
+      this.boxes.splice(kb, 1);
+      this.boxBounds();
+    }
     pr.held = false;
     pr.holders = 0;
     pr.awake = false;
@@ -723,7 +758,10 @@ export class PropSystem {
     pr.holders = 0;
     pr.lostT = 0;
     pr.wake();
-    if (pr.box) this.boxBounds();
+    if (pr.box) {
+      this.boxBounds();
+      this.notifySand(pr);
+    }
   }
 
   /** 位置と向きを直接置く（保存から戻す・検証エリアを並べ直す）。眠らせずに起こす */
@@ -735,7 +773,10 @@ export class PropSystem {
     pr.w.fill(0);
     pr.lostT = 0;
     pr.wake();
-    if (pr.box) this.boxBounds();
+    if (pr.box) {
+      this.boxBounds();
+      this.notifySand(pr);
+    }
   }
 
   /**
@@ -872,6 +913,7 @@ export class PropSystem {
     }
     if (n > 0) for (const o of out) for (let i = 0; i < 3; i++) o.force[i] /= n;
     this.afterStep(dt);
+    if (n > 0 && this.sandWake) for (const b of this.boxes) if (b.awake) this.notifySand(b);
     return out;
   }
 

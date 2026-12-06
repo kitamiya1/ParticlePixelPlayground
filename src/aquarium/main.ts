@@ -257,7 +257,7 @@ async function boot() {
     ],
   });
   // 挟める物（小石・貝殻・重い石）と、右の大きな鋏で挟む操作
-  const props = new PropSystem(world);
+  const props = new PropSystem(world, (min, max) => sandFlowRef.cur?.activateBox(min, max, 0.08));
   PROPS.forEach(([x, z, kind, s, yaw], i) => props.add(`${kind}${i}`, kind, x, z, 6, s, yaw));
   // エアレーションのエアストーン（AquaAir。2026-12-04）：挟んで運べる円柱の物。描画の種類ごとのメッシュに入れるため、描画を作る前に足す
   const airStone = props.add('airstone', 'airstone', -1.6, -9.0, 6, 1, 0.35);
@@ -914,7 +914,7 @@ async function boot() {
   // 時間をかけて落ちる・流れる通常の砂（AquaSand.SandFlow。2026-12-04）：落ちている粒・積もる待ち・返す砂（owed）は手持ちに数えない
   const sandFlow = new SandFlow(world, () => saver.markDirty(), () => [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }, ...crab.fillBlockers()]);
   sandFlowRef.cur = sandFlow;
-  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + Math.max(0, sandFlow.owed) + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
+  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + sandFlow.owed + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
 
   // （レイアウトの大きさで測る：ページが拡大されたまま画面を見えている範囲へ置き直している間も、描画の大きさは変えない）
   const resize = () => {

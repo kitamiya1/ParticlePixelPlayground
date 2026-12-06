@@ -611,10 +611,10 @@ export class AquariumWorld {
    * 固体（底床・岩・流木）までのおおよその符号付き距離（内側が負）。
    * 岩・流木は外接箱から離れていれば箱までの距離を返す（下限なので球の追跡にそのまま使える）。
    */
-  solid(x: number, y: number, z: number, view: DigView = 'live'): number {
+  solid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
     const n = this.groundNormal(x, z);
     // 砂（高さ場）。カニが掘った空洞はここだけを削る（岩・流木は下で min するので削れない）
-    let d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view);
+    let d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view, loose);
     // 縦の管が砂を貫く所は、管の中を空ける（管の中を落ちられる・登れる）
     const pi = this.stand.columnInterior(x, y, z);
     if (pi < 0.6) d = Math.max(d, -pi);
@@ -688,36 +688,41 @@ export class AquariumWorld {
    * 動く固体（積み木の検証エリアの箱。AquaGrab の PropSystem）：contactSolid に足す（カニ・小石・生き物が箱に乗る・ぶつかる）。
    * 掘る（solid）・登れる面（climbSolid）・カメラには入れない
    */
-  dyn: { dist(x: number, y: number, z: number): number } | null = null;
+  dyn: { dist(x: number, y: number, z: number): number; sandDist?(x: number, y: number, z: number): number } | null = null;
 
   /** contactSolid のうち動かない物だけ（箱は含めない） */
-  staticContactSolid(x: number, y: number, z: number, view: DigView = 'live'): number {
+  staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
     const S = this.stand;
     let d = Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
-    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) d = Math.min(d, this.solid(x, y, z, view));
+    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) d = Math.min(d, this.solid(x, y, z, view, loose));
     return d;
   }
 
   // ---------------- 砂の物理（AquaSand） ----------------
 
   /**
-   * 通常の砂が載る・埋まる形：カニの当たり判定の動かない物（砂・岩・流木・ガラス・管・家具・設備）を、まだ見た目・当たり判定に
-   * 入っていない編集まで含めた最新の版（'latest'）で（続けて盛った砂山の上にも正しく載る）。動く箱（積み木）は含めない
+   * 通常の砂が載る・埋まる形。砂の編集は最新の版で読む。支持の判定では通常の砂を選んで含められる。
    */
-  sandContact(x: number, y: number, z: number): number {
-    return this.staticContactSolid(x, y, z, 'latest');
+  sandContact(x: number, y: number, z: number, loose?: (id: number) => boolean): number {
+    const d = this.staticContactSolid(x, y, z, 'latest', loose), dyn = this.dyn;
+    return dyn ? Math.min(d, dyn.sandDist?.(x, y, z) ?? dyn.dist(x, y, z)) : d;
   }
 
-  /** sandContact で真下へ探った最初の上面（(x, y, z) がもう中なら y） */
-  sandSurfaceBelow(x: number, y: number, z: number): number {
+  /** 上向きの面だけを拾う。側面の距離がゼロでも下降を続け、未命中を上面として返さない。 */
+  sandTop(x: number, y: number, z: number, bottom: number, loose?: (id: number) => boolean): number {
     let py = y;
-    for (let i = 0; i < 80; i++) {
-      const d = this.sandContact(x, py, z);
-      if (d < 0.01) return py;
-      py -= Math.max(d * 0.9, 0.015);
-      if (py < ROOM.floorY) return ROOM.floorY;
+    const cap = this.dyn && !this.dyn.sandDist ? 0.25 : Infinity;
+    while (py >= bottom) {
+      const d = this.sandContact(x, py, z, loose);
+      if (d < 0.008 && d - this.sandContact(x, py - 0.025, z, loose) > 0.0075) return py;
+      if (py === bottom) break;
+      py = Math.max(bottom, py - Math.min(cap, Math.max(0.025, d * 0.85)));
     }
-    return py;
+    return -Infinity;
+  }
+
+  sandSurfaceBelow(x: number, y: number, z: number): number {
+    return Math.max(ROOM.floorY, this.sandTop(x, y, z, ROOM.floorY));
   }
 
   contactNormal(x: number, y: number, z: number): [number, number, number] {
@@ -777,6 +782,15 @@ export class AquariumWorld {
 
   climbNormal(x: number, y: number, z: number): [number, number, number] {
     return gradient((a, b, c) => this.climbSolid(a, b, c), x, y, z);
+  }
+
+  /** 高さ場が接触面のときは、坂の入口でも高さ場自体の傾きを使う。 */
+  climbEntryNormal(x: number, y: number, z: number): [number, number, number] {
+    const n = this.groundNormal(x, z);
+    const base = (y - this.groundAt(x, z)) * n[1];
+    const d = this.climbSolid(x, y, z);
+    if (Math.abs(base - d) < 1e-6 && Math.abs(this.dig.cut(base, x, y, z) - base) < 1e-6) return n;
+    return this.climbNormal(x, y, z);
   }
 
   /**

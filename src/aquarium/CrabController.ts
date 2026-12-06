@@ -913,7 +913,7 @@ export class CrabController {
       w.dig.beginEdit();
       const res = w.dig.place(pr.p, A.n, this.clock, maxR, side, budget, env);
       // （通常の砂：置いた砂山は、まわりの傾きに従ってこれから少しずつ流れる）
-      if (res.changed && !env.fixed) sandFlowRef.cur?.activateBox(w.dig.editBox.min, w.dig.editBox.max, 0.05);
+      if (res.changed) sandFlowRef.cur?.activateBox(w.dig.editBox.min, w.dig.editBox.max, 0.1);
       if (res.changed) this.lastPlaceT = this.clock;
       // 通常の砂が照準の所から転がって離れた所に止まった：こぼれる砂粒を照準の所にも少し出す
       if (res.changed && Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35) this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.15, dir, material: 'sand' });
@@ -2022,10 +2022,11 @@ export class CrabController {
       return;
     }
     const ux = mx / mag, uz = mz / mag;
-    let n = w.climbNormal(px + ux * 0.1, py, pz + uz * 0.1);
+    const ax = px + ux * 0.1, az = pz + uz * 0.1;
+    let n = inp.lead ? w.climbNormal(ax, py, az) : w.climbEntryNormal(ax, py, az);
     // 張り出した面（下向き）へ床から張り付くときは、平均した向きで決め、狭い出っ張りなら張り付かない
     if (n[1] < 0) {
-      const sn = this.surfaceNormal(px + ux * 0.1, py, pz + uz * 0.1);
+      const sn = this.surfaceNormal(ax, py, az);
       if (sn.cover < NORMAL_COVER_MIN) {
         this.ceilStats.narrowSkips++;
         this.grabT = 0;
@@ -2603,7 +2604,7 @@ export class CrabController {
       this.climbStats.blocked++;
       const path = this.findMantle(px, py, pz, n);
       if (path) this.startMantle(path);
-    } else if (m[1] > CLIMB_EXIT_NY && (inp.lead || !this.exitTooSoon(px, py, pz)) && this.exitOk(inp, dt)) {
+    } else if (m[1] > CLIMB_EXIT_NY && (inp.lead || !this.exitTooSoon(px, py, pz, inp)) && this.exitOk(inp, dt)) {
       // 床とみなせる面へ来た：歩きへ戻る
       this.releaseClimb('exits');
       this.grounded = true;
@@ -2655,8 +2656,15 @@ export class CrabController {
    * 床でも床へ戻らない（2026-12-05）：床と流木・岩の側面（約 57〜60°）の隅で張り付くと、平均に足元の床が混ざって床へ戻り、
    * また張り付く、を 0.12 秒ごとに繰り返して、登れも歩けもしなかった（従来の歩き方だけで使う。接地主導は exitOk が脚で決める）
    */
-  private exitTooSoon(px: number, py: number, pz: number): boolean {
-    return this.climbAge < CLIMB_EXIT_HOLD && this.world.climbNormal(px, py, pz)[1] <= 0.55;
+  private exitTooSoon(px: number, py: number, pz: number, inp: CrabInput): boolean {
+    if (this.climbAge >= CLIMB_EXIT_HOLD) return false;
+    const w = this.world;
+    if (w.climbNormal(px, py, pz)[1] <= 0.55) return true;
+    const { x, y } = inp.move, l = Math.hypot(x, y);
+    if (l < 0.3) return false;
+    const s = Math.sin(inp.cameraYaw), c = Math.cos(inp.cameraYaw);
+    const ahead = Math.min(0.1, this.radius * 0.42) / l;
+    return w.climbEntryNormal(px + (c * x - s * y) * ahead, py, pz + (-s * x - c * y) * ahead)[1] <= 0.55;
   }
 
   private exitOk(inp: CrabInput, dt: number): boolean {
