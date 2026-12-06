@@ -50,7 +50,7 @@ PR #48 では、通常の砂は盛る・掘る 1 回の中で止まる所へ**�
 
 ### 共通の入力
 
-`stir(kind, x, y, z, power, { dir, radius, amount, substrate, duration, current, terrain })`：位置・向き・強さ・範囲・量・底質（自動 / 砂 / 土 / 泥）・
+`stir(kind, x, y, z, power, { dir, radius, amount, substrate, duration, flow, terrain })`：位置・向き・強さ・範囲・量・底質（自動 / 砂 / 土 / 泥）・
 継続時間・水流（あれば濁りが流される）・地形を変えたか。`STIR_KINDS` が種類ごとの標準（範囲・量・濁りの割合・巻き上げの強さ）を持つ。
 
 - **底質が無い所では出さない**：中心の下 `範囲 + 0.45` m 以内の当たり判定の面を 3 点で調べ、砂・土の割合で量を減らす（岩・ガラス・管・宙は 0。統計の `noSubstrate`）。
@@ -144,3 +144,5 @@ PR #48 では、通常の砂は盛る・掘る 1 回の中で止まる所へ**�
 - [sand-physics/report.md](../sand-physics/report.md) 3 章「崩落の速さ・転がる速さの設定は作っていない」：この PR から `collapseMax` を崩落の速さとして使い、流れる速さ（`slide`）も足した。
 - `AquariumDig.startMeasure` のコメント「体積の誤差は数 %」：全体の見直しと同じ格子（0.12 m）で測れば、編集ごとの差の合計は見直しの差と一致した（格子を変えると数 % ずれる。`startMeasureEdit` に格子を渡せるようにした）。
 - ロードマップ 22 章・21 章の表の「この PR」は PR #49 のこと（#49 と直した）。章の並びは 20・22・21 のまま。
+
+2026-12-07 補足：型の水流オプション名は `flow`（旧記載の `current` は誤記）。このフィールドは予約項目で、現在の描画は `AquaCurrent.currentAt` の共通水流を使う。描画方式の比較・陸上の砂埃は [比較レポート](../render-compare/report.md) を参照。

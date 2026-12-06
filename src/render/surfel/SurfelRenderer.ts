@@ -167,6 +167,7 @@ void main() {
 `;
 
 const surfelFragment = /* glsl */ `
+uniform float uAquaTriangles;
 varying vec3 vColor;
 varying vec2 vQ;
 #ifdef OCCLUDER_CUT
@@ -185,7 +186,7 @@ void main() {
   gl_FragColor = vec4(1.0, inside ? 1.0 : 0.0, 0.0, 1.0);
   return;
 #endif
-  if (!inside) discard;
+  if (uAquaTriangles < 0.5 && !inside) discard;
   gl_FragColor = vec4(vColor, 1.0);
 }
 `;
@@ -238,7 +239,9 @@ export class SurfelRenderer {
   private readonly worldMesh: THREE.Mesh;
   private readonly charMesh: THREE.Mesh | null;
   /** 方式 C だけのユニフォーム（共有ユニフォームとは別に持つ） */
+  setTriangleFaces(on: boolean) { this.own.uAquaTriangles.value = on ? 1 : 0; }
   private readonly own = {
+    uAquaTriangles: { value: 0 },
     uSurfelRadius: { value: 0.5 },
     uBillboard: { value: 0 },
     uSnap: { value: 1 },

@@ -46,6 +46,8 @@ import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import { AquaWaterPass } from './AquaWaterPass';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
+import { AquaRenderCompare, COMPARE } from './AquaRenderCompare';
+import { STIR_TUNE } from './AquaStir';
 import { AquaSiltFx } from './AquaSiltFx';
 import { sandFlowRef } from './AquaSand';
 import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, ZONES } from './AquaScale';
@@ -623,6 +625,8 @@ export class AquariumRenderer {
   readonly digFx: AquariumDigFx;
   /** 砂煙り・濁り（AquaStir の攪拌を描く。2026-12-04） */
   readonly siltFx: AquaSiltFx;
+  readonly comparison = new AquaRenderCompare(this.uniforms);
+  readonly compareStats: { method: number; silt: number; cpu: number; calls: number; tris: number; points: number; samples: number; converted: number; ready: boolean }[] = [];
   /** 景色の小石・発見物の貝殻のメッシュ（AquaDecor が挟んだ物の頂点を書き換える） */
   readonly decorGeo: { pebbles: THREE.BufferGeometry; finds: THREE.BufferGeometry };
   /** 描画中の円盤の割合（0..1。間引きで軽くする） */
@@ -742,6 +746,8 @@ export class AquariumRenderer {
       terrain: tmesh.get(meshes.terrain)!, pebbles: tmesh.get(meshes.pebbles)!, rocks: tmesh.get(meshes.rocks)!, woods: tmesh.get(meshes.woods)!,
       frame: tmesh.get(meshes.frame)!, room: tmesh.get(meshes.room)!, stand: tmesh.get(meshes.stand)!, outer: outerMesh, led: ledMesh,
     };
+    // 部屋の外殻は大きな遮蔽面。点群で穴を開けて別室が見えることを避け、全方式共通にする。
+    this.fieldMeshes.room.userData.compareCommon = true;
     this.stats.tris += meshes.cabinetOuter.triCount + meshes.emissive.triCount;
     // 水槽台・部屋の中身（三角形ごと）を区画に分ける（通常のプレイ。編集中は元のメッシュ）。岩・流木は粗い段ができてから（attachLods）
     this.baseGeos = { rocks: geos.get(meshes.rocks)!, woods: geos.get(meshes.woods)! };
@@ -1775,6 +1781,7 @@ export class AquariumRenderer {
     this.digFx.update(dt, crab);
     {
       const cp = this.camera.position;
+      this.siltFx.prepareMethods(COMPARE.split ? [STIR_TUNE.method, COMPARE.siltRight] : [STIR_TUNE.method]);
       this.siltFx.update(dt, [cp.x, cp.y, cp.z], sandFlowRef.cur);
     }
     this.stats.tris = this.baseTris + this.digFx.stats.tris - this.digFx.stats.hiddenTris;
@@ -1836,22 +1843,6 @@ export class AquariumRenderer {
     this.stats.surfels = this.surfel.drawn;
 
     const r = this.renderer;
-    r.setScissorTest(false);
-    p.renderScene(r, this.meshScene, rc);
-    r.setRenderTarget(p.rt);
-    const off = this.passOff;
-    if (!off.surfel) r.render(this.surfel.scene, rc);
-    if (!off.fx) r.render(this.fxScene, rc);
-    let sceneColor: THREE.Texture | undefined;
-    if (LOOK.waterScreen) {
-      this.waterPass.renderAlpha(r, this.alphaScene, rc, !off.alpha);
-      sceneColor = this.waterPass.render(r, rc);
-    } else if (!off.alpha) r.render(this.alphaScene, rc);
-    r.setRenderTarget(null);
-    restore();
-    // 低解像度のシーンと水域の合成、後処理・拡大、編集の重ね描き。
-    this.stats.passes = 1 + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (sceneColor ? 1 : 0) + (p.lowPost ? 2 : 1) + (fv && this.overlay.children.length ? 1 : 0);
-    r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
     const ps = this.postS;
     ps.palette = LOOK.quantOn ? s.palette : 'none';
     ps.outline = LOOK.outlineOn ? s.outline : 0;
@@ -1860,7 +1851,43 @@ export class AquariumRenderer {
     ps.dither = LOOK.ditherOn ? s.dither : 0;
     ps.ditherMatrix = s.ditherMatrix;
     ps.colorLevels = s.colorLevels;
-    p.composite(r, ps, rc, this.zero, null, false, false, sceneColor);
+    const methods = COMPARE.split ? [COMPARE.method, COMPARE.right] : [COMPARE.method];
+    this.comparison.begin(methods);
+    this.compareStats.length = 0;
+    this.stats.passes = 0;
+    const off = this.passOff;
+    try {
+      for (let side = 0; side < methods.length; side++) {
+        const method = methods[side], silt = side ? COMPARE.siltRight : STIR_TUNE.method;
+        const t0 = performance.now(), before = { ...r.info.render };
+        this.siltFx.setMethod(silt);
+        const undo = this.comparison.prepare(method, this.meshScene, r, rc);
+        // Eは植物も三角形の面で描く。変形・LOD・色は既存SurfelRendererと共通。
+        this.surfel.setTriangleFaces(method === 4);
+        try {
+          r.setScissorTest(false);
+          p.renderScene(r, this.meshScene, rc);
+          r.setRenderTarget(p.rt);
+          if (method < 4 && this.comparison.stats.ready) r.render(this.comparison.scene, rc);
+          if (!off.surfel) r.render(this.surfel.scene, rc);
+          if (!off.fx) r.render(this.fxScene, rc);
+          let sceneColor: THREE.Texture | undefined;
+          if (LOOK.waterScreen) {
+            this.waterPass.renderAlpha(r, this.alphaScene, rc, !off.alpha);
+            sceneColor = this.waterPass.render(r, rc);
+          } else if (!off.alpha) r.render(this.alphaScene, rc);
+          r.setRenderTarget(null);
+          this.stats.passes += 1 + (method < 4 ? 1 : 0) + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (sceneColor ? 1 : 0) + (p.lowPost ? 2 : 1);
+          const width = cw / dpr, height = ch / dpr, split = Math.floor(cw / 2) / dpr;
+          r.setViewport(0, 0, width, height);
+          p.composite(r, ps, rc, this.zero, null, false, false, sceneColor,
+            methods.length === 2 ? { x: side ? split : 0, width: side ? width - split : split, height } : undefined);
+          this.compareStats.push({ method, silt, cpu: performance.now() - t0,
+            calls: r.info.render.calls - before.calls, tris: r.info.render.triangles - before.triangles, points: r.info.render.points - before.points,
+            samples: this.comparison.stats.samples, converted: this.comparison.stats.converted, ready: this.comparison.stats.ready });
+        } finally { undo(); this.surfel.setTriangleFaces(false); }
+      }
+    } finally { restore(); this.siltFx.setMethod(STIR_TUNE.method); r.setScissorTest(false); }
     // フィールドの編集：ギズモ・枠線・格子を画面の解像度で重ねる（深度は重ね描きの物どうしだけ）
     if (fv && this.overlay.children.length) {
       const ac = r.autoClear;
