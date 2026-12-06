@@ -2314,6 +2314,16 @@ export class CrabController {
     this.vz += n[2] * 0.4;
   }
 
+  loseMovingSupport() {
+    if (this.climbing) {
+      this.releaseClimb('lost');
+      this.grabWait = GRAB_COOLDOWN;
+    }
+    this.grounded = false;
+    this.coyote = 0;
+    this.ledge = null;
+  }
+
   private releaseClimb(why: 'exits' | 'jumps' | 'lost' | 'drops') {
     this.climbing = false;
     this.clinging = this.ceilingPermitted = false;

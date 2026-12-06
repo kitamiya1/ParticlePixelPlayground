@@ -11,7 +11,7 @@
 //   書き込みは「current が正常と分かっているときだけ」current を backup へ写してから current を書く（1 つのトランザクション）。
 //   読み込みで current が壊れていたら、current は消さずに隔離し、backup を試す。どちらも読めなければ初期状態で始める
 //   （壊れたデータは隔離に残るので、自動保存が上書きしても失われない）。
-// - 形式：format = 'ppp-aquarium-save'、version（いまは 6。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
+// - 形式：format = 'ppp-aquarium-save'、version（いまは 11。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
 //   データだけをゲームへ渡す。未知の場所・仲間の id は捨てる（警告）。形が合わない・数が有限でない・範囲外は全体を拒否する。
 // - 書き出し・読み込み（ファイル）：JSON。Float64Array は base64（リトルエンディアン）の文字列にする。
 // - 拡張：水槽ごとの tanks[id]（dig：掘った空洞と盛った砂を編集の順に 1 つの並びで持つ。food：食べられた生き物（版 3）。植物・繁殖個体は同じ所へ足す）、
@@ -41,7 +41,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  * 版 10（2026-12-04）：盛った砂の性質（tanks[id].dig.prims の種類 2 = 固めた砂：砂の固化の能力で盛った・崩れない。1 = 通常の砂：崩れる。AquaSand）。
  *   版 9 までの盛った砂（種類 1）は通常の砂として読む（形はそのまま。下を掘ると支えを失った砂山は落ちる）
  */
-export const SAVE_VERSION = 10;
+// 版 11：フィールドの可動物を props に追加。wet は吸水率で、積み木・旧データでは省略。
+export const SAVE_VERSION = 11;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -82,6 +83,7 @@ export interface PropSave {
   y: number;
   z: number;
   q: [number, number, number, number];
+  wet?: number;
 }
 
 /** 水槽 1 つ分の状態（将来：植物 plants・生き物 creatures を足す） */
@@ -306,6 +308,7 @@ export function migrate(raw: unknown): unknown {
     // 版 9 → 10：盛った砂（種類 1）は通常の砂のまま（固めた砂の印 2 は版 10 から）
     d = { ...d, version: 10 };
   }
+  if (d.version === 10) d = { ...d, version: 11 };
   return d;
 }
 
@@ -460,11 +463,14 @@ function readProps(v: unknown, id: string, ctx: SaveContext): PropSave[] {
     const pid = str(p.id, 'prop.id');
     if (out.some((q) => q.id === pid)) fail(`物 ${pid} が重複しています`);
     const x = num(p.x, 'prop.x'), y = num(p.y, 'prop.y'), z = num(p.z, 'prop.z');
-    if (!inBox(x, y, z, ctx.tankBox)) fail(`物 ${pid} の位置が水槽の外です`);
+    const field = pid.startsWith('rock:') || pid.startsWith('wood:');
+    if (!inBox(x, y, z, field ? ctx.worldBox : ctx.tankBox)) fail(`物 ${pid} の位置が保存範囲の外です`);
     if (!Array.isArray(p.q) || p.q.length !== 4) fail(`物 ${pid} の向きの形が違います`);
     const q = p.q.map((c, i) => num(c, `prop.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail(`物 ${pid} の向きが正しくありません`);
-    out.push({ id: pid, x, y, z, q });
+    const prop: PropSave = { id: pid, x, y, z, q };
+    if (p.wet !== undefined) prop.wet = num(p.wet, 'prop.wet', 0, 1);
+    out.push(prop);
   }
   return out;
 }

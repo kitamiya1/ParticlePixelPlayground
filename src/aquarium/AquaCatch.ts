@@ -117,9 +117,10 @@ export class PlantGrab implements GrabCreature {
     const T = this.field.table, i = this.i;
     const y = T.root[i * 3 + 1] + this.fg * T.height[i];
     const o = this.field.offsetAt(i, y);
-    this.p[0] = T.root[i * 3] + o[0] + this.side[0];
-    this.p[1] = y + o[1];
-    this.p[2] = T.root[i * 3 + 2] + o[2] + this.side[1];
+    const p = this.field.stemPoint(i, y);
+    this.p[0] = p[0] + o[0] + this.side[0];
+    this.p[1] = p[1] + o[1];
+    this.p[2] = p[2] + o[2] + this.side[1];
     return this.p;
   }
 
@@ -331,10 +332,10 @@ export class PlantGrab implements GrabCreature {
     if (this.secondary) return this.stepSecondary(a1);
     const T = this.field.table, i = this.i;
     const S = PLANT_PULL[T.kind[i]];
-    const rx = T.root[i * 3], ry = T.root[i * 3 + 1], rz = T.root[i * 3 + 2];
-    const restY = ry + this.fg * T.height[i];
+    const restY = T.root[i * 3 + 1] + this.fg * T.height[i];
+    const [rx, ry, rz] = this.field.stemPoint(i, restY);
     // 引いている量：挟んだ所（曲がっていない位置）から鋏の構えまで。横はしなり、上は根を引く（硬い）、下へ押しても張らない
-    const px = a1[0] - rx, pz = a1[2] - rz, py = a1[1] - restY;
+    const px = a1[0] - rx, pz = a1[2] - rz, py = a1[1] - ry;
     const ph = Math.hypot(px, pz);
     // しなり：上限（cap）の 8 割までは鋏について曲がり、そこから上限へなめらかに近づく。上限を越えて引いた分は鋏が茎から離れる
     const knee = S.cap * 0.8;
@@ -412,7 +413,9 @@ export class WeedPieces {
   max = 12;
   readonly stats = { spawned: 0, drifting: 0, faded: 0, eaten: 0 };
 
-  constructor(private readonly field: PlantField, private readonly surfel: SurfelRenderer, private readonly props: PropSystem, private readonly pos: ArrayLike<number>) {}
+  constructor(private readonly field: PlantField, private readonly surfel: SurfelRenderer, private readonly props: PropSystem) {}
+
+  private readonly point = new THREE.Vector3();
 
   /**
    * 円盤 idx のかけら（pivot = かけらの原点、at = 置く所。円盤は pos − pivot + at に見える）。food = 食べ物の種類と大きさ
@@ -423,9 +426,10 @@ export class WeedPieces {
     // 当たりの楕円体：かけらの広がり（原点まわり）の半分。細長い葉でも大きくしすぎない
     let ex = 0.03, ey = 0.03, ez = 0.03;
     for (const k of idx) {
-      ex = Math.max(ex, Math.abs(this.pos[k * 3] - pivot[0]));
-      ey = Math.max(ey, Math.abs(this.pos[k * 3 + 1] - pivot[1]));
-      ez = Math.max(ez, Math.abs(this.pos[k * 3 + 2] - pivot[2]));
+      const p = this.surfel.worldPoint(k, this.point);
+      ex = Math.max(ex, Math.abs(p.x - pivot[0]));
+      ey = Math.max(ey, Math.abs(p.y - pivot[1]));
+      ez = Math.max(ez, Math.abs(p.z - pivot[2]));
     }
     const semi: V3 = [Math.min(0.14, ex * 0.5), Math.min(0.14, ey * 0.35), Math.min(0.14, ez * 0.5)];
     const prop = new Prop(`weed${this.n++}`, 'weed', 1, [at[0], at[1], at[2]], 0, { semi, mass, name });
@@ -443,16 +447,25 @@ export class WeedPieces {
   spawn(d: Detach, claw: GrabSystem): Prop | null {
     const T = this.field.table, S = PLANT_PULL[T.kind[d.i]];
     // 曲がり（切り離す前に読む：detach で消える）
-    const offG = this.field.offsetAt(d.i, d.at[1]);
-    const all = this.field.detach(d.i, d.cutY, this.pos);
+    const offG = this.field.offsetAt(d.i, this.field.stemHeight(d.i, ...d.at));
+    const all = this.field.detach(d.i, d.cutY, k => {
+      const p = this.surfel.worldPoint(k, this.point);
+      return this.field.stemHeight(d.i, p.x, p.y, p.z);
+    });
     if (!all.length) return null;
     const near: number[] = [], far: number[] = [];
-    for (const k of all) (Math.hypot(this.pos[k * 3] - d.at[0] + offG[0], this.pos[k * 3 + 1] - d.at[1], this.pos[k * 3 + 2] - d.at[2] + offG[2]) <= PIECE_R ? near : far).push(k);
+    for (const k of all) {
+      const p = this.surfel.worldPoint(k, this.point);
+      (Math.hypot(p.x - d.at[0] + offG[0], p.y - d.at[1], p.z - d.at[2] + offG[2]) <= PIECE_R ? near : far).push(k);
+    }
     // 離れたかけら：原点は円盤の重心、置く所はその高さの曲がりを足した所
     let farOff: V3 | null = null, farC: V3 = [0, 0, 0];
     if (far.length) {
-      for (const k of far) for (let j = 0; j < 3; j++) farC[j] += this.pos[k * 3 + j] / far.length;
-      farOff = this.field.offsetAt(d.i, farC[1]);
+      for (const k of far) {
+        const p = this.surfel.worldPoint(k, this.point);
+        for (let j = 0; j < 3; j++) farC[j] += p.getComponent(j) / far.length;
+      }
+      farOff = this.field.offsetAt(d.i, this.field.stemHeight(d.i, ...farC));
     }
     this.surfel.hideWorldPoints(all);
     const mass = S.mass * (d.cutY === null ? 1 : 0.6);
@@ -545,16 +558,21 @@ const ALGAE_CELL = 0.25;
  */
 export class AlgaeBeds {
   private readonly cells = new Map<string, number[]>();
+  private readonly attached = new Set<string>();
+  private readonly point = new THREE.Vector3();
   private readonly regrow: { idx: number[]; size: Float32Array; wait: number; grow: number }[] = [];
   private stepT = 0;
   readonly count: number;
   readonly stats = { scrapes: 0, empty: 0, taken: 0, regrown: 0 };
 
-  constructor(private readonly surfel: SurfelRenderer, private readonly pos: ArrayLike<number>, tag: ArrayLike<number>, private readonly weeds: WeedPieces, private readonly rng: () => number = Math.random) {
+  constructor(private readonly surfel: SurfelRenderer, pos: ArrayLike<number>, tag: ArrayLike<number>, private readonly weeds: WeedPieces, private readonly rng: () => number = Math.random,
+    owners?: ReadonlyMap<number, string>, private readonly toHome?: (id: string, p: readonly number[]) => V3) {
     let n = 0;
     for (let i = 0; i < tag.length; i++) {
       if (tag[i] !== 1) continue;
-      const k = this.key(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      const owner = owners?.get(i) ?? '';
+      if (owner) this.attached.add(owner);
+      const k = owner + ':' + this.key(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
       let c = this.cells.get(k);
       if (!c) this.cells.set(k, (c = []));
       c.push(i);
@@ -570,17 +588,22 @@ export class AlgaeBeds {
   /** p のまわり r の、いま見えている藻の円盤（近い順） */
   near(p: readonly number[], r = ALGAE_R): number[] {
     const out: { i: number; d: number }[] = [];
-    const cx = Math.floor(p[0] / ALGAE_CELL), cy = Math.floor(p[1] / ALGAE_CELL), cz = Math.floor(p[2] / ALGAE_CELL);
     const idx: number[] = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-      const c = this.cells.get(`${cx + dx},${cy + dy},${cz + dz}`);
-      if (c) for (const i of c) idx.push(i);
-    }
+    const gather = (owner: string, at: readonly number[]) => {
+      const cx = Math.floor(at[0] / ALGAE_CELL), cy = Math.floor(at[1] / ALGAE_CELL), cz = Math.floor(at[2] / ALGAE_CELL);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const c = this.cells.get(`${owner}:${cx + dx},${cy + dy},${cz + dz}`);
+        if (c) for (const i of c) idx.push(i);
+      }
+    };
+    gather('', p);
+    if (this.toHome) for (const id of this.attached) gather(id, this.toHome(id, p));
     if (!idx.length) return [];
     const size = this.surfel.worldSizes(idx);
     idx.forEach((i, o) => {
       if (size[o] <= 0) return;
-      const d = Math.hypot(this.pos[i * 3] - p[0], this.pos[i * 3 + 1] - p[1], this.pos[i * 3 + 2] - p[2]);
+      const at = this.surfel.worldPoint(i, this.point);
+      const d = Math.hypot(at.x - p[0], at.y - p[1], at.z - p[2]);
       if (d <= r) out.push({ i, d });
     });
     out.sort((a, b) => a.d - b.d);
@@ -596,7 +619,10 @@ export class AlgaeBeds {
       return null;
     }
     const c: V3 = [0, 0, 0];
-    for (const i of idx) for (let k = 0; k < 3; k++) c[k] += this.pos[i * 3 + k] / idx.length;
+    for (const i of idx) {
+      const p = this.surfel.worldPoint(i, this.point);
+      for (let k = 0; k < 3; k++) c[k] += p.getComponent(k) / idx.length;
+    }
     // 隠す前の大きさ（生え戻す）
     const size = this.surfel.worldSizes(idx);
     this.surfel.hideWorldPoints(idx);

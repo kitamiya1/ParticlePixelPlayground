@@ -262,7 +262,7 @@ export const PIPE_BASE: Record<string, { pts: V3[]; inner: number; label: string
  * 物の見た目の三角形の範囲（AquariumBuild・AquariumStandBuild が組み立て時に書く）。
  * mesh = どのメッシュか、i0 / n = 頂点番号の配列の開始位置と数。エディターがこの範囲を隠し・移した影を描く
  */
-export type FieldMeshKind = 'rocks' | 'woods' | 'stand' | 'outer';
+export type FieldMeshKind = 'rocks' | 'woods' | 'stand' | 'outer' | `body:${string}`;
 export const FIELD_RANGES = new Map<string, { mesh: FieldMeshKind; i0: number; n: number }[]>();
 
 export function recordRange(id: string | undefined, mesh: FieldMeshKind, i0: number, i1: number) {
@@ -368,6 +368,10 @@ export const FIELD_REG = new Map<string, FieldEntry>();
 
 // 許可された物の形だけを、組み立て時に一度変換しておく。
 type CeilingSurface = (x: number, y: number, z: number, limited: boolean) => number;
+const fieldBodyHome = new Map<string, (p: V3) => V3>();
+export function registerFieldBodyPose(id: string, toHome: (p: V3) => V3) {
+  fieldBodyHome.set(id, toHome);
+}
 const ceilingSurfaces = new Map<string, CeilingSurface>();
 const extraClimbSurfaces = new Map<string, CeilingSurface>();
 
@@ -389,6 +393,7 @@ const ceilingAttrs: FieldAttr[] = [
 /** 物を登録する（同じ ID は上書き） */
 export function registerField(e: FieldEntry): FieldEntry {
   FIELD_REG.set(e.id, e);
+  fieldBodyHome.delete(e.id);
   ceilingSurfaces.delete(e.id);
   extraClimbSurfaces.delete(e.id);
   if (!e.sd || (e.adapter !== 'static' && e.adapter !== 'live')) return e;
@@ -402,6 +407,8 @@ export function registerField(e: FieldEntry): FieldEntry {
   const from = attrOf<V3>(e.id, 'ceilingMin', [0, 0, 0]), to = attrOf<V3>(e.id, 'ceilingMax', [1, 1, 1]);
   const partial = from.some(v => v > 0) || to.some(v => v < 1);
   const surface: CeilingSurface = (x, y, z, limited) => {
+    const toHome = fieldBodyHome.get(e.id);
+    if (toHome) [x, y, z] = toHome([x, y, z]);
     const b = e.liveBox?.() ?? box;
     if (x < b.min[0] - 1 || x > b.max[0] + 1 || z < b.min[2] - 1 || z > b.max[2] + 1 || y < b.min[1] - 1 || y > b.max[1] + 1) return Infinity;
     if (limited && partial) {
