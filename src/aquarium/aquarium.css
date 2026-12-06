@@ -698,3 +698,14 @@ body.aq-field [id^="touch"], body.aq-field [class*="touch-"], body.aq-field .pad
 #dev-board .fe .fe-vis label { white-space: nowrap; }
 #dev-board .fe details { margin-top: 6px; }
 #dev-board .fe summary { cursor: pointer; }
+
+/* 描画比較：既存開発ボードの色・フォントを継承。比較ラベルは操作を遮らない。 */
+#dev-board .ac-controls { display: grid; gap: 8px; }
+#dev-board .ac-controls label { display: grid; grid-template-columns: 7em minmax(0,1fr); align-items: center; gap: 8px; }
+#dev-board .ac-controls select { min-width: 0; min-height: 36px; }
+#dev-board .ac-metrics { white-space: pre-wrap; font-variant-numeric: tabular-nums; line-height: 1.6; }
+#dev-board .db-tabs { flex-wrap: wrap; }
+#dev-board .db-tabs button { flex: 0 0 auto; white-space: nowrap; padding: 5px 7px; }
+#dev-board :is(button,select):focus-visible { outline: 2px solid #66b3a6; outline-offset: 2px; }
+#aqua-compare-label { position: fixed; z-index: 12; left: 50%; bottom: max(8px,env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 6px 10px; background: #0e161a; color: #dfeae6; font: 12px/1.4 system-ui,sans-serif; text-align: center; pointer-events: none; }
+@media (pointer:coarse) { #dev-board .ac-controls select, #dev-board [data-ac] { min-height: 44px; } }

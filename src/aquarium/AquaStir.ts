@@ -66,7 +66,7 @@ export interface StirEvent {
   substrate?: Substrate | 'auto';
   /** 継続時間（秒。0 = 1 回だけ。続く間は少しずつ出す） */
   duration?: number;
-  /** 発生した所の水流（無ければ AquaCurrent から） */
+  /** 予約項目。現在の描画は AquaCurrent.currentAt の局所水流を読む */
   flow?: readonly number[];
   /** 地形の砂が動いた出来事か（掘る・盛る・崩れる。砂煙り自体は砂の量に数えない） */
   terrain?: boolean;
@@ -74,6 +74,10 @@ export interface StirEvent {
 
 /** 砂煙り・濁りの調整（開発用設定ボード「砂煙り・濁り」） */
 export const STIR_TUNE = {
+  /** 0 ディザ / 1 半透明 / 2 微粒子 / 3 床沿い / 4 局所フォグ / 5 複合 */
+  method: 0,
+  opacity: 1,
+  cloudSize: 1,
   /** 出す（1）・出さない（0） */
   on: 1,
   /** 量の倍率 */

@@ -1,3 +1,5 @@
+import { COMPARE, registerCompare } from './AquaRenderCompare';
+import { AquaCompareBoard } from './AquaCompareBoard';
 // 水槽探検ゲーム（aquarium.html）の入口。描画方式の比較（index.html）とは別ページで、比較機能には手を入れない。
 // 入力は既存の Input / TouchControls、描画は方式 F v2 の部品（PixelPipeline・SurfelRenderer・LIGHTING_CHUNK・
 // MeshBuild の Surface Nets）を使う。
@@ -2435,7 +2437,7 @@ async function boot() {
     applyRender();
   };
   const autoQuality = (dtRaw: number) => {
-    if (!RUNTIME.autoQuality || debug.freeze) {
+    if (!RUNTIME.autoQuality || debug.freeze || (COMPARE.lockQuality && (COMPARE.split || COMPARE.method !== 5 || AquaStirMod.STIR_TUNE.method !== 0 || view.siltFx.replaying))) {
       if (autoQ.level) {
         autoQ.level = 0;
         applyRender();
@@ -2486,6 +2488,7 @@ async function boot() {
   });
   // 見た目（ピクセル・後処理・ライティング・水中）の調整
   registerLookTunables(dev, settings);
+  registerCompare(dev);
   // デバッグ表示（当たり判定・鋏の範囲・掘る範囲・IK・カニの状態・生き物の警戒）の入 / 切
   registerDebugViews(dev);
   // 生き物の管理（水槽の環境・再出現）と淡水の小さな生き物の調整。環境に合わない種類は通常の出現から外す
@@ -2596,7 +2599,7 @@ async function boot() {
   const perfHud = document.createElement('div');
   perfHud.id = 'perf-hud';
   document.body.appendChild(perfHud);
-  let perfHudT = 0;
+  let perfHudT = 0, compareHudT = 0;
   // 開発用設定ボードの「テスト」の欄（任意生成・削除・一時停止・コマ送り・リセット・直近の記録）とデバッグ表示。開発者モードのときだけ
   let dbgSaveStop: string | null = null;
   let dbgPaused = false;
@@ -3046,6 +3049,8 @@ async function boot() {
     }
     setTimeout(() => toast('フィールドの編集テスト中：下書きの配置で組み立てています（自動保存は停止。戻すには「フィールド」の「通常のプレイへ戻る」）'), 1500);
   }
+  const compareBoard = devOn ? new AquaCompareBoard(view, dev, perf, () => ({ kind: 'test', x: crab.x, y: world.contactSurfaceBelow(crab.x, crab.y + 0.2, crab.z) + 0.03, z: crab.z, power: 1, radius: 0.5 }),
+    { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
   const board = devOn
     ? new DevBoard(dev, perf, {
         tuneNote: (cat) => {
@@ -3097,7 +3102,7 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
+        extraTabs: [{ id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
@@ -3115,6 +3120,8 @@ async function boot() {
     if (perf.gpuTimer) perf.gpuTimer.enabled = !!board?.isOpen || RUNTIME.perfHud || loadStop.running || perf.recording !== null;
     autoQuality(dtRaw);
     board?.update(dtRaw);
+    compareHudT += dtRaw;
+    if (compareHudT >= 0.25) { compareHudT = 0; compareBoard?.tick(); }
     perfHudT += dtRaw;
     perfHud.classList.toggle('show', RUNTIME.perfHud);
     if (RUNTIME.perfHud && perfHudT > 0.25) {
@@ -3830,7 +3837,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

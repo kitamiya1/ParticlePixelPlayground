@@ -1,0 +1,535 @@
+{
+  "environment": {
+    "viewport": [
+      1280,
+      720
+    ],
+    "gpu": "NVIDIA GeForce RTX 2060 SUPER / ANGLE D3D11",
+    "browser": "HeadlessChrome 158",
+    "scope": "静止した同一ゲーム状態、砂煙りseed73/age0.8秒。初回準備時間を除外。スマホ実機の値ではない。"
+  },
+  "runs": [
+    {
+      "meta": {
+        "method": 0,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 0,
+          "silt": 0,
+          "cpu": 1.5,
+          "calls": 103,
+          "tris": 271585,
+          "points": 455994,
+          "samples": 450014,
+          "converted": 41,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 60.07,
+        "frameAvg": 16.65,
+        "frameP95": 26.7,
+        "frameMax": 26.8,
+        "cpuAvg": 2.2,
+        "cpuP95": 3,
+        "gpuAvg": 1.82,
+        "gpuSupported": true,
+        "samples": 181
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.22,
+          "gpuAvg": 1.78,
+          "calls": 103,
+          "tris": 271585
+        },
+        {
+          "t": 1,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.7,
+          "cpuAvg": 2.05,
+          "gpuAvg": 1.81,
+          "calls": 103,
+          "tris": 271585
+        },
+        {
+          "t": 2,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.32,
+          "gpuAvg": 1.89,
+          "calls": 103,
+          "tris": 271585
+        },
+        {
+          "t": 3,
+          "fps": 75.19,
+          "frameAvg": 13.3,
+          "frameMax": 13.3,
+          "cpuAvg": 2.5,
+          "gpuAvg": 1.16,
+          "calls": 103,
+          "tris": 271585
+        }
+      ]
+    },
+    {
+      "meta": {
+        "method": 1,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 1,
+          "silt": 0,
+          "cpu": 1.6000000014901161,
+          "calls": 63,
+          "tris": 1171613,
+          "points": 5980,
+          "samples": 450014,
+          "converted": 41,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 60,
+        "frameAvg": 16.67,
+        "frameP95": 26.7,
+        "frameMax": 26.8,
+        "cpuAvg": 2.34,
+        "cpuP95": 3,
+        "gpuAvg": 2.07,
+        "gpuSupported": true,
+        "samples": 180
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 60.62,
+          "frameAvg": 16.5,
+          "frameMax": 26.8,
+          "cpuAvg": 2.15,
+          "gpuAvg": 1.68,
+          "calls": 63,
+          "tris": 1171613
+        },
+        {
+          "t": 1,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.25,
+          "gpuAvg": 2.05,
+          "calls": 63,
+          "tris": 1171613
+        },
+        {
+          "t": 2,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.61,
+          "gpuAvg": 2.45,
+          "calls": 63,
+          "tris": 1171613
+        },
+        {
+          "t": 3,
+          "fps": 37.45,
+          "frameAvg": 26.7,
+          "frameMax": 26.7,
+          "cpuAvg": 2.7,
+          "gpuAvg": 2.68,
+          "calls": 63,
+          "tris": 1171613
+        }
+      ]
+    },
+    {
+      "meta": {
+        "method": 2,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 2,
+          "silt": 0,
+          "cpu": 2,
+          "calls": 103,
+          "tris": 1171613,
+          "points": 5980,
+          "samples": 450014,
+          "converted": 41,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 60.06,
+        "frameAvg": 16.65,
+        "frameP95": 26.7,
+        "frameMax": 26.9,
+        "cpuAvg": 2.39,
+        "cpuP95": 2.9,
+        "gpuAvg": 2.67,
+        "gpuSupported": true,
+        "samples": 181
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.48,
+          "gpuAvg": 2.64,
+          "calls": 103,
+          "tris": 1171613
+        },
+        {
+          "t": 1,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.9,
+          "cpuAvg": 2.38,
+          "gpuAvg": 2.58,
+          "calls": 103,
+          "tris": 1171613
+        },
+        {
+          "t": 2,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.7,
+          "cpuAvg": 2.32,
+          "gpuAvg": 2.8,
+          "calls": 103,
+          "tris": 1171613
+        },
+        {
+          "t": 3,
+          "fps": 74.63,
+          "frameAvg": 13.4,
+          "frameMax": 13.4,
+          "cpuAvg": 2.2,
+          "gpuAvg": 1.41,
+          "calls": 103,
+          "tris": 1171613
+        }
+      ]
+    },
+    {
+      "meta": {
+        "method": 3,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 3,
+          "silt": 0,
+          "cpu": 1.3999999985098839,
+          "calls": 103,
+          "tris": 2533285,
+          "points": 5980,
+          "samples": 450014,
+          "converted": 41,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 59.99,
+        "frameAvg": 16.67,
+        "frameP95": 26.7,
+        "frameMax": 26.8,
+        "cpuAvg": 2.38,
+        "cpuP95": 3,
+        "gpuAvg": 4.4,
+        "gpuSupported": true,
+        "samples": 180
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.31,
+          "gpuAvg": 4.44,
+          "calls": 103,
+          "tris": 2533285
+        },
+        {
+          "t": 1,
+          "fps": 59.8,
+          "frameAvg": 16.72,
+          "frameMax": 26.8,
+          "cpuAvg": 2.48,
+          "gpuAvg": 4.48,
+          "calls": 103,
+          "tris": 2533285
+        },
+        {
+          "t": 2,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.36,
+          "gpuAvg": 4.29,
+          "calls": 103,
+          "tris": 2533285
+        },
+        {
+          "t": 3,
+          "fps": 74.63,
+          "frameAvg": 13.4,
+          "frameMax": 13.4,
+          "cpuAvg": 2.6,
+          "gpuAvg": 4.6,
+          "calls": 103,
+          "tris": 2533285
+        }
+      ]
+    },
+    {
+      "meta": {
+        "method": 4,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 4,
+          "silt": 0,
+          "cpu": 1.4000000059604645,
+          "calls": 103,
+          "tris": 795275,
+          "points": 5980,
+          "samples": 0,
+          "converted": 0,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 60.07,
+        "frameAvg": 16.65,
+        "frameP95": 26.7,
+        "frameMax": 26.8,
+        "cpuAvg": 2.06,
+        "cpuP95": 2.7,
+        "gpuAvg": 2.06,
+        "gpuSupported": true,
+        "samples": 181
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.18,
+          "gpuAvg": 1.93,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 1,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 2.12,
+          "gpuAvg": 2.12,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 2,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 1.89,
+          "gpuAvg": 2.12,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 3,
+          "fps": 75.19,
+          "frameAvg": 13.3,
+          "frameMax": 13.3,
+          "cpuAvg": 1.6,
+          "gpuAvg": 2.18,
+          "calls": 103,
+          "tris": 795275
+        }
+      ]
+    },
+    {
+      "meta": {
+        "method": 5,
+        "silt": 0,
+        "seed": 73,
+        "event": {
+          "kind": "test",
+          "x": -4.003444096283603,
+          "z": 5.0015563087344095,
+          "y": 2.0034917519471342,
+          "power": 1,
+          "radius": 0.5
+        },
+        "age": 0.8,
+        "resolution": [
+          431,
+          244
+        ],
+        "cap": 60,
+        "spacing": 0.12,
+        "maxSamples": 60000,
+        "draw": {
+          "method": 5,
+          "silt": 0,
+          "cpu": 0.8999999985098839,
+          "calls": 103,
+          "tris": 795275,
+          "points": 5980,
+          "samples": 0,
+          "converted": 0,
+          "ready": true
+        }
+      },
+      "summary": {
+        "fps": 60.06,
+        "frameAvg": 16.65,
+        "frameP95": 26.7,
+        "frameMax": 26.8,
+        "cpuAvg": 1.59,
+        "cpuP95": 2,
+        "gpuAvg": 1.56,
+        "gpuSupported": true,
+        "samples": 181
+      },
+      "perSecond": [
+        {
+          "t": 0,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 1.57,
+          "gpuAvg": 1.72,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 1,
+          "fps": 59.99,
+          "frameAvg": 16.67,
+          "frameMax": 26.7,
+          "cpuAvg": 1.62,
+          "gpuAvg": 1.5,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 2,
+          "fps": 60,
+          "frameAvg": 16.67,
+          "frameMax": 26.8,
+          "cpuAvg": 1.57,
+          "gpuAvg": 1.48,
+          "calls": 103,
+          "tris": 795275
+        },
+        {
+          "t": 3,
+          "fps": 74.63,
+          "frameAvg": 13.4,
+          "frameMax": 13.4,
+          "cpuAvg": 1.4,
+          "gpuAvg": 1.38,
+          "calls": 103,
+          "tris": 795275
+        }
+      ]
+    }
+  ]
+}

@@ -146,7 +146,9 @@ export class PixelPipeline {
    * 後処理して画面へ描く。target / raw は解析用（ちらつき計測）：
    * raw=true なら低解像度画素 1 つを 1 画素として、ずらし補正なしで target に描く。
    */
-  composite(renderer: THREE.WebGLRenderer, s: Pick<RenderSettings, 'palette' | 'outline' | 'outlineThresh' | 'outlineDarken' | 'dither' | 'ditherMatrix' | 'colorLevels'>, camera: THREE.OrthographicCamera | THREE.PerspectiveCamera, offset: THREE.Vector2, target: THREE.WebGLRenderTarget | null = null, raw = false, mask = false, sceneColor?: THREE.Texture) {
+  composite(renderer: THREE.WebGLRenderer, s: Pick<RenderSettings, 'palette' | 'outline' | 'outlineThresh' | 'outlineDarken' | 'dither' | 'ditherMatrix' | 'colorLevels'>, camera: THREE.OrthographicCamera | THREE.PerspectiveCamera, offset: THREE.Vector2, target: THREE.WebGLRenderTarget | null = null, raw = false, mask = false, sceneColor?: THREE.Texture, screenClip?: { x: number; width: number; height: number }) {
+    if (screenClip) renderer.setScissorTest(false);
+    const clip = () => { if (screenClip) { renderer.setScissor(screenClip.x, 0, screenClip.width, screenClip.height); renderer.setScissorTest(true); } };
     this.updatePalette(s.palette);
     const u = this.post.uniforms;
     u.tColor.value = sceneColor ?? this.rt!.texture;
@@ -186,11 +188,15 @@ export class PixelPipeline {
       b.uOffset.value.copy(offset);
       b.uScale.value = this.scale;
       renderer.setRenderTarget(target);
+      clip();
       renderer.render(this.blitScene, this.postCam);
+      if (screenClip) renderer.setScissorTest(false);
       return;
     }
     renderer.setRenderTarget(target);
+    clip();
     renderer.render(this.postScene, this.postCam);
+    if (screenClip) renderer.setScissorTest(false);
     u.uMaskOut.value = 0;
   }
 

@@ -448,6 +448,9 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 砂煙り・濁り（AquaStir / AquaSiltFx。2026-12-04） ----------------
   const SL = '砂煙り・濁り';
   P.bind(STIR_TUNE, 'stir', {
+    method: { label: '表現方式（単独・左）', cat: SL, kind: 'enum', options: [[0, 'ディザ（現行）'], [1, '柔らかい半透明'], [2, '微細な砂粒'], [3, '床沿いの砂煙り'], [4, '局所ボリューム'], [5, '複合']] },
+    opacity: { label: '透明度の倍率', cat: SL, min: 0, max: 2, step: 0.05 },
+    cloudSize: { label: '煙の大きさ', cat: SL, min: 0.3, max: 3, step: 0.05, unit: '倍' },
     on: { label: '砂煙り・濁り', cat: SL, kind: 'enum', options: [[1, '出す'], [0, '出さない']] },
     amount: { label: '発生量', cat: SL, min: 0, max: 3, step: 0.05, unit: '倍' },
     threshold: { label: '発生する強さのしきい値', cat: SL, min: 0, max: 0.8, step: 0.01, desc: 'これより弱い攪拌（軽い接触）は出さない' },

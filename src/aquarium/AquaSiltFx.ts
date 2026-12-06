@@ -8,13 +8,15 @@
 // 粒の当たり判定は出したときの底の高さだけ（地形の距離関数を毎フレーム引かない）。
 
 import * as THREE from 'three';
-import { hex, mixRGB, type RGB } from '../core/math';
+import { hex, mixRGB, mulberry32, type RGB } from '../core/math';
 import { LIGHTING_CHUNK } from '../render/shaders';
 import { CURRENTS, currentAt } from './AquaCurrent';
 import type { SandFlow } from './AquaSand';
 import { STIR_KINDS, STIR_STATS, STIR_TUNE, stirQueue, type StirEvent, type Substrate } from './AquaStir';
 import { sandVertex, pointFragment } from './aquaShaders';
-import { TANK, type AquariumWorld } from './AquariumWorld';
+import { type AquariumWorld } from './AquariumWorld';
+
+import { softCloudFragment, volumeVertex, volumeFragment } from './AquaSiltCompare';
 
 const MAXG = 900, MAXC = 260;
 
@@ -81,6 +83,43 @@ export class AquaSiltFx {
   private readonly cont: Cont[] = [];
   private readonly f = [0, 0, 0];
   private currentAcc = 0;
+  private random = mulberry32(0x51a7);
+  private rs(a: number) { return (this.random() - 0.5) * a; }
+  private cloud!: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private soft!: THREE.ShaderMaterial;
+  private dither!: THREE.ShaderMaterial;
+  private volume!: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  private micro!: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private methods = [0];
+  prepareMethods(methods: number[]) { this.methods = methods; }
+  private replayEvent: StirEvent | null = null;
+  private replayTime = 0;
+  private replayAcc = 0;
+  private replayNext = 0;
+  private replaySeed = 1;
+  get replaying() { return this.replayEvent !== null; }
+
+  /** 固定発生源・専用乱数・1/60秒刻み。ゲーム進行と地形は変更しない。 */
+  replay(e: StirEvent, seed = 73) {
+    this.clear();
+    this.random = mulberry32(seed);
+    this.replayEvent = { ...e, duration: 0 };
+    this.replaySeed = seed;
+    this.replayTime = this.replayNext = this.replayAcc = 0;
+    this.currentAcc = 0;
+  }
+  stopReplay() { this.replayEvent = null; this.clear(); }
+  get replayInfo() { return { active: this.replaying, time: this.replayTime, seed: this.replaySeed, event: this.replayEvent }; }
+
+  /** 状態は共有。描画方式だけを変え、更新や乱数消費はしない。 */
+  setMethod(method: number) {
+    this.cloud.visible = method === 0 || method === 1;
+    this.cloud.material = method === 0 ? this.dither : this.soft;
+    this.micro.visible = method === 2 || method === 5;
+    this.volume.visible = method >= 3;
+    this.volume.material.uniforms.uFlat.value = method === 3 || method === 5 ? 1 : 0;
+    this.volume.material.uniforms.uGain.value = method === 5 ? 0.55 : 1;
+  }
 
   constructor(private readonly world: AquariumWorld, fxScene: THREE.Scene, uniforms: Record<string, THREE.IUniform>) {
     const G = this.grainGeo;
@@ -96,6 +135,26 @@ export class AquaSiltFx {
     C.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(MAXC), 1).setUsage(THREE.DynamicDrawUsage));
     C.setAttribute('aDens', new THREE.BufferAttribute(new Float32Array(MAXC), 1).setUsage(THREE.DynamicDrawUsage));
     const cp = new THREE.Points(C, new THREE.ShaderMaterial({ vertexShader: cloudVertex, fragmentShader: cloudFragment, uniforms: { ...uniforms }, defines: { PPP_WATER: '' }, depthWrite: false }));
+    this.cloud = cp;
+    this.dither = cp.material;
+    this.soft = new THREE.ShaderMaterial({ vertexShader: cloudVertex, fragmentShader: softCloudFragment, uniforms: { ...uniforms }, defines: { PPP_WATER: '' }, transparent: true, depthWrite: false });
+    const vg = new THREE.InstancedBufferGeometry();
+    vg.setAttribute('position', new THREE.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0], 3));
+    vg.setIndex([0,1,2,0,2,3]);
+    for (const [name, size] of [['iCenter',3], ['iColor',3], ['iSize',1], ['iDensity',1], ['iFloor',1]] as const)
+      vg.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(MAXC * size), size).setUsage(THREE.DynamicDrawUsage));
+    this.volume = new THREE.Mesh(vg, new THREE.ShaderMaterial({ vertexShader: volumeVertex, fragmentShader: volumeFragment,
+      uniforms: { ...uniforms, uFlat: { value: 0 }, uGain: { value: 1 } }, defines: { PPP_WATER: '' }, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    this.volume.frustumCulled = false;
+    this.volume.renderOrder = 2;
+    fxScene.add(this.volume);
+    const mg = new THREE.BufferGeometry();
+    for (const [name, size] of [['position',3], ['aColor',3], ['aSize',1]] as const)
+      mg.setAttribute(name, new THREE.BufferAttribute(new Float32Array(MAXC * 12 * size), size).setUsage(THREE.DynamicDrawUsage));
+    this.micro = new THREE.Points(mg, gp.material);
+    this.micro.frustumCulled = false;
+    fxScene.add(this.micro);
+    this.setMethod(STIR_TUNE.method);
     cp.frustumCulled = false;
     cp.renderOrder = 2;
     fxScene.add(cp);
@@ -104,6 +163,24 @@ export class AquaSiltFx {
   update(dt: number, cam: readonly number[], flow: SandFlow | null) {
     const t0 = performance.now();
     const T = STIR_TUNE;
+    if (this.replayEvent) {
+      // 周囲の攪拌は比較に混ぜない。固定ステップの再生で端末FPSから乱数列を独立させる。
+      stirQueue.length = 0;
+      this.replayAcc += dt;
+      const steps = Math.floor((this.replayAcc + 1e-9) * 60);
+      this.replayAcc -= steps / 60;
+      for (let tick = 0; tick < steps; tick++) {
+        if (this.replayTime >= this.replayNext && this.replayTime < 2) {
+          if (T.on) this.emit(this.replayEvent, cam, 1);
+          this.replayNext += 0.25;
+        }
+        this.step(1 / 60);
+        this.replayTime += 1 / 60;
+      }
+      this.upload();
+      STIR_STATS.lastMs = performance.now() - t0;
+      return;
+    }
     if (T.on) {
       while (stirQueue.length) this.emit(stirQueue.shift()!, cam, 1);
       // 続く攪拌（継続時間つき）
@@ -123,7 +200,7 @@ export class AquaSiltFx {
         this.currentAcc = 0;
         for (const s of CURRENTS.values()) {
           if (s.stir <= 0 || s.speed < 0.3) continue;
-          const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * s.radius * 0.55;
+          const a = this.random() * Math.PI * 2, rr = Math.sqrt(this.random()) * s.radius * 0.55;
           const x = s.x + Math.cos(a) * rr, z = s.z + Math.sin(a) * rr;
           const y = this.world.contactSurfaceBelow(x, s.y + s.height * 0.5, z);
           this.emit({ kind: s.id === 'waterfall' ? 'fall' : 'current', x, y: y + 0.03, z, power: Math.min(1.2, s.speed * s.stir * 0.45) * (1 - rr / s.radius), dir: [Math.cos(a), 0.8, Math.sin(a)] }, cam, 0.6);
@@ -131,10 +208,10 @@ export class AquaSiltFx {
       }
       // 宙を落ちている砂：粒の列
       if (flow) for (const p of flow.packets) {
-        const n = Math.random() < 0.7 ? 2 : 1;
+        const n = this.random() < 0.7 ? 2 : 1;
         for (let i = 0; i < n; i++) {
-          const pal = PAL.sand, col = mixRGB(pal[(Math.random() * pal.length) | 0], pal[0], Math.random() * 0.3);
-          this.addGrain(p.x + rs(p.r * 0.9), p.y + rs(p.r * 0.6), p.z + rs(p.r * 0.9), p.vx * 0.9 + rs(0.1), p.vy * 0.95, p.vz * 0.9 + rs(0.1), 0.5 + Math.random() * 0.4, 0.03 + Math.random() * 0.025, this.world.sandSurfaceBelow(p.x, p.y, p.z), col);
+          const pal = PAL.sand, col = mixRGB(pal[(this.random() * pal.length) | 0], pal[0], this.random() * 0.3);
+          this.addGrain(p.x + this.rs(p.r * 0.9), p.y + this.rs(p.r * 0.6), p.z + this.rs(p.r * 0.9), p.vx * 0.9 + this.rs(0.1), p.vy * 0.95, p.vz * 0.9 + this.rs(0.1), 0.5 + this.random() * 0.4, 0.03 + this.random() * 0.025, this.world.sandSurfaceBelow(p.x, p.y, p.z), col);
         }
       }
     } else stirQueue.length = 0;
@@ -161,7 +238,7 @@ export class AquaSiltFx {
     if (!sub) {
       // 中心と、範囲の中の 2 か所：砂・土の割合
       let n = 0, soil = 0;
-      const a0 = Math.random() * Math.PI * 2;
+      const a0 = this.random() * Math.PI * 2;
       for (let i = 0; i < 3; i++) {
         const x = i === 0 ? e.x : e.x + Math.cos(a0 + i * 2.1) * rad, z = i === 0 ? e.z : e.z + Math.sin(a0 + i * 2.1) * rad;
         const gy = i === 0 ? g : w.contactSurfaceBelow(x, e.y + 0.12, z);
@@ -188,30 +265,30 @@ export class AquaSiltFx {
     const lod = d > T.farDist ? 0.35 : 1;
     STIR_STATS.shown++;
     const amt = e.power * K.amount * (e.amount ?? 1) * T.amount * T.quality * lod * frac * k;
-    const under = e.y < TANK.waterY;
-    const nG = Math.round(amt * 16 * (1 - K.cloud * 0.5) + Math.random() * 0.8);
-    const nC = under ? Math.round(amt * 5 * K.cloud + Math.random() * 0.7) : 0;
+    const under = e.y < w.waterLevelAt(e.x, e.y, e.z);
+    const nG = Math.round(amt * 16 * (1 - K.cloud * 0.5) + this.random() * 0.8);
+    const nC = Math.round(amt * 5 * K.cloud + this.random() * 0.7);
     const pal = PAL[sub];
     const dir = e.dir ?? [0, 1, 0];
     const dh = Math.hypot(dir[0], dir[2]);
     const ux = dh > 1e-3 ? dir[0] / dh : 0, uz = dh > 1e-3 ? dir[2] / dh : 0;
     const up = K.up * T.speed * (0.6 + Math.min(1.2, e.power) * 0.6);
     for (let i = 0; i < nG; i++) {
-      const sp = up * (0.4 + Math.random() * 0.8);
-      const col = mixRGB(pal[(Math.random() * pal.length) | 0], pal[0], Math.random() * 0.3);
-      const r = Math.sqrt(Math.random()) * rad;
-      const a = Math.random() * Math.PI * 2;
-      this.addGrain(e.x + Math.cos(a) * r * 0.6, g + 0.02 + Math.random() * 0.05, e.z + Math.sin(a) * r * 0.6, ux * sp * 0.6 + Math.cos(a) * sp * 0.5, sp * (0.7 + Math.random() * 0.6), uz * sp * 0.6 + Math.sin(a) * sp * 0.5, (under ? 1.1 + Math.random() * 0.9 : 0.5 + Math.random() * 0.3) * T.life, (0.022 + Math.random() * 0.026) * T.grainSize, g, col);
+      const sp = up * (0.4 + this.random() * 0.8);
+      const col = mixRGB(pal[(this.random() * pal.length) | 0], pal[0], this.random() * 0.3);
+      const r = Math.sqrt(this.random()) * rad;
+      const a = this.random() * Math.PI * 2;
+      this.addGrain(e.x + Math.cos(a) * r * 0.6, g + 0.02 + this.random() * 0.05, e.z + Math.sin(a) * r * 0.6, ux * sp * 0.6 + Math.cos(a) * sp * 0.5, sp * (0.7 + this.random() * 0.6), uz * sp * 0.6 + Math.sin(a) * sp * 0.5, (under ? 1.1 + this.random() * 0.9 : 0.5 + this.random() * 0.3) * T.life, (0.022 + this.random() * 0.026) * T.grainSize, g, col);
     }
     // （濁りの色：底の明るい色寄り（舞った細かい粒は光を散らして明るく見える）→ 水の色へ tint だけ寄せる）
     const hz = HAZE[sub];
-    const cc = mixRGB(mixRGB(mixRGB(pal[0], pal[1], 0.35), hz[0], hz[1]), WATER, T.tint);
+    const cc = mixRGB(mixRGB(mixRGB(pal[0], pal[1], 0.35), hz[0], hz[1]), WATER, under ? T.tint : 0);
     for (let i = 0; i < nC; i++) {
-      const r = Math.sqrt(Math.random()) * rad;
-      const a = Math.random() * Math.PI * 2;
-      const sp = up * 0.35 * (0.5 + Math.random());
-      const size = (0.16 + Math.random() * 0.14) * (0.7 + Math.min(1.4, e.power) * 0.5) * Math.max(0.6, Math.sqrt(rad / 0.3));
-      this.addCloud(e.x + Math.cos(a) * r, g + 0.06 + Math.random() * 0.1, e.z + Math.sin(a) * r, ux * sp + Math.cos(a) * sp * 0.6, sp * (0.4 + Math.random() * 0.5), uz * sp + Math.sin(a) * sp * 0.6, (3 + Math.random() * 3) * T.life * (0.7 + Math.min(1.2, e.power) * 0.4), size, T.density * (0.55 + Math.random() * 0.45) * Math.min(1, 0.5 + e.power * 0.6), g, mixRGB(cc, hz[0], Math.random() * 0.2));
+      const r = Math.sqrt(this.random()) * rad;
+      const a = this.random() * Math.PI * 2;
+      const sp = up * 0.35 * (0.5 + this.random());
+      const size = (0.16 + this.random() * 0.14) * (0.7 + Math.min(1.4, e.power) * 0.5) * Math.max(0.6, Math.sqrt(rad / 0.3));
+      this.addCloud(e.x + Math.cos(a) * r, g + 0.06 + this.random() * 0.1, e.z + Math.sin(a) * r, ux * sp + Math.cos(a) * sp * 0.6, sp * (0.4 + this.random() * 0.5), uz * sp + Math.sin(a) * sp * 0.6, (under ? 3 + this.random() * 3 : 1.2 + this.random() * 1.5) * T.life * (0.7 + Math.min(1.2, e.power) * 0.4), size, T.density * (0.55 + this.random() * 0.45) * Math.min(1, 0.5 + e.power * 0.6), g, mixRGB(cc, hz[0], this.random() * 0.2));
     }
     if (e.duration && e.duration > 0 && this.cont.length < 12) this.cont.push({ e, t: e.duration, acc: 0 });
   }
@@ -220,7 +297,7 @@ export class AquaSiltFx {
     const G = this.g, cap = Math.min(MAXG, Math.max(16, Math.round(STIR_TUNE.maxGrains)));
     // （いっぱい：いちばん古い物の所へ。配列の先頭ほど古い）
     let i = G.n;
-    if (i >= cap) i = (Math.random() * cap) | 0;
+    if (i >= cap) i = (this.random() * cap) | 0;
     else G.n++;
     G.p[i * 3] = x; G.p[i * 3 + 1] = y; G.p[i * 3 + 2] = z;
     G.v[i * 3] = vx; G.v[i * 3 + 1] = vy; G.v[i * 3 + 2] = vz;
@@ -262,7 +339,7 @@ export class AquaSiltFx {
       if (G.life[i] <= 0) continue;
       const i3 = i * 3;
       if (!G.rest[i]) {
-        const under = G.p[i3 + 1] < TANK.waterY;
+        const under = G.p[i3 + 1] < this.world.waterLevelAt(G.p[i3], G.p[i3 + 1], G.p[i3 + 2]);
         if (under) {
           currentAt(G.p[i3], G.p[i3 + 1], G.p[i3 + 2], f);
           G.v[i3] += (f[0] * T.follow - G.v[i3]) * kw;
@@ -275,7 +352,7 @@ export class AquaSiltFx {
         if (G.p[i3 + 1] <= G.floor[i] && G.v[i3 + 1] < 0) {
           G.p[i3 + 1] = G.floor[i];
           G.rest[i] = 1;
-          G.life[i] = Math.min(G.life[i], 0.3 + Math.random() * 0.3);
+          G.life[i] = Math.min(G.life[i], 0.3 + this.random() * 0.3);
         }
       }
       if (o !== i) this.moveG(i, o);
@@ -288,12 +365,15 @@ export class AquaSiltFx {
       C.life[i] -= dt;
       if (C.life[i] <= 0) continue;
       const i3 = i * 3;
-      currentAt(C.p[i3], C.p[i3 + 1], C.p[i3 + 2], f);
+      const waterY = this.world.waterLevelAt(C.p[i3], C.p[i3 + 1], C.p[i3 + 2]);
+      const under = C.p[i3 + 1] < waterY;
+      if (under) currentAt(C.p[i3], C.p[i3 + 1], C.p[i3 + 2], f);
+      else { f[0] = 0.10; f[1] = 0.04; f[2] = 0.035; }
       C.v[i3] += (f[0] * T.follow - C.v[i3]) * kf;
-      C.v[i3 + 1] += (f[1] * T.follow * 0.6 - 0.035 * T.settle - C.v[i3 + 1]) * kf;
+      C.v[i3 + 1] += (f[1] * T.follow * 0.6 - (under ? 0.035 : 0.09) * T.settle - C.v[i3 + 1]) * kf;
       C.v[i3 + 2] += (f[2] * T.follow - C.v[i3 + 2]) * kf;
       C.p[i3] += C.v[i3] * dt;
-      C.p[i3 + 1] = Math.max(C.floor[i] + C.size[i] * 0.2, Math.min(TANK.waterY - 0.05, C.p[i3 + 1] + C.v[i3 + 1] * dt));
+      C.p[i3 + 1] = Math.max(C.floor[i] + C.size[i] * 0.2, Math.min(under ? waterY - 0.05 : Infinity, C.p[i3 + 1] + C.v[i3 + 1] * dt));
       C.p[i3 + 2] += C.v[i3 + 2] * dt;
       // ふくらむ（はじめ速く、だんだん遅く）
       C.size[i] += dt * 0.28 * T.spread * (C.life[i] / C.max[i] + 0.2);
@@ -346,14 +426,39 @@ export class AquaSiltFx {
       const s = sz.array as Float32Array, d = dn.array as Float32Array;
       for (let i = 0; i < C.n; i++) {
         const f = C.life[i] / C.max[i];
-        s[i] = C.size[i];
+        s[i] = C.size[i] * STIR_TUNE.cloudSize;
         // 前半はほぼ同じ濃さで広がり、後半で薄れて消える（ディザなので薄い所は画素がまばらになる）
-        d[i] = C.dens[i] * Math.min(1, (1 - f) * 7) * Math.min(1, f * 2.2);
+        d[i] = C.dens[i] * STIR_TUNE.opacity * Math.min(1, (1 - f) * 7) * Math.min(1, f * 2.2);
       }
       s.fill(0, C.n, Math.max(C.n, this.prevC));
       this.prevC = C.n;
       pos.needsUpdate = col.needsUpdate = sz.needsUpdate = dn.needsUpdate = true;
       this.cloudGeo.setDrawRange(0, Math.max(1, C.n));
+      if (this.methods.some(m => m >= 3)) {
+        const vg = this.volume.geometry;
+        for (const [name, arr] of [['iCenter', C.p], ['iColor', C.col], ['iSize', s], ['iDensity', d], ['iFloor', C.floor]] as const) {
+          const attr = vg.getAttribute(name) as THREE.InstancedBufferAttribute;
+          (attr.array as Float32Array).set(arr.subarray(0, C.n * attr.itemSize)); attr.needsUpdate = true;
+        }
+        // 共通の粒状態は変えず、床沿いの表示だけ現在位置の底へ沿わせる。
+        if (this.methods.some(m => m === 3 || m === 5)) {
+          const floor = vg.getAttribute('iFloor');
+          for (let i=0;i<C.n;i++) floor.setX(i, this.world.contactSurfaceBelow(C.p[i*3], Math.max(C.p[i*3+1], C.floor[i]+0.5), C.p[i*3+2]));
+          floor.needsUpdate=true;
+        }
+        vg.instanceCount = C.n;
+      }
+      if (this.methods.some(m => m === 2 || m === 5)) {
+        const mg = this.micro.geometry, mp = mg.getAttribute('position'), mc = mg.getAttribute('aColor'), ms = mg.getAttribute('aSize');
+        for (let i = 0; i < C.n; i++) for (let j = 0; j < 12; j++) {
+          const ix = i * 12 + j, angle = j * 2.399963, r = Math.sqrt((j + 0.5) / 12) * s[i] * 0.45;
+          mp.setXYZ(ix, C.p[i*3] + Math.cos(angle)*r, C.p[i*3+1] + Math.sin(j*7.31)*r*0.65, C.p[i*3+2] + Math.sin(angle)*r);
+          mc.setXYZ(ix, C.col[i*3], C.col[i*3+1], C.col[i*3+2]);
+          ms.setX(ix, d[i] > (j + 0.5) / 24 ? 0.012 * STIR_TUNE.grainSize : 0);
+        }
+        mp.needsUpdate = mc.needsUpdate = ms.needsUpdate = true;
+        mg.setDrawRange(0, C.n * 12);
+      }
     }
   }
 
@@ -365,9 +470,9 @@ export class AquaSiltFx {
     this.g.n = 0;
     this.c.n = 0;
     this.cont.length = 0;
+    stirQueue.length = 0;
+    this.currentAcc = 0;
+    STIR_STATS.grains = STIR_STATS.clouds = 0;
+    this.upload();
   }
-}
-
-function rs(a: number): number {
-  return (Math.random() - 0.5) * a;
 }
