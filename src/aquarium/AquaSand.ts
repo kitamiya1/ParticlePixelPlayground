@@ -317,7 +317,8 @@ export class SandFlow {
   /** 支持・傾き・水流を調べ直す砂山。変更イベントまで休止する。 */
   readonly active = new Map<number, number>();
   /** 計量格子に収まらなかった量。次回の堆積に含める。 */
-  pool = 0;
+  get pool(): number { return this.world.looseSandRemainder; }
+  set pool(v: number) { this.world.looseSandRemainder = v; }
   private readonly arrivals: SandPacket[] = [];
   private readonly moved = new Map<number, number>();
   private t = 0;

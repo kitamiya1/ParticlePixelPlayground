@@ -101,7 +101,7 @@ export const FILL = {
 
 /**
  * 手持ちの砂：表示の 1 杯の体積・1 回盛るのに要る最小の量・保存データの検証で受け付ける上限（水槽の砂の全部より十分大きい）。
- * 第 10 段階：持てる量の上限（以前の capacity 4。超えた分は捨てていた）をなくした。掘った砂は全部手持ちになり、盛ると測った体積だけ減る
+ * プレイ中の所持上限は体格で決まる。旧セーブの超過分も保持する。
  */
 export const SAND = {
   unit: 0.05,
@@ -1420,7 +1420,7 @@ export class DigField {
   /** 掘る穴の半径の倍率（幼体の小さな体：AquaGrowth.JUV_TUNE.holePow。成体は 1） */
   radiusScale = 1;
 
-  stroke(o: V3, dir: V3, tHit: number | null, now: number, floorMin = -Infinity, reach: number = DIG.reach): DigStrokeResult {
+  stroke(o: V3, dir: V3, tHit: number | null, now: number, floorMin = -Infinity, reach: number = DIG.reach, capacity = Infinity): DigStrokeResult {
     const t0 = performance.now();
     const S = this.session;
     if (now - S.time > 0.6) {
@@ -1431,7 +1431,11 @@ export class DigField {
     S.time = now;
     S.r = Math.min(DIG.rMax, S.r + DIG.grow);
     // （幼体：体に合わせた小さな穴。radiusScale は main が操作している個体で決める。成体は 1）
-    const r = S.r * Math.max(0.2, Math.min(1, this.radiusScale));
+    const fullR = S.r * Math.max(0.2, Math.min(1, this.radiusScale));
+    // 残りが一かきより小さければ、先端を照準に保って穴の太さと長さを一緒に縮める。
+    // 計量格子より小さい残量でも最後の一かきができるよう最小径を残す。
+    const fraction = Math.min(1, Math.cbrt(capacity / fillVolume(fullR, (tHit ?? reach) * 0.5)));
+    const r = Math.min(fullR, Math.max(0.08 * this.radiusScale, fullR * fraction));
     this.stats.strokes++;
     let changed = false;
     let at: V3 = [o[0] + dir[0] * reach * 0.6, o[1] + dir[1] * reach * 0.6, o[2] + dir[2] * reach * 0.6];
@@ -1448,11 +1452,12 @@ export class DigField {
       at = c;
       const lp = S.last >= 0 ? this.prims[S.last] : null;
       const gap = lp ? Math.hypot(c[0] - lp.b[0], c[1] - lp.b[1], c[2] - lp.b[2]) : Infinity;
-      if (lp && gap < 0.18) this.modify(S.last, c, r);
+      if (lp && gap < 0.18 && (fraction === 1 || lp.r <= r)) this.modify(S.last, c, r);
       else {
         // 新しい空洞はカニの体の位置から掘る所へ伸ばす（床がちょうど足元から始まる）。直前の空洞の端から伸ばすと、
         // 上・下へ向きを変えたときに坂の床が足元より上から始まり、越えられない段差が残る
         const start: V3 = [o[0], o[1] - 0.26 + r * DIG.floorK, o[2]];
+        if (fraction < 1) for (let k = 0; k < 3; k++) start[k] = c[k] + (start[k] - c[k]) * fraction;
         S.last = this.add(start, c, r);
         S.recent.push(S.last);
         if (S.recent.length > 3) S.recent.shift();

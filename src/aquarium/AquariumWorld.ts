@@ -507,6 +507,9 @@ export class AquariumWorld {
 
   // ---------------- 穴掘り ----------------
 
+  /** 計量格子の差や、一かきのうち持ちきれなかった砂。次の通常砂の堆積に含める。 */
+  looseSandRemainder = 0;
+
   /** 掘った・盛った後の砂（高さ場 − 空洞 + 盛った砂）の距離 */
   sandSolid(x: number, y: number, z: number, view: DigView = 'live'): number {
     return this.dig.cut((y - this.groundAt(x, z)) * this.groundNormal(x, z)[1], x, y, z, view);

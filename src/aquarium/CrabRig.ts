@@ -297,6 +297,11 @@ export class CrabRig {
   private readonly fitPull = new Float32Array(8).fill(1);
   private readonly fitY = new Float32Array(8);
   private fitUp = 0;
+  private braceWeight = 0;
+  private readonly braceSlip = new Float32Array(8);
+  private readonly braceHands = [new THREE.Vector3(), new THREE.Vector3()];
+  private braceR = false;
+  private braceL = false;
   private readonly fitQ = new THREE.Quaternion();
   private fitTick = 0;
   private readonly fitLast = new THREE.Vector3();
@@ -319,6 +324,8 @@ export class CrabRig {
     this.feet?.reset();
     this.hOff.fill(0);
     this.fitOk.fill(-1);
+    this.braceWeight = 0;
+    this.braceR = this.braceL = false;
     this.tS = this.tSL = null;
   }
 
@@ -379,7 +386,8 @@ export class CrabRig {
     // 空振りの度合い（掘っている間だけ）
     const wh = clamp(c.digWhiff, 0, 1);
     // 壁登り：面に沿って進んでいる分（歩行の足運び）と、止まって踏ん張っている分
-    const climbMove = W.climb * clamp(c.speed / 0.9, 0, 1);
+    this.braceWeight += ((c.clinging ? 1 : 0) - this.braceWeight) * (1 - Math.exp(-dt * 18));
+    const climbMove = W.climb * clamp(c.speed / 0.9, 0, 1) * (1 - this.braceWeight);
     const cling = W.climb - climbMove;
 
     // 根：位置 + 向き + 地面の傾き（なめらかに追従）。壁では傾きが大きいので、根は球の中心から「体の上」の逆へ
@@ -419,7 +427,7 @@ export class CrabRig {
     // 壁では体を面へ寄せる（脚を広げて踏ん張る）
     // 食べている：少し身を低くして、頭（口）を食べ物へ下げる。噛み取るたびに小さくうなずく
     const fd = this.feed.w;
-    const squat = c.landImpact * 0.06 + 0.03 * W.sink + 0.025 * W.climb + 0.03 * W.pull + 0.012 * fd;
+    const squat = c.landImpact * 0.06 + 0.03 * W.sink + 0.025 * W.climb + 0.022 * this.braceWeight * (this.shape.radius / LEGACY_SHAPE.radius) + 0.03 * W.pull + 0.012 * fd;
     // 引っ張り：強く張っているほど体を後ろへ反らし、生き物が引き戻すたび（tugShake）に前へ揺すられる
     const pt = clamp(c.pullT, 0, 1), sh = this.tugShake;
     const tug = (Math.sin(t * 31) * 0.018 + Math.sin(t * 19.7) * 0.012) * W.pull * (0.35 + sh) + 0.07 * sh * W.pull;
@@ -568,12 +576,14 @@ export class CrabRig {
           fy += (this.fv.y - fy) * kI;
           fz += (this.fv.z - fz) * kI;
         }
-        if (c.clinging) {
-          const phase = t * 18 + i * 2.3 + sx * 1.2;
-          fy += 0.05 * CLING_TUNE.legs * Math.max(0, Math.sin(phase));
-          fz += 0.04 * CLING_TUNE.legs * Math.cos(phase);
+        const planted = this.gait === 'cycle' && this.fitOk[k8] === 1 ? this.braceWeight * this.fitW : 0;
+        if (planted > 0.001) {
+          this.fv.fromArray(this.fitHit, k8 * 3).applyMatrix4(this.rootInv);
+          fx = lerp(fx, this.fv.x, planted);
+          fy = lerp(fy, this.fv.y, planted);
+          fz = lerp(fz, this.fv.z, planted);
         }
-        this.solveLeg(sx, i, fx, fy, fz);
+        this.solveLeg(sx, i, fx, fy, fz, planted);
       });
     }
 
@@ -592,9 +602,8 @@ export class CrabRig {
     const handTilt = -0.12 - 0.3 * W.air;
     const targetLift = this.lifting ? RIG_TUNE.liftHeight : 0;
     this.lift += clamp(targetLift - this.lift, -dt * RIG_TUNE.lowerSpeed, dt * RIG_TUNE.liftSpeed);
-    const freePoseR = c.digRight && (c.state === 'dig' || c.clinging);
-    const freePoseL = c.digLeft && (c.state === 'dig' || c.clinging);
-    this.gw += ((this.grip.on && !freePoseR ? 1 : 0) - this.gw) * (1 - Math.exp(-dt * 16));
+    const freePoseR = c.digRight && c.state === 'dig';
+    const freePoseL = c.digLeft && c.state === 'dig';
     this.bodyW.multiplyMatrices(this.root, this.body);
     this.bodyInv.copy(this.bodyW).invert();
     const anchorL = this.clawTip(HOLD.yaw + this.shape.armYaw, HOLD.pitch, HOLD.fold + this.shape.clawFold, handTilt, [0, 0, 0]);
@@ -625,6 +634,8 @@ export class CrabRig {
     const tiltR = handTilt + (F.side === GRIP_SX ? F.twist * 0.32 * F.w : 0) + (this.grip.tilt ?? 0);
     this.toWorld(anchorL, this.anchor);
     this.toWorld([GRIP_SX * this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulder);
+    this.braceR = c.clinging && c.digRight && !this.grip.on && this.focusR.w < 0.001 && this.feed.w < 0.001 && this.braceClaw(anchorL, 0, this.braceR);
+    this.gw += (((this.grip.on && !freePoseR) || this.braceR ? 1 : 0) - this.gw) * (1 - Math.exp(-dt * 16));
     if (this.gw > 0.001) {
       if (this.gw < 0.05) {
         this.ik.splice(0, 3, HOLD.yaw, HOLD.pitch, HOLD.fold);
@@ -632,7 +643,7 @@ export class CrabRig {
       }
       const T = this.grip.target;
       const tl: [number, number, number] = T ? (this.vTmp.set(T[0], T[1], T[2]).applyMatrix4(this.bodyInv), [this.vTmp.x, this.vTmp.y, this.vTmp.z]) : anchorL;
-      this.tS = this.limitT(this.tS, tl, dt, GRIP_SX, this.shape.palm.R, this.ik, tiltR, this.grip.hold);
+      this.tS = this.limitT(this.tS, tl, dt * (this.braceR ? CLING_TUNE.claws : 1), GRIP_SX, this.shape.palm.R, this.ik, tiltR, this.grip.hold);
       this.reachErr = this.solveGrip(this.tS, tiltR);
     } else {
       this.reachErr = 0;
@@ -650,7 +661,8 @@ export class CrabRig {
     const tiltL = handTilt + (F.side === 1 ? F.twist * 0.32 * F.w : 0) + (this.gripL.tilt ?? 0);
     this.toWorld(anchorLL, this.anchorL);
     this.toWorld([this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulderL);
-    this.gwL += ((this.gripL.on && !freePoseL ? 1 : 0) - this.gwL) * (1 - Math.exp(-dt * 16));
+    this.braceL = c.clinging && c.digLeft && !this.gripL.on && this.focusL.w < 0.001 && this.feed.w < 0.001 && this.braceClaw(anchorLL, 1, this.braceL);
+    this.gwL += (((this.gripL.on && !freePoseL) || this.braceL ? 1 : 0) - this.gwL) * (1 - Math.exp(-dt * 16));
     if (this.gwL > 0.001) {
       if (this.gwL < 0.05) {
         this.ikL.splice(0, 3, HOLD.yaw, HOLD.pitch, HOLD.fold);
@@ -658,7 +670,7 @@ export class CrabRig {
       }
       const T = this.gripL.target;
       const tl: [number, number, number] = T ? (this.vTmp.set(T[0], T[1], T[2]).applyMatrix4(this.bodyInv), [this.vTmp.x, this.vTmp.y, this.vTmp.z]) : anchorLL;
-      this.tSL = this.limitT(this.tSL, tl, dt, 1, this.shape.palm.L, this.ikL, tiltL, this.gripL.hold);
+      this.tSL = this.limitT(this.tSL, tl, dt * (this.braceL ? CLING_TUNE.claws : 1), 1, this.shape.palm.L, this.ikL, tiltL, this.gripL.hold);
       this.reachErrL = this.solveGripS(1, this.shape.palm.L, this.ikL, this.tSL, tiltL);
     } else {
       this.reachErrL = 0;
@@ -671,12 +683,11 @@ export class CrabRig {
       const scoop = Math.sin(sp);
       const free = sx === GRIP_SX ? c.digRight : c.digLeft;
       const digging = free ? W.dig : 0;
-      const reach = free && c.clinging ? CLING_TUNE.claws * Math.sin(t * 10 + sx * 2) : 0;
       const dg = digging * (1 - wh), wf = digging * wh;
       // 引っ張り：両方の鋏を前の下（穴）へ伸ばして閉じ、抜けてくるほど持ち上げる
       let yawA = yawA0 + dg * 0.1 * scoop + wf * (0.05 + 0.32 * scoop) - W.pull * 0.32;
-      let pitchA = pitchA0 + reach * 0.25 + dg * (0.2 - c.digPitch * 0.5 + 0.38 * scoop) + wf * (0.08 - c.digPitch * 0.65 + 0.16 * Math.cos(sp)) + W.pull * (0.55 - 0.45 * pt + tug * 1.6);
-      let fold = fold0 - reach * 0.32 - dg * (0.55 + 0.4 * scoop) - wf * (0.85 + 0.2 * scoop) - W.pull * 0.8;
+      let pitchA = pitchA0 + dg * (0.2 - c.digPitch * 0.5 + 0.38 * scoop) + wf * (0.08 - c.digPitch * 0.65 + 0.16 * Math.cos(sp)) + W.pull * (0.55 - 0.45 * pt + tug * 1.6);
+      let fold = fold0 - dg * (0.55 + 0.4 * scoop) - wf * (0.85 + 0.2 * scoop) - W.pull * 0.8;
       // 大きい右の鋏は少しだけ遅れて開閉する
       let open = this.clawOpen * (sx === 1 || this.shape.palm.R === this.shape.palm.L ? 1 : 0.85) * (1 - W.dig) * (1 - W.pull) + this.shape.idleOpen + dg * 0.5 * Math.max(0, Math.sin(sp + 0.9)) + wf * 0.55 * Math.max(0, Math.sin(sp * 2));
       // 右の鋏：挟む構え・IK の解へ寄せる（poseGripClaw。物を動かした後にも呼び直す）
@@ -692,7 +703,28 @@ export class CrabRig {
     this.poseMouth();
   }
 
-  /** ハサミ集中モード：構え（体の座標）を目標（世界）へ重み w だけ寄せる */
+  /** 空いた鋏の下の実面へ、手動の把持目標とは独立して構えを寄せる。 */
+  private braceClaw(anchor: [number, number, number], side: number, planted: boolean): boolean {
+    if (!this.world || CLING_TUNE.claws <= 0) return false;
+    const hit = this.braceHands[side], scale = this.shape.radius / LEGACY_SHAPE.radius;
+    const p = this.fv.fromArray(anchor).applyMatrix4(this.bodyW);
+    if (!planted || hit.distanceTo(p) > 0.29 * scale || Math.abs(this.world.contactSolid(hit.x, hit.y, hit.z)) > 0.02 * scale) {
+      p.applyMatrix4(this.rootInv);
+      const y = this.groundAt(p.x, p.z, 0.15 * scale, 0.16 * scale);
+      if (y === null || !Number.isFinite(y)) return false;
+      hit.set(p.x, y + 0.008 * scale, p.z).applyMatrix4(this.root);
+    }
+    p.copy(hit).applyMatrix4(this.bodyInv);
+    const sh = this.shape.shoulder, sx = side === 0 ? -1 : 1;
+    const reach = (this.shape.armLength + this.shape.pinchZ) * (side === 0 ? this.shape.palm.R : this.shape.palm.L);
+    if (Math.hypot(p.x - sx * sh[0], p.y - sh[1], p.z - sh[2]) > reach) return false;
+    const weight = Math.min(1, CLING_TUNE.claws);
+    anchor[0] = lerp(anchor[0], p.x, weight);
+    anchor[1] = lerp(anchor[1], p.y, weight);
+    anchor[2] = lerp(anchor[2], p.z, weight);
+    return true;
+  }
+
   private liftAnchor(a: [number, number, number], side: number, palm: number) {
     if (this.lift <= 0) return;
     const scale = this.shape.radius / LEGACY_SHAPE.radius;
@@ -816,6 +848,9 @@ export class CrabRig {
     const s = this.shape.radius / LEGACY_SHAPE.radius;
     const upM = F.up * s, dnM = F.down * s, inMin = clamp(F.inMin, 0.2, 1);
     const scales = [1, (1 + inMin) / 2, inMin];
+    const fatigue = c.clinging ? 1 - c.clingLeft / Math.max(0.001, CLING_TUNE.duration) : 0;
+    if (!c.clinging || jumped) this.braceSlip.fill(0);
+    if (c.clinging) this.rootInv.copy(this.root).invert();
     this.fitTick++;
     let none = 0, pulled = 0;
     for (let k = 0; k < 8; k++) {
@@ -828,7 +863,29 @@ export class CrabRig {
       const first = this.fitOk[k] < 0;
       // 足先の休みの位置 + 歩幅の振り（体の面の上。CrabRig.update の歩脚と同じ式）
       const phi = ph + ((i + (sx === 1 ? 0 : 1)) % 2) * Math.PI;
-      const bx = sx * L.rest.out + this.dirX * ampF * Math.sin(phi), bz = L.rest.fwd + this.dirZ * ampF * Math.sin(phi);
+      let bx = sx * L.rest.out + this.dirX * ampF * Math.sin(phi), bz = L.rest.fwd + this.dirZ * ampF * Math.sin(phi);
+      if (c.clinging) {
+        bx = sx * L.rest.out * 1.06;
+        bz = L.rest.fwd * 1.05;
+        // 左右交互に荷重に負ける。最後の一本は落下まで保つ。
+        const rank = 2 * i + ((i + (sx === 1 ? 0 : 1)) % 2);
+        const slip = rank < 7 ? smoothstep(0.48 + rank * 0.065, 0.63 + rank * 0.06, fatigue) * 0.075 * s * CLING_TUNE.legs : 0;
+        const advance = slip - this.braceSlip[k];
+        this.braceSlip[k] = slip;
+        if (this.fitOk[k] === 1) {
+          const p = this.vTmp.fromArray(this.fitHit, k * 3);
+          const contact = wd.contactSolid(p.x, p.y, p.z);
+          st.evals++;
+          p.applyMatrix4(this.rootInv);
+          if (Math.abs(contact) < 0.018 * s && Math.hypot(p.x - bx, p.z - bz) < 0.095 * s) {
+            if (advance <= 0.00001) continue;
+            // 重力の接線成分に沿って滑り、動いた脚だけ実際の面へ掛け直す。
+            const g = Math.hypot(e[1], e[9]);
+            bx = p.x - advance * (g > 0.12 ? e[1] / g : sx);
+            bz = p.z - advance * (g > 0.12 ? e[9] / g : 0);
+          }
+        }
+      }
       const hx = sx * L.hip[0], hz = L.hip[2];
       let ok = 2, pull = 1, gap = false;
       for (const sc of scales) {
@@ -978,7 +1035,7 @@ export class CrabRig {
       pitchA = lerp(pitchA, this.ik[1], gw);
       fold = lerp(fold, this.ik[2], gw);
       // 指の開き：物の太さに合わせて開いて近づき、触れた所で止まる（強く握るほど少し食い込む）
-      open = lerp(open, gripOpen(this.grip, this.sinkR), gw);
+      open = lerp(open, this.braceR ? 0.12 : gripOpen(this.grip, this.sinkR), gw);
       // 滑りそう：鋏が小刻みに震え、少し開きかける（離せば止まる）
       // （鋏の先の位置は震える前の姿勢で決める：震えは見た目だけ。震えた先を集中モードの目標の補正・挟む判定に戻さない）
       this.toWorld(this.clawTip(yawA, pitchA, fold, tilt, this.t3), this.pinch);
@@ -1056,7 +1113,7 @@ export class CrabRig {
       yawA = lerp(yawA, this.ikL[0], gw);
       pitchA = lerp(pitchA, this.ikL[1], gw);
       fold = lerp(fold, this.ikL[2], gw);
-      open = lerp(open, gripOpen(this.gripL, this.sinkL), gw);
+      open = lerp(open, this.braceL ? 0.12 : gripOpen(this.gripL, this.sinkL), gw);
       // （鋏の先の位置は震える前の姿勢で決める：震えは見た目だけ。震えた先を集中モードの目標の補正・挟む判定に戻さない）
       this.toWorld(this.clawTipS(1, k, yawA, pitchA, fold, tilt, this.t3), this.pinchL);
       const sh = this.gripL.hold ? this.gripL.shake : 0;
@@ -1128,7 +1185,7 @@ export class CrabRig {
    * 歩脚の 2 関節 IK。足先 (fx, fy, fz) は根の座標（y = 地面からの高さ）。
    * 付け根の向き（前後の振り）→ 長節の持ち上げ → 下の節の曲げ、の順に回す。
    */
-  private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number) {
+  private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number, planted: number) {
     const L = this.legs[i];
     const hipX = sx * L.hip[0], hipY = L.hip[1] + this.body.elements[13], hipZ = L.hip[2];
     const out = (fx - hipX) * sx;
@@ -1176,7 +1233,8 @@ export class CrabRig {
       return;
     }
     // 膝を上に。長節の上下の角は LEG_TUNE の範囲まで（膝を高く上げすぎない）。制限した分は下の節が足先の方を向く
-    const beta0 = phi + a1, beta = clamp(beta0, T.hipMin - slack, T.hipMax + slack);
+    // 張り出しに踏ん張る脚は膝を深く折れる。歩行の角度で止めると足先が支持点の外へ突き抜ける。
+    const beta0 = phi + a1, beta = clamp(beta0, T.hipMin - slack, T.hipMax + slack + 1.3 * planted);
     const ku = l1 * Math.cos(beta), kv = l1 * Math.sin(beta);
     // 制限した（膝を上げきれない）ときは、足先の高さを目標に合わせる向きへ下の節を向ける（足先が地面へめり込まない。
     // 届かない高さなら目標の方へ）

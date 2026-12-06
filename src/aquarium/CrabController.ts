@@ -355,14 +355,14 @@ export class CrabController {
   readonly events: CrabEvent[] = [];
   /** 穴掘り：照準・かき出しの位相（1 回で π 進む。左右の鋏が交互にかく）・掘る向きの仰角・かき出した回数 */
   readonly digAim: DigAim = { active: false, p: [0, 0, 0], dir: [0, 0, 1], material: 'none', hit: false, face: false, tool: 'dig', fillOk: false, fillWhy: null, fillR: 0, n: [0, 1, 0] };
-  /** 道具（掘る / 盛る）と手持ちの砂（体積。上限なし。盛った量の測り違いで少しだけ負になることがある＝表示は 0） */
+  /** 道具（掘る / 盛る）と手持ちの砂（体積。盛った量の測り違いで少しだけ負になることがある＝表示は 0） */
   tool: SandTool = 'dig';
   sandHeld = 0;
   /** 最後に盛った時刻（高い所から放す砂の大きさ：続けて盛っている間は大きめ） */
   private lastPlaceT = -10;
   /**
    * 砂の所持上限（体積。成長で増える：GROWTH_MUL.sandCap）。上限に届いたら掘れない（盛って減らす）。
-   * 掘った量は測った体積をそのまま足すので、最後の 1 回で上限を少し越えることはある（越えた分も捨てない＝砂は消えない）
+   * 旧セーブの超過分は盛土で使える。
    */
   get sandCap(): number {
     return GROWTH_MUL.sandCap;
@@ -952,18 +952,18 @@ export class CrabController {
       // 太らせた空洞の先（res.at）から少しだけ（空振りの鋏の先からは出さない）
       w.dig.beginEdit();
       // 砂の所持上限（前の 1 回の量を測り終えてから比べる：beginEdit が測り終える）：いっぱいなら掘らない
-      if (this.sandFull && (diggable(material) || A.face)) {
+      if (this.sandFull) {
         w.dig.endEdit();
         this.sandStats.fullBlocks++;
         this.events.push({ kind: 'digFull', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.3, dir, material: pr.material });
         return;
       }
-      const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach);
+      const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach, this.sandCap - this.sandHeld);
       // 掘った所の上・まわりの通常の砂山は、支えを失えば落ちる（AquaSand。固めた砂は落ちない）。同じ編集の中で測る
       let fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' })) : 0;
       // 上の開いた穴の縁の底砂が急なら、少し崩れて穴の中へ流れ込む（AquaSand.SandFlow.slump。トンネル・巣穴の天井は崩さない）。同じ編集の中で測る
       if (res.changed && diggable(material) && !this.npc && sandFlowRef.cur) fell += sandFlowRef.cur.slump(res.at, res.r);
-      // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0。第 10 段階から上限なし）
+      // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0）
       // （測り終えたとき＝数フレーム後に足す）。崩れた砂が掘った穴へ落ちて地形の砂が増えた分は、手持ちから減らす（砂は増えない）
       if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v))));
       else w.dig.endEdit();
@@ -980,12 +980,14 @@ export class CrabController {
   }
 
   /**
-   * 掘って取り除いた砂を手持ちへ（第 10 段階：上限なし。以前は容量 4 を超えた分を捨てていた：overflow はもう増えない）
+   * 実測量で精算する。空き容量を越えた格子の差や崩れた砂は、通常砂の堆積に返す。
    */
   private gainSand(v: number) {
-    this.sandHeld += v;
-    this.sandStats.gained += v;
-    this.sandStats.lastGain = v;
+    const gain = Math.min(v, Math.max(0, this.sandCap - this.sandHeld));
+    this.sandHeld += gain;
+    this.world.looseSandRemainder += v - gain;
+    this.sandStats.gained += gain;
+    this.sandStats.lastGain = gain;
   }
 
   /**
@@ -1018,8 +1020,10 @@ export class CrabController {
       // （カニ以外が動かした砂（滝の侵食で削って、まだ置いていない分）は手持ちに数えない）
       const expect = -v - this.sandElsewhere();
       this.sandStats.lastAudit = expect;
-      const credit = expect - Math.max(0, this.sandHeld);
-      if (credit > SAND.unit) {
+      const held = Math.max(0, this.sandHeld);
+      const missing = expect - held;
+      const credit = Math.min(missing, this.sandCap - held);
+      if (missing > SAND.unit && credit > 0) {
         this.sandHeld = Math.max(0, this.sandHeld) + credit;
         this.sandStats.rescued += credit;
         this.onSandRescue?.(credit);
