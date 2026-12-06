@@ -27,7 +27,7 @@ interface Stored {
 /** 編集できる部品（名前と要素の選び方） */
 const PARTS: Record<Mode, [string, string][]> = {
   normal: [
-    ['stick', '#touch-ui .stick'], ['run', '#touch-ui .run'], ['jump', '#touch-ui .jump'], ['dig', '#touch-ui .dig'], ['tool', '#touch-ui .tool'],
+    ['stick', '#touch-ui .stick'], ['run', '#touch-ui .run'], ['jump', '#touch-ui .jump'], ['dig', '#touch-ui .dig'], ['meal', '#touch-ui .meal'], ['tool', '#touch-ui .tool'],
     ['cam', '#touch-ui .cam'], ['grab', '#touch-ui .grab:not(.grabL)'], ['grabL', '#touch-ui .grabL'],
   ],
   focus: [
@@ -36,7 +36,7 @@ const PARTS: Record<Mode, [string, string][]> = {
   ],
 };
 const PART_LABEL: Record<string, string> = {
-  stick: 'スティック', run: 'ダッシュ', jump: 'ジャンプ', dig: '掘る', tool: '掘る↔盛る', cam: '視点', grab: '挟む（右）', grabL: '挟む（左）',
+  stick: 'スティック', run: 'ダッシュ', jump: 'ジャンプ', dig: '掘る', meal: '食べる', tool: '掘る↔盛る', cam: '視点', grab: '挟む（右）', grabL: '挟む（左）',
   stickL: '左スティック', stickR: '右スティック', closeL: '左を閉じる', closeR: '右を閉じる', liftL: '左の高さ', liftR: '右の高さ', exit: '通常へ', scheme: '動かし方',
 };
 

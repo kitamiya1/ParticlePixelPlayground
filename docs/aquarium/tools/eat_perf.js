@@ -48,14 +48,14 @@ async (page) => {
     const r = {};
     await p.evaluate(() => { window.__eat.reset(); window.__aqua.goto('spawn'); window.__aqua.freeze = false; window.__aqua.step(30); });
     r.idle = await measure();
-    await p.evaluate(() => { window.__eat.setup('worm', 'R'); window.__aqua.dig = true; window.__aqua.freeze = false; window.__aqua.step(40); });
+    await p.evaluate(() => { window.__eat.setup('worm', 'R'); window.__aqua.input.touchEat = true; window.__aqua.freeze = false; window.__aqua.step(40); });
     r.chew = await measure();
     await p.evaluate(() => {
       const E = window.__eat, A = window.__aqua;
       for (let i = 0; i < 3; i++) { E.setup('algae', 'R'); E.eat(3); }
       let s = E.setup('shrimp', 'R');
       for (let t = 0; t < 2 && !s.held; t++) s = E.setup('shrimp', 'R');
-      A.dig = true;
+      A.input.touchEat = true;
       A.freeze = false;
       A.step(40);
       return A.algae.pending;

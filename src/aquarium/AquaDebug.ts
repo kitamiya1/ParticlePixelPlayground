@@ -767,6 +767,7 @@ export class DebugOverlay {
       `位置 ${cr.x.toFixed(2)}, ${cr.y.toFixed(2)}, ${cr.z.toFixed(2)}（${cr.region}）`,
       `速度 ${cr.vx.toFixed(2)}, ${cr.vy.toFixed(2)}, ${cr.vz.toFixed(2)}（水平 ${sp.toFixed(2)} m/秒）`,
       `向き ${((cr.heading * 180) / Math.PI).toFixed(0)}°`,
+      `登攀 ${cr.climbing ? cr.clinging ? 'しがみつき' : '登攀中' : '脚の張り付きなし'}・面 ${cr.climbAngle.toFixed(0)}°・残り ${cr.clingLeft.toFixed(2)} 秒${cr.ceilingPermitted ? '・天井歩行許可' : ''}`,
       `状態 ${CRAB_STATE_LABEL[cr.state] ?? cr.state}${cr.grounded ? '・接地' : '・空中'}${cr.climbing ? '・壁 / 天井' : ''}${this.c.focusOn() ? '・集中モード' : ''}`,
       `道具 ${cr.tool === 'fill' ? '盛る' : '掘る'}・手持ちの砂 ${cr.sandHeld.toFixed(2)}${this.c.paused() ? '・一時停止中' : ''}`,
       `進めない ${cr.blockedFor > 0 ? `${cr.blockedFor.toFixed(1)} 秒` : '—'}（これまで ${cr.blockCount} 回・記録 ${cr.stuckLog.length} 件）`,

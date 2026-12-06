@@ -165,13 +165,13 @@
     if (!s.held) return { ...out, held: null };
     // 食べながら歩く・走る・跳ぶ（「掘る」を押したまま）
     const sl0 = a.grab.stats.slips, rel0 = a.grab.stats.releases;
-    a.dig = true;
+    a.input.touchEat = true;
     step(40);
     const walk = sp(1.2);
     const run = sp(1.0, { run: true, dir: [0, 1] });
     const jump = sp(1.6, { jump: true, dir: [-1, 0] });
     const stillEating = ES.eating;
-    a.dig = false;
+    a.input.touchEat = false;
     step(20);
     out.eating = { walk: r2(walk), ratio: r2(walk / base), run: r2(run), jump: r2(jump), slips: a.grab.stats.slips - sl0, releases: a.grab.stats.releases - rel0, stillHeld: a.grab.holdingCreature === E.setups.W, stillEating, left: r3(E.setups.W.left) };
     E.release(10);

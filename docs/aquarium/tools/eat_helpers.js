@@ -1,11 +1,11 @@
 // 食事（AquaEat）の検証の道具（開発用ページ ?nosave で fetch(url).then(r => r.text()).then(eval) で読み込む）。window.__eat：
 //   setup(kind, side)   … 種類 kind（plant / algae / shrimp / fish / worm / pebble / buddy）の食べ物を、鋏 side（'R' / 'L'）に挟ませる。
-//                          plant = 有茎草の高い所を挟んで「掘る」でちぎる、algae = 苔の付いた水中の岩・流木をつかむ、shrimp / fish = 正面に置いて挟む、
+//                          plant = 有茎草の高い所を挟んで食事ボタンでちぎる、algae = 苔の付いた水中の岩・流木をつかむ、shrimp / fish = 正面に置いて挟む、
 //                          worm = 抜いた後の体（ゴカイ 0 をカニの前に横たえて頭の近くを挟む）、pebble = 景色の小石ではなく挟める小石、
 //                          buddy = 巣穴のスナモグリの触角（仲間になる前：踏ん張っている）
-//   eat(sec, o)         … 「掘る」を押したまま sec 秒（o.move = 世界の向きへ歩く [x, z]、o.jump = ジャンプを押す、o.run = 走る）。
+//   eat(sec, o)         … 食事ボタンを押したまま sec 秒（o.move = 世界の向きへ歩く [x, z]、o.jump = ジャンプを押す、o.run = 走る）。
 //                          1 口の数・得た栄養・残り・口元へ運んだ重みの最大・顎脚の開きの最大・食べ物と口の距離の最小・滑り・離した数を返す
-//   stop(frames)        … 「掘る」を離して進める（中断）
+//   stop(frames)        … 食事ボタンを離して進める（中断）
 //   release(frames)     … 挟むボタンを離す（食べかけを落とす / 逃がす）
 //   state()             … いまの食事の状態
 (() => {
@@ -52,7 +52,7 @@
     };
   };
   const reset = () => {
-    a.dig = false;
+    inp.touchEat = false;
     a.hold = a.holdL = false;
     E.reset();
     a.grab.release();
@@ -118,10 +118,10 @@
         a.rig.armAim.x = 0;
         a.rig.armAim.y = aimY;
       });
-      // 「掘る」を押して、ちぎる（0.14 秒）→ かけらを挟む → 離す
-      a.dig = true;
+      // 食事ボタンを押して、ちぎる（0.14 秒）→ かけらを挟む → 離す
+      inp.touchEat = true;
       step(30);
-      a.dig = false;
+      inp.touchEat = false;
       step(4);
       return held()?.name ?? null;
     },
@@ -236,7 +236,7 @@
     const mp = [0, 0, 0];
     const rec = { feedMax: 0, mouthMax: 0, palpMax: 0, minFoodMouth: Infinity, assistMax: 0, reachMax: 0, phases: {}, left: [] };
     const x0 = c.x, z0 = c.z;
-    a.dig = true;
+    inp.touchEat = true;
     step(Math.round(sec * 60), (i) => {
       if (o.move) inp.touchMove = axisFor(o.move[0], o.move[1]);
       inp.touchJump = !!o.jump && i % 50 < 20;
@@ -254,7 +254,7 @@
       }
       if (i % 30 === 29 && E.food) rec.left.push(r2(E.food.left));
     });
-    a.dig = false;
+    inp.touchEat = false;
     inp.touchMove = { x: 0, y: 0 };
     inp.touchJump = inp.touchRun = false;
     return {
@@ -274,12 +274,12 @@
     },
     eat,
     stop(frames = 30) {
-      a.dig = false;
+      inp.touchEat = false;
       step(frames);
       return state();
     },
     release(frames = 30) {
-      a.dig = false;
+      inp.touchEat = false;
       setHold(false);
       step(frames);
       return state();

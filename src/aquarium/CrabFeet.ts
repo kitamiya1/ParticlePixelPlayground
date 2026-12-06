@@ -705,7 +705,7 @@ export class CrabFeet {
       const nn: V3 = [m[0] / ml, m[1] / ml, m[2] / ml];
       if (nn[0] * n[0] + nn[1] * n[1] + nn[2] * n[2] < 0.5) continue;
       const mat = w.surfaceMaterial(p[0] - nn[0] * 0.02, p[1] - nn[1] * 0.02, p[2] - nn[2] * 0.02);
-      if (nn[1] <= 0.55 && !CLIMBABLE.has(mat)) continue;
+      if (nn[1] <= 0.55 && !CLIMBABLE.has(mat) && !w.ceilingAllowed(...p)) continue;
       const reachD = Math.hypot(p[0] - f.hip[0], p[1] - f.hip[1], p[2] - f.hip[2]);
       if (reachD > f.reach * 0.98 || reachD < 0.1) continue;
       out = { p, n: nn, mat };
@@ -779,7 +779,7 @@ export class CrabFeet {
       const mat = w.surfaceMaterial(p[0] - nn[0] * 0.02, p[1] - nn[1] * 0.02, p[2] - nn[2] * 0.02);
       // 床（上向き）ならどの材質でも立てる。壁・天井は登れる材質だけ
       const floorLike = nn[1] > 0.55;
-      if (!floorLike && !CLIMBABLE.has(mat)) continue;
+      if (!floorLike && !CLIMBABLE.has(mat) && !w.ceilingAllowed(...p)) continue;
       const reachD = Math.hypot(p[0] - f.hip[0], p[1] - f.hip[1], p[2] - f.hip[2]);
       if (reachD > f.reach * 0.98 || reachD < 0.1) continue;
       const far = Math.hypot(p[0] - home[0], p[1] - home[1], p[2] - home[2]);

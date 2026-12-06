@@ -46,6 +46,8 @@ export const GROWTH_TUNE = {
   gripRate: 1.18,
   digRate: 1.08,
   stepRate: 1.0,
+  landJumpBase: 2,
+  landJumpBoost: 5,
   waterJump: 0.72,
   swimTime: 1.5,
   swimSpeed: 0.85,

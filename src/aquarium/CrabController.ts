@@ -202,6 +202,7 @@ const AUDIT_MS = 1.2;
  * climb：壁・天井を歩く速さ（歩く・走る速さに対する割合。坂道は地上と同じ速さ）・
  * gAir / gWater：空気中・水中で落ちる加速度（m/秒²。泳ぎ・ジャンプの後の落ち方）
  */
+export const CLING_TUNE = { on: true, angle: 110, duration: 2, speed: 0.5, recovery: 0.5, legs: 1, claws: 1 };
 export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75, gAir: 24, gWater: 5.2 };
 /**
  * 従来の足運び（A）の歩幅と足の持ち上げ（開発用設定ボード「カニの脚・歩行」）。歩く速さ ↔ 走る速さの間は速さでなめらかに変える
@@ -379,10 +380,11 @@ export class CrabController {
   /** 掘る ↔ 盛る を切り替える（掘っている・盛っている途中なら、いったん離したことにする） */
   toggleTool(): SandTool {
     this.tool = this.tool === 'dig' ? 'fill' : 'dig';
-    this.digT = 0;
     return this.tool;
   }
   digPhase = 0;
+  digRight = true;
+  digLeft = true;
   digPitch = 0;
   digStrokes = 0;
   /** 掘る向きの方位（照準を足したもの）・基準の方位・左右の反転（押したときに決める） */
@@ -400,6 +402,14 @@ export class CrabController {
   climbs = 0;
   /** 壁登り：壁に張り付いているか・張り付いている面の法線（平滑化。体の傾き・登る向きの基準） */
   climbing = false;
+  clinging = false;
+  climbAngle = 0;
+  ceilingPermitted = false;
+  private clingSpent = 0;
+  get clingLeft(): number { return Math.max(0, CLING_TUNE.duration - this.clingSpent); }
+  get climbInfo() {
+    return { climbing: this.climbing, clinging: this.clinging, angle: this.climbAngle, permitted: this.ceilingPermitted, secondsLeft: this.clingLeft };
+  }
   readonly climbN: [number, number, number] = [0, 1, 0];
   /**
    * 体の前の向き（単位。groundN に垂直）。張り付いている間と、逆さから起き上がっている途中（frameMode）だけ使う。
@@ -505,6 +515,8 @@ export class CrabController {
   /** 十分深くまで掘った（水平に掘る）。地表近くへ戻ったら解除 */
   private digDeep = false;
   /** かき出し 1 回の間（秒。CRAB_TUNE.digInterval：開発用設定ボードで変える） */
+  private get sandWorkRate(): number { return (Number(this.digLeft) + Number(this.digRight)) * 0.5; }
+
   get digInterval(): number {
     return CRAB_TUNE.digInterval;
   }
@@ -548,6 +560,8 @@ export class CrabController {
     this.swimming = this.sinking = false;
     this.grounded = false;
     this.climbing = false;
+    this.clinging = this.ceilingPermitted = false;
+    this.clingSpent = this.climbAngle = 0;
     this.frameMode = false;
     this.groundN.splice(0, 3, 0, 1, 0);
     this.grabT = this.grabWait = this.stuckT = this.hopT = this.pushT = 0;
@@ -614,12 +628,11 @@ export class CrabController {
 
   update(dt: number, inp: CrabInput) {
     if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
-    // 引っ張っている間：穴へ向く（移動の入力はふだんどおり）。穴掘りはしない（鋏を使っている）
+    // 引っ張っている間：穴へ向く（移動の入力はふだんどおり）。空いた鋏は砂作業に使える
     this.pulling = !!inp.pull;
     if (inp.pull) {
       this.pullT = inp.pull.t;
       this.pullAt = [inp.pull.x, inp.pull.z];
-      inp = { ...inp, dig: false };
     } else this.pullT = 0;
     // 転んでいる間：移動・ジャンプ・穴掘りの入力を使わない
     if (this.tumbleT > 0) {
@@ -657,7 +670,7 @@ export class CrabController {
     if (this.digging) this.updateDig(dt, inp);
     else {
       this.digAim.active = false;
-      this.digT = 0;
+      this.digT = Math.max(0, this.digT - dt * this.sandWorkRate);
       if (this.digPitch !== 0) this.digPitch *= Math.exp(-dt * 6);
       this.digWhiff *= Math.exp(-dt * 8);
     }
@@ -877,8 +890,9 @@ export class CrabController {
     // 空振り：照準の先に何も無い（水・空気・掘った穴の中）
     this.digWhiff += ((A.face ? 0 : 1) - this.digWhiff) * (1 - Math.exp(-dt * 8));
     // かき出し：左右の鋏で交互に（位相は 1 回で π）
+    const work = dt * this.sandWorkRate;
     this.digPhase += (dt * Math.PI) / this.digInterval;
-    this.digT -= dt;
+    this.digT -= work;
     if (this.digT > 0) return;
     this.digT = Math.max(this.digT + this.digInterval, 0.02);
     this.digStrokes++;
@@ -1041,7 +1055,7 @@ export class CrabController {
 
     // 穴掘り：地面（または掘った穴の床・壁）に触れているときだけ。掘った穴へ少し沈み込む間も掘り続ける。水槽の中だけ掘れる
     const touching = this.grounded || this.coyote > 0 || (s > 0.5 && w.contactSolid(this.x, cy, this.z) < this.radius + 0.2);
-    const digging = !!inp.dig && !ride && !this.swimming && touching && this.region === 'tank';
+    const digging = !!inp.dig && this.sandWorkRate > 0 && !ride && !this.swimming && touching && this.region === 'tank';
 
     if (first) {
       // 掘り始め：基準の向き = いまの体の向き。カメラがカニの正面側（顔を見ている）なら、照準の左右を画面に合わせて反転する
@@ -1058,12 +1072,13 @@ export class CrabController {
     else if (this.holdT >= 0) this.holdT += dt;
 
     // 壁登りをやめる：管に入った・掘り始めた（掘るのは地面に立って。壁からは落ちる）・水槽の外へ出た
-    if (this.climbing && (ride || digging || this.region !== 'tank')) this.releaseClimb('drops');
+    if (this.climbing && (ride || digging || (this.region !== 'tank' && w.equipmentClimbDistance(this.x, cy, this.z) > this.radius + 0.12))) this.releaseClimb('drops');
     // 接地 IK：壁・天井で脚が掛からない状態が続いた（足場を掘って崩した・登れない所へ出た）→ 支えを失って離れる
     if (this.climbing && inp.support?.lost) {
       this.releaseClimb('drops');
       this.climbStats.supportLost++;
     }
+    this.updateCling(dt, cy, first);
     // 壁から跳ぶ：面の外向きと上へ押し出す（水中で押し続ければ、そのまま遊泳へ移れる）。
     // 張り出し・天井では上へは押さない（上へ押すと天井へ押し戻される）：天井からは真下へ離れて落ちる・沈む
     let wallJump = false;
@@ -1087,10 +1102,10 @@ export class CrabController {
 
     if (ride || wallJump) {
       // 管の中ではジャンプ・遊泳を受け付けない（壁から跳んだときは上で済ませた）
-    } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming && (s > 0.5 || ABILITY.landJump)) {
+    } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming) {
       // 水中では浮力で、陸上よりゆっくり高く跳ぶ（初速は小さいが重力も小さい）
-      // （初期能力の制限：地上ジャンプは能力 ABILITY.landJump が要る。水中ジャンプは GROWTH_TUNE.waterJump の割合で弱い）
-      this.vy = s > 0.5 ? 5.3 * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : lerp(7.0, 5.3, s);
+      // 低い段差のための地上ジャンプ。体格に対する高さの変動は小さく抑える。
+      this.vy = s > 0.5 ? 5.3 * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : (GROWTH_TUNE.landJumpBase + (ABILITY.landJump ? GROWTH_TUNE.landJumpBoost : 0)) * Math.sqrt(clamp(this.radius / LEGACY_SHAPE.radius, 0.7, 1.3));
       this.grounded = false;
       this.coyote = 0;
       this.holdT = 0;
@@ -1473,7 +1488,7 @@ export class CrabController {
       // 押しても進めない縁の下のくぼみ：回り込める道があれば回り込む
       // （接地主導：前の脚が壁を探している間は回り込まない。0.8 秒探しても掛からなければ回り込む）
       const seekingWall = inp.lead && this.wallHoldT > 0 && !!this.faceHint && this.faceHint.kind === 'wall' && this.faceHint.t < 0.8;
-      if (!this.climbing && !this.pulling && hasInput && mag > 0.5 && !ride && !this.swimming && !inp.dig && this.region === 'tank' && !seekingWall && w.contactSolid(px, py, pz) < this.radius + 0.03) {
+      if (!this.climbing && !this.pulling && hasInput && mag > 0.5 && !ride && !this.swimming && !inp.dig && this.region === 'tank' && this.grabWait <= 0 && !seekingWall && w.contactSolid(px, py, pz) < this.radius + 0.03) {
         this.tryMantleFromWalk(dt, px, py, pz, ux0, uz0, (px - this.x) * ux0 + (pz - this.z) * uz0 > 0.15 * maxSpeed * mag * dt, inp.cameraYaw);
       } else this.pushT = hasInput ? Math.max(0, this.pushT - dt) : 0;
       // 接地主導：前方の縁を探す・縁で待つ・崖の側面へ移る・踏み出す
@@ -1965,6 +1980,7 @@ export class CrabController {
   private startDescentClimb(path: [number, number, number][], yaw: number) {
     const n0: [number, number, number] = [this.groundN[0], this.groundN[1], this.groundN[2]];
     this.beginClimb(n0, yaw);
+    if (!this.climbing) return;
     this.startMantle(path);
     const M = this.mantle!;
     M.sp = LEDGE.climbSpeed;
@@ -1988,7 +2004,7 @@ export class CrabController {
   private tryGrab(dt: number, inp: CrabInput, px: number, py: number, pz: number, mx: number, mz: number, mag: number, hasInput: boolean, floorNY: number, ride: boolean) {
     const w = this.world;
     this.grabWait = Math.max(0, this.grabWait - dt);
-    const base = !ride && !inp.dig && this.region === 'tank' && this.vy < 2.5 && this.grabWait <= 0;
+    const base = !ride && !inp.dig && (this.region === 'tank' || w.equipmentClimbDistance(px, py, pz) < this.radius + 0.05) && this.vy < 2.5 && this.grabWait <= 0;
     if (!base || w.climbSolid(px, py, pz) > this.radius + 0.05) {
       this.grabT = 0;
       return;
@@ -2000,6 +2016,8 @@ export class CrabController {
       const sn = this.surfaceNormal(px, py, pz);
       const n = sn.n;
       if (n[1] < CEIL_GRAB_NY) {
+        if (CLING_TUNE.on && this.clingLeft <= 1e-6 && n[1] < Math.cos(CLING_TUNE.angle * Math.PI / 180) &&
+            !w.ceilingAllowed(px - n[0]*this.radius, py - n[1]*this.radius, pz - n[2]*this.radius)) return;
         // 狭い出っ張り（小石ほどの突起・岩の角）には張り付かない
         if (sn.cover < NORMAL_COVER_MIN) {
           if (this.grabT > 0) this.ceilStats.narrowSkips++;
@@ -2060,6 +2078,8 @@ export class CrabController {
     this.climbAge = 0;
     // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
     if (!LIMB_MUL.canClimb) return;
+    if (CLING_TUNE.on && this.clingLeft <= 1e-6 && n[1] < Math.cos(CLING_TUNE.angle * Math.PI / 180) &&
+        !this.world.ceilingAllowed(this.x - n[0]*this.radius, this.y + this.radius - n[1]*this.radius, this.z - n[2]*this.radius)) return;
     this.stuckT = 0;
     const from = this.frameMode ? this.groundN : null;
     const f = from ? rotateMin(this.bodyF, from, n) : rotateMin([Math.sin(this.heading), 0, Math.cos(this.heading)], UP3, n);
@@ -2123,6 +2143,7 @@ export class CrabController {
   /** 面の移りを始める（床からなら、いまの床の向きのまま張り付く。体の向き・スティックの写し方は進み具合に合わせて面と一緒に回す） */
   private startXfer(kind: FaceKind, n0: [number, number, number], n1: readonly number[], pf: readonly number[], t1: readonly number[], inp: CrabInput, c0: [number, number, number]) {
     if (!this.climbing) this.beginClimb(n0, inp.cameraYaw);
+    if (!this.climbing) return;
     const S = inp.support;
     const c1: [number, number, number] = [pf[0] + n1[0] * this.radius + t1[0] * 0.1, pf[1] + n1[1] * this.radius + t1[1] * 0.1, pf[2] + n1[2] * this.radius + t1[2] * 0.1];
     this.xfer = { kind, n0, n1: [n1[0], n1[1], n1[2]], t0: tangentUnit([-n1[0], -n1[1], -n1[2]], n0), t1: [t1[0], t1[1], t1[2]], c0, c1, pf: [pf[0], pf[1], pf[2]], p: 0, hold: 0, creep: 0, crept: false, loose: 0, t: 0, idle: 0 };
@@ -2252,8 +2273,47 @@ export class CrabController {
     }
   }
 
+  private updateCling(dt: number, cy: number, first: boolean) {
+    if (!this.climbing) {
+      if (this.grounded) this.clingSpent = Math.max(0, this.clingSpent - dt * CLING_TUNE.recovery);
+      return;
+    }
+    const w = this.world, d = w.climbSolid(this.x, cy, this.z);
+    // 縁の乗り越えには、脚が開始面・終端面に掛かっていて胴だけが離れる区間がある。
+    if (d > this.radius + 0.12 && (!this.mantle || this.clinging)) {
+      this.releaseClimb('lost');
+      this.grabWait = GRAB_COOLDOWN;
+      this.coyote = 0;
+      return;
+    }
+    if (first || this.climbAge === 0) {
+      const n = w.climbNormal(this.x, cy, this.z);
+      this.climbAngle = Math.acos(clamp(n[1], -1, 1)) * 180 / Math.PI;
+      this.ceilingPermitted = this.climbAngle > CLING_TUNE.angle - 4 && w.ceilingAllowed(this.x - n[0]*d, cy - n[1]*d, this.z - n[2]*d);
+    }
+    this.clinging = CLING_TUNE.on && !this.ceilingPermitted && this.climbAngle > CLING_TUNE.angle - (this.clinging ? 4 : 0);
+    if (!this.clinging) {
+      this.clingSpent = Math.max(0, this.clingSpent - dt * CLING_TUNE.recovery);
+      return;
+    }
+    // 危険な面では自動の乗り越えをやめ、プレイヤーが安全な方へ引き返せるようにする。
+    this.mantle = this.xfer = null;
+    this.clingSpent = Math.min(CLING_TUNE.duration, this.clingSpent + dt);
+    if (this.clingLeft > 1e-6) return;
+    this.clingSpent = CLING_TUNE.duration;
+    const n = this.climbN;
+    this.releaseClimb('drops');
+    this.grabWait = GRAB_COOLDOWN;
+    this.coyote = 0;
+    this.vy = Math.min(0, this.vy) + n[1] * 0.4;
+    this.vx += n[0] * 0.4;
+    this.vz += n[2] * 0.4;
+  }
+
   private releaseClimb(why: 'exits' | 'jumps' | 'lost' | 'drops') {
     this.climbing = false;
+    this.clinging = this.ceilingPermitted = false;
+    this.climbAngle = 0;
     this.mantle = null;
     this.xfer = null;
     this.climbStats[why]++;
@@ -2354,7 +2414,7 @@ export class CrabController {
     const path = this.findMantle(px, py, pz, [-ux, 0, -uz]);
     if (!path) return;
     this.beginClimb(na, yaw);
-    this.startMantle(path);
+    if (this.climbing) this.startMantle(path);
   }
 
   /**
@@ -2482,7 +2542,7 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * LIMB_MUL.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * LIMB_MUL.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);
     this.vx += (Dx * sp - this.vx) * k;
     this.vy += (Dy * sp - this.vy) * k;
@@ -2537,7 +2597,7 @@ export class CrabController {
           if (this.gaveUpHint !== H) this.faceStats.giveUps++;
           this.gaveUpHint = H;
         }
-        if (inp.lead && !gaveUp && ma[0] * n[0] + ma[1] * n[1] + ma[2] * n[2] < FACE.cornerDot) {
+        if (inp.lead && !this.clinging && !gaveUp && ma[0] * n[0] + ma[1] * n[1] + ma[2] * n[2] < FACE.cornerDot) {
           // 接地主導：凹んだ角（壁 → 天井・壁 → 床）。体の向きは混ぜず、脚が次の面に掛かるまで次の面の手前で待つ（広い面だけ。狭い出っ張りは無視）
           if (this.xferCool <= 0 && sa.cover >= NORMAL_COVER_MIN) corner = { n1: ma, pf: [ax - ma[0] * da, ay - ma[1] * da, az - ma[2] * da] };
           else if (sa.cover < NORMAL_COVER_MIN) this.faceStats.narrow++;
@@ -2599,7 +2659,7 @@ export class CrabController {
       this.vy += Math.min(0, n[1]) * 0.4;
       this.vz += n[2] * 0.4;
       this.releaseClimb('lost');
-    } else if (this.stuckT > CLIMB_STUCK_T && n[1] > CEIL_GRAB_NY) {
+    } else if (!this.clinging && this.stuckT > CLIMB_STUCK_T && n[1] > CEIL_GRAB_NY) {
       this.stuckT = 0;
       this.climbStats.blocked++;
       const path = this.findMantle(px, py, pz, n);

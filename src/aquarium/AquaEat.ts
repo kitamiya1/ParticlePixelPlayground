@@ -1,9 +1,5 @@
 // 食事と栄養（ゲームロジック側。Three.js に依存しない）。
-// - 食べる：ハサミ（左右どちらでも）で挟んだ食べ物を、挟んだまま「掘る」ボタン（PC：F・マウスの右ボタン、スマホ：「掘る」
-//   ボタン（食べるの絵になる）、ゲームパッド：X / □）を押している間、口元へ運んで少しずつ食べる。離すと中断し、ハサミは
-//   食べかけを挟んだまま構えへ戻る（もう一度押せば続きから）。挟むボタンを離せば食べかけを落とす（拾い直せる）。
-//   （挟んでいる間は掘れない（掘るのもハサミを使う）ので、掘るボタンは空いている。根の付いた水草を挟んでいる間は従来どおり
-//   ちぎる・抜く）
+// - 食事ボタンを押している間、左右の餌を順に食べる。離したら今の一口を終えて構えへ戻る。
 // - 動き（実際のカニの食べ方）：ハサミで食べ物を口元へ運ぶ（bring）→ 第 3 顎脚（口の前の扉のような 1 対の付属肢）を開いて
 //   食べ物を押し込み、閉じて噛み取る → ハサミで少し引き離しながらひねってちぎる、を繰り返す（chew。1 口ごとに少し減る）。
 //   空いている方のハサミは食べ物をつまんで口へ運ぶ手伝いをする（CrabRig・main）。食べられない物（小石・貝殻）は口元へ運んで
@@ -199,7 +195,7 @@ export class EatSystem {
   private tasteT = 0;
   private tasteBring = false;
   private spat = false;
-  /** 押したまま（確かめ終えた・食べ終えた後）：一度離すまで次を始めない */
+  /** 食べられない物を確かめる動作は、押し直すまで繰り返さない。 */
   private latched = false;
   private chewT = 0;
   readonly events: EatEvent[] = [];
@@ -226,9 +222,8 @@ export class EatSystem {
       return !!this.food && t?.kind === 'food' && t.food.id === this.food.id;
     };
     // 始める（止まっている・戻している間）
-    if ((this.phase === 'idle' || this.phase === 'back') && want && !this.latched) {
-      const back = this.phase === 'back' && this.food && stillHeld() ? claw(this.side) : null;
-      const pick = back ?? claws.find((c) => c.target?.kind === 'food') ?? claws.find((c) => c.target?.kind === 'scrape') ?? claws.find((c) => c.target?.kind === 'refuse') ?? null;
+    if (this.phase === 'idle' && want && !this.latched) {
+      const pick = claws.find((c) => c.target?.kind === 'food') ?? claws.find((c) => c.target?.kind === 'scrape') ?? claws.find((c) => c.target?.kind === 'refuse') ?? null;
       const t = pick?.target ?? null;
       if (pick && t) {
         if (t.kind === 'food') this.start(pick.side, t.food);
@@ -246,10 +241,7 @@ export class EatSystem {
           this.stop('lost');
           break;
         }
-        if (!want) {
-          this.stop('release');
-          break;
-        }
+
         this.feedW = Math.min(1, this.feedW + dt / BRING_T);
         if (this.phase === 'bring') {
           this.mouth += (0.35 - this.mouth) * (1 - Math.exp(-dt * 8));
@@ -262,7 +254,9 @@ export class EatSystem {
           }
           break;
         }
+        const cycle = Math.floor(this.bitePh);
         this.chewOne(dt);
+        if (!want && this.food && Math.floor(this.bitePh) > cycle) this.stop('release');
         break;
       }
       case 'taste': {
@@ -349,23 +343,21 @@ export class EatSystem {
         f.finish();
         this.phase = 'back';
         this.food = null;
-        // 押したままでも、次の物は一度離してから
-        this.latched = true;
+
       }
     }
   }
 
   private start(side: EatSide, food: Food) {
-    const resume = this.phase === 'back' && this.food?.id === food.id;
-    // 運んでいる途中から再開するときは、いまの重みから続ける
-    this.phase = this.feedW >= 0.92 ? 'chew' : 'bring';
+    const resume = food.left < 0.999;
+    this.phase = 'bring';
     this.side = side;
     this.food = food;
     this.bitePh = 0;
     this.chewT = 0;
     this.stats.starts++;
-    if (resume || food.left < 0.999) this.stats.resumes++;
-    this.events.push({ kind: 'start', side, food, resume: resume || food.left < 0.999 });
+    if (resume) this.stats.resumes++;
+    this.events.push({ kind: 'start', side, food, resume });
   }
 
   private stop(why: 'release' | 'lost') {
@@ -393,6 +385,7 @@ export class EatSystem {
   /** すぐやめる（瞬間移動・挟んでいた物が消えた） */
   reset() {
     this.phase = 'idle';
+    this.latched = false;
     this.side = null;
     this.food = null;
     this.feedW = this.mouth = this.palp = this.push = this.twist = this.assist = 0;
