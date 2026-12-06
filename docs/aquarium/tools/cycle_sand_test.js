@@ -233,13 +233,14 @@ function fixtures() {
   }
   if (!compare) {
     // 同じ経路・同じ回数で地形の実測量が一致するか。各ストロークに未編集の砂を用意する。
-    const work = (tool, oneClaw, frames) => {
-      const w = flat(), c = new CrabController(w);
+    new Growth().applyMul();
+    const work = (tool, oneClaw, frames, initial = tool === 'fill' ? 2 : 0) => {
+      const { w } = sand(), c = new CrabController(w);
       c.tool = tool;
       c.digLeft = !oneClaw;
       c.npc = true;
       c.y = 2;
-      c.sandHeld = tool === 'fill' ? 2 : 0;
+      c.sandHeld = initial;
       const start = c.sandHeld;
       for (let frame = 0; frame < frames; frame++) {
         c.x = -9.6 + 1.92 * c.digStrokes;
@@ -251,8 +252,15 @@ function fixtures() {
         w.dig.snapshot();
         w.dig.commit();
       }
-      return { strokes: c.digStrokes, volume: Math.abs(c.sandHeld - start) };
+      assert.ok(c.sandHeld <= Math.max(start, c.sandCap) + 1e-9);
+      assert.ok(Math.abs(audit(w) + c.sandHeld + w.looseSandRemainder - start) < 1e-8);
+      return { strokes: c.digStrokes, volume: Math.abs(c.sandHeld - start), carves: w.dig.stats.carves };
     };
+    const lastScoop = work('dig', false, 30, 2.49);
+    assert.ok(lastScoop.volume > 0 && lastScoop.volume <= 0.01 + 1e-9);
+    assert.equal(work('dig', true, 30, 2.5).carves, 0);
+    assert.equal(work('dig', false, 30, 3.05).carves, 0);
+    assert.ok(work('fill', true, 30, 3.05).volume > 0);
     for (const tool of ['dig', 'fill']) {
       const both = work(tool, false, 60), single = work(tool, true, 60);
       assert.equal(both.strokes, single.strokes * 2);

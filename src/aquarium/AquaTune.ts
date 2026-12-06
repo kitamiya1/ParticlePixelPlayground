@@ -153,7 +153,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     duration: { label: 'しがみつける時間', cat: MV, min: 0.1, max: 10, unit: '秒' },
     speed: { label: 'しがみつき中の移動速度倍率', cat: MV, min: 0.1, max: 1 },
     recovery: { label: '安全な面での回復速度', cat: MV, min: 0.05, max: 2, unit: '秒/秒' },
-    legs: { label: '脚のバタつきの強さ', cat: MV, min: 0, max: 2 },
+    legs: { label: '限界が近いときの脚の滑り幅', cat: MV, min: 0, max: 2 },
     claws: { label: '空いたハサミで足場を探す強さ', cat: MV, min: 0, max: 2 },
   });
   P.bind(SLOW_TUNE, 'slow', {

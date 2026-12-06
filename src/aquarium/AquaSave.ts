@@ -64,6 +64,7 @@ export interface CritterSave {
   i: number;
   left: number;
   gone: boolean;
+  goneT?: number;
   x: number;
   y: number;
   z: number;
@@ -528,7 +529,8 @@ function readFood(v: unknown, id: string, ctx: SaveContext): FoodSave {
     if (typeof c.gone !== 'boolean') fail('critter.gone の形が違います');
     const x = num(c.x, 'critter.x'), y = num(c.y, 'critter.y'), z = num(c.z, 'critter.z');
     if (!inBox(x, y, z, ctx.tankBox)) fail(`食べられた生き物 ${kind}${i} の位置が水槽の外です`);
-    critters.push({ kind, i, left, gone: c.gone, x, y, z });
+    const goneT = c.goneT === undefined ? 0 : num(c.goneT, 'critter.goneT', 0);
+    critters.push({ kind, i, left, gone: c.gone, goneT, x, y, z });
   }
   return { critters };
 }
@@ -557,7 +559,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
     if (!inBox(px, py, pz, ctx.worldBox)) fail('プレイヤーの位置が範囲外です');
     const heading = num(P.heading, 'player.heading', -100, 100);
     const camera: SaveCameraMode = P.camera === 'observe' || P.camera === 'diorama' ? P.camera : 'adventure';
-    // 手持ちの砂：上限（sandCap。第 10 段階からは持てる量の上限が無いので、水槽の砂より十分大きい検証用の値）を少し超える程度は丸める。負・数でないものは拒否
+    // 手持ちの砂：上限（sandCap。体格別の所持上限とは別の、破損した値を検出するための十分大きい値）を少し超える程度は丸める。負・数でないものは拒否
     const sand = Math.min(num(P.sand, 'player.sand', 0, ctx.sandCap * 4), ctx.sandCap);
     const tool: SaveTool = P.tool === 'fill' ? 'fill' : 'dig';
     const nutrition = readNutrition(P.nutrition);

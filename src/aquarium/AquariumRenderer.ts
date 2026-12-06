@@ -1070,6 +1070,22 @@ export class AquariumRenderer {
     rgA.needsUpdate = true;
   }
 
+  /** 描画に渡した個体数（全LOD。遮蔽物の後ろも含む）。ボード表示時だけ数える。 */
+  lifeDrawCount(kind: 'fish' | 'shrimp'): number {
+    const mesh = kind === 'fish' ? this.fishMesh : this.shrimpMesh;
+    const levels = this.instLods.find((lod) => lod.base === mesh)?.lods ?? [];
+    let count = 0;
+    for (const m of [mesh, ...levels]) {
+      if (!m.visible) continue;
+      const a = m.instanceMatrix.array;
+      for (let i = 0; i < m.count; i++) {
+        const j = i * 16;
+        if (Math.hypot(a[j], a[j + 1], a[j + 2]) > 1e-6) count++;
+      }
+    }
+    return count;
+  }
+
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
   private updateCreatures(crab: CrabController) {
     const L = this.life;
@@ -1099,7 +1115,10 @@ export class AquariumRenderer {
     this.shrimpMesh.instanceMatrix.needsUpdate = sa.needsUpdate = true;
     this.updateFresh();
     const B = this.buddy, bm = this.buddyMesh;
-    if (bm) bm.visible = !B?.absent;
+    if (bm) {
+      bm.visible = !B?.absent;
+      bm.count = bm.visible ? 1 : 0;
+    }
     if (this.burrowObj) this.burrowObj.visible = !B?.absent;
     if (B && bm && !B.absent) {
       // 体の軸（+z = 頭）を pitch だけ上へ起こし（巣穴の中は頭が上）、横に roll

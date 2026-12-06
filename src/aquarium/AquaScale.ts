@@ -405,7 +405,7 @@ export class InstLod {
       }
     }
     B.count = counts[0];
-    B.visible = counts[0] > 0;
+    // count=0 で近距離の描画は止まる。visible は環境設定など入力側が決める。
     this.lods.forEach((m, j) => {
       m.count = counts[j + 1];
       m.visible = m.count > 0;
