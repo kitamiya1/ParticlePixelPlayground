@@ -105,7 +105,7 @@ void main() {
       if (bl > kp.y) bd.xy *= kp.y / bl;
     }
     // 曲がり方：根元は固定、押された高さ（fc）まで 3 次の曲線で立ち上がり、そこより上は割合 kp.x まで戻る（水の中で葉先が起き上がる）
-    float f = clamp((iPos.y - info.y) / max(H, 0.05), 0.0, 1.0);
+    float f = clamp(dot(wp.xyz - info.xyz, modelMatrix[1].xyz) / max(H, 0.05), 0.0, 1.0);
     float fc = clamp(bd.z, 0.12, 1.0);
     float u = clamp(f / fc, 0.0, 1.0);
     float s = u * u * (3.0 - 2.0 * u);
@@ -253,6 +253,7 @@ export class SurfelRenderer {
    * 先頭から count 個描けば区画の中で均一に間引ける。k = その区画の円盤の大きさの倍率。呼ぶ側が毎フレーム count・k・visible を決める
    */
   readonly cells: SurfelCell[] = [];
+  readonly attachedCells = new Map<string, { cell: SurfelCell; original: THREE.Box3 }>();
   /** 元の番号 → 区画で並べ替えた番号（null = 区画を使わない） */
   private perm: Int32Array | null = null;
   /** 並べ替えた番号 → 区画 */
@@ -353,16 +354,19 @@ export class SurfelRenderer {
    * 元の番号で使う関数（hideWorldPoints・worldSizes・setWorldSizes・addPiece・enablePlantBend）はそのまま使える（中で並べ替えた番号へ直す）。
    * 呼ぶ側は毎フレーム cells の count・k・mesh.visible を決める（視野外・遠くの間引き）
    */
-  enableCells(cell: number, cellY: number, margin: number, minN = 1500) {
+  enableCells(cell: number, cellY: number, margin: number, minN = 1500, owners?: ReadonlyMap<number, string>) {
     if (this.perm || this.isGrass) return;
     const g = this.worldGeo, n = this.worldTotal;
     const P = (g.getAttribute('iPos') as THREE.InstancedBufferAttribute).array as Float32Array;
     const keyId = new Map<string, number>(), key = new Int32Array(n);
+    const attached = new Map<number, string>();
     for (let i = 0; i < n; i++) {
-      const k = `${Math.floor(P[i * 3] / cell)},${Math.floor(P[i * 3 + 1] / cellY)},${Math.floor(P[i * 3 + 2] / cell)}`;
+      const owner = owners?.get(i);
+      const k = owner ?? `${Math.floor(P[i * 3] / cell)},${Math.floor(P[i * 3 + 1] / cellY)},${Math.floor(P[i * 3 + 2] / cell)}`;
       let id = keyId.get(k);
       if (id === undefined) keyId.set(k, (id = keyId.size));
       key[i] = id;
+      if (owner) attached.set(id, owner);
     }
     // 円盤の少ない区画（minN 未満）は、中心のいちばん近い大きな区画へまとめる（描く回数を増やしすぎない）
     {
@@ -372,10 +376,10 @@ export class SurfelRenderer {
         for (let k = 0; k < 3; k++) cx[key[i] * 3 + k] += P[i * 3 + k];
       }
       const bigs: number[] = [];
-      for (let c = 0; c < m0; c++) if (c0[c] >= minN) bigs.push(c);
+      for (let c = 0; c < m0; c++) if (c0[c] >= minN && !attached.has(c)) bigs.push(c);
       const to = new Int32Array(m0).map((_, c) => c);
       if (bigs.length) for (let c = 0; c < m0; c++) {
-        if (c0[c] >= minN) continue;
+        if (c0[c] >= minN || attached.has(c)) continue;
         let best = bigs[0], bd = Infinity;
         for (const b of bigs) {
           let d = 0;
@@ -395,6 +399,9 @@ export class SurfelRenderer {
         if (j === undefined) id2.set(t, (j = id2.size));
         key[i] = j;
       }
+      const mapped = [...attached].map(([i, id]) => [id2.get(i)!, id] as const);
+      attached.clear();
+      for (const [i, id] of mapped) attached.set(i, id);
       keyId.clear();
       for (const j of id2.values()) keyId.set(String(j), j);
     }
@@ -441,6 +448,8 @@ export class SurfelRenderer {
         this.worldMat.uniformsNeedUpdate = true;
       };
       this.cells.push(cellRec);
+      const owner = attached.get(c);
+      if (owner) this.attachedCells.set(owner, { cell: cellRec, original: box.clone() });
       this.scene.add(mesh);
     }
     this.scene.remove(this.worldMesh);
@@ -515,6 +524,22 @@ export class SurfelRenderer {
     this.worldMat.needsUpdate = true;
   }
 
+  private readonly pointTmp = new THREE.Vector3();
+
+  private pointMatrix(index: number): THREE.Matrix4 | undefined {
+    const cell = this.cellOf && this.cells[this.cellOf[index]];
+    return cell ? cell.mesh.matrix : undefined;
+  }
+
+  /** 円盤の中心（付着物は現在のワールド座標）。 */
+  worldPoint(index: number, out: THREE.Vector3): THREE.Vector3 {
+    const i = this.perm ? this.perm[index] : index;
+    const pos = this.perm ? this.sorted.iPos : this.worldGeo.getAttribute('iPos').array;
+    out.fromArray(pos, i * 3);
+    const m = this.pointMatrix(i);
+    return m ? out.applyMatrix4(m) : out;
+  }
+
   /**
    * 世界の円盤のうち indices を写した「かけら」を作る（水槽ゲーム：ちぎった・抜いた水草）。位置は pivot からの相対で持ち、
    * 返した Mesh の matrix（matrixAutoUpdate = false）で動かす。マテリアルは世界の円盤と同じ（植物の番号は −1 = 曲げない）。
@@ -523,16 +548,19 @@ export class SurfelRenderer {
   addPiece(indices: readonly number[], pivot: readonly number[]): THREE.Mesh {
     const n = indices.length;
     const src = (k: string) => (this.perm ? this.sorted[k] : (this.worldGeo.getAttribute(k) as THREE.InstancedBufferAttribute).array) as ArrayLike<number>;
-    const P = src('iPos'), C = src('iColor'), N = src('iNormal'), M = src('iMisc');
+    const C = src('iColor'), N = src('iNormal'), M = src('iMisc');
     const pos = new Float32Array(n * 3), col = new Uint8Array(n * 3), nrm = new Float32Array(n * 3), misc = new Float32Array(n * 3);
     indices.forEach((i0, o) => {
       const i = this.perm ? this.perm[i0] : i0;
+      const pt = this.worldPoint(i0, this.pointTmp);
       for (let k = 0; k < 3; k++) {
-        pos[o * 3 + k] = P[i * 3 + k] - pivot[k];
+        pos[o * 3 + k] = pt.getComponent(k) - pivot[k];
         col[o * 3 + k] = C[i * 3 + k];
         nrm[o * 3 + k] = N[i * 3 + k];
         misc[o * 3 + k] = M[i * 3 + k];
       }
+      const m = this.pointMatrix(i);
+      if (m) this.pointTmp.fromArray(nrm, o * 3).transformDirection(m).toArray(nrm, o * 3);
       // 風・水流の揺れは弱く（かけらは物として動く）
       misc[o * 3 + 1] *= 0.3;
     });

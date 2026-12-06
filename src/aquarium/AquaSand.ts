@@ -20,6 +20,7 @@ import { TANK } from './aquaConst';
 import { currentAt } from './AquaCurrent';
 import { stir } from './AquaStir';
 import { DIG, FILL, SAND, fillVolume, type FillEnv } from './AquariumDig';
+import { qrot, type Prop } from './AquaGrab';
 import type { AquariumWorld } from './AquariumWorld';
 
 type V3 = [number, number, number];
@@ -355,6 +356,41 @@ export class SandFlow {
     }
   }
 
+  private pushWait = 0;
+
+  /** 転がる物の前縁が砂面を横切ると、薄く削った砂を同じ流れに渡す。 */
+  pushBed(pr: Prop) {
+    const w = this.world, D = w.dig;
+    const [vx, , vz] = pr.v, speed = Math.hypot(vx, vz);
+    if (this.pushWait > 0 || this.measuring || D.measuring || !pr.contact || speed < 0.35 || pr.mass * speed < 1.2) return;
+    const points = pr.samples, r = Math.min(0.17, 0.07 + pr.mass * speed * 0.006);
+    let best: V3 | null = null, reach = 0;
+    for (let i = 0; i < points.length; i += 3) {
+      const d = qrot(pr.q, points[i], points[i + 1], points[i + 2]);
+      const ahead = d[0] * vx + d[2] * vz;
+      if (ahead <= reach) continue;
+      const [x, y, z] = d.map((v, k) => v + pr.p[k]);
+      const h = w.groundAt(x, z);
+      if (Math.abs(y - h) > 0.16 || w.sandSolid(x, y, z, 'latest') > -0.018) continue;
+      best = [x, y, z];
+      reach = ahead;
+    }
+    if (!best) return;
+    const [x, y, z] = best;
+    D.beginEdit();
+    if (!D.carveSphere(best, r)) { D.endEdit(); return; }
+    this.pushWait = 0.2;
+    this.measure(v => {
+      if (v >= -1e-9) return;
+      const tx = x + vx / speed * r, tz = z + vz / speed * r;
+      const top = w.sandSurfaceBelow(tx, y + r + 0.1, tz);
+      this.launch([tx, Math.max(y, top) + 0.12, tz], [vx * 0.35, 0.28, vz * 0.35], -v, r);
+      this.activateBox([x - r, y - r, z - r], [x + r, y + r, z + r]);
+      stir('objectDrag', x, y, z, Math.min(1.4, pr.mass * speed * 0.15), { dir: [vx, 0.3, vz], terrain: true });
+      this.onChange();
+    });
+  }
+
   get idle(): boolean {
     return !this.active.size && !this.packets.length && !this.arrivals.length && !this.restored;
   }
@@ -381,6 +417,7 @@ export class SandFlow {
   update(dt: number) {
     const T = SAND_PHYS, D = this.world.dig;
     this.slumpT = Math.max(0, this.slumpT - dt);
+    this.pushWait = Math.max(0, this.pushWait - dt);
     if (this.idle && !this.moved.size && !this.measuring && D.goneN <= 120) return;
     const t0 = performance.now();
     this.updatePackets(dt);
@@ -527,8 +564,10 @@ export class SandFlow {
       if (started.length >= maxMove || checked >= maxMove * 3 || (checked && performance.now() >= deadline)) break;
       checked++;
       SAND_STATS.flowChecks++;
-      const supported = this.supported(id, known), moves = this.active.get(id)!;
-      if (!supported && !T.collapse) {
+      const body = w.dyn?.fieldDist;
+      const buried = body ? body.call(w.dyn, ...c, undefined, true) < -r * 0.25 : false;
+      const supported = !buried && this.supported(id, known), moves = this.active.get(id)!;
+      if (!supported && !buried && !T.collapse) {
         this.active.delete(id);
         continue;
       }
@@ -548,10 +587,16 @@ export class SandFlow {
       this.active.delete(id);
       if (path && path.length < 2) continue;
       const oldMin = [...p.min] as V3, oldMax = [...p.max] as V3;
-      const [x, y, z] = path?.[0] ?? [c[0], c[1] + r * FILL.sink, c[2]];
+      const at: V3 = path?.[0] ?? [c[0], c[1] + r * FILL.sink, c[2]];
+      if (buried && body) {
+        // 押し出された砂は、物の上面の外から既存の流れに戻す。
+        const roof = Math.min(TANK.topY, at[1] + 4);
+        while (at[1] < roof && body.call(w.dyn, ...at, undefined, true) < 0.045) at[1] += 0.12;
+      }
+      const [x, y, z] = at;
       D.removeLoose(id);
       this.moved.delete(id);
-      if (supported) known.clear();
+      known.clear();
       let vx = 0, vz = 0;
       if (!path && w.sandContact(x, y, z) < -0.01) {
         const n = w.contactNormal(x, y, z);

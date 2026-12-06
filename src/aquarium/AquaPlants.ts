@@ -122,6 +122,40 @@ export class PlantField {
     };
   }
 
+  private readonly attachedUp = new Map<number, readonly [number, number, number]>();
+
+  moveRoot(i: number, p: readonly number[], up: readonly [number, number, number]) {
+    this.attachedUp.set(i, up);
+    const root = this.table.root, off = i * 3;
+    const before = this.key(Math.floor(root[off] / CELL), Math.floor(root[off + 2] / CELL));
+    const after = this.key(Math.floor(p[0] / CELL), Math.floor(p[2] / CELL));
+    if (before !== after) {
+      const old = this.grid.get(before)!;
+      old.splice(old.indexOf(i), 1);
+      if (!old.length) this.grid.delete(before);
+      let next = this.grid.get(after);
+      if (!next) this.grid.set(after, (next = []));
+      next.push(i);
+    }
+    root.set(p, off);
+    const tex = this.uniforms.uPlantInfo.value;
+    (tex.image.data as Float32Array).set(p, i * 4);
+    tex.needsUpdate = true;
+  }
+
+  /** 株の軸に沿う高さを、根元の y を基準にした従来の値で返す。 */
+  stemHeight(i: number, x: number, y: number, z: number): number {
+    const up = this.attachedUp.get(i), r = this.table.root, j = i * 3;
+    return up ? r[j + 1] + (x - r[j]) * up[0] + (y - r[j + 1]) * up[1] + (z - r[j + 2]) * up[2] : y;
+  }
+
+  stemPoint(i: number, y: number): [number, number, number] {
+    const up = this.attachedUp.get(i), r = this.table.root, j = i * 3;
+    if (!up) return [r[j], y, r[j + 2]];
+    const h = y - r[j + 1];
+    return [r[j] + h * up[0], r[j + 1] + h * up[1], r[j + 2] + h * up[2]];
+  }
+
   private key(ix: number, iz: number) {
     return (ix + 512) * 2048 + (iz + 512);
   }
@@ -407,7 +441,7 @@ export class PlantField {
   }
 
   /** 抜いた（cutY = null）・ちぎった（cutY = 切った高さ。世界）植物を外す。かけらにする円盤の番号を返す */
-  detach(i: number, cutY: number | null, pos: ArrayLike<number>): number[] {
+  detach(i: number, cutY: number | null, pointHeight: (index: number) => number): number[] {
     const all = this.discsOf(i);
     if (cutY === null) {
       this.removed[i] = 1;
@@ -416,8 +450,9 @@ export class PlantField {
       this.bendTex.needsUpdate = true;
       return all;
     }
-    const piece = all.filter((k) => pos[k * 3 + 1] > cutY);
-    this.discs!.set(i, all.filter((k) => pos[k * 3 + 1] <= cutY));
+    const piece: number[] = [], remaining: number[] = [];
+    for (const k of all) (pointHeight(k) > cutY ? piece : remaining).push(k);
+    this.discs!.set(i, remaining);
     this.cutH[i] = Math.max(0.05, cutY - this.table.root[i * 3 + 1]);
     return piece;
   }
@@ -430,15 +465,20 @@ export class PlantField {
     let best: { i: number; p: [number, number, number]; d: number; f: number } | null = null;
     const T = this.table;
     // （only = その植物だけ：もう 1 本の鋏が挟んでいる株の別の所を挟む）
-    this.near({ x: from[0], y: from[1], z: from[2], r: maxD, vx: 0, vy: 0, vz: 0 }, (i) => {
+    const test = (i: number) => {
       if (this.removed[i] || (only >= 0 && i !== only)) return;
       const ry = T.root[i * 3 + 1], H = this.cutH[i];
-      const y = Math.min(Math.max(from[1], ry + 0.03), ry + H);
+      const y = Math.min(Math.max(this.stemHeight(i, from[0], from[1], from[2]), ry + 0.03), ry + H);
       const o = this.offsetAt(i, y);
-      const p: [number, number, number] = [T.root[i * 3] + o[0], y + o[1], T.root[i * 3 + 2] + o[2]];
+      const p = this.stemPoint(i, y);
+      for (let k = 0; k < 3; k++) p[k] += o[k];
       const d = Math.hypot(from[0] - p[0], from[1] - p[1], from[2] - p[2]) - PLANT_PARAMS[T.kind[i]].thick * 0.5;
       if (d > maxD || (best && d >= best.d)) return;
       best = { i, p, d: Math.max(0, d), f: (y - ry) / Math.max(0.05, T.height[i]) };
+    };
+    for (const i of this.attachedUp.keys()) test(i);
+    this.near({ x: from[0], y: from[1], z: from[2], r: maxD, vx: 0, vy: 0, vz: 0 }, (i) => {
+      if (!this.attachedUp.has(i)) test(i);
     });
     return best;
   }

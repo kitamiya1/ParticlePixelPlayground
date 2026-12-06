@@ -1,3 +1,4 @@
+import type { FieldMeshKind } from './AquaField';
 // 水槽ゲームの描画。方式 F v2（Hybrid E+C）と同じ組み立て：
 // - E 側（三角形メッシュ）：底床・小石・岩・流木・水槽の枠・台と部屋・カニ（ボーンで剛体として動かす）。
 //   光は画素ごとに LIGHTING_CHUNK（方式 A〜F と共通）で計算し、水中表現（PPP_WATER）を足す。
@@ -504,6 +505,13 @@ export class AquariumRenderer {
   /** 画面の解像度で最後に重ねて描く物（ギズモ・枠線・格子。フィールドの編集のときだけ） */
   readonly overlay = new THREE.Scene();
   /** フィールドの編集が隠す・写す・表示を切り替えるメッシュ */
+  private readonly fieldBodyMeshes = new Map<string, THREE.Mesh>();
+
+  fieldMesh(kind: FieldMeshKind): THREE.Mesh {
+    if (kind === 'rocks' || kind === 'woods' || kind === 'stand' || kind === 'outer') return this.fieldMeshes[kind];
+    return this.fieldBodyMeshes.get(kind.slice(5))!;
+  }
+
   fieldMeshes!: Record<'terrain' | 'pebbles' | 'rocks' | 'woods' | 'frame' | 'room' | 'stand' | 'outer' | 'led', THREE.Mesh>;
   /** 共有ユニフォーム（方式 A〜F と同じもの）+ 水中表現 */
   readonly uniforms = Object.assign(createSharedUniforms(), {
@@ -666,6 +674,44 @@ export class AquariumRenderer {
   /**
    * 遠くで使う粗い形を差し込む（起動の後に少しずつ。起動の時間を延ばさない）：岩・流木を物ごとの区画（段 0・1）に分ける
    */
+  attachFieldBodyLod(id: string, tri: TriMesh) {
+    const lod = this.bonedLods.get(this.fieldBodyMeshes.get(id)!);
+    if (!lod || tri.triCount === 0 || tri.triCount >= lod.tris[0].triCount) return;
+    lod.tris.push(tri);
+    lod.detail.push(meanEdge(tri));
+  }
+
+  private readonly bodyOrigin = new THREE.Vector3();
+  private readonly bodyIdentity = new THREE.Matrix4();
+  private readonly bodyOne = new THREE.Vector3(1, 1, 1);
+
+  /** 描画と苔の区画に同じ剛体変換を掛ける。エディターでは登録済みの配置を表示する。 */
+  updateFieldBodies(editing: boolean) {
+    for (const [id, mesh] of this.fieldBodyMeshes) {
+      const body = this.props?.fieldBodies.get(id);
+      if (!body) continue;
+      mesh.visible = this.fieldMeshes[body.field!.material === 'rock' ? 'rocks' : 'woods'].visible;
+      if (editing) {
+        mesh.matrix.copy(this.bodyIdentity);
+        const lod = this.bonedLods.get(mesh)!;
+        mesh.geometry = this.geoCache.get(lod.tris[0])!.geo;
+        lod.level = 0;
+      } else {
+        this.q4.set(...body.q);
+        this.bodyOrigin.set(...body.home).applyQuaternion(this.q4).negate();
+        this.bodyOrigin.add(this.v4.set(...body.p));
+        mesh.matrix.compose(this.bodyOrigin, this.q4, this.bodyOne);
+      }
+      mesh.updateMatrixWorld(true);
+      const attachment = this.surfel.attachedCells.get(id);
+      if (attachment) {
+        attachment.cell.mesh.matrix.copy(mesh.matrix);
+        attachment.cell.mesh.updateMatrixWorld(true);
+        attachment.cell.box.copy(attachment.original).applyMatrix4(mesh.matrix);
+      }
+    }
+  }
+
   attachFieldLod(k: 'rocks' | 'woods', L1: { mesh: TriMesh; groups: { i0: number; n: number }[]; detail: number }) {
     if (this.cellSets.some((c) => c.name === k)) return;
     const L0 = this.baseLods[k][0];
@@ -695,7 +741,7 @@ export class AquariumRenderer {
     plants: SplatPointSet,
     private readonly rig: CrabRig,
     explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
-    dig: { light: LightGrid; plantAnchors: Float32Array },
+    dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
   ) {
     this.bonesU = { value: rig.bones };
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
@@ -729,6 +775,16 @@ export class AquariumRenderer {
       this.meshScene.add(mesh);
       tmesh.set(m, mesh);
       this.stats.tris += m.triCount;
+    }
+    for (const [id, tri] of meshes.fieldBodies) {
+      const mesh = new THREE.Mesh(this.acquireGeo(tri), cutMat);
+      mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false;
+      mesh.userData.compareCommon = true;
+      this.fieldBodyMeshes.set(id, mesh);
+      this.meshScene.add(mesh);
+      this.bonedLods.set(mesh, { tris: [tri], detail: [meanEdge(tri)], level: 0, held: new Set([tri]) });
+      this.stats.tris += tri.triCount;
     }
     // 穴掘りで底床の区画を隠す・小石を消すので、底床と小石は頂点番号・位置を書き換えられるようにする
     geos.get(meshes.terrain)!.getIndex()!.setUsage(THREE.DynamicDrawUsage);
@@ -789,7 +845,7 @@ export class AquariumRenderer {
     if (explore.props) {
       this.props = explore.props.sys;
       for (const kind of Object.keys(explore.props.meshes) as PropKind[]) {
-        const list = this.props.props.filter((p) => p.kind === kind);
+        const list = this.props.props.filter((p) => p.kind === kind && !p.field);
         const m = explore.props.meshes[kind];
         // （開発用設定ボードで生成する物の余裕 DEBUG_EXTRA。最初に無い種類も束を作り、数が 0 の間は描かない）
         const im = this.creatureMesh(m, list.length + DEBUG_EXTRA, false);
@@ -834,7 +890,7 @@ export class AquariumRenderer {
     // C 側：既存の SurfelRenderer（キャラクターは持たない = 方式 F と同じ）。水中表現だけ定義で足す
     this.surfel = new SurfelRenderer(u, this.noRig, plants, null);
     // 水草・葉の円盤を区画（横 6・縦 8）ごとの束に分ける（視野外を描かない・遠くは間引いて 1 枚を大きく。揺れ・かき分けの余裕 0.6）
-    this.surfel.enableCells(6, 8, 0.6);
+    this.surfel.enableCells(6, 8, 0.6, 1500, dig.plantOwners);
     this.surfel.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
       if (m?.defines) {
@@ -1805,6 +1861,7 @@ export class AquariumRenderer {
     this.glassClearU.value += (clear - this.glassClearU.value) * (dt > 0 ? 1 - Math.exp(-dt * 6) : 1);
 
     // カメラ（低解像度ターゲットの大きさ = キャンバス + 余白。透視投影なので画素スナップのずれは 0）
+    this.updateFieldBodies(!!this.fieldView);
     const fv = this.fieldView?.frame(p.lowW, p.lowH, p.canvasLowW, p.canvasLowH) ?? null;
     if (fv) {
       // （通常のカメラ用の手前の抜き・台の透かしは使わない）
@@ -2116,14 +2173,14 @@ export class AquariumRenderer {
       c.copy(g.boundingSphere!.center).applyMatrix4(mesh.matrixWorld);
       // （脚・鋏はボーンで動くので、静止姿勢の球より 1.5 倍の余裕）
       const r = g.boundingSphere!.radius * s * 1.5;
-      const vis = view.sphereVisible(c.x, c.y, c.z, r);
+      const vis = SCALE.freeze || view.sphereVisible(c.x, c.y, c.z, r);
       // three.js の判定は使わず、描くかを layers で決める（visible は持ち主が決める）
       mesh.layers.set(vis || !SCALE.on ? 0 : 31);
       if (!vis && SCALE.on) {
         S.bonedCulled++;
         continue;
       }
-      const L = SCALE.on ? pickLevel(b.level, b.detail, view.pxAt(Math.max(0, c.distanceTo(view.cam) - r)) * s, SCALE.bodyPx * SCALE.bias) : 0;
+      const L = SCALE.on && !SCALE.freeze ? pickLevel(b.level, b.detail, view.pxAt(Math.max(0, c.distanceTo(view.cam) - r)) * s, SCALE.bodyPx * SCALE.bias) : 0;
       S.bonedLod[Math.min(3, L)]++;
       if (L !== b.level) {
         b.level = L;

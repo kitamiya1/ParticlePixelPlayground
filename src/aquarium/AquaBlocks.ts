@@ -63,7 +63,11 @@ export function floorRect(floor: Prop): { x0: number; x1: number; z0: number; z1
 /** 保存する形（位置・向き） */
 export function blocksToSave(list: readonly Prop[]): PropSave[] {
   const r = (v: number) => Math.round(v * 1e5) / 1e5;
-  return list.map((p) => ({ id: p.id, x: r(p.p[0]), y: r(p.p[1]), z: r(p.p[2]), q: [r(p.q[0]), r(p.q[1]), r(p.q[2]), r(p.q[3])] }));
+  return list.map((p) => ({
+    id: p.id, x: r(p.p[0]), y: r(p.p[1]), z: r(p.p[2]),
+    q: [r(p.q[0]), r(p.q[1]), r(p.q[2]), r(p.q[3])],
+    ...(p.field?.absorption ? { wet: r(p.field.wet) } : {}),
+  }));
 }
 
 /** 保存から戻す（知らない id は無視。戻した数を返す） */
@@ -72,6 +76,7 @@ export function restoreBlocks(props: PropSystem, list: readonly Prop[], saved: r
   for (const s of saved) {
     const pr = list.find((p) => p.id === s.id);
     if (!pr) continue;
+    if (pr.field && s.wet !== undefined) pr.field.wet = s.wet;
     props.place(pr, [s.x, s.y, s.z], s.q);
     n++;
   }

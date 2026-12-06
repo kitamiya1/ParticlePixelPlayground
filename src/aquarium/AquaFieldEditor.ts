@@ -413,7 +413,7 @@ export class FieldEditor {
   private orig(kind: FieldMeshKind): Uint32Array | Uint16Array {
     let o = this.origIdx.get(kind);
     if (!o) {
-      o = (this.C.view.fieldMeshes[kind].geometry.getIndex()!.array as Uint32Array | Uint16Array).slice();
+      o = (this.C.view.fieldMesh(kind).geometry.getIndex()!.array as Uint32Array | Uint16Array).slice();
       this.origIdx.set(kind, o);
     }
     return o;
@@ -423,7 +423,7 @@ export class FieldEditor {
     if (this.hiddenNow.has(id) === on) return;
     on ? this.hiddenNow.add(id) : this.hiddenNow.delete(id);
     for (const r of FIELD_RANGES.get(id) ?? []) {
-      const attr = this.C.view.fieldMeshes[r.mesh].geometry.getIndex()!;
+      const attr = this.C.view.fieldMesh(r.mesh).geometry.getIndex()!;
       const arr = attr.array as Uint32Array;
       const o = this.orig(r.mesh);
       if (on) arr.fill(0, r.i0, r.i0 + r.n);
@@ -436,7 +436,7 @@ export class FieldEditor {
   private copyMeshes(rangeId: string, wire: boolean): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
     for (const r of FIELD_RANGES.get(rangeId) ?? []) {
-      const src = this.C.view.fieldMeshes[r.mesh];
+      const src = this.C.view.fieldMesh(r.mesh);
       const g = new THREE.BufferGeometry();
       if (wire) g.setAttribute('position', src.geometry.getAttribute('position'));
       else for (const [k, a] of Object.entries(src.geometry.attributes)) g.setAttribute(k, a);
@@ -945,8 +945,8 @@ export class FieldEditor {
         const M = this.ghostMatrix(o), Mi = M.clone().invert();
         lr.set(O, D).applyMatrix4(Mi);
         for (const r of ranges) {
-          if (!this.C.view.fieldMeshes[r.mesh].visible) continue;
-          const pos = this.C.view.fieldMeshes[r.mesh].geometry.getAttribute('position'), idx = this.orig(r.mesh);
+          if (!this.C.view.fieldMesh(r.mesh).visible) continue;
+          const pos = this.C.view.fieldMesh(r.mesh).geometry.getAttribute('position'), idx = this.orig(r.mesh);
           for (let i = r.i0; i < r.i0 + r.n; i += 3) {
             ra.fromBufferAttribute(pos, idx[i]);
             rb.fromBufferAttribute(pos, idx[i + 1]);

@@ -1,3 +1,4 @@
+import { bodyMotion, bodyPose, poseChanged } from './AquaFieldBodies';
 // 淡水の水槽の小さな生き物（2026-12-02。ゲームロジック側。Three.js に依存しない）。見た目は AquariumRenderer がインスタンス描画する。
 //
 // 生息環境：生き物ごとに淡水・汽水・海水のどこにすむかを SPECIES に持つ。水槽の環境（TANK_ENV。標準 = 淡水）に合わない種類は
@@ -263,6 +264,19 @@ export interface FreshAvoid {
 
 export class FreshLife {
   readonly cases: CaddisCase[] = [];
+  private readonly attached = new Map<CaddisCase, { body: Prop; pose: ReturnType<typeof bodyPose> }>();
+
+  updateAttachments() {
+    for (const [cs, a] of this.attached) {
+      if (!poseChanged(a.body, a.pose)) continue;
+      const m = bodyMotion(a.body, a.pose);
+      cs.c.splice(0, 3, ...m.point(cs.c));
+      cs.axis.splice(0, 3, ...m.direction(cs.axis));
+      cs.n.splice(0, 3, ...m.direction(cs.n));
+      if (cs.larva?.state === 'case') this.syncInCase(cs.larva);
+      a.pose = bodyPose(a.body);
+    }
+  }
   readonly larvae: Critter[] = [];
   readonly mayflies: Critter[] = [];
   readonly snails: Critter[] = [];
@@ -432,6 +446,8 @@ export class FreshLife {
     const c: V3 = [s.p[0] + n[0] * CASE_R * 0.8, s.p[1] + n[1] * CASE_R * 0.8, s.p[2] + n[2] * CASE_R * 0.8];
     const cs: CaddisCase = { c, axis, n: [n[0], n[1], n[2]], larva: null, refillT: 0, debug };
     this.cases.push(cs);
+    const body = this.props.fieldAt(s.p, 0.06);
+    if (body) this.attached.set(cs, { body, pose: bodyPose(body) });
     this.fillCase(cs, debug);
     return cs;
   }
@@ -1160,6 +1176,7 @@ export class FreshLife {
     if (cs?.debug) {
       const i = this.cases.indexOf(cs);
       if (i >= 0) this.cases.splice(i, 1);
+      this.attached.delete(cs);
     } else if (cs && cs.larva === c) {
       cs.larva = null;
       cs.refillT = FRESH_TUNE.caddisRespawn;

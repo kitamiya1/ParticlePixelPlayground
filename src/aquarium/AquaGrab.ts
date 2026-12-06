@@ -19,10 +19,11 @@
 
 import { clamp, lerp, smoothstep } from '../core/math';
 import { ROOM } from './AquariumStand';
-import { TANK, type AquariumWorld, type SurfaceMaterial } from './AquariumWorld';
+import { TANK, type AquariumWorld, type FieldBodyPhysics, type SurfaceMaterial } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import { LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { GROWTH_MUL } from './AquaGrowth';
+import type { Sdf } from '../visual/sdf/sdf';
 import { anyCurrent, currentAt } from './AquaCurrent';
 
 /**
@@ -191,6 +192,13 @@ export function clawSpring(ex: number, ey: number, ez: number, rvx: number, rvy:
   return fl;
 }
 
+export interface FieldBodyShape extends FieldBodyPhysics {
+  sd: Sdf;
+  samples: Float32Array;
+  buried: Float32Array;
+  wet: number;
+}
+
 export class Prop {
   readonly spec: PropKindSpec;
   /** 楕円体の半径（大きさを掛けた後） */
@@ -217,6 +225,7 @@ export class Prop {
   readonly box: boolean;
   /** 円柱（箱と同じ剛体の解き方。軸は物の x） */
   readonly cyl: boolean;
+  readonly field?: FieldBodyShape;
   readonly invI: V3 = [0, 0, 0];
   readonly samples: Float32Array;
   /** 箱：保存する物（積み木の検証エリアの物） */
@@ -245,21 +254,25 @@ export class Prop {
   /**
    * opts：景色の物から作るとき、楕円体の半径（semi）・重さ（mass）・名前・向き（q）を直接決める（種類の値は摩擦・沈む強さ等だけ使う）
    */
-  constructor(readonly id: string, readonly kind: PropKind, readonly scale: number, p: V3, yaw: number, opts: { semi?: V3; mass?: number; name?: string; q?: Q4 } = {}) {
-    this.spec = PROP_KIND[kind];
+  constructor(readonly id: string, readonly kind: PropKind, readonly scale: number, p: V3, yaw: number, opts: { semi?: V3; mass?: number; name?: string; q?: Q4; field?: FieldBodyShape } = {}) {
+    this.field = opts.field;
+    this.spec = this.field ? { ...PROP_KIND[kind], mu: this.field.friction, bounce: 0.01 } : PROP_KIND[kind];
     this.semi = opts.semi ? [...opts.semi] : [this.spec.semi[0] * scale, this.spec.semi[1] * scale, this.spec.semi[2] * scale];
     this.baseMass = opts.mass ?? this.spec.mass * scale * scale * scale;
     this.mass = this.baseMass * PROP_TUNE.mass;
-    this.rb = Math.max(...this.semi);
+    this.rb = this.field ? Math.hypot(...this.semi) : Math.max(...this.semi);
     this.rm = (this.semi[0] + this.semi[1] + this.semi[2]) / 3;
     this.p = [...p];
     this.q = opts.q ? [...opts.q] : [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     this.home = [...p];
     this.homeQ = [...this.q];
     this.label = opts.name ?? this.spec.name;
-    this.box = this.spec.shape === 'box' || this.spec.shape === 'cyl';
+    this.box = !!this.field || this.spec.shape === 'box' || this.spec.shape === 'cyl';
     this.cyl = this.spec.shape === 'cyl';
-    if (this.cyl) {
+    if (this.field) {
+      this.setInertia();
+      this.samples = this.field.samples;
+    } else if (this.cyl) {
       this.setInertia();
       // 表面の点：側面の輪（軸に沿って 5 列 × まわり 12 点）と両端の円板（中心 + 6 点）。端の縁からは少し内側
       const [hl, r] = this.semi, pts: number[] = [];
@@ -435,11 +448,23 @@ function cylNormalLocal(h: readonly number[], x: number, y: number, z: number, o
 
 /** 剛体の物（箱・円柱）の符号付き距離（物の座標の点） */
 export function propSd(pr: Prop, x: number, y: number, z: number): number {
+  if (pr.field) return pr.field.sd(x, y, z);
   return pr.cyl ? cylSd(pr.semi, x, y, z) : boxSd(pr.semi, x, y, z);
 }
 
 /** 剛体の物（箱・円柱）の外向きの法線（物の座標） */
 function propNormalLocal(pr: Prop, x: number, y: number, z: number, out: V3): V3 {
+  if (pr.field) {
+    const sd = pr.field.sd, e = 0.008;
+    const dx = sd(x + e, y, z) - sd(x - e, y, z);
+    const dy = sd(x, y + e, z) - sd(x, y - e, z);
+    const dz = sd(x, y, z + e) - sd(x, y, z - e);
+    const l = Math.hypot(dx, dy, dz);
+    out[0] = l ? dx / l : 0;
+    out[1] = l ? dy / l : 1;
+    out[2] = l ? dz / l : 0;
+    return out;
+  }
   return pr.cyl ? cylNormalLocal(pr.semi, x, y, z, out) : boxNormalLocal(pr.semi, x, y, z, out);
 }
 
@@ -461,6 +486,16 @@ function support(pr: Prop, dx: number, dy: number, dz: number, out: V3 = [0, 0, 
 function surfaceLocal(pr: Prop, x: number, y: number, z: number): V3 {
   const l = qinv(pr.q, x - pr.p[0], y - pr.p[1], z - pr.p[2]);
   const [a, b, c] = pr.semi;
+  if (pr.field) {
+    const n: V3 = [0, 0, 0];
+    for (let i = 0; i < 5; i++) {
+      const d = propSd(pr, ...l);
+      if (Math.abs(d) < 0.001) break;
+      propNormalLocal(pr, ...l, n);
+      for (let k = 0; k < 3; k++) l[k] -= n[k] * d;
+    }
+    return l;
+  }
   if (pr.cyl) {
     const rr = Math.hypot(l[1], l[2]), uy = rr > 1e-6 ? l[1] / rr : 1, uz = rr > 1e-6 ? l[2] / rr : 0;
     if (Math.abs(l[0]) > a || rr > b) return [clamp(l[0], -a, a), uy * Math.min(rr, b), uz * Math.min(rr, b)];
@@ -547,12 +582,12 @@ export class PropSystem {
   readonly props: Prop[] = [];
   readonly stats: PropStats = { steps: 0, awake: 0, maxSpeed: 0, deep: 0, respawn: 0 };
   private acc = 0;
-  private lastEdits = -1;
   private readonly tmp: V3 = [0, 0, 0];
   private readonly tmp2: V3 = [0, 0, 0];
 
   /** 箱の物（積み木）：世界の当たり判定（AquariumWorld.dyn）に入れる。いま進めている箱は自分を含めない（exclude） */
   private readonly boxes: Prop[] = [];
+  readonly fieldBodies = new Map<string, Prop>();
   private exclude: Prop | null = null;
   /**
    * カニ自身の当たり判定（体・脚）を進めている間 true（main が立てる）：鋏で挟んでいる箱を数えない。挟んだ板が体の下へ入り、
@@ -562,9 +597,9 @@ export class PropSystem {
   /** 箱の全体の外接箱（遠い点は箱を調べない） */
   private readonly bmin: V3 = [0, 0, 0];
   private readonly bmax: V3 = [0, 0, 0];
-  private readonly sandPose = new WeakMap<Prop, { p: V3; q: readonly number[] }>();
+  private readonly sandPose = new WeakMap<Prop, { p: V3; q: Q4 }>();
 
-  constructor(private readonly world: AquariumWorld, private readonly sandWake?: (min: V3, max: V3) => void) {
+  constructor(private readonly world: AquariumWorld, private readonly sandWake?: (min: V3, max: V3, moving?: Prop) => void) {
     world.dyn = this;
   }
 
@@ -594,6 +629,98 @@ export class PropSystem {
     return pr;
   }
 
+  addFieldBody(id: string, name: string, center: V3, semi: V3, field: FieldBodyShape): Prop {
+    const pr = new Prop(id, 'stone', 1, center, 0, { semi, mass: field.mass, name, field });
+    pr.save = true;
+    // 元の配置では砂に埋まっている面もある。最初の支持変化までは配置を保つ。
+    pr.awake = field.buoyancy - field.absorption * field.wet > 1;
+    pr.contact = !pr.awake;
+    this.props.push(pr);
+    this.boxes.push(pr);
+    this.fieldBodies.set(id, pr);
+    this.boxBounds();
+    this.sandPose.set(pr, { p: [...pr.p], q: [...pr.q] });
+    return pr;
+  }
+
+  /** 配置直後、砂や別の物体から離れている物は最初の刻みから落ちる。 */
+  checkFieldSupports() {
+    for (const pr of this.fieldBodies.values()) {
+      if (pr.awake) continue;
+      this.exclude = pr;
+      const samples = pr.samples;
+      pr.contact = false;
+      for (let k = 0; k < samples.length; k += 3) {
+        const y = pr.p[1] + samples[k + 1];
+        if (y > pr.p[1]) continue;
+        const x = pr.p[0] + samples[k], z = pr.p[2] + samples[k + 2];
+        const below = Math.min(this.world.staticContactSolid(x, y - 0.035, z), this.dist(x, y - 0.035, z));
+        if (below < 0.018 && Math.min(this.world.staticContactSolid(x, y + 0.025, z), this.dist(x, y + 0.025, z)) > below + 0.012) {
+          pr.contact = true;
+          break;
+        }
+      }
+      this.exclude = null;
+      if (!pr.contact) pr.wake();
+    }
+  }
+
+  toLocal(pr: Prop, xyz: readonly number[], out: V3 = [0, 0, 0]): V3 {
+    return qinv(pr.q, xyz[0] - pr.p[0], xyz[1] - pr.p[1], xyz[2] - pr.p[2], out);
+  }
+
+  fieldDist(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld = false): number {
+    let d = Infinity;
+    for (const pr of this.fieldBodies.values()) {
+      if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held) || (material && pr.field!.material !== material)) continue;
+      const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
+      const bound = Math.hypot(dx, dy, dz) - pr.rb;
+      if (bound > 0.5 || (bound > 0 && bound > d)) d = Math.min(d, bound);
+      else d = Math.min(d, this.boundedSd(pr, dx, dy, dz));
+    }
+    return d;
+  }
+
+  private boundedSd(pr: Prop, dx: number, dy: number, dz: number): number {
+    const l = qinv(pr.q, dx, dy, dz, this.tmpL);
+    if (pr.field) {
+      const b = Math.max(Math.abs(l[0]) - pr.semi[0], Math.abs(l[1]) - pr.semi[1], Math.abs(l[2]) - pr.semi[2]);
+      if (b > 0.12) return b;
+    }
+    return propSd(pr, ...l);
+  }
+
+  /** その点を支えている可動の面（付着物・乗っているカニで共用）。 */
+  fieldAt(p: readonly number[], tolerance: number): Prop | null {
+    let best: Prop | null = null, bd = tolerance;
+    for (const pr of this.fieldBodies.values()) {
+      if ((this.skipHeld && pr.held) || Math.hypot(p[0] - pr.p[0], p[1] - pr.p[1], p[2] - pr.p[2]) > pr.rb + bd) continue;
+      const d = Math.abs(propSd(pr, ...this.toLocal(pr, p, this.tmpL)));
+      if (d < bd) { best = pr; bd = d; }
+    }
+    return best;
+  }
+
+  private fieldExtent(pr: Prop, q: Q4): V3 {
+    const [a, b, c] = pr.semi;
+    const x = qrot(q, a, 0, 0), y = qrot(q, 0, b, 0), z = qrot(q, 0, 0, c);
+    return [
+      Math.abs(x[0]) + Math.abs(y[0]) + Math.abs(z[0]),
+      Math.abs(x[1]) + Math.abs(y[1]) + Math.abs(z[1]),
+      Math.abs(x[2]) + Math.abs(y[2]) + Math.abs(z[2]),
+    ];
+  }
+
+  private wakeBox(min: readonly number[], max: readonly number[], skip?: Prop, margin = 0.15) {
+    for (const pr of this.props) {
+      if (pr === skip || pr.awake || pr.fixed) continue;
+      const [x, y, z] = pr.p, r = pr.rb + margin;
+      if (x + r < min[0] || x - r > max[0] || y + r < min[1] || y - r > max[1] || z + r < min[2] || z - r > max[2]) continue;
+      if (pr.field && this.fieldExtent(pr, pr.q).some((e, k) => pr.p[k] + e + margin < min[k] || pr.p[k] - e - margin > max[k])) continue;
+      pr.wake();
+    }
+  }
+
   /** 箱の全体の外接箱を作り直す（動いた後） */
   private boxBounds() {
     this.bmin.fill(Infinity);
@@ -605,21 +732,23 @@ export class PropSystem {
   }
 
   private notifySand(pr: Prop, removed = false) {
-    if (!pr.box || !this.sandWake) return;
+    if (!pr.box) return;
     const old = this.sandPose.get(pr), p = pr.p, q = pr.q;
     if (old && !removed && Math.hypot(p[0] - old.p[0], p[1] - old.p[1], p[2] - old.p[2]) + pr.rb * Math.min(
       Math.hypot(q[0] - old.q[0], q[1] - old.q[1], q[2] - old.q[2], q[3] - old.q[3]),
       Math.hypot(q[0] + old.q[0], q[1] + old.q[1], q[2] + old.q[2], q[3] + old.q[3]),
     ) * 2 < 0.02) return;
     // 離れた所へ置き直した場合も、移動の両端の近傍だけを起こす。
-    const wake = ([x, y, z]: V3) => {
-      const r = pr.rb;
-      this.sandWake!([x - r, y - r, z - r], [x + r, y + r, z + r]);
+    const wake = ([x, y, z]: V3, rotation: Q4, moving?: Prop) => {
+      const [a, b, c] = pr.field ? this.fieldExtent(pr, rotation) : [pr.rb, pr.rb, pr.rb];
+      const min: V3 = [x - a, y - b, z - c], max: V3 = [x + a, y + b, z + c];
+      this.wakeBox(min, max, pr);
+      this.sandWake?.(min, max, moving);
     };
-    if (old) wake(old.p);
+    if (old) wake(old.p, old.q);
     if (removed) this.sandPose.delete(pr);
     else {
-      wake(p);
+      wake(p, q, pr.field && old ? pr : undefined);
       this.sandPose.set(pr, { p: [...p], q: [...q] });
     }
   }
@@ -644,16 +773,15 @@ export class PropSystem {
     return d;
   }
 
-  dist(x: number, y: number, z: number): number {
+  dist(x: number, y: number, z: number, includeHeld = false): number {
     if (x < this.bmin[0] - 0.5 || x > this.bmax[0] + 0.5 || y < this.bmin[1] - 0.5 || y > this.bmax[1] + 0.5 || z < this.bmin[2] - 0.5 || z > this.bmax[2] + 0.5) return 1e3;
     let d = 1e3;
     for (const b of this.boxes) {
-      if (b === this.exclude || (this.skipHeld && b.held)) continue;
+      if (b === this.exclude || (!includeHeld && this.skipHeld && b.held)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
-      const c = Math.hypot(dx, dy, dz) - b.rb * 1.75;
-      if (c > d) continue;
-      const l = qinv(b.q, dx, dy, dz, this.tmpL);
-      d = Math.min(d, propSd(b, l[0], l[1], l[2]));
+      const c = Math.hypot(dx, dy, dz) - (b.field ? b.rb : b.rb * 1.75);
+      if (c > 0 && c > d) continue;
+      d = Math.min(d, this.boundedSd(b, dx, dy, dz));
     }
     return d;
   }
@@ -663,7 +791,7 @@ export class PropSystem {
     if (!this.boxes.length) return Infinity;
     const lo = this.bmin, hi = this.bmax;
     const d = Math.max(lo[0] - x, x - hi[0], lo[1] - y, y - hi[1], lo[2] - z, z - hi[2]);
-    return d > 0.5 ? d : this.dist(x, y, z);
+    return d > 0.5 ? d : this.dist(x, y, z, true);
   }
 
   /** いちばん近い箱と、その外向きの法線（世界）。exclude の箱は除く */
@@ -671,8 +799,7 @@ export class PropSystem {
     let best: Prop | null = null, bd = Infinity;
     for (const b of this.boxes) {
       if (b === this.exclude) continue;
-      const l = qinv(b.q, x - b.p[0], y - b.p[1], z - b.p[2], this.tmpL);
-      const d = propSd(b, l[0], l[1], l[2]);
+      const d = this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2]);
       if (d < bd) {
         bd = d;
         best = b;
@@ -795,6 +922,7 @@ export class PropSystem {
       this.boxes.splice(kb, 1);
       this.boxBounds();
     }
+    this.fieldBodies.delete(pr.id);
     pr.held = false;
     pr.holders = 0;
     pr.awake = false;
@@ -891,39 +1019,38 @@ export class PropSystem {
       else byProp.set(h.prop, [i]);
     });
     const w = this.world;
-    const edits = w.dig.stats.carves + w.dig.stats.fills;
-    // 掘った・盛った：形が変わった範囲（+ なじませ・縁の丸みの余白 0.5 m）に触れる物だけ起こす（2026-12-05。以前は水槽じゅうの物を
-    // すべて起こし、遠くの積み木まで 1 秒ほど当たり判定を調べ直していた。砂山をいくつも置くと 1 フレーム数十 ms の重さになった）
+    // 砂流による移動・除去も含めて、形が変わった範囲だけ起こす。
     const changed = w.dig.takeChanged();
-    if (edits !== this.lastEdits) {
-      if (this.lastEdits >= 0) {
-        const m = 0.5;
-        for (const pr of this.props) {
-          if (pr.awake) continue;
-          const r = pr.rb + m;
-          if (!changed || (pr.p[0] > changed.min[0] - r && pr.p[0] < changed.max[0] + r && pr.p[1] > changed.min[1] - r && pr.p[1] < changed.max[1] + r && pr.p[2] > changed.min[2] - r && pr.p[2] < changed.max[2] + r)) pr.wake();
-        }
-      }
-      this.lastEdits = edits;
-    }
+    if (changed) this.wakeBox(changed.min, changed.max, undefined, 0.45);
     const cy = crab.y + crab.radius;
     for (const pr of this.props) {
-      if (pr.awake) continue;
+      if (pr.awake || pr.fixed) continue;
       const d = Math.hypot(pr.p[0] - crab.x, pr.p[1] - cy, pr.p[2] - crab.z);
       // （箱は面までの距離で：体が押すのは面から 1.2 cm の所から。外接球で測ると、平たい石の横に立っているだけで毎フレーム起きて
       //   重かった（検証エリアの出発点で 2 枚 × 約 1.8 ms））
-      if (pr.box ? d < crab.radius + pr.rb + 0.12 && surfaceDist(pr, crab.x, cy, crab.z) < crab.radius + 0.05 : d < crab.radius + pr.rb + 0.12) pr.wake();
+      if (!pr.field && (pr.box ? d < crab.radius + pr.rb + 0.12 && surfaceDist(pr, crab.x, cy, crab.z) < crab.radius + 0.05 : d < crab.radius + pr.rb + 0.12)) pr.wake();
       // 開いた鋏の先が触れそう
-      else for (const t of tips) if (t.skip !== pr && Math.hypot(pr.p[0] - t.p[0], pr.p[1] - t.p[1], pr.p[2] - t.p[2]) < pr.rb + t.r + 0.03) pr.wake();
+      else for (const t of tips) if (t.skip !== pr && Math.hypot(pr.p[0] - t.p[0], pr.p[1] - t.p[1], pr.p[2] - t.p[2]) < pr.rb + t.r + 0.03 && (!pr.field || surfaceDist(pr, t.p[0], t.p[1], t.p[2]) < t.r)) pr.wake();
     }
     for (const h of holds) h.prop.wake();
     // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。
     // 抵抗 = 水の抵抗 × 流れの速さ、摩擦 = 摩擦の係数 × 沈む強さ（重い石・エアストーン自身は起きない＝毎回起きて眠るを繰り返さない）
     this.curWakeT -= dt;
+    this.wetT += dt;
+    if (this.wetT >= 0.5) {
+      for (const pr of this.fieldBodies.values()) {
+        if (pr.awake || !pr.field!.absorption) continue;
+        const s = this.submerged(pr, w.waterLevelAt(...pr.p));
+        pr.field!.wet = lerp(pr.field!.wet, s, 1 - Math.exp(-this.wetT / 75));
+        const g = this.fieldGravity(pr, s);
+        if (g < -0.12 || (!pr.contact && g > 0.12)) pr.wake();
+      }
+      this.wetT = 0;
+    }
     if (this.curWakeT <= 0 && anyCurrent()) {
       this.curWakeT = 0.5;
       for (const pr of this.props) {
-        if (pr.awake || pr.fixed || pr.held) continue;
+        if (pr.awake || pr.fixed || pr.held || pr.field) continue;
         const c = currentAt(pr.p[0], pr.p[1], pr.p[2], this.curTmp), S = pr.spec;
         if (Math.hypot(c[0], c[1], c[2]) * S.drag * PROP_TUNE.drag > S.mu * PROP_TUNE.mu * S.sinkG * PROP_TUNE.sink * 0.8) pr.wake();
       }
@@ -932,7 +1059,7 @@ export class PropSystem {
     // （止まりかけている箱は起こさない：眠った箱と起きている箱が互いに起こし合って、いつまでも眠れない）
     for (const a of this.boxes) {
       if (!a.awake || (!a.held && Math.hypot(a.v[0], a.v[1], a.v[2]) < 0.03 && Math.hypot(a.w[0], a.w[1], a.w[2]) < 0.2)) continue;
-      for (const b of this.boxes) if (!b.awake && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) < a.rb + b.rb + 0.03) b.wake();
+      for (const b of this.boxes) if (!b.awake && !a.field && !b.field && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) < a.rb + b.rb + 0.03) b.wake();
     }
     if (dt <= 0) return out;
     this.acc = Math.min(this.acc + dt, 0.05);
@@ -964,8 +1091,8 @@ export class PropSystem {
       this.stats.steps++;
     }
     if (n > 0) for (const o of out) for (let i = 0; i < 3; i++) o.force[i] /= n;
+    if (n > 0) for (const b of this.boxes) if (b.awake) this.notifySand(b);
     this.afterStep(dt);
-    if (n > 0 && this.sandWake) for (const b of this.boxes) if (b.awake) this.notifySand(b);
     return out;
   }
 
@@ -1067,7 +1194,7 @@ export class PropSystem {
       awake++;
       const sp = Math.hypot(pr.v[0], pr.v[1], pr.v[2]);
       this.stats.maxSpeed = Math.max(this.stats.maxSpeed, sp);
-      if (!pr.held && pr.contact && sp < PROP_TUNE.restSpeed && Math.hypot(pr.w[0], pr.w[1], pr.w[2]) < PROP_TUNE.restSpin) pr.restT += dt;
+      if (!pr.held && (pr.contact || !!pr.field && Math.abs(this.fieldGravity(pr)) < 0.12) && sp < PROP_TUNE.restSpeed && Math.hypot(pr.w[0], pr.w[1], pr.w[2]) < PROP_TUNE.restSpin) pr.restT += dt;
       else pr.restT = 0;
       if (pr.restT > PROP_TUNE.restT) {
         pr.awake = false;
@@ -1076,7 +1203,7 @@ export class PropSystem {
       }
       // （箱は自分を当たりに含めない：地形・ガラス・ほかの箱の中に入ったか）
       this.exclude = pr;
-      const lost = !Number.isFinite(pr.p[0] + pr.p[1] + pr.p[2] + pr.q[0] + pr.q[1] + pr.q[2] + pr.q[3]) || (pr.kind !== 'pellet' && w.regionAt(pr.p[0], pr.p[1], pr.p[2]) !== 'tank') || w.contactSolid(pr.p[0], pr.p[1], pr.p[2]) < -pr.rm;
+      const lost = !Number.isFinite(pr.p[0] + pr.p[1] + pr.p[2] + pr.q[0] + pr.q[1] + pr.q[2] + pr.q[3]) || (!pr.field && pr.kind !== 'pellet' && w.regionAt(pr.p[0], pr.p[1], pr.p[2]) !== 'tank') || (!pr.field && w.contactSolid(pr.p[0], pr.p[1], pr.p[2]) < -pr.rm);
       this.exclude = null;
       pr.lostT = lost && !pr.held ? pr.lostT + dt : 0;
       if (pr.lostT > 1.5) {
@@ -1312,7 +1439,7 @@ export class PropSystem {
         if (da > need + 0.02 + 0.25 * bd) return da;
       }
     }
-    return this.world.staticContactSolid(x, y, z);
+    return this.world.staticContactSolid(x, y, z, this.exclude?.field ? 'latest' : 'live', undefined, this.bedAllowance);
   }
 
   /** 箱までの距離（小刻みの中では近くの箱だけ） */
@@ -1321,8 +1448,7 @@ export class PropSystem {
     if (!F.on) return this.dist(x, y, z);
     let d = 1e3;
     for (const b of F.cand) {
-      const l = qinv(b.q, x - b.p[0], y - b.p[1], z - b.p[2], this.tmpL);
-      d = Math.min(d, propSd(b, l[0], l[1], l[2]));
+      d = Math.min(d, this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2]));
     }
     return d;
   }
@@ -1333,6 +1459,8 @@ export class PropSystem {
    */
   private contact(x: number, y: number, z: number, n: V3 | null, only = Infinity): number {
     const w = this.world;
+    const view = this.exclude?.field ? 'latest' : 'live';
+    const sd = (a: number, b: number, c: number) => w.staticContactSolid(a, b, c, view, undefined, this.bedAllowance);
     const db = this.boxAt(x, y, z);
     const ds = this.staticAt(x, y, z, Math.min(db, only === Infinity ? 0.02 : only));
     this.fromBox = false;
@@ -1348,9 +1476,9 @@ export class PropSystem {
       return db;
     }
     const e = 0.02;
-    const gx = w.staticContactSolid(x + e, y, z) - w.staticContactSolid(x - e, y, z);
-    const gy = w.staticContactSolid(x, y + e, z) - w.staticContactSolid(x, y - e, z);
-    const gz = w.staticContactSolid(x, y, z + e) - w.staticContactSolid(x, y, z - e);
+    const gx = sd(x + e, y, z) - sd(x - e, y, z);
+    const gy = sd(x, y + e, z) - sd(x, y - e, z);
+    const gz = sd(x, y, z + e) - sd(x, y, z - e);
     const l = Math.hypot(gx, gy, gz) || 1;
     n[0] = gx / l; n[1] = gy / l; n[2] = gz / l;
     return ds;
@@ -1449,6 +1577,22 @@ export class PropSystem {
   /** 箱の接触（1 刻みの中）：点（体の座標）・法線・押し戻した量 */
   private readonly cts: { l: V3; n: V3; lam: number }[] = Array.from({ length: 160 }, () => ({ l: [0, 0, 0] as V3, n: [0, 0, 0] as V3, lam: 0 }));
 
+  private bedAllowance = 0;
+  private wetT = 0;
+
+  private submerged(pr: Prop, level: number): number {
+    const [a, b, c] = pr.semi, q = pr.q;
+    const ex = qrot(q, a, 0, 0)[1], ey = qrot(q, 0, b, 0)[1], ez = qrot(q, 0, 0, c)[1];
+    const depth = Math.max(0.03, Math.hypot(ex, ey, ez) * 0.72);
+    return smoothstep(level + depth, level - depth, pr.p[1]);
+  }
+
+  private fieldGravity(pr: Prop, submerged = this.submerged(pr, this.world.waterLevelAt(...pr.p))): number {
+    const b = pr.field!;
+    const ratio = Math.max(0, b.buoyancy - b.absorption * b.wet) * pr.baseMass / pr.mass;
+    return PROP_TUNE.gAir * (1 - ratio * submerged * PROP_TUNE.sink);
+  }
+
   /**
    * 1 刻み（箱の物）：2 つの小刻み（1/240 秒）に分け、重力・浮力・水の抵抗・鋏のばね（つかみ点にかかる力 → 中心の加速と回転）・
    * 1 本で強く握っている間は鋏と一緒に回る力のモーメント → 位置と向きを進める → 表面の点が地形・ガラス・ほかの箱に入っていれば
@@ -1458,14 +1602,16 @@ export class PropSystem {
    */
   private stepBox(pr: Prop, dt: number, hs: HoldStep[] | null, crab: { x: number; y: number; z: number; radius: number }, tips: readonly ClawTip[]) {
     const S = pr.spec, p = pr.p, v = pr.v, wv = pr.w, q = pr.q;
-    const N = 2, h = dt / N;
+    const N = pr.field ? 1 : 2, h = dt / N;
     const r: V3 = [0, 0, 0], f: V3 = [0, 0, 0], n: V3 = [0, 0, 0], tmp: V3 = [0, 0, 0];
     this.exclude = pr;
     let contactAny = false;
     for (let sub = 0; sub < N; sub++) {
       const level = this.world.waterLevelAt(p[0], p[1], p[2]);
-      const s = smoothstep(level + pr.rm, level - pr.rm, p[1]);
-      v[1] -= lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s) * h;
+      const s = pr.field ? this.submerged(pr, level) : smoothstep(level + pr.rm, level - pr.rm, p[1]);
+      if (pr.field) pr.field.wet = lerp(pr.field.wet, s, 1 - Math.exp(-h / 75));
+      const g = pr.field ? this.fieldGravity(pr, s) : lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s);
+      v[1] -= g * h;
       const kd = Math.exp(-h * lerp(0.15, S.drag * PROP_TUNE.drag, s));
       this.dragToWater(p, v, kd, s);
       const kwd = Math.exp(-h * lerp(0.6, 2.4, s));
@@ -1552,11 +1698,11 @@ export class PropSystem {
           const up = qrot(q, 0, 1, 0, tmp), uy = up[1], ux = qrot(q, 1, 0, 0)[1], uz = qrot(q, 0, 0, 1)[1];
           const held = !!hs && hs.length > 0;
           for (let k = 0; k < SM.length; k += 3) {
-            if (!held && pr.cyl) {
+            if (!held && !pr.field && pr.cyl) {
               // 円柱：点の面の外向き（世界）が上を向いていれば調べない
               const nl = cylNormalLocal(pr.semi, SM[k], SM[k + 1], SM[k + 2], this.tmpN);
               if (ux * nl[0] + uy * nl[1] + uz * nl[2] > 0.75) continue;
-            } else if (!held) {
+            } else if (!held && !pr.field) {
               // 点の面の外向き（体の座標の軸のうち、半分の大きさに一致する成分）
               const fy = Math.abs(Math.abs(SM[k + 1]) - pr.semi[1]) < 1e-6 ? Math.sign(SM[k + 1]) * uy : 0;
               const fx = Math.abs(Math.abs(SM[k]) - pr.semi[0]) < 1e-6 ? Math.sign(SM[k]) * ux : 0;
@@ -1564,11 +1710,18 @@ export class PropSystem {
               if (fx > 0.75 || fy > 0.75 || fz > 0.75) continue;
             }
             qrot(q, SM[k], SM[k + 1], SM[k + 2], r);
+            if (pr.field) {
+              // 埋まっていた深さは、砂面から出た点では失う。元の深さへ押し戻す反力で物を跳ね上げない。
+              const ix = k / 3;
+              if (pr.field.buried[ix] > 0 && p[1] + r[1] > this.world.groundAt(p[0] + r[0], p[2] + r[2]) + 0.04) pr.field.buried[ix] = 0;
+              this.bedAllowance = pr.field.buried[ix] + Math.min(0.045, pr.mass * 0.0015);
+            }
             const d = this.contact(p[0] + r[0], p[1] + r[1], p[2] + r[2], n, SKIN);
+            this.bedAllowance = 0;
             if (d >= SKIN) continue;
             // 上に載っている箱には押されない（積み重ねは下から順に支える：上の箱は自分で下の箱の上へ押し戻る。
             // 下の箱まで上の箱から逃げると、床との間で挟まれて弾き出される）
-            if (this.fromBox && (n[1] < -0.55 || this.fromAbove)) continue;
+            if (this.fromBox && (n[1] < -0.55 || this.fromAbove) && !(pr.field && (held || g < 0))) continue;
             if (m >= this.jac.length) break;
             const J = this.jac[m++];
             J.r[0] = r[0]; J.r[1] = r[1]; J.r[2] = r[2];
@@ -1718,6 +1871,12 @@ export class PropSystem {
     this.exclude = null;
     pr.contact = contactAny;
     if (contactAny) pr.cn.splice(0, 3, 0, 1, 0);
+    if (pr.field) {
+      p[0] = clamp(p[0], ROOM.minX + 0.02, ROOM.maxX - 0.02);
+      p[1] = clamp(p[1], ROOM.floorY + 0.02, ROOM.ceilY - 0.02);
+      p[2] = clamp(p[2], ROOM.minZ + 0.02, ROOM.maxZ - 0.02);
+      return;
+    }
     if (this.dist(p[0], p[1], p[2]) < -pr.rm) this.stats.deep++;
     p[0] = clamp(p[0], ROOM.minX + pr.rb, ROOM.maxX - pr.rb);
     p[1] = clamp(p[1], ROOM.floorY + pr.rb, Math.min(ROOM.ceilY, TANK.topY + 2) - pr.rb);

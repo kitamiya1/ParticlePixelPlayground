@@ -103,6 +103,7 @@ export interface AquariumMeshes {
   pebbles: TriMesh;
   rocks: TriMesh;
   woods: TriMesh;
+  fieldBodies: Map<string, TriMesh>;
   frame: TriMesh;
   room: TriMesh;
   /** 水槽台・濾過槽の中身・底板と天板・部屋の家具（AquariumStandBuild） */
@@ -517,9 +518,10 @@ const WET_STONE = hex('#4f4a45');
 /** 物ごとの三角形の番号の範囲（区画分け AquaScale.MeshCells。段どうしで同じ順） */
 export type MeshGroups = { i0: number; n: number }[];
 
-function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true): TriMesh {
+function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true, only?: string): TriMesh {
   const mb = new MeshBuilder();
   for (const r of world.rocks) {
+    if (only ? r.fid !== only : !!r.physics) continue;
     const i0 = mb.indexCount;
     surfaceNets(r.sdf, r.box, 0.12, mb, (x, y, z, nx, ny, nz) => {
       const l = Math.hypot(nx, ny, nz) || 1;
@@ -537,7 +539,7 @@ function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
       const ao = 0.62 + 0.38 * smoothstep(0.0, 0.35, world.solid(x + n[0] * 0.35, y + n[1] * 0.35, z + n[2] * 0.35));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(ox, oy, oz), 0.6);
     });
-    if (record) recordRange(r.fid, 'rocks', i0, mb.indexCount);
+    if (record) recordRange(r.fid, only ? `body:${only}` : 'rocks', i0, mb.indexCount);
     groups.push({ i0, n: mb.indexCount - i0 });
   }
   return mb.finish();
@@ -545,10 +547,11 @@ function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
 
 const BARK = [hex('#4e3a2a'), hex('#6e5139'), hex('#8a6a4a')];
 
-function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true): TriMesh {
+function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups = [], record = true, only?: string): TriMesh {
   const mb = new MeshBuilder();
   const { logA, logB } = world.landmarks;
   for (const w of world.woods) {
+    if (only ? w.fid !== only : !!w.physics) continue;
     // 中空の倒木の内壁は暗く（節穴から差す光と、明るい出口との対比を付ける）
     const hollow = w.name === 'hollowlog' ? w.holes[0] : null;
     const i0 = mb.indexCount;
@@ -570,7 +573,7 @@ function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
       const ao = 0.7 + 0.3 * smoothstep(0, 0.3, world.solid(x + n[0] * 0.3, y + n[1] * 0.3, z + n[2] * 0.3));
       return mb.vertex(x, y, z, nx, ny, nz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), light.sample(x + n[0] * 0.15, y + n[1] * 0.15, z + n[2] * 0.15), 0.5);
     });
-    if (record) recordRange(w.fid, 'woods', i0, mb.indexCount);
+    if (record) recordRange(w.fid, only ? `body:${only}` : 'woods', i0, mb.indexCount);
     groups.push({ i0, n: mb.indexCount - i0 });
   }
   return mb.finish();
@@ -579,6 +582,11 @@ function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
 /**
  * 岩・流木の粗い段（同じ SDF・色付けを格子 2 倍で。物ごとの範囲は段 0 と同じ順）。起動の後に作る（起動の時間を延ばさない。AquaScale.MeshCells）
  */
+export function buildFieldBodyLod(world: AquariumWorld, light: LightGrid, id: string): TriMesh {
+  const build = id.startsWith('rock:') ? buildRocks : buildWoods;
+  return withCellScale(2, () => build(world, light, [], false, id));
+}
+
 export function buildMeshLod(world: AquariumWorld, light: LightGrid, k: 'rocks' | 'woods'): { mesh: TriMesh; groups: MeshGroups; detail: number } {
   const groups: MeshGroups = [];
   const mesh = withCellScale(2, () => (k === 'rocks' ? buildRocks : buildWoods)(world, light, groups, false));
@@ -660,6 +668,12 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const rocks = buildRocks(world, light, rockG);
   lap('rocks');
   const woods = buildWoods(world, light, woodG);
+  const fieldBodies = new Map<string, TriMesh>();
+  for (const shape of world.fieldShapes) {
+    if (!shape.physics || !shape.fid) continue;
+    const build = shape.physics.material === 'rock' ? buildRocks : buildWoods;
+    fieldBodies.set(shape.fid, build(world, light, [], true, shape.fid));
+  }
   lap('woods');
   // （粗い段は起動の後に作る：buildMeshLods）
   const lods = { rocks: [{ mesh: rocks, groups: rockG, detail: meanEdge(rocks) }], woods: [{ mesh: woods, groups: woodG, detail: meanEdge(woods) }] };
@@ -667,7 +681,7 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const room = buildRoom();
   const st = buildStandMeshes(world);
   lap('frame');
-  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, frame, room, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
+  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, fieldBodies, frame, room, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
 }
 
 /** カニ：部位の SDF をボーンごとに三角形にする（頂点はボーンのローカル座標） */
@@ -698,6 +712,8 @@ class PointsOut {
   plantOf: number[] = [];
   /** 円盤の印（SURFEL_TAG。食べられる藻 = 水中の岩・流木の苔）と、これから足す円盤の印 */
   tagOf: number[] = [];
+  ownerOf: (string | undefined)[] = [];
+  owner?: string;
   tag = 0;
   readonly plants = { root: [] as number[], top: [] as number[], kind: [] as number[] };
   private ax = NaN;
@@ -730,6 +746,7 @@ class PointsOut {
     this.anc.push(this.ax, this.ay, this.az);
     this.plantOf.push(this.pid);
     this.tagOf.push(this.tag);
+    this.ownerOf.push(this.owner);
     if (this.pid >= 0) this.plants.top[this.pid] = Math.max(this.plants.top[this.pid], y);
     this.pos.push(x, y, z);
     this.col.push(u8(c[0]), u8(c[1]), u8(c[2]));
@@ -741,7 +758,7 @@ class PointsOut {
   get count() {
     return this.size.length;
   }
-  toSet(rng: Rng): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array } {
+  toSet(rng: Rng): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array; owners: Map<number, string> } {
     // シャッフル（先頭から N 個描けば全体から均一に間引ける。SurfelRenderer の密度と同じ前提）
     const n = this.count;
     const order = Array.from({ length: n }, (_, i) => i);
@@ -753,9 +770,12 @@ class PointsOut {
     const anchors = new Float32Array(n * 3);
     const plantId = new Float32Array(n);
     const tag = new Uint8Array(n);
+    const owners = new Map<number, string>();
     order.forEach((i, o) => {
       plantId[o] = this.plantOf[i];
       tag[o] = this.tagOf[i];
+      const owner = this.ownerOf[i];
+      if (owner) owners.set(o, owner);
       for (let k = 0; k < 3; k++) {
         anchors[o * 3 + k] = this.anc[i * 3 + k];
         out.pos[o * 3 + k] = this.pos[i * 3 + k];
@@ -769,7 +789,7 @@ class PointsOut {
     const np = this.plants.kind.length;
     const H = new Float32Array(np);
     for (let i = 0; i < np; i++) H[i] = Math.max(0.05, this.plants.top[i] - this.plants.root[i * 3 + 1]);
-    return { set: out, anchors, plants: { count: np, root: new Float32Array(this.plants.root), height: H, kind: new Uint8Array(this.plants.kind), plantId }, tag };
+    return { set: out, anchors, plants: { count: np, root: new Float32Array(this.plants.root), height: H, kind: new Uint8Array(this.plants.kind), plantId }, tag, owners };
   }
 }
 
@@ -1009,7 +1029,7 @@ function hairGrass(P: PointsOut, world: AquariumWorld, rng: Rng) {
   }
 }
 
-export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array; ms: number; counts: Record<string, number>; times: Record<string, number> } {
+export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array; owners: Map<number, string>; ms: number; counts: Record<string, number>; times: Record<string, number> } {
   const t0 = performance.now();
   const rng = mulberry32(9);
   const P = new PointsOut(light);
@@ -1063,18 +1083,38 @@ export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { 
   const javaC = [hex('#2f5a2a'), hex('#3d6b30'), hex('#4f7d38'), hex('#26492a')];
   // （食べられる藻の印：カニがハサミでむしって食べる）
   P.tag = SURFEL_TAG.algae;
-  for (const w of world.woods) mossOnSurface(P, w.sdf, w.box, rng, 0.055, { minNy: 0.05, colors: javaC, size: 0.075, under: true, mask: -0.25, seed: w.seed + 40 });
-  for (const r of world.rocks.filter((q) => q.zone === 'water')) mossOnSurface(P, r.sdf, r.box, rng, 0.07, { minNy: 0.45, colors: javaC, size: 0.08, under: true, mask: 0.05, seed: r.seed + 40 });
+  for (const w of world.woods) {
+    P.owner = w.physics ? w.fid : undefined;
+    mossOnSurface(P, w.sdf, w.box, rng, 0.055, { minNy: 0.05, colors: javaC, size: 0.075, under: true, mask: -0.25, seed: w.seed + 40 });
+  }
+  P.owner = undefined;
+  for (const r of world.rocks.filter((q) => q.zone === 'water')) {
+    P.owner = r.physics ? r.fid : undefined;
+    mossOnSurface(P, r.sdf, r.box, rng, 0.07, { minNy: 0.45, colors: javaC, size: 0.08, under: true, mask: 0.05, seed: r.seed + 40 });
+  }
+  P.owner = undefined;
   P.tag = SURFEL_TAG.none;
   mark('水中の苔');
   // 陸地
   landMoss(P, world, rng);
   const landMossC = [hex('#4f8a36'), hex('#6a9e3e'), hex('#3e6e2c'), hex('#5c9440')];
-  for (const r of world.rocks.filter((q) => !q.name.startsWith('mossball'))) mossOnSurface(P, r.sdf, r.box, rng, 0.08, { minNy: 0.5, colors: landMossC, size: 0.1, under: false, mask: -0.15, seed: r.seed + 50 });
+  for (const r of world.rocks.filter((q) => !q.name.startsWith('mossball'))) {
+    P.owner = r.physics ? r.fid : undefined;
+    mossOnSurface(P, r.sdf, r.box, rng, 0.08, { minNy: 0.5, colors: landMossC, size: 0.1, under: false, mask: -0.15, seed: r.seed + 50 });
+  }
+  P.owner = undefined;
   // 苔玉：横・下向きの面まで苔で覆う
   const ballC = [hex('#4f8a36'), hex('#5f943b'), hex('#6fa64e'), hex('#3e6e2c')];
-  for (const r of world.rocks.filter((q) => q.name.startsWith('mossball'))) mossOnSurface(P, r.sdf, r.box, rng, 0.06, { minNy: -0.6, colors: ballC, size: 0.09, under: false, mask: -2, seed: r.seed + 60 });
-  for (const w of world.woods) mossOnSurface(P, w.sdf, w.box, rng, 0.06, { minNy: 0.3, colors: landMossC, size: 0.08, under: false, mask: -0.1, seed: w.seed + 50 });
+  for (const r of world.rocks.filter((q) => q.name.startsWith('mossball'))) {
+    P.owner = r.physics ? r.fid : undefined;
+    mossOnSurface(P, r.sdf, r.box, rng, 0.06, { minNy: -0.6, colors: ballC, size: 0.09, under: false, mask: -2, seed: r.seed + 60 });
+  }
+  P.owner = undefined;
+  for (const w of world.woods) {
+    P.owner = w.physics ? w.fid : undefined;
+    mossOnSurface(P, w.sdf, w.box, rng, 0.06, { minNy: 0.3, colors: landMossC, size: 0.08, under: false, mask: -0.1, seed: w.seed + 50 });
+  }
+  P.owner = undefined;
   mark('陸地の苔');
   for (const [x, z, s] of [[9.4, -3.6, 1], [12.2, 4.6, 1.15], [16.8, -6.4, 0.9], [8.6, 7.0, 0.85], [17.0, 8.2, 0.9], [13.0, 1.4, 0.8], [10.4, -6.0, 0.75]] as const) fern(P, world, rng, x, z, s);
   mark('シダ');
@@ -1086,9 +1126,22 @@ export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { 
   const tin = world.landmarks.tunnelIn;
   for (const [x, z, s] of [[tin[0] - 0.4, tin[2] + 1.6, 0.85], [tin[0] + 1.3, tin[2] + 1.9, 0.7], [tin[0] - 1.6, tin[2] + 1.0, 0.6]] as const) fern(P, world, frng, x, z, s);
   mark('抜け道のシダ');
-  const { set, anchors, plants, tag } = P.toSet(rng);
+  const { set, anchors, plants, tag, owners } = P.toSet(rng);
+  const checked = new Map<number, string | null>();
+  for (let i = 0; i < plants.plantId.length; i++) {
+    const k = plants.plantId[i];
+    if (k < 0) continue;
+    if (!checked.has(k)) {
+      const [x, y, z] = plants.root.subarray(k * 3, k * 3 + 3);
+      const shape = world.fieldShapes.find(b => b.physics && x >= b.box.min[0] && x <= b.box.max[0] && z >= b.box.min[2] && z <= b.box.max[2]
+        && Math.abs(b.sdf(x, y, z)) < 0.08 && world.sandSolid(x, y, z) > 0.04);
+      checked.set(k, shape?.fid ?? null);
+    }
+    const owner = checked.get(k);
+    if (owner) owners.set(i, owner);
+  }
   times['並べ替え'] = Math.round(performance.now() - lastT);
-  return { set, anchors, plants, tag, ms: performance.now() - t0, counts, times };
+  return { set, anchors, plants, tag, owners, ms: performance.now() - t0, counts, times };
 }
 
 /** 照明の向き（描画側の太陽の向きと同じ） */
