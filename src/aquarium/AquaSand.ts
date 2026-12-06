@@ -35,7 +35,7 @@ export const SAND_PHYS = {
   scale0: 0.2,
   scale1: 0.45,
   scale2: 0.8,
-  /** 真下の面がこれより遠い（深い）所へは落とさない（盛れない） */
+  /** 照準から通常砂を直接盛るときに許す落差（m） */
   maxDrop: 4,
   /** 掘ったときに、支えを失った通常の砂山を落とす（1 = する） */
   collapse: 1,
@@ -106,7 +106,7 @@ export function restSpot(surf: (x: number, y: number, z: number) => number, x: n
  * push = 水流が砂を押す向き（水平の単位・強さ 0..1。AquaCurrent）：安息角より急な向きが無くても、押す向きへ上らない所なら進む。
  * 返り値 = 進んだ先の面の点（止まるなら null）
  */
-export function restStep(surf: (x: number, y: number, z: number) => number, x: number, g: number, z: number, ok?: (x: number, g: number, z: number) => boolean, push?: readonly number[] | null): V3 | null {
+export function restStep(surf: (x: number, y: number, z: number) => number, x: number, g: number, z: number, ok?: (x: number, g: number, z: number) => boolean, push?: readonly number[] | null, maxDrop = SAND_PHYS.maxDrop): V3 | null {
   const T = SAND_PHYS, tanR = Math.tan((Math.max(5, Math.min(80, T.repose)) * Math.PI) / 180);
   const scales = [T.scale0, T.scale1, T.scale2];
   // まわりの面の高さ（今の面より少し上から真下へ探る：上がっている所（壁・岩の側面）は探り始めの高さ = 下がっていない）
@@ -133,7 +133,7 @@ export function restStep(surf: (x: number, y: number, z: number) => number, x: n
       const ux = (push[0] / ph) * ca - (push[2] / ph) * sa, uz = (push[0] / ph) * sa + (push[2] / ph) * ca;
       const nx = x + ux * T.step, nz = z + uz * T.step;
       const ng = surf(nx, g + 0.3, nz);
-      if (ng > g + 0.03 + 0.05 * Math.min(1, push[3]) || g - ng > T.maxDrop || (ok && !ok(nx, ng, nz))) continue;
+      if (ng > g + 0.03 + 0.05 * Math.min(1, push[3]) || g - ng > maxDrop || (ok && !ok(nx, ng, nz))) continue;
       return [nx, ng, nz];
     }
     return null;
@@ -155,7 +155,7 @@ export function restStep(surf: (x: number, y: number, z: number) => number, x: n
       if (ng > g - 0.02) continue;
     }
     // （砂を置けない所（縦の管が砂を貫く穴・ガラスの外・発見物のまわり）・深すぎる穴へは進まない）
-    if (g - ng > T.maxDrop || (ok && !ok(nx, ng, nz))) continue;
+    if (g - ng > maxDrop || (ok && !ok(nx, ng, nz))) continue;
     return [nx, ng, nz];
   }
   return pushStep();
@@ -176,7 +176,7 @@ export function restPath(surf: (x: number, y: number, z: number) => number, x: n
       pushAt(x, g, z, push);
       if (push[3] > 0) pp = push;
     }
-    const m = restStep(surf, x, g, z, ok, pp);
+    const m = restStep(surf, x, g, z, ok, pp, TANK.topY);
     if (!m) break;
     let back = false;
     for (let i = 0; i < pts.length - 1 && !back; i++) back = Math.hypot(pts[i][0] - m[0], pts[i][2] - m[2]) < 0.09 && Math.abs(pts[i][1] - m[1]) < 0.12;
@@ -187,51 +187,21 @@ export function restPath(surf: (x: number, y: number, z: number) => number, x: n
   return pts;
 }
 
-/**
- * 通常の砂山（半径 r）が面の点 (x, g, z) に載るときの中心の高さ（2026-12-05）。ふつうは面から r × sink 下（下の砂に埋まった分は見えない）。
- * 支えが薄い（照明・管・板・トンネルの天井など：中心の真下 r × 0.9 が何の中でもない）なら、球の下が支えの下へ突き出さない高さまで上げる
- * （薄い物の下面・側面に砂が見えない）。物ごとの例外ではなく、当たり判定の形の厚みだけで決める
- */
-export function restCenterY(w: SandWorld, x: number, g: number, z: number, r: number): number {
-  const cy = g - r * FILL.sink;
-  if (w.sandContact(x, cy - r * 0.9, z) < 0.01) return cy;
-  let t = 0.02;
-  while (t < r * 1.6 && w.sandContact(x, g - t, z) < 0.01) t += 0.04;
-  return Math.max(cy, Math.min(g + r * 0.85, g - t + r * 0.92));
-}
-
-/**
- * 通常の砂山が下から支えられているか（自分を隠した形で調べる。2026-12-05）：見えている下半分の輪（8 点）と真下の点で、
- * 何かの中に埋まっていない点の下に面がどれだけ離れているか。下に離れた点（宙に出た所）の割合 hang と、そのいちばん外の向き dir。
- * 横の壁・物の側面に端が触れているだけでは支えにならない（以前は中心か両端が何かの中なら支えとしていた：壁・ガラス・照明の側面に付いた）
- */
-export function looseHang(w: SandWorld, a: readonly number[], b: readonly number[], r: number): { hang: number; bottom: boolean; dir: [number, number] } {
-  const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-  const tol = r * 0.5 + 0.05;
-  let n = 0, dx = 0, dz = 0;
-  const gapAt = (x: number, y: number, z: number) => (w.sandContact(x, y, z) < 0.01 ? 0 : y - w.sandSurfaceBelow(x, y, z));
-  for (const [ux, uz] of DIRS) {
-    // （カプセルは、その向きに近い端から）
-    const e = ux * (b[0] - a[0]) + uz * (b[2] - a[2]) > 0 ? b : a;
-    const x = e[0] + ux * r * 0.75, y = c[1] - r * 0.66, z = e[2] + uz * r * 0.75;
-    if (gapAt(x, y, z) > tol) {
-      n++;
-      dx += ux;
-      dz += uz;
-    }
-  }
-  const bottom = gapAt(c[0], c[1] - r * 0.9, c[2]) > tol;
-  const l = Math.hypot(dx, dz);
-  return { hang: n / 8, bottom, dir: l > 1e-3 ? [dx / l, dz / l] : [0, 0] };
+/** 薄い支持面では砂山の中心を持ち上げ、下面への突き出しを抑える。 */
+function restCenter(w: SandWorld, x: number, g: number, z: number, cap: number, lift = -FILL.sink): (r: number) => number {
+  let depth = 0.025;
+  while (depth < cap * 1.37 && w.sandContact(x, g - depth, z) < 0.005) depth += 0.035;
+  return (r) => g + Math.max(r * lift, r * 0.92 - depth);
 }
 
 /** 砂の物理が使う世界の形（AquariumWorld） */
 export interface SandWorld {
   readonly dig: import('./AquariumDig').DigField;
-  /** カニの当たり判定の形（動く箱を除く）の、最新の版（'latest'）での真下の最初の面 */
+  /** 最新の地形と物体の、真下の最初の上面 */
   sandSurfaceBelow(x: number, y: number, z: number): number;
   /** 同じ形の距離（負 = 中） */
-  sandContact(x: number, y: number, z: number): number;
+  sandContact(x: number, y: number, z: number, loose?: (id: number) => boolean): number;
+  sandTop(x: number, y: number, z: number, min: number, loose?: (id: number) => boolean): number;
   contactSurfaceBelow(x: number, y: number, z: number): number;
   sandSolid(x: number, y: number, z: number, view?: import('./AquariumDig').DigView): number;
 }
@@ -247,7 +217,7 @@ export function sandFillEnv(w: SandWorld, fixed: boolean, topMax?: number): Fill
   env.settle = (c, r, n) => {
     const hn = Math.hypot(n[0], n[2]);
     const bx = c[0] + (hn > 0.3 ? (n[0] / hn) * r * 0.5 : 0), bz = c[2] + (hn > 0.3 ? (n[2] / hn) * r * 0.5 : 0);
-    if (w.sandContact(bx, c[1] - r * 0.95, bz) < 0.05) return c;
+    if (Number.isFinite(w.sandTop(c[0], c[1] + r * 0.6, c[2], c[1] - r - 0.035))) return c;
     const g = w.sandSurfaceBelow(bx, c[1], bz);
     if (c[1] - g > SAND_PHYS.maxDrop) return null;
     return [bx, g - r * FILL.sink, bz];
@@ -317,22 +287,6 @@ export function keepOutMaxR(keep: readonly { x: number; y: number; z: number; r:
   };
 }
 
-// ======================================================================================================
-// 時間をかけて落ちる・流れる通常の砂（SandFlow。2026-12-04）
-//
-// PR #48 の「止まる所を一度に決めて移す」を、時間をかけて動かす方式に変えた（地形の砂山そのものが少しずつ動く）：
-// - 動くかもしれない砂山（active）：盛った・崩れた・掘った所のまわり・水流の中の通常の砂山。flow の間ごとに、低い物から順に 1 歩ずつ調べる：
-//   ・支えが無い（自分を除いた形で中心・両端が何にも埋まっていない）→ 真下へ落ちる（水中・空気中の重力と水の抵抗で速くなる）
-//   ・支えがある → restStep（安息角より急に下がる向きへ 1 歩。水流に押されれば押す向きへ）。進めなければ止まる（active から外す）
-//   ・動いた砂山の元の所のまわり（chain）の砂山を調べ直す（上に載っていた砂山が続けて崩れる）
-//   1 回に動かす数（collapseMax）・1 つの砂山が続けて動く歩数（maxSteps × 3）に上限がある。止まった砂山は何も計算しない
-// - 宙から放した砂（粒のかたまり packets）：放した所から重力・水の抵抗・水流で落ち、面に着いたら砂山として積もる（積もった後は上と同じ）
-// - 底砂（元の底床）：カニが上の開いた穴を掘ったとき、穴の縁が底砂の安息角（baseCrumble）より急なら、縁を少し削って穴の中へ通常の砂山として落とす
-//   （slump）。上が閉じた穴（トンネル・巣穴）・何もしていない所の元の地形は崩さない
-// 砂の量：流れる処理の編集はまとめて測り（startMeasureEdit）、地形の砂の増減を「返す砂」（pool）から引く。落ちている粒・積もる待ちの量も pool と
-// 合わせて保存する（owed）。カニの手持ちは、放したときに減らす（粒の体積 = 盛る見積もり）。pool は積もるときに使い、余りは最後に積もった所へ返す
-
-
 /** 時間をかけて流れる処理（main が作る）。無ければ PR #48 の方式 */
 export const sandFlowRef: { cur: SandFlow | null } = { cur: null };
 
@@ -340,158 +294,145 @@ export function sandFlowOn(): boolean {
   return !!sandFlowRef.cur && SAND_PHYS.flow >= 0.5;
 }
 
-/** 宙を落ちている砂のかたまり（見た目は粒の列：AquaSiltFx） */
+/** 宙を落ちている砂のかたまり（見た目は粒の列：AquaSiltFx）。 */
 export interface SandPacket {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   vol: number;
   r: number;
   age: number;
-  /**
-   * 崩れた・流れる砂山（2026-12-05）：通る面の点の列（path）を順にたどり、最後の点に砂山 land（両端・半径。取り除いた砂山の形）として積もる。
-   * 取り除いた砂の量は測る処理で pool に入っているので vol = 0（二重に数えない）。est = 積もる量の見積もり（pool の余りを分ける）
-   */
   path?: V3[];
   pi?: number;
-  land?: { a: V3; b: V3; r: number; est: number; moves: number };
-  hold?: number;
-}
-
-interface FlowSt {
-  /** 続けて動いた回数（同じ砂が行き来し続けない上限） */
-  moves: number;
-  holds: number;
+  revision?: number;
+  land?: { half: V3; moves: number };
 }
 
 type Keep = { x: number; y: number; z: number; r: number }[];
+const MAX_PACKETS = 24;
+const NO_LOOSE = () => false;
+const center = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 
 export class SandFlow {
   readonly packets: SandPacket[] = [];
-  /** 動くかもしれない砂山（番号 → 状態） */
-  readonly active = new Map<number, FlowSt>();
-  /** 地形へ返す砂（負 = 地形の方が多い：次に積もる分から引く） */
+  /** 支持・傾き・水流を調べ直す砂山。変更イベントまで休止する。 */
+  readonly active = new Map<number, number>();
+  /** 計量格子に収まらなかった量。次回の堆積に含める。 */
   pool = 0;
-  private deposits: V3[] = [];
-  private lastSpot: V3 | null = null;
+  private readonly arrivals: SandPacket[] = [];
+  private readonly moved = new Map<number, number>();
   private t = 0;
   private idleT = 0;
   private measuring = false;
   private slumpT = 0;
+  private restored = 0;
 
   constructor(private readonly world: AquariumWorld, private readonly onChange: () => void, private readonly keepOut: () => Keep = () => []) {}
 
-  /** 落ちている粒・積もる待ち・返す砂の合計（保存する。操作している個体の手持ちには数えない） */
+  /** 落下・滑走中、着地待ち、計量差を通算して保存する。 */
   get owed(): number {
-    let v = this.pool;
+    let v = this.pool + this.restored;
     for (const p of this.packets) v += p.vol;
-    return v;
+    for (const p of this.arrivals) v += p.vol;
+    return Math.abs(v) < 1e-9 ? 0 : v;
   }
 
   restoreOwed(v: number) {
-    this.packets.length = 0;
-    this.deposits.length = 0;
-    this.pool = Number.isFinite(v) ? Math.max(0, v) : 0;
-    this.lastSpot = null;
+    this.packets.length = this.arrivals.length = 0;
+    const saved = Number.isFinite(v) ? v : 0;
+    this.restored = saved >= SAND.minPlace ? saved : 0;
+    this.pool = saved - this.restored;
   }
 
-  /** 外接箱 min〜max に重なる通常の砂山を「動くかもしれない」に入れる（掘った・物を動かした・水流） */
-  activateBox(min: readonly number[], max: readonly number[], margin = 0.35) {
-    const D = this.world.dig;
-    const ids = D.loosePrimsIn([min[0] - margin, min[1] - margin, min[2] - margin], [max[0] + margin, Infinity, max[2] + margin]);
-    for (const id of ids) if (!this.active.has(id) && this.active.size < 600) this.active.set(id, { moves: this.moved.get(id) ?? 0, holds: 0 });
+  /** 変更範囲の通常砂を起こし、崩落した砂の近傍へ順に伝える。 */
+  activateBox(min: readonly number[], max: readonly number[], margin = 0.35, continued = false) {
+    const ids = this.world.dig.loosePrimsIn(
+      [min[0] - margin, min[1] - margin, min[2] - margin], [max[0] + margin, max[1] + margin, max[2] + margin],
+    );
+    for (const id of ids) {
+      if (!continued) this.moved.delete(id);
+      this.active.set(id, this.moved.get(id) ?? 0);
+    }
   }
 
-  /** 流れ着いた砂山の、続けて動いた回数（番号 → 回数。止まったまま 20 秒で忘れる） */
-  private readonly moved = new Map<number, number>();
-  private movedT = 0;
-  /** 道の終わりに着いた砂（次の回にまとめて積もらせる） */
-  private readonly arrivals: SandPacket[] = [];
-
-  /** 動くかもしれない砂・流れている砂が無い（休止中：何も計算しない） */
   get idle(): boolean {
-    return !this.active.size && !this.packets.length && !this.deposits.length && !this.arrivals.length;
+    return !this.active.size && !this.packets.length && !this.arrivals.length && !this.restored;
   }
 
-  /** 宙から砂を放す（体積 vol・積もる砂山の半径 r・初めの速さ v） */
+  get waiting(): number {
+    return this.arrivals.length;
+  }
+
   launch(at: readonly number[], v: readonly number[], vol: number, r: number) {
-    if (this.packets.length >= 24) {
-      this.pool += vol;
-      this.deposits.push([at[0], this.world.sandSurfaceBelow(at[0], at[1], at[2]), at[2]]);
+    const p: SandPacket = { x: at[0], y: at[1], z: at[2], vx: v[0], vy: v[1], vz: v[2], vol, r, age: 0 };
+    if (this.packets.length < MAX_PACKETS) {
+      this.packets.push(p);
+      SAND_STATS.launched++;
       return;
     }
-    this.packets.push({ x: at[0], y: at[1], z: at[2], vx: v[0], vy: v[1], vz: v[2], vol, r, age: 0 });
-    SAND_STATS.launched++;
+    const near = this.packets.find((q) => !q.path && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 0.35);
+    if (near) near.vol += vol;
+    else {
+      p.y = this.world.sandSurfaceBelow(p.x, p.y, p.z);
+      this.arrivals.push(p);
+    }
   }
 
   update(dt: number) {
-    const t0 = performance.now();
-    this.updatePackets(dt);
     const T = SAND_PHYS, D = this.world.dig;
     this.slumpT = Math.max(0, this.slumpT - dt);
-    if (this.measuring || D.measuring) return;
-    // 崩れて移った砂山の跡が溜まったら取り除く（並びの上限に近づかない）
-    if (D.goneN > 120) {
-      const map = D.compact();
-      if (map) {
-        const old = [...this.active];
-        this.active.clear();
-        for (const [id, st] of old) if (id < map.length && map[id] >= 0) this.active.set(map[id], st);
-        const om = [...this.moved];
-        this.moved.clear();
-        for (const [id, k] of om) if (id < map.length && map[id] >= 0) this.moved.set(map[id], k);
-        SAND_STATS.compacts++;
-      }
-    }
-    this.movedT += dt;
-    if (this.movedT > 20 && this.idle) {
-      this.movedT = 0;
-      this.moved.clear();
-    }
-    // 道の終わりに着いた砂：まとめて 1 回の編集で積もらせる
-    if (this.arrivals.length) {
-      this.arrive();
-      return;
-    }
-    this.t += dt;
-    const every = Math.max(0.04, T.step / Math.max(0.1, T.slide));
-    if (this.t < every) return;
-    const tick = Math.min(this.t, every * 2);
-    this.t = 0;
-    // 積もる砂（落ちてきた粒・返す砂）が先
-    if (this.deposits.length) {
-      this.deposit(this.deposits.shift()!);
-    } else if (this.active.size) {
-      this.idleT = 0;
-      this.flowTick(tick);
-    } else {
-      this.idleT += tick;
-      // 返す砂が余っていれば、最後に積もった所（無ければカニのそば）へ
-      if (this.pool - this.transit() >= Math.max(SAND.minPlace, 0.04) && this.idleT > 1.5 && !this.packets.length) {
-        this.idleT = 0;
-        const k = this.keepOut()[0];
-        const s = this.lastSpot ?? (k ? [k.x + 1.1, k.y, k.z + 0.4] as V3 : null);
-        // （上から粒の塊として降らせる：地形に突然現れない。量は 1 つの砂山（rMax）まで。降っている間は packet の量として数える）
-        if (s) {
-          const v = Math.min(this.pool - this.transit(), FILL.aboveK * (4 / 3) * Math.PI * FILL.rMax ** 3);
-          const g = this.world.sandSurfaceBelow(s[0], s[1] + 1, s[2]);
-          this.pool -= v;
-          this.launch([s[0], g + 1.0, s[2]], [0, 0, 0], v, Math.min(FILL.rMax, Math.cbrt(v / (FILL.aboveK * (4 / 3) * Math.PI))));
+    if (this.idle && !this.moved.size && !this.measuring && D.goneN <= 120) return;
+    const t0 = performance.now();
+    this.updatePackets(dt);
+    if (!this.measuring && !D.measuring) {
+      if (D.goneN > 120) {
+        const map = D.compact();
+        if (map) {
+          for (const state of [this.active, this.moved]) {
+            const old = [...state];
+            state.clear();
+            for (const [id, value] of old) if (id < map.length && map[id] >= 0) state.set(map[id], value);
+          }
+          SAND_STATS.compacts++;
         }
       }
+      this.t += dt;
+      this.idleT = this.idle ? this.idleT + dt : 0;
+      if (this.idleT > 20) this.moved.clear();
+      if (this.t >= Math.max(0.04, T.step / Math.max(0.1, T.slide))) {
+        this.t = 0;
+        const k = this.restored ? this.keepOut()[0] : undefined;
+        if (k) {
+          this.launch([k.x + 1.1, k.y + 0.5, k.z + 0.4], [0, 0, 0], this.restored, FILL.rMin);
+          this.restored = 0;
+        }
+        if (!this.arrive() && this.active.size && T.flow >= 0.5) this.flowTick();
+      }
     }
-    const ms = performance.now() - t0;
-    SAND_STATS.flowMs += ms;
-    SAND_STATS.maxFlowMs = Math.max(SAND_STATS.maxFlowMs, ms);
+    if (!this.idle) {
+      const ms = performance.now() - t0;
+      SAND_STATS.flowMs += ms;
+      SAND_STATS.maxFlowMs = Math.max(SAND_STATS.maxFlowMs, ms);
+    }
   }
 
   private updatePackets(dt: number) {
     const T = SAND_PHYS, w = this.world;
+    if (!this.packets.length) return;
     const f = [0, 0, 0];
     for (let i = this.packets.length - 1; i >= 0; i--) {
-      const p = this.packets[i];
+      const p = this.packets[i], old: V3 = [p.x, p.y, p.z];
       p.age += dt;
       if (p.path) {
-        if (this.followPath(p, dt)) {
+        const ended = this.followPath(p, dt);
+        const stale = p.revision !== w.dig.revision;
+        const d = stale ? w.sandContact(p.x, p.y, p.z) : (w.dyn?.sandDist?.(p.x, p.y, p.z) ?? w.dyn?.dist(p.x, p.y, p.z) ?? Infinity);
+        if (d < -0.012 && w.sandContact(...old) >= -0.012) {
+          // 変更された区間への進入を止め、通れた位置から落下を再開する。
+          [p.x, p.y, p.z] = old;
+          p.path = undefined;
+          p.vx = p.vz = 0;
+          p.vy = Math.min(0, p.vy);
+        } else if (ended) {
           this.packets.splice(i, 1);
           this.arrivals.push(p);
         }
@@ -500,7 +441,6 @@ export class SandFlow {
       const under = p.y < TANK.waterY;
       const g = under ? T.gWater : T.gAir, k = under ? T.dragW : 0.05;
       p.vy += (-g - k * p.vy) * dt;
-      // 水平：水の抵抗で止まり、水流に流される
       if (under) {
         currentAt(p.x, p.y, p.z, f);
         const kk = 1 - Math.exp(-dt * k);
@@ -509,171 +449,136 @@ export class SandFlow {
       }
       let nx = p.x + p.vx * dt, nz = p.z + p.vz * dt;
       const ny = p.y + p.vy * dt;
-      // 横は物を貫かない（壁・ガラス・物の側面に当たったら横の速さを捨てて真下へ）
-      if (w.sandContact(nx, p.y, nz) < 0.02 || nx < TANK.minX + 0.15 || nx > TANK.maxX - 0.15 || nz < TANK.minZ + 0.15 || nz > TANK.maxZ - 0.15) {
+      if (nx < TANK.minX + 0.04 || nx > TANK.maxX - 0.04 || nz < TANK.minZ + 0.04 || nz > TANK.maxZ - 0.04 ||
+          (w.sandContact(nx, p.y, nz) < -0.015 && w.sandContact(p.x, p.y, p.z) >= -0.015)) {
         nx = p.x;
         nz = p.z;
         p.vx = p.vz = 0;
       }
-      const gnd = w.sandSurfaceBelow(nx, p.y + 0.02, nz);
-      if (ny <= gnd + 0.02 || p.age > 6) {
-        this.packets.splice(i, 1);
-        this.pool += p.vol;
-        SAND_STATS.landed++;
-        const at: V3 = [nx, gnd, nz];
-        // （近くに積もる待ちがあればまとめる）
-        if (!this.deposits.some((q) => Math.hypot(q[0] - at[0], q[2] - at[2]) < 0.35)) this.deposits.push(at);
-        stir('sandLand', at[0], at[1] + 0.03, at[2], Math.min(1.4, 0.35 + Math.hypot(p.vx, p.vy, p.vz) * 0.25), { dir: [p.vx, p.vy, p.vz], terrain: true });
-        continue;
-      }
+      const gnd = p.vy <= 0 ? w.sandTop(nx, p.y + 0.018, nz, ny - 0.022) : -Infinity;
       p.x = nx;
-      p.y = ny;
       p.z = nz;
+      p.y = Number.isFinite(gnd) ? gnd : ny;
+      if (Number.isFinite(gnd) || ny < TANK.floorY + 0.25) {
+        this.packets.splice(i, 1);
+        this.arrivals.push(p);
+      }
     }
   }
 
-  /** 積もる：返す砂（pool）を at（面の点）に通常の砂山として盛る（真下へ落とすだけ。転がるのは後から） */
-  private deposit(at: V3) {
-    const w = this.world, D = w.dig;
-    const v = this.pool - this.transit();
-    if (v < SAND.minPlace) return;
-    // 積もる量から半径を決めて、真下の面に 1 つの砂山として積もらせる（2026-12-05：以前は盛る処理（placeDetached）で最小の砂山を
-    // 1 回ずつ置き、余った砂が 2 秒ごとに小さな塊として現れ続けた）。転がるのは置いた後（この砂山も動く砂へ入れる）
-    const g = w.sandSurfaceBelow(at[0], at[1] + 0.6, at[2]);
-    const x = at[0], z = at[2];
-    let r = Math.min(FILL.rMax, Math.cbrt(v / (FILL.aboveK * (4 / 3) * Math.PI)));
-    r = Math.min(r, keepOutMaxR(this.keepOut(), FILL.rMax)([x, g, z], [x, g, z], r));
-    if (r < FILL.rMin * 0.5 || !sandCanRest(w, x, g, z) || D.prims.length >= DIG.maxPrims) {
-      // （置けない所・カニの上：少しずらして次の回に）
-      if (Math.random() < 0.7) {
-        const a = Math.random() * Math.PI * 2, nx = at[0] + Math.cos(a) * 0.6, nz = at[2] + Math.sin(a) * 0.6;
-        this.deposits.push([nx, w.sandSurfaceBelow(nx, at[1] + 0.6, nz), nz]);
-      } else this.lastSpot = null;
-      return;
-    }
-    D.beginEdit();
-    const id = D.addLoose([x, restCenterY(w, x, g, z, r), z], r);
-    if (!this.active.has(id)) this.active.set(id, { moves: 0, holds: 0 });
-    this.lastSpot = [x, g, z];
-    this.measure();
-  }
-
-  private measure() {
+  private measure(apply: (v: number) => void) {
     this.measuring = true;
-    // （格子はカニの編集・砂の見直しと同じ 0.12：粗くすると見直しとの差が数 % 残った）
     this.world.startMeasureEdit((v) => {
       this.measuring = false;
-      this.pool -= v;
+      apply(v);
     });
     this.onChange();
   }
 
-  /** 流れている途中の砂の見積もり（pool のうち、これから積もる分） */
-  private transit(): number {
-    let v = 0;
-    for (const p of this.packets) if (p.land) v += p.land.est;
-    for (const p of this.arrivals) if (p.land) v += p.land.est;
-    return v;
+  /** 支持がより低い砂を経由して、底床・固定砂・実体の上面まで届くことを調べる。 */
+  private supported(id: number, known: Map<number, boolean>): boolean {
+    const cached = known.get(id);
+    if (cached !== undefined) return cached;
+    const w = this.world, p = w.dig.prims[id];
+    if (!p || p.gone) return false;
+    const c = center(p.a, p.b);
+    const hasTop = (loose: (id: number) => boolean) => {
+      const limit = p.r + 0.032, high = p.r * 0.62 + 0.025;
+      for (const [x, y, z] of (p.a[0] === p.b[0] && p.a[2] === p.b[2] ? [c] : [c, p.a, p.b])) {
+        if (Number.isFinite(w.sandTop(x, y + high, z, y - limit, loose))) return true;
+      }
+      return false;
+    };
+    const anchored = hasTop(NO_LOOSE) || hasTop((other) => {
+      const q = w.dig.prims[other];
+      const qy = (q.a[1] + q.b[1]) / 2;
+      return qy < c[1] - 0.025 && q.max[1] >= p.min[1] - 0.08 &&
+        q.min[0] < p.max[0] && q.max[0] > p.min[0] && q.min[2] < p.max[2] && q.max[2] > p.min[2] && this.supported(other, known);
+    });
+    known.set(id, anchored);
+    return anchored;
   }
 
-  /**
-   * 1 回の流れる処理（2026-12-05 作り直し）：低い砂山から、近いもの（2.2 m 以内）を調べる。
-   * - 下から支えられていない（looseHang：見えている下半分の多くが宙）→ 宙に出ている側から落ちて、止まる所まで
-   * - 支えられている → 上の面から止まる所までの道（restPath：安息角より急に下がる向き・水流）。道の終わりが今の所から
-   *   ほとんど離れていなければ止まっている（active から外す。外から変化が加わるまで何も計算しない）
-   * 動く砂山は、いったん形から取り除き（removeLoose）、粒の流れ（path の packet）として道をたどって、終わりに積もる（arrive）。
-   * 以前は 0.18 m ずつ 0.12 秒ごとに砂山そのものを動かしていた（1 歩ごとに地形の作り直し・量の測り直し。粘土の塊が少しずつ
-   * 動くように見え、まわりの砂山を調べ直す連鎖で長く続いた）。地形の編集は、動く砂山 1 つにつき 2 回（取り除く・積もる）だけ
-   */
-  private flowTick(_tick: number) {
+  private flowTick() {
     const T = SAND_PHYS, w = this.world, D = w.dig;
+    const free = MAX_PACKETS - this.packets.length;
+    if (free <= 0) return;
     SAND_STATS.flowTicks++;
-    const list: { id: number; y: number; c: V3 }[] = [];
-    for (const id of [...this.active.keys()]) {
+    const list = [...this.active.keys()].sort((a, b) => (D.prims[a]?.min[1] ?? 0) - (D.prims[b]?.min[1] ?? 0));
+    const anchor = list.find((id) => D.prims[id] && !D.prims[id].gone);
+    const anc = anchor === undefined ? null : center(D.prims[anchor].a, D.prims[anchor].b);
+    const maxMove = Math.min(free, Math.max(1, Math.round(T.collapseMax)));
+    const known = new Map<number, boolean>(), started: { p: SandPacket; est: number }[] = [];
+    const deadline = performance.now() + T.flowMs;
+    const surf = (x: number, y: number, z: number) => w.sandSurfaceBelow(x, y, z);
+    const ok = (x: number, g: number, z: number) => sandCanRest(w, x, g, z);
+    let checked = 0;
+    D.beginEdit();
+    for (const id of list) {
       const p = D.prims[id];
       if (!p || p.gone || !p.fill || p.fixed) {
         this.active.delete(id);
+        this.moved.delete(id);
         continue;
       }
-      list.push({ id, y: p.min[1], c: [(p.a[0] + p.b[0]) / 2, (p.a[1] + p.b[1]) / 2, (p.a[2] + p.b[2]) / 2] });
-    }
-    if (!list.length) return;
-    list.sort((a, b) => a.y - b.y);
-    const anc = list[0].c;
-    const maxMove = Math.max(1, Math.round(T.collapseMax)), maxCheck = maxMove * 3;
-    const keep = this.keepOut();
-    let moved = 0, checked = 0;
-    D.beginEdit();
-    const surf = (x: number, y: number, z: number) => w.sandSurfaceBelow(x, y, z);
-    const ok = (x: number, g: number, z: number) => sandCanRest(w, x, g, z);
-    const tb = performance.now();
-    for (const it of list) {
-      if (moved >= maxMove || checked >= maxCheck || (checked > 0 && performance.now() - tb > T.flowMs)) break;
-      if (Math.hypot(it.c[0] - anc[0], it.c[2] - anc[2]) > 2.2) continue;
-      const st = this.active.get(it.id)!;
-      const p = D.prims[it.id];
+      const c = center(p.a, p.b), r = p.r;
+      if (anc && Math.hypot(c[0] - anc[0], c[2] - anc[2]) > 2.2) continue;
+      if (started.length >= maxMove || checked >= maxMove * 3 || (checked && performance.now() >= deadline)) break;
       checked++;
       SAND_STATS.flowChecks++;
-      const c = it.c, a: V3 = [...p.a], b: V3 = [...p.b], r = p.r;
+      const supported = this.supported(id, known), moves = this.active.get(id)!;
+      if (!supported && !T.collapse) {
+        this.active.delete(id);
+        continue;
+      }
+      const half: V3 = [(p.b[0] - p.a[0]) / 2, 0, (p.b[2] - p.a[2]) / 2];
       const pushAt = (x: number, g: number, z: number, out: number[]) => {
         currentAt(x, g + r * 0.5, z, out);
-        const sp = Math.hypot(out[0], out[2]) * T.current;
-        out[3] = Math.max(0, (sp - 0.35) / 0.8);
+        out[3] = Math.max(0, (Math.hypot(out[0], out[2]) * T.current - 0.35) / 0.8);
       };
-      // 止まる所までの道（自分を隠した形で）
-      const plan = D.withHidden(it.id, (): { path: V3[]; kind: 'fall' | 'slide' } | null => {
-        const h = looseHang(w, a, b, r);
-        if ((h.bottom && h.hang >= 0.5) || h.hang >= 0.75) {
-          // 宙に出ている側の縁から落ちる（壁・物の側面・下面から離れる）
-          const ex = c[0] + h.dir[0] * r * 0.8, ez = c[2] + h.dir[1] * r * 0.8, ey = c[1] - r * 0.3;
-          const g = surf(ex, ey, ez);
-          if (ey - g > T.maxDrop + 2 || !ok(ex, g, ez)) return null;
-          const tail = restPath(surf, ex, g, ez, ok, T.maxSteps, pushAt, tb + T.flowMs);
-          return { path: [[c[0], c[1] + r * FILL.sink, c[2]], [ex, ey, ez], ...tail], kind: 'fall' };
-        }
-        const g0 = surf(c[0], c[1] + r + 0.3, c[2]);
-        // （上に別の砂山・物が載っている：埋まっている砂山は、下の支えがある限り動かない）
-        if (g0 > c[1] + r * FILL.sink + r * 0.35) return null;
-        const path = restPath(surf, c[0], g0, c[2], ok, T.maxSteps, pushAt, tb + T.flowMs);
+      const path = supported ? D.withHidden(id, () => {
+        if (moves >= 8) return [];
+        const g = surf(c[0], c[1] + r + 0.04, c[2]);
+        if (g > c[1] + r * (FILL.sink + 0.35)) return [];
+        const path = restPath(surf, c[0], g, c[2], ok, T.maxSteps, pushAt, deadline);
         const e = path[path.length - 1];
-        // （ほとんど動かない：止まっている。しきい値があるので、わずかな傾きの差で行き来しない）
-        if (Math.hypot(e[0] - c[0], e[2] - c[2]) < 0.16 && g0 - e[1] < 0.12) return null;
-        return { path, kind: 'slide' };
-      });
-      // 止まった・行き来の上限（同じ砂が流れ着いては流れるのを続けない）
-      if (!plan || st.moves >= 8) {
-        this.active.delete(it.id);
-        continue;
+        return Math.hypot(e[0] - c[0], e[2] - c[2]) < 0.16 && g - e[1] < 0.12 ? [] : path;
+      }) : undefined;
+      this.active.delete(id);
+      if (path && path.length < 2) continue;
+      const oldMin = [...p.min] as V3, oldMax = [...p.max] as V3;
+      const [x, y, z] = path?.[0] ?? [c[0], c[1] + r * FILL.sink, c[2]];
+      D.removeLoose(id);
+      this.moved.delete(id);
+      if (supported) known.clear();
+      let vx = 0, vz = 0;
+      if (!path && w.sandContact(x, y, z) < -0.01) {
+        const n = w.contactNormal(x, y, z);
+        vx = n[0] * 0.6;
+        vz = n[2] * 0.6;
       }
-      const e = plan.path[plan.path.length - 1];
-      // 止まる先がカニ・仲間・挟める物に重なる：その間は待つ（どいたら動く。長くは待たない）
-      if (keep.some((q) => Math.hypot(e[0] - q.x, e[1] - q.y, e[2] - q.z) < q.r + r * 0.8)) {
-        SAND_STATS.holds++;
-        if (++st.holds > 8) this.active.delete(it.id);
-        continue;
-      }
-      // 取り除いて、粒の流れとして道をたどる（形は両端の差を保つ）
-      const oldMin: V3 = [...p.min], oldMax: V3 = [...p.max];
-      const hw: V3 = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2, (b[2] - a[2]) / 2];
-      // （運ぶ量の見積もり：下が深い砂・物に埋まっていれば見えている分（aboveK）、薄い物の上・宙に出ていれば全部）
-      const est = fillVolume(r, Math.hypot(hw[0], hw[1], hw[2])) * (D.withHidden(it.id, () => w.sandContact(c[0], c[1] - r * 0.9, c[2]) < 0.01) ? FILL.aboveK : 0.95);
-      D.removeLoose(it.id);
-      this.active.delete(it.id);
-      this.moved.delete(it.id);
-      const s0 = plan.path[0];
-      this.packets.push({ x: s0[0], y: s0[1], z: s0[2], vx: 0, vy: 0, vz: 0, vol: 0, r, age: 0, path: plan.path, pi: 1, land: { a: [-hw[0], 0, -hw[2]], b: [hw[0], 0, hw[2]], r, est, moves: st.moves + 1 } });
-      moved++;
-      this.lastSpot = [e[0], e[1], e[2]];
-      if (plan.kind === 'fall') {
+      const packet: SandPacket = { x, y, z, vx, vy: 0, vz, vol: 0, r, age: 0, path, pi: 1, land: { half, moves: supported ? moves + 1 : 0 } };
+      started.push({ p: packet, est: fillVolume(r, Math.hypot(half[0], half[2])) * (supported ? FILL.aboveK : 1) });
+      this.activateBox(oldMin, oldMax, T.chain, true);
+      if (path) SAND_STATS.slides++;
+      else {
         SAND_STATS.falls++;
         SAND_STATS.collapses++;
-      } else SAND_STATS.slides++;
-      // 上・まわりに載っていた砂山を調べ直す（崩落の連鎖）
-      this.activateBox(oldMin, oldMax, T.chain);
-      stir(plan.kind === 'fall' ? 'collapse' : 'slide', c[0], c[1] + r * 0.6, c[2], plan.kind === 'fall' ? 0.7 : 0.35, { dir: [e[0] - c[0], e[1] - c[1], e[2] - c[2]], terrain: true });
+      }
+      stir(path ? 'slide' : 'collapse', x, y, z, path ? 0.35 : 0.7, { dir: [vx, -0.5, vz], terrain: true });
     }
-    if (moved > 0) this.measure();
-    else D.endEdit();
+    if (!started.length) {
+      D.endEdit();
+      return;
+    }
+    const total = started.reduce((sum, { est }) => sum + est, 0);
+    for (const { p } of started) {
+      p.revision = D.revision;
+      this.packets.push(p);
+    }
+    this.measure((v) => {
+      for (const item of started) item.p.vol = -v * item.est / total;
+    });
   }
 
   /**
@@ -682,7 +587,6 @@ export class SandFlow {
    */
   private followPath(p: SandPacket, dt: number): boolean {
     const T = SAND_PHYS, path = p.path!;
-    if (p.age > 8) return true;
     let left = dt;
     for (let k = 0; k < 4 && left > 1e-4; k++) {
       const q = path[p.pi!];
@@ -725,40 +629,102 @@ export class SandFlow {
     return false;
   }
 
-  /** 道の終わりに着いた砂を、1 回の編集でまとめて積もらせる（止まる所の面に、取り除いた砂山と同じ形。pool の余り・足りない分で少し大きさを変える） */
-  private arrive() {
-    const w = this.world, D = w.dig, keep = this.keepOut();
-    D.beginEdit();
-    let n = 0;
-    const later: SandPacket[] = [];
-    // （この中の見積もり以外に pool に残っている砂：重なり・底へ埋まった分の差。積もる砂山の大きさで返す）
-    const spare = this.pool - this.transit(), share = spare / Math.max(1, this.arrivals.length);
-    for (const p of this.arrivals.splice(0)) {
-      const L = p.land!, path = p.path!, e = path[path.length - 1];
-      const x = e[0], z = e[2];
-      const g = w.sandSurfaceBelow(x, e[1] + 0.25, z);
-      // 大きさ：運んでいる量（est）+ pool の余りの分け前を、載る所で見える量（深い支え = aboveK・薄い支え = ほぼ全部）で割り戻す
-      const thin = restCenterY(w, x, g, z, L.r) > g - L.r * FILL.sink + 0.01;
-      const vis = fillVolume(L.r, Math.hypot(L.b[0], L.b[2])) * (thin ? 0.95 : FILL.aboveK);
-      let r = L.r * Math.cbrt(Math.max(0.5, Math.min(2.5, (L.est + share) / Math.max(1e-3, vis))));
-      r = Math.min(FILL.rMax, r, keepOutMaxR(keep, FILL.rMax)([x, g, z], [x, g, z], r));
-      if (r < FILL.rMin * 0.5 || !sandCanRest(w, x, g, z) || D.prims.length >= DIG.maxPrims) {
-        // （カニがいる・置けない：少し待つ。待ちきれなければ返す砂へ（近くに積もる））
-        if ((p.hold = (p.hold ?? 0) + 1) < 20 && r < FILL.rMin * 0.5) later.push(p);
-        else this.deposits.push([x, g, z]);
-        continue;
+  /** 着地待ちの先頭を処理し、半径を確定してから一度だけ地形へ足す。 */
+  private arrive(): boolean {
+    const p = this.arrivals.shift();
+    if (!p) return false;
+    const w = this.world, D = w.dig;
+    const g = w.sandTop(p.x, p.y + 0.08, p.z, p.y - 0.16);
+    if (!Number.isFinite(g) && p.y > TANK.floorY + 0.25) {
+      if (this.packets.length >= MAX_PACKETS) this.arrivals.push(p);
+      else {
+        p.path = undefined;
+        p.vy = Math.min(0, p.vy);
+        this.packets.push(p);
       }
-      const cy = restCenterY(w, x, g, z, r);
-      const id = D.addLoose([x + L.a[0], cy, z + L.a[2]], r, [x + L.b[0], cy, z + L.b[2]]);
-      this.moved.set(id, L.moves);
-      if (!this.active.has(id) && this.active.size < 600) this.active.set(id, { moves: L.moves, holds: 0 });
-      n++;
-      SAND_STATS.landed++;
-      stir('sandLand', x, g + 0.03, z, 0.35 + Math.min(0.6, r), { dir: [p.vx, p.vy, p.vz], terrain: true });
+      return false;
     }
-    this.arrivals.push(...later);
-    if (n) this.measure();
-    else D.endEdit();
+    const x = p.x, z = p.z;
+    const target = p.vol + this.pool;
+    if (target < 0.001728) {
+      this.pool = target;
+      this.onChange();
+      return false;
+    }
+    if (!Number.isFinite(g) || !sandCanRest(w, x, g, z)) {
+      // ガラス際や配管の境界では、同じ面にある置ける地点を使う。
+      const e = this.adjacentLanding(p, Number.isFinite(g) ? g : p.y, Math.max(0.22, p.r));
+      if (e) [p.x, p.y, p.z] = e;
+      this.arrivals.push(p);
+      return false;
+    }
+    const near = this.arrivals.filter((q) => Math.hypot(q.x - x, q.z - z) <= 0.16 && Math.abs(q.y - p.y) <= 0.08);
+    const volume = target + near.reduce((sum, q) => sum + q.vol, 0);
+    const half = p.land?.half ?? [0, 0, 0], length = Math.hypot(half[0], half[2]);
+    const a: V3 = [x - half[0], g, z - half[2]], b: V3 = [x + half[0], g, z + half[2]];
+    const keep = this.keepOut();
+    // 大きな崩落は中心を高くして、同じ半径でも地表に出る量を増やす。
+    const fraction = volume / fillVolume(FILL.rMax, length);
+    const lift = Math.max(-FILL.sink, Math.min(0.83, (fraction - 0.5) * 2));
+    const centerY = restCenter(w, x, g, z, FILL.rMax, lift);
+    const cap = Math.min(FILL.rMax, ...keep.map((q) => {
+      // 半径が増えるときの中心高の移動も含めて、カニと仲間から離す。
+      const clearance = Math.hypot(x - q.x, g - q.y, z - q.z) - q.r - FILL.clearance - length;
+      const factor = Math.max(FILL.sink, (centerY(FILL.rMax) - g) / FILL.rMax);
+      return clearance / (1 + factor);
+    }));
+    if (cap < 0.08 || D.prims.length >= DIG.maxPrims) {
+      SAND_STATS.holds++;
+      this.arrivals.push(p);
+      return false;
+    }
+    const base = (u: number, v: number) => {
+      const base = w.groundAt(u, v), ny = w.groundNormal(u, v)[1];
+      return (y: number) => (y - base) * ny;
+    };
+    const estimate = Math.min(cap, Math.max(p.r * 1.25, Math.cbrt(volume / (0.22 * (4 / 3) * Math.PI)) + 0.045));
+    let r = D.fitLooseRadius(a, b, estimate, volume, centerY, base);
+    if (r === estimate && estimate < cap) r = D.fitLooseRadius(a, b, cap, volume, centerY, base);
+    if (r < 0.06 && volume >= SAND.minPlace) {
+      this.arrivals.push(p);
+      return false;
+    }
+    for (const q of near) this.arrivals.splice(this.arrivals.indexOf(q), 1);
+    if (r < 0.06) {
+      this.pool = volume;
+      this.onChange();
+      return false;
+    }
+    a[1] = b[1] = centerY(r);
+    D.beginEdit();
+    const id = D.addLoose(a, r, b), moves = p.land?.moves ?? 0;
+    if (moves) this.moved.set(id, moves);
+    this.active.set(id, moves);
+    this.pool = volume;
+    this.measure((v) => {
+      this.pool -= v;
+      // 大きな塊を収容できなかった分は近くの面へ流す。微小差は次の堆積に回す。
+      if (this.pool >= SAND.minPlace) {
+        const e = this.adjacentLanding(p, g, r + 0.15);
+        if (e) {
+          this.arrivals.push({ ...p, x: e[0], y: e[1], z: e[2], vol: this.pool, path: undefined, land: undefined });
+          this.pool = 0;
+        }
+      }
+    });
+    SAND_STATS.landed++;
+    stir('sandLand', x, g + 0.03, z, 0.35 + Math.min(0.6, r), { dir: [p.vx, p.vy, p.vz], terrain: true });
+    return true;
+  }
+
+  private adjacentLanding(p: SandPacket, g: number, d: number): V3 | null {
+    let best: V3 | null = null;
+    for (const [u, v] of DIRS) {
+      const x = p.x + u * d, z = p.z + v * d;
+      const y = this.world.sandTop(x, g + 0.15, z, g - 0.45);
+      if (Number.isFinite(y) && sandCanRest(this.world, x, y, z) && (!best || y < best[1])) best = [x, y, z];
+    }
+    return best;
   }
 
   /**

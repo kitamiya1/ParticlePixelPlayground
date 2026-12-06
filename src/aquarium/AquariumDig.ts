@@ -297,6 +297,13 @@ function fillDist(p: CarvePrim, x: number, y: number, z: number): number {
   return Math.sqrt(qx * qx + qy * qy + qz * qz) - p.r;
 }
 
+/** smin(a, b, k) が target を下回る b の上限。 */
+function fillThreshold(a: number, target: number, k: number): number {
+  if (a < target) return Infinity;
+  if (a >= target + k) return target;
+  return a + k - 2 * Math.sqrt(k * (a - target));
+}
+
 export class DigField {
   /** 最新の形（かき出しが書き換える） */
   readonly prims: CarvePrim[] = [];
@@ -531,7 +538,7 @@ export class DigField {
    * exactFill = false（三角形にするとき）：盛った層も外接箱から 0.3 より遠い砂山は箱までの距離で済ませる（地表から 0.08 以内の値は
    * exactFill = true と同じ＝見た目の面は当たり判定と同じ。それより上の値の続き方は当たり判定（cut）だけが要る）
    */
-  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true): number {
+  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true, loose?: (id: number) => boolean, fit?: { limit: number; clipLimit: number }): number {
     const V = this.arr(view), P = this.prims;
     const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
     const nearGlass = e < GLASS_ROW;
@@ -554,13 +561,18 @@ export class DigField {
       let u = fill ? FILL_NONE : PAD, any = false;
       for (; i < list.length && P[list[i]].layer === L; i++) {
         const p = V[list[i]];
-        if (!p) continue;
-        any = true;
+        if (!p || p.gone) continue;
         const b2 = boxDist2(p.min, p.max, px, y, pz);
+        if (fill && !p.fixed && loose && !loose(list[i])) continue;
+        any = true;
         // 外接箱から離れていれば箱までの距離（下限）で十分（つなぎの丸みが届かない）。今の u 以上なら何も変わらない
         if (b2 > far2) {
           if (u > 0 && b2 < u * u) u = Math.sqrt(b2);
         } else u = smin(u, fill ? fillDist(p, px, y, pz) : primDist(p, px, y, pz), DIG.unionK);
+      }
+      if (fit && fill && L === this.layerNo) {
+        fit.clipLimit = fillThreshold(d, 0, FILL.blendK);
+        fit.limit = fillThreshold(u, fit.clipLimit, DIG.unionK);
       }
       if (u < CLIP_NEAR) u = Math.max(u, this.clip(px, y, pz, !fill));
       if (fill) {
@@ -579,11 +591,56 @@ export class DigField {
   }
 
   /** 砂（底床）の距離 d を編集（掘った空洞・盛った砂）で変える。近くに編集が無ければ d のまま */
-  cut(d: number, x: number, y: number, z: number, view: DigView = 'live'): number {
+  cut(d: number, x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
     if (this.prims.length === 0) return d;
     const list = this.cells[this.cj(z) * this.ncx + this.ci(x)];
     if (list.length === 0) return d;
-    return this.compose(d, x, y, z, view, list);
+    return this.compose(d, x, y, z, view, list, true, loose);
+  }
+
+  /** 同じ計量格子で、砂が空き格子点を埋める半径の境界を求める。試し置きによる再描画は発生しない。 */
+  fitLooseRadius(a: V3, b: V3, rMax: number, volume: number, centerY: (r: number) => number, base: (x: number, z: number) => (y: number) => number): number {
+    const h = 0.12, count = Math.round(volume / h ** 3), radii: number[] = [];
+    if (count <= 0) return 0;
+    const cy = centerY(rMax);
+    const candidate: CarvePrim = { a: [a[0], cy, a[2]], b: [b[0], cy, b[2]], r: 0, min: [...a], max: [...b], fill: 1, layer: this.layerNo };
+    const reach = rMax + 0.25;
+    const first = (i: number) => Math.ceil((Math.min(candidate.a[i], candidate.b[i]) - reach) / h);
+    const last = (i: number) => Math.floor((Math.max(candidate.a[i], candidate.b[i]) + reach) / h);
+    const fit = { limit: NaN, clipLimit: NaN };
+    const j0 = Math.max(first(1), Math.ceil(TANK.floorY / h)), j1 = last(1);
+    for (let i = first(0); i <= last(0); i++) for (let k = first(2); k <= last(2); k++) {
+      const x = i * h, z = k * h;
+      if (x <= TANK.minX || x >= TANK.maxX || z <= TANK.minZ || z >= TANK.maxZ) continue;
+      const horizontal = fillDist(candidate, x, cy, z), horizontal2 = horizontal * horizontal;
+      if (horizontal > reach) continue;
+      const column = base(x, z), list = this.cells[this.cj(z) * this.ncx + this.ci(x)];
+      for (let j = j0; j <= j1; j++) {
+        const y = j * h, dy = y - cy, dist2 = horizontal2 + dy * dy;
+        if (dist2 > reach * reach) continue;
+        fit.limit = fit.clipLimit = NaN;
+        const d = this.compose(column(y), x, y, z, 'latest', list, true, undefined, fit);
+        if (d < 0) continue;
+        // 最後の層と混ざる前に、打ち切り内に収まる点だけが体積として増える。
+        const limit = Number.isNaN(fit.limit) ? fillThreshold(d, 0, FILL.blendK) : fit.limit;
+        if (limit + rMax <= 0 || dist2 >= (limit + rMax) ** 2 || this.fillClip(x, y, z) >= (Number.isNaN(fit.clipLimit) ? limit : fit.clipLimit)) continue;
+        // 中心高の変化は半径の変化より小さく、砂山は単調に大きくなる。
+        let lo = 0, hi = rMax;
+        for (let pass = 0; pass < 12; pass++) {
+          const mid = (lo + hi) * 0.5, dy = y - centerY(mid), max = mid + limit;
+          if (max > 0 && horizontal2 + dy * dy < max * max) hi = mid;
+          else lo = mid;
+        }
+        radii.push(hi);
+      }
+    }
+    if (!radii.length) return 0;
+    radii.sort((a, b) => a - b);
+    if (radii.length <= count) return rMax;
+    const low = radii[count - 1], high = radii[count];
+    if (low !== high) return (low + high) * 0.5;
+    const firstTie = radii.indexOf(low), lastTie = radii.lastIndexOf(low) + 1;
+    return count - firstTie < lastTie - count ? Math.max(0, low - rMax / 4096) : low;
   }
 
   /**
@@ -762,6 +819,7 @@ export class DigField {
 
   /** 形を変えた回数（add / modify ごとに 1 増える。見直しの途中で形が変わったら測り直す） */
   private editSerial = 0;
+  get revision(): number { return this.editSerial; }
   private audit: { cells: number[]; ci: number; i: number; k: number; serial: number; delta: number; h: number; after: (x: number, y: number, z: number) => number; base: (x: number, y: number, z: number) => number; done: (v: number) => void; t0: number } | null = null;
 
   /** 盛る計画の候補の記録（自動検証用。配列を入れたときだけ書く） */

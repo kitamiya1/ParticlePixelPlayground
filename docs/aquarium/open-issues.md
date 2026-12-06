@@ -188,3 +188,9 @@ const a = f.contentWindow.__aqua; console.log(a.buildMs, a.buildPhases, a.plantM
 - 2026-12-05 追記 2（[scale-perf/report.md](scale-perf/report.md)）：岩・流木・水槽台・水草を区画に分け、視野外・部屋の外を描かず、遠くは粗い段にした
   （PC の近くの視点で約 155 万 → 89 万三角形）。残り：地形・小石は区画の詳細度なし。
 
+## 追記（2026-12-06）通常砂と従来歩行の実機評価
+
+- 支持を失った盛土、カニに塞がれた着地点、体格別の坂・段差を修正した。PC での比較条件と計測値は[実装・検証結果](cycle-sand-investigation/implementation.md)を参照。
+- iPhone では、通常プレイと大量の砂崩れを分けてフレーム時間と発熱を比較する。滝・エアストーン周辺の砂も確認する。
+- 足場消失後の回転が実機で続く場合は、足場が消える前から移動入力と鋏を離した後までの録画と診断 JSON を残す。[再現条件と採取項目](cycle-sand-investigation/report.md)
+

@@ -699,7 +699,7 @@ export class DebugOverlay {
     const S = SAND_STATS;
     const F = sandFlowRef.cur, Q = STIR_STATS;
     this.label([cr.x, cr.y + 0.9, cr.z], `盛った砂（4m）通常 ${loose}・固めた ${fixed}｜転がった ${S.rolled}・崩れた ${S.collapses}・止まる所 最大 ${S.maxRestMs.toFixed(1)}ms`);
-    this.label([cr.x, cr.y + 1.15, cr.z], `流れる砂：動くかも ${F?.active.size ?? 0}・落下中 ${F?.packets.length ?? 0}・返す砂 ${(F?.owed ?? 0).toFixed(3)}｜流れた ${S.slides}・落ちた ${S.falls}・水流 ${S.pushed}・底砂の縁 ${S.slumps}・最大 ${S.maxFlowMs.toFixed(1)}ms`);
+    this.label([cr.x, cr.y + 1.15, cr.z], `流れる砂：再評価 ${F?.active.size ?? 0}・移動 ${F?.packets.length ?? 0}・着地待ち ${F?.waiting ?? 0}・補正 ${(F?.pool ?? 0).toFixed(3)} m³｜流れた ${S.slides}・落ちた ${S.falls}・底砂の縁 ${S.slumps}・最大 ${S.maxFlowMs.toFixed(1)}ms`);
     this.label([cr.x, cr.y + 1.4, cr.z], `砂煙り：出した ${Q.shown}/${Q.events}・底砂なし ${Q.noSubstrate}・粒 ${Q.grains}・濁り ${Q.clouds}・${Q.lastMs.toFixed(2)}ms`);
   }
 
