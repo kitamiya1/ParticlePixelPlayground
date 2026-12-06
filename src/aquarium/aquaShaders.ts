@@ -39,7 +39,13 @@ void main() {
   if (dr < uDrain.z) discard;
 #endif
   vec3 V = normalize(cameraPosition - vWorld);
+#ifdef FUNNEL
+  // revolveGeometry の漏斗は法線が外側・下向き（水側）。傾いた面の表裏で判定し、
+  // カメラが水位を越えた瞬間に漏斗全体を切り替えない。
+  bool below = gl_FrontFacing;
+#else
   bool below = cameraPosition.y < uWaterY;
+#endif
   WaterDetail detail = waterDetail(vWorld, uWaterY, uRipple, uRipple2, uFall, uFallFx, uAir);
   vec3 n = detail.normal;
   float shimmer = detail.shimmer;
