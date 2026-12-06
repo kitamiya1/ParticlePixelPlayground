@@ -1,7 +1,7 @@
 // 水槽ゲームの 3 種類のカメラ（冒険・ガラス越し・箱庭。状態だけ。Three.js のカメラへの反映は AquariumRenderer が行う）。
 // 角度の決め方・ドラッグ量の係数は既存の CameraRig と同じ（yaw / pitch / direction()）。
-// - 冒険カメラ：カニの斜め後方から追従する三人称。水面の高さちょうどに来ないよう（水面を真横から見て割れて見えないよう）
-//   カニのいる側へずらす。視点の向き（yaw / pitch）はプレイヤーが決めたものをカメラが勝手に変えない（横へ回り込む・
+// - 冒険カメラ：カニの斜め後方から追従する三人称。水面は描画側で視線ごとに合成し、カメラはそのまま通過する。
+//   視点の向き（yaw / pitch）はプレイヤーが決めたものをカメラが勝手に変えない（横へ回り込む・
 //   持ち上げる・トンネルで水平に戻す、はしない）。障害物の避け方（orbitPose）：
 //   1. 床（上向きの面：砂・岩の上面・部屋の床）は、カメラを床の上に留めたまま、それ以上下へ回した分を「見上げる」角度に
 //      変える（床から水槽を見上げる・水中から水面を見上げる）。見上げるほど画角を少し広げる。
@@ -50,7 +50,7 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import type { Input } from '../game/Input';
 import { TANK, type AquariumWorld } from './AquariumWorld';
-import { DECK, ROOM, SUMP_IN, type Region } from './AquariumStand';
+import { DECK, ROOM, type Region } from './AquariumStand';
 
 /** 区画ごとの冒険カメラのズームの上限（部屋は水槽台と水槽の全体が入るまで引ける） */
 const ZOOM_MAX: Record<Region, number> = { tank: 10, drain: 10, return: 10, sump: 10, stand: 9, room: 26 };
@@ -236,8 +236,6 @@ export class AquaCamera {
   raise = 0;
   cutThrough = false;
   private cutWas = false;
-  /** 水面の高さを避けるときの側（−1 = 下、1 = 上。改良型三人称では平滑化） */
-  private waterSide = -1;
   /** 肩越し・一人称の「体の上」の向き（平滑化。壁・天井へ移るときに視点が急に回らない） */
   private closeUp: V3 = [0, 1, 0];
   /** 異常な値から戻した回数（検証用） */
@@ -377,7 +375,7 @@ export class AquaCamera {
    * ガラス越しのカメラ（アリの巣の観察ケースのように、水槽の外からガラスを通して地下のトンネルとカニを見る）：
    * 注視点（カニ）から見る向き（yaw / pitch）へ進み、水槽のガラスの外面を越えた所から zoom だけ離れた所に置く
    * （向きを回すと、そちらのガラスの外へ回り込む）。カメラは常に水槽の外なので、砂・ガラスにめり込まない。
-   * 高さは底板より上・部屋の中に留め、水面の高さちょうどは避ける。カニとの間に砂などがあれば crabHidden（画面に印）
+   * 高さは底板より上・部屋の中に留める。カニとの間に砂などがあれば crabHidden（画面に印）
    */
   private observePose(o: Orbit, c: CrabController) {
     const T: V3 = [this.target.x, this.target.y, this.target.z];
@@ -397,8 +395,6 @@ export class AquaCamera {
     py = clamp(py, OBSERVE_MIN_Y, TANK.topY + 6);
     px = clamp(px, ROOM.minX + 0.5, ROOM.maxX - 0.5);
     pz = clamp(pz, ROOM.minZ + 0.5, ROOM.maxZ - 0.5);
-    const band = 0.22;
-    if (Math.abs(py - TANK.waterY) < band) py = T[1] < TANK.waterY ? TANK.waterY - band : TANK.waterY + band;
     this.pose.pos = [px, py, pz];
     this.pose.target = T;
     this.pose.fov = 50;
@@ -1044,19 +1040,6 @@ export class AquaCamera {
       }
     }
 
-    // 水面の高さちょうどを避ける（カニのいる側へ寄せる）
-    if (region === 'tank') {
-      const band = 0.22;
-      // （改良型三人称：カニが水面をまたいだときに上下の側を一気に入れ替えず、0.2 秒ほどで移す）
-      const side = c.y + 0.3 < TANK.waterY ? -1 : 1;
-      this.waterSide += (side - this.waterSide) * (this.style === 'tps' ? 1 - Math.exp(-dt * 10) : 1);
-      if (Math.abs(py - TANK.waterY) < band) py = this.style === 'tps' ? TANK.waterY + band * this.waterSide : side < 0 ? TANK.waterY - band : TANK.waterY + band;
-    } else if (region === 'sump' && px > SUMP_IN.minX && px < SUMP_IN.maxX && pz > SUMP_IN.minZ && pz < SUMP_IN.maxZ) {
-      const level = w.stand.chamberAt(px).level;
-      const band = 0.18;
-      if (Math.abs(py - level) < band) py = c.y + 0.3 < c.waterLevel ? level - band : level + band;
-    }
-
     // 描画で抜く範囲：カメラから見た、越えた薄い物の区間（前後に少し余白）。カニの手前 0.5 より先は抜かない
     const D = Math.hypot(px - T[0], py - T[1], pz - T[2]);
     const cut = this.cut;
@@ -1079,7 +1062,7 @@ export class AquaCamera {
   }
 
   /**
-   * 自由追従（free）：注視点から見る向きへ zoom だけ離れた所に置く（地形・岩・流木では止めない。部屋の範囲と水面の高さだけ守る）。
+   * 自由追従（free）：注視点から見る向きへ zoom だけ離れた所に置く（地形・岩・流木では止めない。部屋の範囲だけ守る）。
    * 床・天井で仰角を変えない。カメラとカニの間を円すい（カニの位置で半径 0.62）でいつも抜く：砂・岩・流木・水草のうち
    * カメラとカニの間にある部分だけが消える。地形の中から見た裏面は描画側が断面の色で塗る（AquariumRenderer の uCap）
    */
@@ -1100,10 +1083,6 @@ export class AquaCamera {
     px = clamp(px, ROOM.minX + 0.5, ROOM.maxX - 0.5);
     pz = clamp(pz, ROOM.minZ + 0.5, ROOM.maxZ - 0.5);
     py = clamp(py, ROOM.floorY - 6, ROOM.ceilY - 0.5);
-    if (this.region === 'tank') {
-      const band = 0.22;
-      if (Math.abs(py - TANK.waterY) < band) py = c.y + 0.3 < TANK.waterY ? TANK.waterY - band : TANK.waterY + band;
-    }
     const crab: V3 = [c.x, c.y + c.radius, c.z];
     const D = Math.hypot(px - crab[0], py - crab[1], pz - crab[2]);
     const cut = this.cut;
