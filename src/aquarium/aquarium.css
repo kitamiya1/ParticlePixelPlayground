@@ -384,6 +384,7 @@ body.aqua #touch-ui .jump { --d: 96px; --cx: 68px; --cy: 78px; --c: 46, 128, 121
 body.aqua #touch-ui .run { --d: 72px; --cx: 164px; --cy: 58px; --c: 52, 70, 104; }
 body.aqua #touch-ui .dig { --d: 80px; --cx: 162px; --cy: 146px; --c: 150, 112, 60; }
 body.aqua #touch-ui .dig.fill { --c: 104, 136, 58; }
+body.aqua #touch-ui .meal { --d: 58px; --cx: 248px; --cy: 187px; --c: 150, 104, 52; }
 body.aqua #touch-ui .cam { --d: 56px; --cx: 56px; --cy: 172px; --c: 74, 90, 122; }
 body.aqua #touch-ui .grab { --d: 78px; --cx: 253px; --cy: 103px; --c: 150, 64, 44; }
 /* 迢ｭ縺・ｸｦ髟ｷ縺ｮ逕ｻ髱｢・医せ繝・ぅ繝・け縺ｨ驥阪↑繧句ｹ・５ouchControls.layout 縺・.narrow 繧剃ｻ倥￠繧具ｼ会ｼ壽検繧縺ｯ謗倥ｋ 竊・逶帙ｋ 縺ｮ荳翫∈ */
@@ -449,16 +450,9 @@ body.aqua #touch-ui .tb.tap .face::before { animation: tb-ripple 0.34s ease-out;
 body.aqua #touch-ui .tb.on .face, body.aqua #touch-ui .tb.press .face { background: rgba(var(--c), max(var(--ae), 0.46)); border-color: rgba(255, 255, 255, 0.95); transform: scale(0.88); }
 body.aqua #touch-ui .grab.on .face { transform: none; background: rgba(var(--c), max(var(--ae), 0.4)); }
 body.aqua #touch-ui .grab.on.press .face { transform: scale(0.88); }
-/* 掘るボタン：水草を挟んでいる間は「ちぎる」「抜く」の絵（色も変える） */
-body.aqua #touch-ui .tb .i-snip, body.aqua #touch-ui .tb .i-uproot { display: none; }
-body.aqua #touch-ui .dig.snip .i-dig, body.aqua #touch-ui .dig.snip .i-fill, body.aqua #touch-ui .dig.uproot .i-dig, body.aqua #touch-ui .dig.uproot .i-fill { display: none; }
-body.aqua #touch-ui .dig.snip .i-snip, body.aqua #touch-ui .dig.uproot .i-uproot { display: block; }
-body.aqua #touch-ui .dig.snip, body.aqua #touch-ui .dig.uproot { --c: 70, 128, 72; }
-/* 掘るボタン：何かを挟んでいる間は「食べる」の絵（押している間 口元へ運んで食べる。AquaEat） */
-body.aqua #touch-ui .tb .i-eat { display: none; }
-body.aqua #touch-ui .dig.eat .i-dig, body.aqua #touch-ui .dig.eat .i-fill { display: none; }
-body.aqua #touch-ui .dig.eat .i-eat { display: block; }
-body.aqua #touch-ui .dig.eat { --c: 150, 104, 52; }
+/* 両腕で持つ間は、砂作業ボタンに持ち上げる絵を出す。 */
+body.aqua #touch-ui .dig .i-lift, body.aqua #touch-ui .dig.lift .i-dig, body.aqua #touch-ui .dig.lift .i-fill { display: none; }
+body.aqua #touch-ui .dig.lift .i-lift { display: block; }
 
 /* 栄養（左上の表示。食べると少し光る） */
 #hud .nutc { display: inline-flex; align-items: center; gap: 0; margin-left: 8px; white-space: nowrap; }

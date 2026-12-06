@@ -733,6 +733,58 @@ export class PropSystem {
     return pr.p[1] + s[1];
   }
 
+  private readonly shedTargets = new WeakMap<Prop, V3>();
+
+  /** 脱皮完了時のみ。現在の姿勢から近い空間へ殻だけを少しずつ寄せ、重なりが解けたら通常物理へ渡す。 */
+  settleShed(pr: Prop, crab: CrabController, dt: number): boolean {
+    const clear = (x: number, y: number, z: number) => {
+      if (Math.hypot(x-crab.x, y-crab.y-crab.radius, z-crab.z) < crab.radius + pr.rm*0.9) return false;
+      if (this.world.contactSolid(x, y, z) < 0) return false;
+      for (const dir of PROBE_DIRS) {
+        const o = support(pr, ...dir, this.tmp2);
+        if (this.world.contactSolid(x+o[0], y+o[1], z+o[2]) < -0.003) return false;
+      }
+      const n = this.world.contactNormal(x,y,z);
+      const o = support(pr, -n[0], -n[1], -n[2], this.tmp2);
+      if (this.world.contactSolid(x+o[0], y+o[1], z+o[2]) < -0.003) return false;
+      return this.props.every(other => other.box ? surfaceDist(other,x,y,z) >= pr.rm*0.9 :
+        Math.hypot(x-other.p[0],y-other.p[1],z-other.p[2]) >= pr.rm+other.rm);
+    };
+    const [x,y,z] = pr.p;
+    if (clear(x,y,z)) {
+      this.shedTargets.delete(pr);
+      this.props.push(pr);
+      pr.wake();
+      return true;
+    }
+    const moveToward = (goal: V3) => {
+      const dx = goal[0] - x, dy = goal[1] - y, dz = goal[2] - z;
+      const k = Math.min(1, dt * Math.max(0.35, pr.rb * 2) / Math.max(1e-6, Math.hypot(dx, dy, dz)));
+      pr.p[0] += dx * k; pr.p[1] += dy * k; pr.p[2] += dz * k;
+    };
+    const goal = this.shedTargets.get(pr);
+    if (goal && clear(...goal)) {
+      moveToward(goal);
+      return false;
+    }
+    // 体がまだ近い場合は前方を優先。押し出す相手に力を加えない。
+    const yaw = Math.atan2(x-crab.x,z-crab.z);
+    for (let ring = 1; ring <= 10; ring++) {
+      const r = ring * Math.max(0.04, pr.rm * 0.4);
+      for (const elevation of [0, Math.PI/4, Math.PI/2]) {
+        for (let i = 0; i < (elevation === Math.PI/2 ? 1 : 8); i++) {
+          const az = yaw + i*Math.PI/4, dx = Math.sin(az)*Math.cos(elevation), dz = Math.cos(az)*Math.cos(elevation), dy = Math.sin(elevation);
+          const goal: V3 = [x + dx*r, y + dy*r, z + dz*r];
+          if (!clear(...goal)) continue;
+          this.shedTargets.set(pr, goal);
+          moveToward(goal);
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
   /** 物を取り除く（食べ終えた） */
   remove(pr: Prop) {
     const k = this.props.indexOf(pr);
@@ -2067,7 +2119,7 @@ export class GrabSystem {
     this.feeding = false;
   }
 
-  /** 挟んでいる・閉じている（鋏が使われている：穴掘りはできない） */
+  /** 挟んでいる・閉じている（構え・案内の判定用） */
   get busy(): boolean {
     return this.state !== 'idle';
   }
@@ -2442,6 +2494,13 @@ export class GrabSystem {
       }
     }
     this.sq = this.close;
+    // 空のハサミを作業に使う間も、閉じる入力とロックを保持する。
+    if (held && !blocked && !teleported && !this.held && crab.state === 'dig') {
+      this.state = 'empty';
+      this.target = this.creature = null;
+      this.close = 1;
+      return null;
+    }
     if (!held || blocked || teleported) {
       if (this.state !== 'idle') this.release();
     } else if (this.state === 'idle') {

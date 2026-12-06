@@ -19,7 +19,7 @@ import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { SAND_PHYS } from './AquaSand';
 import { STIR_TUNE } from './AquaStir';
-import { CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
+import { CLING_TUNE, CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
@@ -147,6 +147,15 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     turn: { label: '向きを変える速さ', cat: MV, min: 2, max: 20, unit: '1/秒', desc: '横歩きで体の向きを移動の向きへ合わせる速さ' },
     climb: { label: '壁登りの速さ', cat: MV, min: 0.3, max: 1.2, desc: '壁・天井を歩く速さ（歩く・走る速さに対する割合）。坂道は地上と同じ速さ' },
   });
+  P.bind(CLING_TUNE, 'cling', {
+    on: { label: '登攀角度制限', cat: MV },
+    angle: { label: '最大登攀角度', cat: MV, min: 90, max: 180, step: 1, unit: '°' },
+    duration: { label: 'しがみつける時間', cat: MV, min: 0.1, max: 10, unit: '秒' },
+    speed: { label: 'しがみつき中の移動速度倍率', cat: MV, min: 0.1, max: 1 },
+    recovery: { label: '安全な面での回復速度', cat: MV, min: 0.05, max: 2, unit: '秒/秒' },
+    legs: { label: '脚のバタつきの強さ', cat: MV, min: 0, max: 2 },
+    claws: { label: '空いたハサミで足場を探す強さ', cat: MV, min: 0, max: 2 },
+  });
   P.bind(SLOW_TUNE, 'slow', {
     on: { label: '低速の歩き方（前歩き・後退・位置合わせ）', cat: MV, desc: '切 = 従来の横歩きだけ' },
     enter: { label: '低速：入る倒し量', cat: MV, min: 0.1, max: 0.9, desc: 'スティックの倒し量（0..1）がこれより小さいと低速の歩き方' },
@@ -169,6 +178,8 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // （地上ジャンプ・砂の固化の能力の入 / 切、脱皮・ソフトシェルのテスト、身体の段階は「成長」の欄）
   const AB = '初期能力', GW = '成長・脱皮';
   P.bind(GROWTH_TUNE, 'growth', {
+    landJumpBase: { label: '基本の地上ジャンプ', cat: AB, min: 1, max: 4, unit: 'm/秒' },
+    landJumpBoost: { label: '地上ジャンプ能力の追加初速', cat: AB, min: 0, max: 7, unit: 'm/秒' },
     waterJump: { label: '水中ジャンプの強さ', cat: AB, min: 0.3, max: 1.2, desc: '従来（1）に対する割合。跳ぶ高さ・届く距離が短くなる' },
     swimTime: { label: '泳げる時間', cat: AB, min: 0.5, max: 4, unit: '秒', desc: '長押しの遊泳を続けられる時間（従来 2.6）。地上で回復' },
     swimSpeed: { label: '泳ぐ速さ', cat: AB, min: 0.4, max: 1.3, desc: '従来に対する割合' },
@@ -327,6 +338,9 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     reachWait: { label: '届くまで待つ時間', cat: CR, min: 0, max: 0.4, unit: '秒', desc: '閉じきった後、鋏の先が物へ届くまで空振りにせず待つ' },
   });
   P.bind(RIG_TUNE, 'rig', {
+    liftHeight: { label: '持ち上げる高さ（標準体格）', cat: CR, min: 0.02, max: 0.35, unit: 'm' },
+    liftSpeed: { label: '持ち上げ速度', cat: CR, min: 0.05, max: 1, unit: 'm/秒' },
+    lowerSpeed: { label: '運搬姿勢へ戻る速度', cat: CR, min: 0.05, max: 1, unit: 'm/秒' },
     ikSpeed: { label: '鋏の先の速さの上限（IK の追従）', cat: CR, min: 0.8, max: 8, unit: 'm/秒', desc: '腕が目標へ追いつく速さの上限（瞬間移動しない）' },
     aimSmooth: { label: '腕の向きの追従', cat: CR, min: 4, max: 60, unit: '1/秒', desc: '通常のモードでマウス・右スティックの向きを追う速さ' },
     openMax: { label: '開ききった指の角度', cat: CR, min: 0.4, max: 1.2, unit: 'rad', desc: '遠くからでも開いているのが形で分かる大きさ' },

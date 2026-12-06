@@ -417,6 +417,7 @@ async function boot() {
   // 脱皮の抜け殻（挟める物。古い順。数の上限 GROWTH_TUNE.shedMax：越えたら挟んでいないいちばん古い殻を消す）
   const sheds: Prop[] = [];
   let shedN = 0;
+  const settlingSheds = new Set<Prop>();
   // （描くのは AquariumRenderer の抜け殻の描画：操作しているカニのメッシュ・脱皮したときの姿勢。読み込んだ殻は立ち止まった姿勢）
   const addShed = (x: number, y: number, z: number, scale: number, yaw: number, q?: readonly number[], miss = 0): Prop => {
     const pr = props.add(`molt${shedN++}`, 'molt', x, z, y + 0.3, scale, yaw);
@@ -430,6 +431,7 @@ async function boot() {
         i++;
         continue;
       }
+      settlingSheds.delete(old);
       props.remove(old);
       sheds.splice(i, 1);
     }
@@ -656,6 +658,7 @@ async function boot() {
   const eatTarget = (G: GS, LG: LifeGrab, PG: PlantGrab): EatTarget | null => {
     if (G.state !== 'holding') return null;
     const pr = G.holding;
+    if (pr?.food && pr.left <= 0) return null;
     if (pr) return pr.food ? { kind: 'food', food: propFood(pr) } : { kind: 'refuse', why: 'inedible', bring: pr.mass < 0.5, name: pr.name };
     const cr = G.holdingCreature;
     if (!cr || cr === PG) return null;
@@ -704,11 +707,11 @@ async function boot() {
   };
   // 操作の説明（右上の「？」で開く。初回だけ自動で出し、「×」で閉じたら次からは出さない）。欄は右上のメニューを作った後に作る
   const helpBrief = touch
-    ? `<p>左のスティックで歩く。右のボタンは絵のとおり：跳ぶ・ダッシュ・掘る（切り替えで盛る。何かを挟んでいる間は 食べる）・ハサミ（たたくと閉じる / もう一度で開く。スティックの上の小さい方は左のハサミ）・視点（長押しで一覧）。右上の「集中」で左右の腕を自由に動かすハサミ集中モード。画面をドラッグで見回す。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`
-    : `<p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 歩く・<kbd>Shift</kbd> 走る・<kbd>Space</kbd> 跳ぶ・<kbd>F</kbd> 掘る・<kbd>E</kbd> / <kbd>Q</kbd> 押している間 右 / 左のハサミで挟む（挟んだまま <kbd>F</kbd> 食べる）・<kbd>Tab</kbd> ハサミ集中モード・<kbd>V</kbd> 視点（長押しで一覧）。ドラッグで見回し、ホイールでズーム。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`;
+    ? `<p>左のスティックで歩く。右のボタンは絵のとおり：跳ぶ・ダッシュ・掘る（切り替えで盛る。両手で持つと持ち上げる）・食べる（長押し）・ハサミ（たたくと閉じる / もう一度で開く。スティックの上の小さい方は左のハサミ）・視点（長押しで一覧）。右上の「集中」で左右の腕を自由に動かすハサミ集中モード。画面をドラッグで見回す。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`
+    : `<p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 歩く・<kbd>Shift</kbd> 走る・<kbd>Space</kbd> 跳ぶ・<kbd>F</kbd> 掘る・<kbd>E</kbd> / <kbd>Q</kbd> 押している間 右 / 左のハサミで挟む（両手で持ち <kbd>F</kbd> 持ち上げ・<kbd>J</kbd> 長押しで食べる）・<kbd>Tab</kbd> ハサミ集中モード・<kbd>V</kbd> 視点（長押しで一覧）。ドラッグで見回し、ホイールでズーム。</p><p class="hint">詳しい操作は、右上の「？」でいつでも見られます。</p>`;
   const helpFull = touch
-    ? `<ul><li>ボタンの絵：地面から上への矢印 ジャンプ、流れる線と » ダッシュ、くぼみへ↓と砂粒 掘る（砂山へ↓ は盛る。水草を挟んでいる間は 切れ目 = ちぎる・根と↑ = 抜く）、カニのハサミ 挟む（閉じた絵 = 挟んでいる）、いまの視点の絵 視点の切り替え、小さな横長 掘る ↔ 盛る。「🔊」の欄の「ボタンの名前を表示」で名前も出せる</li><li>左スティック：移動。ダッシュ：押している間</li><li>ジャンプ：水中で跳ぶ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li>脱皮：栄養がたまると右上に「脱皮する」が出る。押すと脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>繁殖：脱皮 3 回目からの硬い殻のカニは、淡水の水槽の青い体のサワガニ（繁殖相手）のそばで「繁殖」（PC：<kbd>P</kbd>・パッド：LB+A）。子の種類（通常型 / 砂固化型）を選ぶと相手が卵を抱え、しばらくして小さな子ガニが生まれる。子は小さな体で、親が通れないすき間・管を通れる。立ち止まると底の餌をついばんで育ち、幼体の脱皮で ふつうの大きさになる。砂固化型（砂色の体）は盛った砂が支えなしでも形を保ち、橋・足場を作れる（作った地形は ほかのカニも使える）</li><li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li><li>壁登り：岩・流木・土の壁へスティックを倒し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（張り出しへはその向きへ押し続けると回り込む。跳んで天井に触れるとつかまる。ジャンプで離れる。「案内を出す」にすると、逆さの間はカニの横の矢印がスティック↑の向き）</li><li>掘る：押している間 前の砂を掘る。押したまま指をずらすと、その向き（上・下・左右・斜め）を掘る。掘りながらスティックで好きな向きへ動ける</li><li>盛る：「掘る」ボタンの上の切り替えで「盛る」にすると、同じボタンで手持ちの砂を置ける（押している間 少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>画面ドラッグ：視点の回転。2 本指：カメラのズーム</li><li>視点：短く押すと 三人称 → 肩越し → 自由追従 → ガラス越し（水槽の外から地下の穴を観察）→ 箱庭 → 三人称 の順に切り替わり、切り替えた視点の名前が少しだけ出る。長押しで視点の一覧（いまの視点に印。押したまま指を滑らせて離すか、たたいて選ぶ。「従来」も一覧から）</li><li>挟む：1 回たたくと右の大きなハサミを閉じ（ボタンが明るく「離す」になる）、もう一度たたくと開く。閉じたままジャンプ・ダッシュ・移動・視点の操作ができる。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほど大きくしなって抵抗し、カニが引き戻される。離すとビヨーンと戻る。引くだけでは抜けない：引っ張りすぎるとハサミが滑る。挟んだまま「掘る」ボタン（ちぎる / 抜くの絵になる）を押すと、高い所を挟んだテープ状の葉・有茎草はちぎれ、それ以外は引っ張っている間だけ根元から抜ける。抜いた・ちぎった草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる（暴れて逃げることもある）。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。閉じたまま近くの物へ寄ると、ハサミがそちらを向いて挟む。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>左のハサミ：スティックの上の小さい「挟む」（たたくと閉じる / もう一度で開く）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li>ハサミ集中モード：右上の「集中」で入る（「通常へ」で戻る）。カニはその場に留まり、左のスティック = 左の腕・右のスティック = 右の腕。それぞれのスティックの上の外側のボタンを押している間 そのハサミを閉じる（人差し指で押せる。「🔊」の欄でたたいて切り替える方式にもできる）。スティックの内側の細いつまみを上下にずらすと高さ。「動かし方」で腕の動かし方を切り替え。「視点」で 見下ろす ↔ 一人称（カニの目線）。画面のドラッグ 視点・2 本指 ズーム。挟んでいる物は切り替えても落とさない。たたいて切り替える方式では、スティックを素早くたたくとその側のハサミを開閉できる（2 本の親指だけで遊べる）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る（逆で反時計回り）。挟んでいる間はボタンとスティックの輪が太くなる</li><li>引っこ抜く：巣穴から見えている触角を「挟む」で挟み（閉じたまま穴へ近づくと、ハサミが触角を向く）、スティックで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎるとハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく</li><li>食べる：ハサミで挟んだまま「掘る」ボタン（食べるの絵になる）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。「挟む」を開くと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに「挟む」を開けば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>仲間：右上のボタンで「呼ぶ（同行）/ 自由に暮らす」を切り替え</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li>右上の「？」：この説明</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li>左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録など（× で閉じる）</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`
-    : `<ul><li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Shift</kbd> 走る</li><li><kbd>Space</kbd> 水中でジャンプ（長押し＝遊泳。地上では跳べない。壁では離れる）</li><li><kbd>N</kbd> または右上の「脱皮する」：栄養がたまると脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>繁殖：脱皮 3 回目からの硬い殻のカニは、淡水の水槽の青い体のサワガニ（繁殖相手）のそばで「繁殖」（PC：<kbd>P</kbd>・パッド：LB+A）。子の種類（通常型 / 砂固化型）を選ぶと相手が卵を抱え、しばらくして小さな子ガニが生まれる。子は小さな体で、親が通れないすき間・管を通れる。立ち止まると底の餌をついばんで育ち、幼体の脱皮で ふつうの大きさになる。砂固化型（砂色の体）は盛った砂が支えなしでも形を保ち、橋・足場を作れる（作った地形は ほかのカニも使える）</li><li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li><li>壁登り：岩・流木・土の壁へ押し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。そのまま張り出し・岩や流木の裏・トンネルの天井まで逆さで歩ける（跳んで・泳いで天井に触れても張り付く。<kbd>Space</kbd> で離れる）</li><li><kbd>F</kbd> 長押し：掘る（押したままマウスを動かすと上下左右・斜めを狙う。掘りながら <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で好きな向きへ動ける）</li><li>右ボタンを押したままドラッグ：その向きを掘る</li><li><kbd>G</kbd> 掘る ↔ 盛る の切り替え。盛るのときは <kbd>F</kbd> 長押しで手持ちの砂を置く（少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>ドラッグ：視点回転　ホイール：ズーム</li><li><kbd>V</kbd> 次の視点（三人称 → 肩越し → 自由追従 → ガラス越し → 箱庭。ガラス越しはガラス際まで掘った穴を外から観察）。<kbd>V</kbd> 長押しで視点の一覧（<kbd>1</kbd>〜<kbd>6</kbd> かクリックで選ぶ・<kbd>Esc</kbd> で閉じる）　<kbd>C</kbd> 肩越し ↔ 三人称　<kbd>R</kbd> スタート地点へ</li><li><kbd>E</kbd> 押している間：右の大きなハサミを閉じて、届く所の小石・貝殻を挟む（離すと放す）。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほどしなって抵抗し、離すとビヨーンと戻る。引くだけでは抜けない。挟んだまま <kbd>F</kbd> で、高い所を挟んだ葉はちぎれ、それ以外は引っ張りながらなら根元から抜ける。抜いた草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる。押したままマウスを動かすと腕（ハサミ）の向きを右・左・上・下へ変えられる。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>引っこ抜く：巣穴から見えている触角を <kbd>E</kbd> で挟み、押したまま <kbd>S</kbd> などで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎる（<kbd>Shift</kbd> で急に引く等）とハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく　<kbd>B</kbd> 仲間を呼ぶ / 自由に暮らす（右上のボタンでも。以前の <kbd>Q</kbd> は左のハサミになった）</li><li><kbd>Q</kbd> 押している間：左の小さなハサミで挟む（<kbd>E</kbd> の右と同じ。押したままマウスを動かすと左の腕だけ向きを変える）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li><kbd>Tab</kbd> ハサミ集中モード（右上の「集中」でも。<kbd>Tab</kbd> / <kbd>Esc</kbd> で戻る）：カニはその場に留まり、左右の腕を別々に動かす。<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 左の腕・<kbd>Q</kbd> / <kbd>E</kbd> 左の高さ・<kbd>Z</kbd> / <kbd>X</kbd> 左の手首・左 <kbd>Shift</kbd> 押している間 左を閉じる。マウス 右の腕（方向キーでも）・左ボタン 押している間 右を閉じる・右ボタンを押したまま上下 右の高さ（左右で手首）。中ボタンのドラッグ 視点・ホイール ズーム・<kbd>M</kbd> 腕の動かし方（面に沿う / 床に沿う＋高さ / 画面に沿う）・<kbd>V</kbd> 視点（見下ろす ↔ 一人称）。挟んでいる物は切り替えても落とさない（押し直すまで持っている）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る</li><li>食べる：<kbd>E</kbd> で挟んだまま <kbd>F</kbd>（またはマウスの右ボタン）を押している間、口元へ運んで少しずつ食べる（離すと中断。もう一度押すと続きから。<kbd>E</kbd> を離すと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに <kbd>E</kbd> を離せば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li><kbd>H</kbd> または右上の「？」：この説明の表示 / 非表示</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・食べる・ちぎる（押したまま右スティックで掘る向き）、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li><kbd>I</kbd> または左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録などの表示 / 非表示</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。見晴らしの良い所で立ち止まると景色を眺めます。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`;
+    ? `<ul><li>ボタンの絵：地面から上への矢印 ジャンプ、流れる線と » ダッシュ、くぼみへ↓と砂粒 掘る（砂山へ↓ は盛る。食事ボタンは水草を挟んでいる間 切れ目 = ちぎる・根と↑ = 抜く）、カニのハサミ 挟む（閉じた絵 = 挟んでいる）、いまの視点の絵 視点の切り替え、小さな横長 掘る ↔ 盛る。「🔊」の欄の「ボタンの名前を表示」で名前も出せる</li><li>左スティック：移動。ダッシュ：押している間</li><li>ジャンプ：水中で跳ぶ（長押し＝遊泳。陸では低く跳び、地上ジャンプ能力があれば高く遠くへ跳べる。壁では離れる）</li><li>脱皮：栄養がたまると右上に「脱皮する」が出る。押すと脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>繁殖：脱皮 3 回目からの硬い殻のカニは、淡水の水槽の青い体のサワガニ（繁殖相手）のそばで「繁殖」（PC：<kbd>P</kbd>・パッド：LB+A）。子の種類（通常型 / 砂固化型）を選ぶと相手が卵を抱え、しばらくして小さな子ガニが生まれる。子は小さな体で、親が通れないすき間・管を通れる。立ち止まると底の餌をついばんで育ち、幼体の脱皮で ふつうの大きさになる。砂固化型（砂色の体）は盛った砂が支えなしでも形を保ち、橋・足場を作れる（作った地形は ほかのカニも使える）</li><li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li><li>壁登り：岩・流木・土の壁へスティックを倒し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。張り出しで脚がばたついたら壁側へ引き返す。許可された面は逆さでも歩ける。ジャンプで壁から離れる</li><li>掘る：押している間 前の砂を掘る。押したまま指をずらすと、その向き（上・下・左右・斜め）を掘る。掘りながらスティックで好きな向きへ動ける</li><li>盛る：「掘る」ボタンの上の切り替えで「盛る」にすると、同じボタンで手持ちの砂を置ける（押している間 少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>画面ドラッグ：視点の回転。2 本指：カメラのズーム</li><li>視点：短く押すと 三人称 → 肩越し → 自由追従 → ガラス越し（水槽の外から地下の穴を観察）→ 箱庭 → 三人称 の順に切り替わり、切り替えた視点の名前が少しだけ出る。長押しで視点の一覧（いまの視点に印。押したまま指を滑らせて離すか、たたいて選ぶ。「従来」も一覧から）</li><li>挟む：1 回たたくと右の大きなハサミを閉じ（ボタンが明るく「離す」になる）、もう一度たたくと開く。閉じたままジャンプ・ダッシュ・移動・視点の操作ができる。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほど大きくしなって抵抗し、カニが引き戻される。離すとビヨーンと戻る。引くだけでは抜けない：引っ張りすぎるとハサミが滑る。挟んだまま食事ボタン（ちぎる / 抜くの絵になる）を押すと、高い所を挟んだテープ状の葉・有茎草はちぎれ、それ以外は引っ張っている間だけ根元から抜ける。抜いた・ちぎった草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる（暴れて逃げることもある）。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。閉じたまま近くの物へ寄ると、ハサミがそちらを向いて挟む。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>左のハサミ：スティックの上の小さい「挟む」（たたくと閉じる / もう一度で開く）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li>ハサミ集中モード：右上の「集中」で入る（「通常へ」で戻る）。カニはその場に留まり、左のスティック = 左の腕・右のスティック = 右の腕。それぞれのスティックの上の外側のボタンを押している間 そのハサミを閉じる（人差し指で押せる。「🔊」の欄でたたいて切り替える方式にもできる）。スティックの内側の細いつまみを上下にずらすと高さ。「動かし方」で腕の動かし方を切り替え。「視点」で 見下ろす ↔ 一人称（カニの目線）。画面のドラッグ 視点・2 本指 ズーム。挟んでいる物は切り替えても落とさない。たたいて切り替える方式では、スティックを素早くたたくとその側のハサミを開閉できる（2 本の親指だけで遊べる）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る（逆で反時計回り）。挟んでいる間はボタンとスティックの輪が太くなる</li><li>引っこ抜く：巣穴から見えている触角を「挟む」で挟み（閉じたまま穴へ近づくと、ハサミが触角を向く）、スティックで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎるとハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく</li><li>食べる：ハサミで挟んだまま「食べる」ボタンを押している間、口元へ運んで少しずつ食べる（長押しで次の餌も食べる。離すと今の一口で止まる。「挟む」を開くと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに「挟む」を開けば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>仲間：右上のボタンで「呼ぶ（同行）/ 自由に暮らす」を切り替え</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li>右上の「？」：この説明</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・両手で持ち上げ（X＋右スティックで掘る向き）、RB+X 食べる・ちぎる、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li>左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録など（× で閉じる）</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`
+    : `<ul><li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Shift</kbd> 走る</li><li><kbd>Space</kbd> 水中でジャンプ（長押し＝遊泳。陸では低く跳び、地上ジャンプ能力があれば高く遠くへ跳べる。壁では離れる）</li><li><kbd>N</kbd> または右上の「脱皮する」：栄養がたまると脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>外敵：淡水の水槽の岩陰にアメリカザリガニがすむ。近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟む。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li><li>繁殖：脱皮 3 回目からの硬い殻のカニは、淡水の水槽の青い体のサワガニ（繁殖相手）のそばで「繁殖」（PC：<kbd>P</kbd>・パッド：LB+A）。子の種類（通常型 / 砂固化型）を選ぶと相手が卵を抱え、しばらくして小さな子ガニが生まれる。子は小さな体で、親が通れないすき間・管を通れる。立ち止まると底の餌をついばんで育ち、幼体の脱皮で ふつうの大きさになる。砂固化型（砂色の体）は盛った砂が支えなしでも形を保ち、橋・足場を作れる（作った地形は ほかのカニも使える）</li><li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li><li>壁登り：岩・流木・土の壁へ押し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。張り出しで脚がばたついたら壁側へ引き返す。許可された面は逆さでも歩ける。ジャンプで壁から離れる</li><li><kbd>F</kbd> 長押し：掘る（押したままマウスを動かすと上下左右・斜めを狙う。掘りながら <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で好きな向きへ動ける）</li><li>右ボタンを押したままドラッグ：その向きを掘る</li><li><kbd>G</kbd> 掘る ↔ 盛る の切り替え。盛るのときは <kbd>F</kbd> 長押しで手持ちの砂を置く（少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>ドラッグ：視点回転　ホイール：ズーム</li><li><kbd>V</kbd> 次の視点（三人称 → 肩越し → 自由追従 → ガラス越し → 箱庭。ガラス越しはガラス際まで掘った穴を外から観察）。<kbd>V</kbd> 長押しで視点の一覧（<kbd>1</kbd>〜<kbd>6</kbd> かクリックで選ぶ・<kbd>Esc</kbd> で閉じる）　<kbd>C</kbd> 肩越し ↔ 三人称　<kbd>R</kbd> スタート地点へ</li><li><kbd>E</kbd> 押している間：右の大きなハサミを閉じて、届く所の小石・貝殻を挟む（離すと放す）。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほどしなって抵抗し、離すとビヨーンと戻る。引くだけでは抜けない。挟んだまま <kbd>J</kbd> で、高い所を挟んだ葉はちぎれ、それ以外は引っ張りながらなら根元から抜ける。抜いた草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる。押したままマウスを動かすと腕（ハサミ）の向きを右・左・上・下へ変えられる。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>引っこ抜く：巣穴から見えている触角を <kbd>E</kbd> で挟み、押したまま <kbd>S</kbd> などで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎる（<kbd>Shift</kbd> で急に引く等）とハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく　<kbd>B</kbd> 仲間を呼ぶ / 自由に暮らす（右上のボタンでも。以前の <kbd>Q</kbd> は左のハサミになった）</li><li><kbd>Q</kbd> 押している間：左の小さなハサミで挟む（<kbd>E</kbd> の右と同じ。押したままマウスを動かすと左の腕だけ向きを変える）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li><kbd>Tab</kbd> ハサミ集中モード（右上の「集中」でも。<kbd>Tab</kbd> / <kbd>Esc</kbd> で戻る）：カニはその場に留まり、左右の腕を別々に動かす。<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 左の腕・<kbd>Q</kbd> / <kbd>E</kbd> 左の高さ・<kbd>Z</kbd> / <kbd>X</kbd> 左の手首・左 <kbd>Shift</kbd> 押している間 左を閉じる。マウス 右の腕（方向キーでも）・左ボタン 押している間 右を閉じる・右ボタンを押したまま上下 右の高さ（左右で手首）。中ボタンのドラッグ 視点・ホイール ズーム・<kbd>M</kbd> 腕の動かし方（面に沿う / 床に沿う＋高さ / 画面に沿う）・<kbd>V</kbd> 視点（見下ろす ↔ 一人称）。挟んでいる物は切り替えても落とさない（押し直すまで持っている）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る</li><li>食べる：左右のハサミで挟んだまま <kbd>J</kbd>を押している間、口元へ運んで少しずつ食べる（長押しで次の餌も食べる。離すと今の一口で止まる。<kbd>E</kbd> を離すと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに <kbd>E</kbd> を離せば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li><kbd>H</kbd> または右上の「？」：この説明の表示 / 非表示</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・両手で持ち上げ（X＋右スティックで掘る向き）、RB+X 食べる・ちぎる、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li><kbd>I</kbd> または左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録などの表示 / 非表示</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。見晴らしの良い所で立ち止まると景色を眺めます。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`;
   let help: HelpPanel | null = null;
   const marker = document.createElement('div');
   marker.id = 'crab-marker';
@@ -844,7 +847,7 @@ async function boot() {
     // （巣穴の生き物も「挟む」で挟んで引っ張る。以前の「調べる / 引っこ抜く」ボタンは使わない）
     // カメラのボタン：短く押す = 次の視点、長押し = 視点の一覧（押したまま指を滑らせて離すと選ぶ）
     touchUi = new TouchControls(input, {
-      runLabel: 'ダッシュ', jump: true, dig: true, grab: true, grabL: true, icons: true,
+      runLabel: 'ダッシュ', jump: true, dig: true, eat: true, grab: true, grabL: true, icons: true,
       onCamera: () => cycleView(1),
       onCameraHold: () => picker.open(),
       onCameraDrag: (x, y, end) => picker.drag(x, y, end),
@@ -881,7 +884,6 @@ async function boot() {
     toolBtn.setAttribute('aria-label', fill ? '盛る（たたくと掘るへ）' : '掘る（たたくと盛るへ）');
     const dg = touchUi?.root.querySelector('.dig');
     dg?.classList.toggle('fill', fill);
-    dg?.setAttribute('aria-label', fill ? '盛る' : '掘る');
     document.body.classList.toggle('tool-fill', fill);
   };
   const toggleTool = () => {
@@ -1229,7 +1231,7 @@ async function boot() {
       const snap = view.snapshotShed(crab.y, scale);
       // （脱皮の前に失っていた部位は、殻にも無い。新しい体では戻る）
       molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat, view.crabMiss);
-      molt.shed.fixed = true;
+      props.remove(molt.shed);
       molt.regen = enemy.regenerate(eat.nutrition.total);
       view.setShedPose(molt.shed, snap.pose, 0);
       growth.soft = 1;
@@ -1244,10 +1246,7 @@ async function boot() {
     if (p >= 1) {
       molt.t = -1;
       growth.molting = -1;
-      if (molt.shed) {
-        molt.shed.fixed = false;
-        molt.shed.wake();
-      }
+      if (molt.shed && sheds.includes(molt.shed)) settlingSheds.add(molt.shed);
       molt.shed = null;
       growth.applyMul();
       saver.markImportant();
@@ -1432,10 +1431,7 @@ async function boot() {
     if (molt.t >= 0) {
       molt.t = -1;
       growth.molting = -1;
-      if (molt.shed) {
-        molt.shed.fixed = false;
-        molt.shed.wake();
-      }
+      if (molt.shed && sheds.includes(molt.shed)) settlingSheds.add(molt.shed);
       molt.shed = null;
       molt.regen = [];
     }
@@ -1825,8 +1821,8 @@ async function boot() {
     climbCue.style.transform = `translate(${q0.x}px, ${q0.y}px)`;
     (climbCue.querySelector('.arrow') as HTMLElement).style.transform = `rotate(${ang.toFixed(3)}rad)`;
   };
-  /** 水草を挟んだまま「掘る」を押した（抜く・ちぎる・引きが足りない）：音・震え・案内 */
-  let digWas = false;
+  /** 水草を挟んだまま食事ボタンを押した（抜く・ちぎる・引きが足りない）：音・震え・案内 */
+  let eatWas = false;
   const onTwist = (r: TwistResult, pg: PlantGrab) => {
     if (r === 'cut') {
       audio.click(true);
@@ -1836,23 +1832,21 @@ async function boot() {
       vibrate([15, 30, 15]);
     } else if (r === 'weak') {
       audio.grunt(0.2);
-      guideToast(`${pg.name}の根が強い。もっと引っ張りながら${touch ? '「抜く」' : ' F '}を押すと抜ける`);
+      guideToast(`${pg.name}の根が強い。もっと引っ張りながら${touch ? '「抜く」' : ' J '}を押すと抜ける`);
     }
   };
-  /** スマホの「掘る」ボタン：水草を挟んでいる間は「ちぎる」「抜く」、ほかの物を挟んでいる間は「食べる」の印にする */
   let digMode = '';
   const showDigMode = () => {
-    const pg = plantGrabR.holding ? plantGrabR : plantGrabL.holding ? plantGrabL : null;
-    const holding = grab.state === 'holding' || grabL.state === 'holding' || eat.phase !== 'idle';
-    const m = pg ? (pg.cutsHere ? 'snip' : 'uproot') : holding ? 'eat' : crab.tool === 'fill' ? 'fill' : 'dig';
-    if (m === digMode) return;
-    digMode = m;
-    const dg = touchUi?.root.querySelector<HTMLElement>('.dig');
-    if (!dg) return;
-    dg.classList.toggle('snip', m === 'snip');
-    dg.classList.toggle('uproot', m === 'uproot');
-    dg.classList.toggle('eat', m === 'eat');
-    touchUi!.setButton('dig', null, m === 'snip' ? 'ちぎる' : m === 'uproot' ? '抜く' : m === 'eat' ? '食べる' : m === 'fill' ? '盛る' : '掘る');
+    if (!touchUi) return;
+    const tool = grab.held && grabL.held ? '持ち上げる' : crab.tool === 'fill' ? '盛る' : '掘る';
+    const plant = plantGrabR.holding ? plantGrabR : plantGrabL.holding ? plantGrabL : null;
+    const meal = plant ? (plant.cutsHere ? 'ちぎる' : '抜く') : '食べる';
+    const mode = tool + meal;
+    if (digMode === mode) return;
+    digMode = mode;
+    touchUi.root.querySelector('.dig')?.classList.toggle('lift', tool === '持ち上げる');
+    touchUi.setButton('dig', null, tool);
+    touchUi.setButton('meal', plant ? (plant.cutsHere ? 'snip' : 'uproot') : 'eat', meal);
   };
   // ---------------- 食事の見た目と出来事 ----------------
   /** 食べる動きを、姿勢（口元へ運ぶ・顎脚）・鋏（滑らない）・物（口に入っている）へ写す（前のフレームの値。体の更新より前） */
@@ -1951,7 +1945,7 @@ async function boot() {
   /** 食べている間の注視点（冒険カメラ：口元を少し上から見る。null = 食べていない） */
   const eatFocus = (): [number, number, number] | null =>
     eat.eating && eat.feedW > 0.5 && camera.mode === 'adventure' ? rig.mouthPoint([0, 0, 0], 0.02) : null;
-  /** 水草を抜いた・ちぎった「掘る」の押し下げは、離すまで食べるに使わない（引き抜いた草をすぐ食べ始めない） */
+  /** 水草を抜いた・ちぎった食事ボタンの押し下げは、離すまで食べるに使わない（引き抜いた草をすぐ食べ始めない） */
   let twistLatch = false;
   const onGrabEvents = () => {
     for (const G of [grab, grabL]) {
@@ -2711,6 +2705,7 @@ async function boot() {
     btn('砂を上限まで', growthTest(() => (crab.sandHeld = crab.sandCap)));
     btn('砂を 0 に', growthTest(() => (crab.sandHeld = 0)));
     btn('抜け殻を全部消す', growthTest(() => {
+      settlingSheds.clear();
       for (const pr of sheds.splice(0)) props.remove(pr);
     }));
     btn('濾過槽（ポンプ室）へ移す', growthTest(() => {
@@ -2995,7 +2990,7 @@ async function boot() {
   // （歩き方・鋏の把持・集中モード・描画の上限・自動の画質・区画と詳細度（AquaScale）・水槽の外の場所）
   STUCK_DIAG.on = devOn;
   if (devOn) STUCK_DIAG.extra = () => ({
-    gait: rig.gait, focus: focus.on, touch,
+    gait: rig.gait, focus: focus.on, touch, climb: crab.climbInfo,
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
@@ -3046,7 +3041,7 @@ async function boot() {
           return `三角ポリゴン数（現在の設定） ${modelTris()}`;
         },
         state: () => ({
-          crab: { x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, state: crab.state, region: crab.region, climbing: crab.climbing },
+          crab: { x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, state: crab.state, region: crab.region, ...crab.climbInfo },
           focus: focus.snapshot(), camera: { view: camera.view, mode: camera.mode, fp: camera.fpW, yaw: camera.yaw },
           grab: { R: { state: grab.state, held: grab.held?.name ?? null, warn: grab.warn }, L: { state: grabL.state, held: grabL.held?.name ?? null, warn: grabL.warn } },
           enemy: { state: enemy.cf.state, present: enemy.cf.present, x: enemy.cf.x, z: enemy.cf.z, hold: enemy.cf.claws.map((k) => k.hold), force: enemy.tug.force }, limbsLost: limbs.lost,
@@ -3228,24 +3223,27 @@ async function boot() {
           vDown = -1;
         }
       }
-      // 水草を挟んでいる間の「掘る」ボタン：抜く・ちぎる（第 6 段階。引くだけでは抜けない。押した瞬間だけ）
-      const digNow = input.isDigHeld() || debug.dig;
+      // 水草を挟んでいる間の食事ボタン：抜く・ちぎる（第 6 段階。引くだけでは抜けない。押した瞬間だけ）
+      const eatNow = input.isEatHeld() && molt.t < 0 && !crabPanel.isOpen;
+      const digNow = (input.isDigHeld() || debug.dig) && !eatNow;
       const pg = plantGrabR.holding ? plantGrabR : plantGrabL.holding ? plantGrabL : null;
-      if (digNow && !digWas && pg) {
+      const freshPress = eatNow && !eatWas;
+      const hasMeal = freshPress && eatClaws().some(claw => claw.target?.kind === 'food');
+      if (freshPress && pg && !hasMeal) {
         onTwist(pg.twist(), pg);
         twistLatch = true;
       }
-      // プラナリアを挟んでいる間の「掘る」：大きい個体は切る（小さい切れ端は食べる）。押した瞬間だけ
+      // プラナリアを挟んでいる間の食事ボタン：大きい個体は切る（小さい切れ端は食べる）。押した瞬間だけ
       const fg = grab.holdingCreature === freshGrabR ? freshGrabR : grabL.holdingCreature === freshGrabL ? freshGrabL : null;
-      if (digNow && !digWas && !pg && fg?.held?.kind === 'planaria' && eat.phase === 'idle' && fg.cut()) twistLatch = true;
-      if (!digNow) twistLatch = false;
-      digWas = digNow;
+      if (freshPress && !pg && fg?.held?.kind === 'planaria' && eat.phase === 'idle' && fg.cut()) twistLatch = true;
+      if (!eatNow) twistLatch = false;
+      eatWas = eatNow;
       // 食事（前のフレームの食べる動き）を姿勢・鋏へ
       syncFeed();
       // 両方のハサミが無い：掘るボタンを押している間、口で底・岩の表面の餌をついばむ（少しずつ栄養。詰まない）
       // 幼体：立ち止まっている間、底・岩の表面の小さな餌をついばむ（小さな体でも育てる。成体の段階には効かない量）
       if (growth.juv > 0 && crab.grounded && crab.speed < 0.05 && crab.region === 'tank' && molt.t < 0 && eat.phase === 'idle' && dt > 0) eat.nutrition.add('algae', JUV_TUNE.graze * dt);
-      if (enemy.clawless && digNow && crab.grounded && crab.region === 'tank' && molt.t < 0 && dt > 0) {
+      if (enemy.clawless && (digNow || eatNow) && crab.grounded && crab.region === 'tank' && molt.t < 0 && dt > 0) {
         eat.nutrition.add('algae', LIMB_TUNE.grazeRate * dt);
         rig.feed.mouth = 0.5 + 0.5 * Math.sin(time * 9);
         rig.feed.palp = 1;
@@ -3308,8 +3306,7 @@ async function boot() {
       const fm = tbm && Math.hypot(tbm.x, tbm.y) > Math.hypot(pad.focusMove.x, pad.focusMove.y) ? tbm : pad.focusMove, fmOn = inFocus && Math.hypot(fm.x, fm.y) > 0.05;
       const mv = !inFocus ? input.moveAxis() : fmOn ? { x: fm.x, y: fm.y } : shuffle ? { x: bm[0] * Math.cos(cyaw) - bm[1] * Math.sin(cyaw), y: -bm[0] * Math.sin(cyaw) - bm[1] * Math.cos(cyaw) } : { x: 0, y: 0 };
       if (moveLatch && (Math.hypot(mv.x, mv.y) < 0.2 || Math.abs(Math.atan2(Math.sin(Math.atan2(mv.x, mv.y) - moveLatch.ang), Math.cos(Math.atan2(mv.x, mv.y) - moveLatch.ang))) > 1.0)) moveLatch = null;
-      // 鋏が挟む方に使われている間は掘れない（掘るのも鋏を使うので）
-      // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
+        // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow0 = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
       // 外敵に挟まれている：その力は集中モードでも横へ効く（踏ん張れるのはカニの引く力まで：driveCap）
@@ -3318,8 +3315,14 @@ async function boot() {
       // （カニ自身の体・脚の当たりは、挟んでいる箱を数えない：自分の持つ板に乗って浮かない）
       props.skipHeld = true;
       const moltOn = moltStep(dt) || deathStep(dt) || crabPanel.isOpen;
+      crab.digRight = limbs.has('clawR') && !grab.held;
+      crab.digLeft = limbs.has('clawL') && !grabL.held;
+      const working = !moltOn && !inFocus && digNow;
+      rig.lifting = working && !!grab.held && !!grabL.held;
+      rig.liftStrain = Math.max(grab.strain, grabL.strain);
+      rig.workBlocked = working && !rig.lifting && !crab.digRight && !crab.digLeft;
       view.shedCapture = molt.t < 0;
-      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: !moltOn && !inFocus && digNow && !grab.busy && !grabL.busy, digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       enemy.after(dt);
       // 繁殖・複数の個体：操作していない個体・繁殖相手・卵（体どうしは重ならない：操作している個体を押し返す）
       lineage.update(dt, camera.pose.pos, { x: crab.x, z: crab.z, speed: crab.speed });
@@ -3392,6 +3395,7 @@ async function boot() {
       knock.apply({ R: rig.grip, L: rig.gripL });
       rig.update(dt, crab);
       props.skipHeld = false;
+      for (const sh of settlingSheds) if (props.settleShed(sh, crab, dt)) settlingSheds.delete(sh);
       const reqR = grab.pre(dt, grabHeld, crab, rig);
       const reqL = grabL.pre(dt, grabHeldL, crab, rig.left);
       const reqs = [reqR, reqL].filter((r) => r !== null);
@@ -3450,11 +3454,9 @@ async function boot() {
       fxLoad.sand += (AquaSandMod.SAND_STATS.flowMs - fxLoad.prevSand - fxLoad.sand) * 0.05;
       fxLoad.prevSand = AquaSandMod.SAND_STATS.flowMs;
       fxLoad.silt += (AquaStirMod.STIR_STATS.lastMs - fxLoad.silt) * 0.05;
-      // 食べる：挟んだまま「掘る」を押している間（根の付いた水草を挟んでいる・抜いた直後の押し下げを除く）。
+      // 食べる：挟んだまま「食べる」を押している間（根の付いた水草を挟んでいる・抜いた直後の押し下げを除く）。
       // 口元へ運ぶ・噛み取る・ちぎる・確かめて押し戻す（AquaEat）。食べ終えた物は鋏を空にして世界から消える
-      // （押しているかだけを渡す：食べ終えた後は、押したままでは次の物を食べ始めない＝一度離すまで待つ）
-      const pgNow = plantGrabR.holding || plantGrabL.holding;
-      eat.update(dt, digNow && !pgNow && !twistLatch, eatClaws());
+      eat.update(dt, !moltOn && eatNow && !twistLatch, eatClaws());
       onEatEvents();
       algae.update(dt);
       Object.assign(rig.grip, grab.rigGrip());

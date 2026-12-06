@@ -15,7 +15,7 @@ import { sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual
 import { LAMP_DIR, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
-import { applyLayoutTo, boxCenter, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type V3 } from './AquaField';
+import { applyLayoutTo, boxCenter, ceilingDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type V3 } from './AquaField';
 import { anyCurrent, currentAt } from './AquaCurrent';
 
 /** 水槽の中の局所的な流れ（AquaCurrent）に、泳いでいる・沈んでいるカニの速さを寄せる強さ（1/秒。接地中は CrabController が弱める） */
@@ -451,6 +451,12 @@ export class AquariumWorld {
       );
     apply(this.rocks, 'rock');
     apply(this.woods, 'wood');
+    registerField({
+      id: 'terrain:substrate', label: '水槽の底床・掘った穴', kind: 'terrain', cat: '地形', adapter: 'static',
+      box: { min: [TANK.minX, TANK.floorY, TANK.minZ], max: [TANK.maxX, TANK.topY, TANK.maxZ] },
+      sd: (x, y, z) => this.substrateDistance(x, y, z, 'live'),
+      ops: { move: [false, false, false] },
+    });
     const f = this.stand.fall.pts[this.stand.fall.pts.length - 1];
     if (FIELD.layout.pipes.fall?.pts) this.waterfall.outlet = [f[0], f[1], f[2]];
     // 場所の基準点を持ち主に追従させる（標準の配置なら変わらない）
@@ -611,13 +617,17 @@ export class AquariumWorld {
    * 固体（底床・岩・流木）までのおおよその符号付き距離（内側が負）。
    * 岩・流木は外接箱から離れていれば箱までの距離を返す（下限なので球の追跡にそのまま使える）。
    */
-  solid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
+  private substrateDistance(x: number, y: number, z: number, view: DigView, loose?: (id: number) => boolean): number {
     const n = this.groundNormal(x, z);
     // 砂（高さ場）。カニが掘った空洞はここだけを削る（岩・流木は下で min するので削れない）
-    let d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view, loose);
+    const d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view, loose);
     // 縦の管が砂を貫く所は、管の中を空ける（管の中を落ちられる・登れる）
     const pi = this.stand.columnInterior(x, y, z);
-    if (pi < 0.6) d = Math.max(d, -pi);
+    return pi < 0.6 ? Math.max(d, -pi) : d;
+  }
+
+  solid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
+    let d = this.substrateDistance(x, y, z, view, loose);
     for (const r of this.rocks) {
       const bd = boxDist(r.box, x, y, z);
       d = Math.min(d, bd > 0.5 ? bd : r.sdf(x, y, z));
@@ -769,15 +779,27 @@ export class AquariumWorld {
    * - 縦の管の柱（外径の円柱。管の上端より下）の中は空ける（管が砂を貫く穴の内壁は管の壁の内側にあるので）。
    * 当たり判定（押し戻し）は従来どおり contactSolid が行う。これは「いま触れている面が登れるか」とその向きだけに使う
    */
+  ceilingAllowed(x: number, y: number, z: number): boolean {
+    const distance = ceilingDistance(x, y, z, true);
+    return Math.abs(distance) < 0.035 && Math.abs(this.contactSolid(x, y, z)) < 0.035;
+  }
+
+  equipmentClimbDistance(x: number, y: number, z: number): number {
+    const d = ceilingDistance(x, y, z);
+    // 登録の選択形状だけでは支持できない。実際の固体形状とも接していること。
+    return d < 1 ? Math.max(d, this.contactSolid(x, y, z)) : Infinity;
+  }
+
   climbSolid(x: number, y: number, z: number): number {
+    const extra = this.equipmentClimbDistance(x, y, z);
     const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
-    if (e < -0.6 || y < DECK.top - 0.5) return Math.max(-e, DECK.top - 0.5 - y, 0.6);
+    if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, Math.max(-e, DECK.top - 0.5 - y, 0.6));
     let d = this.solid(x, y, z);
     for (const c of this.stand.columns) {
       if (y > c.top + 0.4) continue;
       d = Math.max(d, c.r + 0.02 - Math.hypot(x - c.x, z - c.z));
     }
-    return d;
+    return Math.min(d, extra);
   }
 
   climbNormal(x: number, y: number, z: number): [number, number, number] {

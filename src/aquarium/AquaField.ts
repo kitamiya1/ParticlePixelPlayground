@@ -366,9 +366,56 @@ export const FIELD_CATS = ['岩', '流木', '配管', '濾過槽の中身', '水
 
 export const FIELD_REG = new Map<string, FieldEntry>();
 
+// 許可された物の形だけを、組み立て時に一度変換しておく。
+type CeilingSurface = (x: number, y: number, z: number, limited: boolean) => number;
+const ceilingSurfaces = new Map<string, CeilingSurface>();
+const extraClimbSurfaces = new Map<string, CeilingSurface>();
+
+export function ceilingDistance(x: number, y: number, z: number, limited = false): number {
+  // 通常の登攀距離に加えるのは、岩・流木・底床以外の設備などだけ。
+  const surfaces = limited ? ceilingSurfaces : extraClimbSurfaces;
+  if (!surfaces.size) return Infinity;
+  let nearest = Infinity;
+  for (const sd of surfaces.values()) nearest = Math.min(nearest, sd(x, y, z, limited));
+  return nearest;
+}
+
+const ceilingAttrs: FieldAttr[] = [
+  { key: 'ceilingWalk', label: '天井歩行を許可', kind: 'bool', def: false },
+  { key: 'ceilingMin', label: '許可範囲の始点 XYZ（寸法比）', kind: 'vec3', def: [0, 0, 0], min: 0, max: 1, step: 0.01 },
+  { key: 'ceilingMax', label: '許可範囲の終点 XYZ（寸法比）', kind: 'vec3', def: [1, 1, 1], min: 0, max: 1, step: 0.01 },
+];
+
 /** 物を登録する（同じ ID は上書き） */
 export function registerField(e: FieldEntry): FieldEntry {
   FIELD_REG.set(e.id, e);
+  ceilingSurfaces.delete(e.id);
+  extraClimbSurfaces.delete(e.id);
+  if (!e.sd || (e.adapter !== 'static' && e.adapter !== 'live')) return e;
+  if (!e.attrs?.some(attr => attr.key === 'ceilingWalk')) e.attrs = [...(e.attrs ?? []), ...ceilingAttrs];
+  if (editOf(e.id)?.deleted || !attrOf(e.id, 'ceilingWalk', false)) return e;
+
+  const xf = effXf(e.id), pivot = pivotOf(e), live = e.adapter === 'live';
+  const inv = xfInverse(xf, pivot);
+  const sd = live ? e.sd : xfSdf(e.sd, xf, pivot);
+  const box = live ? e.box : xfBox(e.box, xfMatrix(xf, pivot));
+  const from = attrOf<V3>(e.id, 'ceilingMin', [0, 0, 0]), to = attrOf<V3>(e.id, 'ceilingMax', [1, 1, 1]);
+  const partial = from.some(v => v > 0) || to.some(v => v < 1);
+  const surface: CeilingSurface = (x, y, z, limited) => {
+    const b = e.liveBox?.() ?? box;
+    if (x < b.min[0] - 1 || x > b.max[0] + 1 || z < b.min[2] - 1 || z > b.max[2] + 1 || y < b.min[1] - 1 || y > b.max[1] + 1) return Infinity;
+    if (limited && partial) {
+      const p = live ? [x, y, z] : mapPoint(inv, x, y, z);
+      const bounds = live ? b : e.box;
+      for (let k = 0; k < 3; k++) {
+        const t = (p[k] - bounds.min[k]) / Math.max(0.001, bounds.max[k] - bounds.min[k]);
+        if (t < from[k] - 1e-6 || t > to[k] + 1e-6) return Infinity;
+      }
+    }
+    return sd(x, y, z);
+  };
+  ceilingSurfaces.set(e.id, surface);
+  if (!['rock', 'wood', 'terrain'].includes(e.kind)) extraClimbSurfaces.set(e.id, surface);
   return e;
 }
 

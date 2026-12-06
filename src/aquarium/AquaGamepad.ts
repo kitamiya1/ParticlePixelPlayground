@@ -114,7 +114,7 @@ export class AquaGamepad {
   clear() {
     const I = this.input;
     I.padMove = ZERO();
-    I.padRun = I.padJump = I.padDig = false;
+    I.padRun = I.padJump = I.padEat = I.padDig = false;
     I.padDigAim = ZERO();
     I.armAimExtra = null;
     this.clawL = this.clawR = false;
@@ -236,6 +236,7 @@ export class AquaGamepad {
       this.act.toast(this.lockR ? '右のハサミを閉じたまま（ロック）' : '右のハサミのロックを外しました');
     }
     I.padDig = on('dig');
+    I.padEat = on('eat');
     if (focus) {
       // ハサミ集中モード：スティック = 左右の鋏（修飾で高さ・ひねり）・トリガー = 開閉。標準は L3 を押している間だけ体の移動と視点
       const F = this.pf;

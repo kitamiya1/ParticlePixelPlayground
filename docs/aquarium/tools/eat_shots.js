@@ -157,13 +157,13 @@ async (page) => {
     const cdp = await ctx.newCDPSession(p);
     const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((q) => ({ x: q[0], y: q[1], id: q[2], radiusX: 4, radiusY: 4, force: 1 })) });
     const ctr = (sel) => p.evaluate((s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }, sel);
-    const digCls = () => p.evaluate(() => ({ cls: document.querySelector('#touch-ui .dig')?.className, label: document.querySelector('#touch-ui .dig')?.dataset.label }));
+    const digCls = () => p.evaluate(() => ({ cls: document.querySelector('#touch-ui .meal')?.className, label: document.querySelector('#touch-ui .meal')?.dataset.label }));
     const sp = {};
     sp.worm = await layWorm(p);
     await front(p, 0.55, 1.6, 0.15);
     await run(p, 300);
     sp.digBefore = await digCls();
-    const grabB = await ctr('#touch-ui .grab'), digB = await ctr('#touch-ui .dig');
+    const grabB = await ctr('#touch-ui .grab'), digB = await ctr('#touch-ui .meal');
     await touch('touchStart', [[grabB[0], grabB[1], 1]]);
     await p.waitForTimeout(60);
     await touch('touchEnd', [[grabB[0], grabB[1], 1]]);
@@ -261,7 +261,7 @@ async (page) => {
         const E = window.__eat;
         let x = E.setup(kk, s);
         for (let t = 0; t < 2 && !x.held; t++) x = E.setup(kk, s);
-        window.__aqua.dig = true;
+        window.__aqua.input.touchEat = true;
         window.__aqua.freeze = false;
         window.__aqua.step(kk === 'pebble' ? 26 : 50);
         return x.held;
@@ -270,7 +270,7 @@ async (page) => {
       await p.evaluate(() => { window.__aqua.freeze = false; window.__aqua.step(12); window.__aqua.freeze = true; });
       g[k] = { held: r, ...(await st(p)) };
       await shot(p, `kind-${k}`);
-      await p.evaluate(() => { window.__aqua.dig = false; window.__eat.reset(); });
+      await p.evaluate(() => { window.__aqua.input.touchEat = false; window.__eat.reset(); });
     }
     out.gallery = g;
     await ctx.close();

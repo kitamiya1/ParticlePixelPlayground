@@ -231,6 +231,35 @@ function fixtures() {
       massError: +(audit(w) + f.owed + fall.owed).toFixed(6), flowMs: +(SAND_STATS.flowMs - flowStart).toFixed(1), worstFlowMs: +SAND_STATS.maxFlowMs.toFixed(2) };
     removeCurrent('waterfall');
   }
+  if (!compare) {
+    // 同じ経路・同じ回数で地形の実測量が一致するか。各ストロークに未編集の砂を用意する。
+    const work = (tool, oneClaw, frames) => {
+      const w = flat(), c = new CrabController(w);
+      c.tool = tool;
+      c.digLeft = !oneClaw;
+      c.npc = true;
+      c.y = 2;
+      c.sandHeld = tool === 'fill' ? 2 : 0;
+      const start = c.sandHeld;
+      for (let frame = 0; frame < frames; frame++) {
+        c.x = -9.6 + 1.92 * c.digStrokes;
+        c.z = 5;
+        c.digPitch = -0.65;
+        c.clock += dt;
+        c.updateDig(dt, { dig: true, digAim: { x: 0, y: -0.28 } });
+        w.dig.measureStep(Infinity);
+        w.dig.snapshot();
+        w.dig.commit();
+      }
+      return { strokes: c.digStrokes, volume: Math.abs(c.sandHeld - start) };
+    };
+    for (const tool of ['dig', 'fill']) {
+      const both = work(tool, false, 60), single = work(tool, true, 60);
+      assert.equal(both.strokes, single.strokes * 2);
+      assert.ok(single.volume > 0);
+      assert.deepEqual(single, work(tool, false, 30));
+    }
+  }
   console.log(JSON.stringify(result, null, 2));
   if (!compare) {
     assert.equal(result.plate.before.high, 25);

@@ -62,6 +62,7 @@ export class Input {
   /** 画面上のジャンプボタン（水槽ゲーム用。押している間 true） */
   touchJump = false;
   /** 画面上の掘るボタン（水槽ゲーム用。押している間 true） */
+  touchEat = false;
   touchDig = false;
   /** 画面の「調べる / 引っこ抜く」ボタン（水槽ゲーム用。押している間 true） */
   touchAct = false;
@@ -85,6 +86,7 @@ export class Input {
   padMove = { x: 0, y: 0 };
   padRun = false;
   padJump = false;
+  padEat = false;
   padDig = false;
   padDigAim = { x: 0, y: 0 };
   /** E を押したときのマウスの位置（腕の向きの基準）。Q = 左の鋏（水槽ゲーム） */
@@ -300,7 +302,7 @@ export class Input {
     this.keys.clear();
     this.touches.clear();
     this.touchMove = { x: 0, y: 0 };
-    this.touchRun = this.touchJump = this.touchDig = this.touchAct = this.touchGrab = false;
+    this.touchRun = this.touchJump = this.touchEat = this.touchDig = this.touchAct = this.touchGrab = false;
     this.touchDigAim = { x: 0, y: 0 };
     this.mouseDigOn = false;
     this.mouseDigAim = { x: 0, y: 0 };
@@ -418,6 +420,10 @@ export class Input {
   }
 
   /** 掘る入力を押し続けているか（F または画面の掘るボタン。水槽ゲーム用） */
+  isEatHeld(): boolean {
+    return this.touchEat || this.padEat || this.isDown('KeyJ');
+  }
+
   isDigHeld(): boolean {
     return this.touchDig || this.padDig || this.mouseDigOn || this.isDown('KeyF');
   }
