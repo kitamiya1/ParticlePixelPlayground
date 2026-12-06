@@ -30,9 +30,61 @@ uniform vec4 uAir;      // エアレーションの泡の柱が水面へ着く�
 uniform vec3 uCharPos;
 uniform vec3 uDrain;    // 排水口の x, z, 水面の穴の半径（0 なら無し）
 uniform float uDrainRim; // 管の口の高さ（漏斗の暗さ）
-uniform float uWaveAmp;  // 水面の揺らぎの強さ（見た目の調整。1 = これまで）
 varying vec3 vWorld;
-${BAYER}
+${waterDetail()}
+void main() {
+  vec2 dq = vWorld.xz - uDrain.xy;
+  float dr = length(dq);
+#ifndef FUNNEL
+  if (dr < uDrain.z) discard;
+#endif
+  vec3 V = normalize(cameraPosition - vWorld);
+  bool below = cameraPosition.y < uWaterY;
+  WaterDetail detail = waterDetail(vWorld, uWaterY, uRipple, uRipple2, uFall, uFallFx, uAir);
+  vec3 n = detail.normal;
+  float shimmer = detail.shimmer;
+  float foam = detail.foam;
+  vec3 col;
+  float a;
+  if (!below) {
+    float cosV = max(dot(n, V), 0.0);
+    float fres = 0.04 + 0.96 * pow(1.0 - cosV, 5.0);
+    vec3 refl = mix(vec3(0.62, 0.66, 0.64), vec3(0.92, 0.92, 0.86), smoothstep(0.2, 0.9, reflect(-V, n).y));
+    col = mix(uWaterFog * 1.5 + vec3(0.02, 0.06, 0.05), refl, clamp(fres * 1.4, 0.0, 1.0));
+    a = 0.1 + fres * 0.7;
+    float spec = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 90.0);
+    col += vec3(1.0, 0.98, 0.9) * spec * 2.0;
+    a = clamp(a + spec, 0.0, 0.95);
+    col *= 0.92 + 0.16 * shimmer;
+  } else {
+    float up = -V.y;
+    float window = smoothstep(0.62, 0.72, up);
+    col = mix(uWaterFog * 1.7 + vec3(0.05, 0.1, 0.08) * shimmer, vec3(0.85, 0.96, 0.95), window);
+    a = mix(0.82, 0.32, window);
+    float sp = pow(max(dot(refract(-V, -n, 1.33), uSunDir), 0.0), 40.0);
+    col += vec3(0.9, 1.0, 0.95) * sp * 0.8 * window;
+  }
+  col = mix(col, vec3(0.95, 0.98, 0.98), foam * 0.85);
+  a = max(a, foam * 0.9);
+  if (uDrain.z > 0.0) {
+    float streak = drainStreak(dq, dr, uDrain.z);
+    col = mix(col, vec3(0.9, 0.98, 0.98), streak * 0.6);
+    a = max(a, streak * 0.65);
+#ifdef FUNNEL
+    // 漏斗：管の口へ近いほど暗い（水面に開いた縦穴に見える）
+    float deep = 1.0 - smoothstep(uDrainRim + 0.05, uWaterY - 0.05, vWorld.y);
+    col = mix(col, vec3(0.02, 0.07, 0.08), deep * 0.8);
+    a = max(a, 0.5 + deep * 0.4);
+#endif
+  }
+  gl_FragColor = vec4(col, a);
+}
+`;
+
+/** 平面メッシュと視線で解く水面で、世界座標の波・泡立ちを共有する。 */
+export function waterDetail() { return /* glsl */ `
+uniform float uWaveAmp;
+struct WaterDetail { vec3 normal; float shimmer; float foam; };
 vec2 waveGrad(vec2 p, float t) {
   vec2 g = vec2(0.0);
   g += vec2(0.9, 0.4) * cos(dot(p, vec2(0.9, 0.4)) * 1.3 + t * 1.1) * 0.06;
@@ -48,23 +100,16 @@ float ring(vec2 p, vec4 r, float t) {
   float front = age * 1.6;
   return sin((d - front) * 14.0) * exp(-abs(d - front) * 4.0) * exp(-age * 1.4) * r.w;
 }
-void main() {
-  vec2 dq = vWorld.xz - uDrain.xy;
-  float dr = length(dq);
-#ifndef FUNNEL
-  if (uDrain.z > 0.0 && dr < uDrain.z) discard;
-#endif
-  vec3 V = normalize(cameraPosition - vWorld);
-  bool below = cameraPosition.y < uWaterY;
+WaterDetail waterDetail(vec3 vWorld, float level, vec4 uRipple, vec4 uRipple2, vec3 uFall, vec2 uFallFx, vec4 uAir) {
   vec2 g = waveGrad(vWorld.xz, uTime) * uWaveAmp;
   float rp = ring(vWorld.xz, uRipple, uTime) + ring(vWorld.xz, uRipple2, uTime);
   // カニが水面近くを動くと小さな波紋
   float cd = length(vWorld.xz - uCharPos.xz);
-  rp += sin(cd * 16.0 - uTime * 7.0) * exp(-cd * 3.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, abs(uCharPos.y + 0.24 - uWaterY)));
+  rp += sin(cd * 16.0 - uTime * 7.0) * exp(-cd * 3.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, abs(uCharPos.y + 0.24 - level)));
   // 滝の着水点：絶えず広がる同心の波紋と、落ちる水に叩かれて乱れる水面（泡の輪の外へ向かって弱まる）
   float fd = length(vWorld.xz - uFall.xy);
   float fr = uFall.z * (1.0 + uFallFx.y);
-  if (uFallFx.x > 0.0) {
+  if (uFallFx.x > 0.0 && fr > 0.0) {
     float fa = atan(vWorld.z - uFall.y, vWorld.x - uFall.x);
     float rings = sin(fd * 10.0 - uTime * 9.0) * 0.55 + sin(fd * 17.0 - uTime * 13.0 + fa * 2.0) * 0.3;
     float chop = sin(vWorld.x * 23.0 + uTime * 17.0) * sin(vWorld.z * 19.0 - uTime * 15.0);
@@ -80,59 +125,28 @@ void main() {
   }
   vec3 n = normalize(vec3(-g.x - rp * 0.25, 1.0, -g.y - rp * 0.25));
   float shimmer = 0.5 + 0.5 * sin(dot(vWorld.xz, vec2(3.1, 2.3)) + g.x * 40.0 + uTime);
-  vec3 col;
-  float a;
   // 滝壺の泡
-  float fang = atan(vWorld.z - uFall.y, vWorld.x - uFall.x);
-  float foam = (1.0 - smoothstep(fr * 0.3, fr, fd + sin(fang * 7.0 + uTime * 3.0) * 0.12 * (1.0 + uFallFx.y) + sin(fang * 13.0 - uTime * 5.0) * 0.06 * uFallFx.y));
-  // （泡の輪の外側へ流れていく白い筋：まだらに切れる）
-  if (uFallFx.y > 0.0) foam = max(foam, step(0.72, sin(fd * 6.0 - uTime * 2.4 + sin(fang * 5.0) * 1.5)) * (1.0 - smoothstep(fr, fr * 1.9, fd)) * 0.55);
+  float foam = 0.0;
+  if (fr > 0.0 && fd < fr * 1.9 + 0.4) {
+    float fang = atan(vWorld.z - uFall.y, vWorld.x - uFall.x);
+    foam = 1.0 - smoothstep(fr * 0.3, fr, fd + sin(fang * 7.0 + uTime * 3.0) * 0.12 * (1.0 + uFallFx.y) + sin(fang * 13.0 - uTime * 5.0) * 0.06 * uFallFx.y);
+    // 泡の輪の外側へ流れていく白い筋
+    if (uFallFx.y > 0.0) foam = max(foam, step(0.72, sin(fd * 6.0 - uTime * 2.4 + sin(fang * 5.0) * 1.5)) * (1.0 - smoothstep(fr, fr * 1.9, fd)) * 0.55);
+  }
   // （エアレーション：弾ける泡の白い粒。まばらに点いては消える）
   if (uAir.w > 0.0) {
     float sp = fract(sin(dot(floor(vWorld.xz * 26.0) + floor(uTime * 9.0) * vec2(3.1, 7.7), vec2(12.9898, 78.233))) * 43758.5453);
     foam = max(foam, step(1.0 - 0.35 * min(uAir.w, 1.5), sp) * (1.0 - smoothstep(0.0, uAir.z * 0.6, ad)) * 0.8);
   }
-  if (!below) {
-    float cosV = max(dot(n, V), 0.0);
-    float fres = 0.04 + 0.96 * pow(1.0 - cosV, 5.0);
-    vec3 refl = mix(vec3(0.62, 0.66, 0.64), vec3(0.92, 0.92, 0.86), smoothstep(0.2, 0.9, reflect(-V, n).y));
-    col = mix(uWaterFog * 1.5 + vec3(0.02, 0.06, 0.05), refl, clamp(fres * 1.4, 0.0, 1.0));
-    a = 0.1 + fres * 0.7;
-    float spec = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 90.0);
-    col += vec3(1.0, 0.98, 0.9) * spec * 2.0;
-    a = clamp(a + spec, 0.0, 0.95);
-    // 映り込みの明暗のゆらぎ
-    col *= 0.92 + 0.16 * shimmer;
-  } else {
-    // 水中から：浅い角度は全反射（明るい鏡）、真上近くは「スネルの窓」で上が透けて見える
-    float up = -V.y;
-    float window = smoothstep(0.62, 0.72, up);
-    col = mix(uWaterFog * 1.7 + vec3(0.05, 0.1, 0.08) * shimmer, vec3(0.85, 0.96, 0.95), window);
-    a = mix(0.82, 0.32, window);
-    float sp = pow(max(dot(refract(-V, -n, 1.33), uSunDir), 0.0), 40.0);
-    col += vec3(0.9, 1.0, 0.95) * sp * 0.8 * window;
-  }
-  col = mix(col, vec3(0.95, 0.98, 0.98), foam * 0.85);
-  a = max(a, foam * 0.9);
-  if (uDrain.z > 0.0) {
-    // 排水口へ吸い込まれる渦：内側ほど速く回る螺旋の縞
-    float R = uDrain.z;
-    float near = 1.0 - smoothstep(R * 0.9, R * 2.4, dr);
-    float ang = atan(dq.y, dq.x);
-    float sp = sin(ang * 5.0 + log(max(dr, 0.05)) * 9.0 + uTime * 3.4 / max(dr, 0.5));
-    float streak = smoothstep(0.5, 0.95, sp) * near;
-    col = mix(col, vec3(0.9, 0.98, 0.98), streak * 0.6);
-    a = max(a, streak * 0.65);
-#ifdef FUNNEL
-    // 漏斗：管の口へ近いほど暗い（水面に開いた縦穴に見える）
-    float deep = 1.0 - smoothstep(uDrainRim + 0.05, uWaterY - 0.05, vWorld.y);
-    col = mix(col, vec3(0.02, 0.07, 0.08), deep * 0.8);
-    a = max(a, 0.5 + deep * 0.4);
-#endif
-  }
-  gl_FragColor = vec4(col, a);
+  return WaterDetail(n, shimmer, foam);
 }
-`;
+float drainStreak(vec2 dq, float dr, float radius) {
+  float near = 1.0 - smoothstep(radius * 0.9, radius * 2.4, dr);
+  float ang = atan(dq.y, dq.x);
+  float sp = sin(ang * 5.0 + log(max(dr, 0.05)) * 9.0 + uTime * 3.4 / max(dr, 0.5));
+  return smoothstep(0.5, 0.95, sp) * near;
+}
+`; }
 
 /** 水面から差し込む光の筋（円柱状に回り込む細長い板、加算合成） */
 export const shaftVertex = /* glsl */ `

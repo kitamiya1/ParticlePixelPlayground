@@ -195,6 +195,7 @@ interface FreeParticle {
 
 export class AquariumPlumbingFx {
   readonly waterMats: THREE.ShaderMaterial[] = [];
+  readonly waterSurfaces: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   private readonly drainMat: THREE.ShaderMaterial;
   private readonly sheetMats: THREE.ShaderMaterial[] = [];
   private readonly particles: PipeParticle[] = [];
@@ -307,6 +308,7 @@ export class AquariumPlumbingFx {
       plane.renderOrder = 1.55;
       plane.frustumCulled = false;
       scenes.alpha.add(plane);
+      this.waterSurfaces.push(plane);
     }
     // ろ材室 → ポンプ室：仕切りを越えて落ちる水（水位差）
     const b3 = SUMP.baffles[2];
