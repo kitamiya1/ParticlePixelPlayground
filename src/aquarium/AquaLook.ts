@@ -3,7 +3,7 @@
 // - 既存の描画の値（RenderSettings の輪郭・ディザ・減色・環境光・影・光の段階）は、その入れ物（main の settings）をそのまま登録する。
 // - ここの LOOK は「効果ごとの入 / 切」と、これまでコードの中の定数だった値（光の色・向き・水の色・霞・光の筋の強さ…）と、
 //   新しい後処理（色調・ブルーム・ビネット）の値を持つ。AquariumRenderer.render が毎フレーム読んでユニフォームへ書く。
-// - 標準値 = これまでの見た目（新しい後処理は標準で切。切のときはシェーダーの分岐を飛ばすだけで、描く回数・テクスチャは増えない）。
+// - 色調・ブルーム・ビネットは標準で切。水面は低解像度の深度から描く方式が標準。
 // - 色は 0xRRGGBB。標準の色のままなら、元の小数の値をそのまま使う（8 bit に丸めて見た目が変わらないように）。
 
 import type { DevParams, ParamSpec } from '../dev/DevParams';
@@ -55,6 +55,10 @@ export const LOOK = {
   skyColor: hex(LOOK_ORIG.sky),
   groundColor: hex(LOOK_ORIG.ground),
   // ---- 水中 ----
+  waterScreen: true,
+  reflection: 1,
+  refraction: 1.5,
+  surfaceOpacity: 0.92,
   waterColor: hex(LOOK_ORIG.waterFog),
   absorbColor: hex(LOOK_ORIG.absorb),
   density: 0.062,
@@ -152,15 +156,19 @@ export function registerLookTunables(P: DevParams, s: RenderSettings) {
 
   // ---------------- 水中 ----------------
   P.bind(LOOK, 'look', {
+    waterScreen: on('水面・水中：新方式', WT, '入 = 低解像度の深度から水域を合成。切 = 従来の水面メッシュと材質ごとの霞'),
+    reflection: { label: '水面の反射', cat: WT, min: 0, max: 1.5, step: 0.01, unit: '倍', desc: '新方式の映り込みと照明の反射' },
+    refraction: { label: '水面の屈折', cat: WT, min: 0, max: 6, step: 0.1, unit: 'ドット', desc: '新方式で水面越しの像がずれる最大幅' },
+    surfaceOpacity: { label: '水面の不透明度', cat: WT, min: 0, max: 1, step: 0.01, desc: '新方式の水面自体の強さ（0 でも水中の霞は残る）' },
     waterColor: { label: '水の色', cat: WT, kind: 'color', desc: '水の中の霞の色（水面の色にも使う）' },
-    absorbColor: { label: '水中の色味', cat: WT, kind: 'color', desc: '深い所ほど物の色に掛かる色（水が吸う色の残り）' },
+    absorbColor: { label: '水中の色味', cat: WT, kind: 'color', desc: '水を通して残る色。新方式は水中の距離に応じて掛かる' },
     density: { label: '濁り', cat: WT, min: 0, max: 0.4, step: 0.002, unit: '1/m', desc: '水の中を通る長さあたりの霞の濃さ' },
     hazeOn: on('距離による霞：入 / 切', WT, '水の中を遠くまで見るほど水の色に近づく'),
     haze: { label: '距離による霞：強さ', cat: WT, min: 0, max: 1.5, step: 0.01 },
     clarity: { label: '透明度（遠くの見通し）', cat: WT, min: 0, max: 0.8, step: 0.01, desc: 'どれだけ遠くても霞に隠れきらずに残る割合' },
     causticOn: on('水中の光の揺らぎ：入 / 切', WT, '水面の揺らぎが水底に落とす光の網'),
     caustic: { label: '水中の光の揺らぎ：強さ', cat: WT, min: 0, max: 2, step: 0.01 },
-    atten: { label: '水深による光の減衰', cat: WT, min: 0, max: 0.4, step: 0.005, unit: '1/m', desc: '深い所ほど直射光・光の網が弱まる' },
+    atten: { label: '水による光の減衰', cat: WT, min: 0, max: 0.4, step: 0.005, unit: '1/m', desc: '深い所ほど直射光・光の網が弱まる。新方式では水を通る視線でも減衰する' },
     shaftsOn: on('水中の光の筋：入 / 切', WT, '水面から差し込む光の筋（画質の「水中の効果」が「すべて」のときだけ出る）'),
     shafts: { label: '水中の光の筋：強さ', cat: WT, min: 0, max: 3, step: 0.01, unit: '倍' },
     waveOn: on('水面の揺らぎ：入 / 切', WT, '切 = 平らな水面（波紋は残る）'),
@@ -178,7 +186,7 @@ export function registerLookTunables(P: DevParams, s: RenderSettings) {
     for (const d of P.defs.values()) if (d.cat === cat) v[d.id] = d.def;
     return v;
   };
-  for (const cat of [PX, LT, WT]) P.addBuiltin({ name: `look-std-${cat}`, label: 'いまの見た目（標準）', cat, desc: 'この分類の値をすべて標準へ（変更前の見た目）', values: std(cat) });
+  for (const cat of [PX, LT, WT]) P.addBuiltin({ name: `look-std-${cat}`, label: 'いまの見た目（標準）', cat, desc: 'この分類の値をすべて標準へ', values: std(cat) });
   P.addBuiltin({ name: 'look-clean', label: 'くっきり（後処理なし）', cat: PX, desc: '輪郭・ディザ・減色を切（フルカラーの素の絵）', values: { 'look.outlineOn': 0, 'look.ditherOn': 0, 'look.quantOn': 0, 'look.gradeOn': 0, 'look.bloomOn': 0, 'look.vignetteOn': 0 } });
   P.addBuiltin({ name: 'look-retro', label: 'レトロ（粗い減色）', cat: PX, desc: '階調制限 4 段・2×2 のディザ・濃い輪郭', values: { 'look.quantOn': 1, 'look.palette': 0, 'look.colorLevels': 4, 'look.ditherOn': 1, 'look.dither': 0.8, 'look.ditherMatrix': 2, 'look.outlineOn': 1, 'look.outlineDarken': 0.3 } });
   P.addBuiltin({ name: 'look-cine', label: '映画風（色調・ブルーム・ビネット）', cat: PX, desc: 'コントラスト少し強く・やや暖かく・明るい所をにじませ・四隅を暗く', values: { 'look.gradeOn': 1, 'look.contrast': 1.12, 'look.saturation': 1.1, 'look.temperature': 0.15, 'look.bloomOn': 1, 'look.bloom': 0.5, 'look.bloomThresh': 0.6, 'look.vignetteOn': 1, 'look.vignette': 0.4 } });

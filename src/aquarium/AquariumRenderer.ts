@@ -4,10 +4,10 @@
 // - C 側（法線を向いた不透明な円盤）：既存の SurfelRenderer をそのまま使い、水草・苔・植物の細部を描く。
 // - 両方を同じ低解像度ターゲット・同じ深度バッファに続けて描き、後処理（輪郭・ディザ・減色・拡大）は
 //   既存の PixelPipeline で 1 回だけかける（F v2 と同じ）。
-// - そのあと同じターゲットへ、深度テストありで滝・浮遊粒子・泡（不透明）→ 光の筋・水面・ガラス（半透明）を描く。
-// 水中の色・霞・光の揺らぎ（コースティクス）は shaders.ts の WATER_CHUNK（PPP_WATER のときだけ有効）。
+// - 同じターゲットへ滝・粒・泡、光の筋・ガラスを描く。標準では AquaWaterPass が水面と霞を合成してから後処理へ渡す。
+// WATER_CHUNK はコースティクスと、従来方式の材質ごとの水中の色・霞を担当する。
 // 水槽の外（水槽台・濾過槽・配管・部屋）：不透明な物は E 側のメッシュ（AquariumStandBuild）、透明な管・アクリル・
-// 濾過槽の水面・管の中の水は AquariumPlumbingFx。濾過槽の水は uSumpMin / uSumpMax の水の箱として霞の計算に入る。
+// 管の中の水と従来方式の濾過槽の水面は AquariumPlumbingFx。濾過槽の各室の水域は uSumpMin / uSumpMax に持つ。
 // 箱庭カメラでは水槽台の外側の面のうちカメラを向く面をディザで透かし（CUTAWAY）、中の濾過槽と配管を見せる。
 // 冒険カメラが薄い物（流木の殻・枝・岩の縁・台の板・家具）を越えたときは、カメラとカニの間に入った部分だけを
 // ディザで抜く（OCCLUDER_CUT。範囲は AquaCamera.cut）。砂（底床・掘った区画）には使わない（中身の無い断面が見えるので、
@@ -43,6 +43,7 @@ import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
 import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
+import { AquaWaterPass } from './AquaWaterPass';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { AquaSiltFx } from './AquaSiltFx';
@@ -511,6 +512,7 @@ export class AquariumRenderer {
     uWaterAbsorb: { value: new THREE.Vector3(0.68, 0.9, 0.86) },
     uWaterDensity: { value: 0.062 },
     uWaterHaze: { value: 1 },
+    uWaterScreen: { value: 0 },
     uCaustic: { value: 0.55 },
     uWaterAtten: { value: 0.05 },
     /** 水中の植物を揺らす水の流れの強さ */
@@ -551,6 +553,7 @@ export class AquariumRenderer {
   /** ガラスの映り込みを弱める量（ガラス越しのカメラで 1。なめらかに切り替える） */
   private readonly glassClearU = { value: 0 };
   private readonly waterMat: THREE.ShaderMaterial;
+  private readonly waterPass: AquaWaterPass;
   private readonly fallMat: THREE.ShaderMaterial;
   private readonly shaftMat: THREE.ShaderMaterial;
   private readonly bubbles: Bubble[] = [];
@@ -931,6 +934,10 @@ export class AquariumRenderer {
 
     // 配管・濾過槽・節穴の光
     this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene }, { uTime: u.uTime, uSunDir: u.uSunDir, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp });
+    this.waterPass = new AquaWaterPass(this.pipeline, [
+      { min: u.uTankMin.value, max: new THREE.Vector3(TANK.maxX, TANK.waterY, TANK.maxZ), surface: water },
+      ...this.plumbing.waterSurfaces.map((surface, i) => ({ min: u.uSumpMin.value[i], max: u.uSumpMax.value[i], surface })),
+    ], u);
     this.plumbing.beamList.forEach((b, i) => {
       if (i > 2) return;
       this.beamU.uBeamP.value[i].set(b.start[0], b.start[1], b.start[2], b.r);
@@ -1541,6 +1548,7 @@ export class AquariumRenderer {
     add(this.surfel.scene, this.camera, p.rt, 'surfel');
     add(this.fxScene, this.camera, p.rt, 'fx');
     add(this.alphaScene, this.camera, p.rt, 'alpha');
+    if (LOOK.waterScreen) add(this.waterPass.scene, p.postCam, this.waterPass.lowTarget(), 'water');
     // （後処理を低解像度で計算するときは、後処理 = 低解像度のターゲットへ・拡大 = 画面へ。切り替えたときは最初の描画で作る）
     if (p.lowPost) {
       add(p.postScene, p.postCam, p.lowPostTarget(), 'post');
@@ -1834,11 +1842,15 @@ export class AquariumRenderer {
     const off = this.passOff;
     if (!off.surfel) r.render(this.surfel.scene, rc);
     if (!off.fx) r.render(this.fxScene, rc);
-    if (!off.alpha) r.render(this.alphaScene, rc);
+    let sceneColor: THREE.Texture | undefined;
+    if (LOOK.waterScreen) {
+      this.waterPass.renderAlpha(r, this.alphaScene, rc, !off.alpha);
+      sceneColor = this.waterPass.render(r, rc);
+    } else if (!off.alpha) r.render(this.alphaScene, rc);
     r.setRenderTarget(null);
     restore();
-    // （描画のパスの数：低解像度へ 1〜4 回 + 後処理 1 回（低解像度で計算するときは + 拡大 1 回）+ 編集の重ね描き）
-    this.stats.passes = 1 + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (p.lowPost ? 2 : 1) + (fv && this.overlay.children.length ? 1 : 0);
+    // 低解像度のシーンと水域の合成、後処理・拡大、編集の重ね描き。
+    this.stats.passes = 1 + (off.surfel ? 0 : 1) + (off.fx ? 0 : 1) + (off.alpha ? 0 : 1) + (sceneColor ? 1 : 0) + (p.lowPost ? 2 : 1) + (fv && this.overlay.children.length ? 1 : 0);
     r.setViewport(0, 0, cw / r.getPixelRatio(), ch / r.getPixelRatio());
     const ps = this.postS;
     ps.palette = LOOK.quantOn ? s.palette : 'none';
@@ -1848,7 +1860,7 @@ export class AquariumRenderer {
     ps.dither = LOOK.ditherOn ? s.dither : 0;
     ps.ditherMatrix = s.ditherMatrix;
     ps.colorLevels = s.colorLevels;
-    p.composite(r, ps, rc, this.zero);
+    p.composite(r, ps, rc, this.zero, null, false, false, sceneColor);
     // フィールドの編集：ギズモ・枠線・格子を画面の解像度で重ねる（深度は重ね描きの物どうしだけ）
     if (fv && this.overlay.children.length) {
       const ac = r.autoClear;
@@ -1991,6 +2003,7 @@ export class AquariumRenderer {
     u.uWaterAbsorb.value.set(...lookRGB(L.absorbColor, D.absorbColor, O.absorb));
     u.uWaterDensity.value = L.density;
     u.uWaterHaze.value = L.hazeOn ? L.haze : 0;
+    u.uWaterScreen.value = L.waterScreen ? 1 : 0;
     u.uWaterFogMax.value = 1 - L.clarity;
     u.uCaustic.value = L.causticOn ? L.caustic * lk : 0;
     u.uWaterAtten.value = L.atten;

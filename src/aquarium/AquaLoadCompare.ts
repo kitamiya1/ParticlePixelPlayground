@@ -85,6 +85,7 @@ export function loadCases(): LoadCase[] {
     { id: 'surfel', group: '描画', label: '水草・葉の円盤を描かない', def: true, apply: () => (passOff.surfel = true) },
     { id: 'fxPass', group: '描画', label: '効果（泡・砂煙り・漂う粒）を描かない', def: true, apply: () => (passOff.fx = true) },
     { id: 'alphaPass', group: '描画', label: '半透明（水面・ガラス・光の筋・配管の水）を描かない', def: true, apply: () => (passOff.alpha = true) },
+    { id: 'waterLegacy', group: '描画', label: '水面・水中を従来方式で描く', def: false, apply: () => (LOOK.waterScreen = false), same: offIf(() => LOOK.waterScreen, '水面の新方式') },
     { id: 'water', group: '描画', label: '水槽の水面を描かない', def: false, apply: () => waterOff() },
     { id: 'fx0', group: '描画', label: '水中の効果「少ない」（光の筋・漂う粒・花粉・光の輪なし）', def: false, apply: () => (RUNTIME.fx = 0), same: offIf(() => RUNTIME.fx > 0, '水中の効果') },
     { id: 'shafts', group: '描画', label: '光の筋 切', def: false, apply: () => (LOOK.shaftsOn = false), same: offIf(() => LOOK.shaftsOn, '光の筋') },
@@ -152,7 +153,7 @@ export async function runLoadCompare(d: LoadCompareDeps, o: LoadOptions, onLine?
     if (water) water.visible = false;
   };
   // 測る前の値（すべての組が触る値）
-  const LK = ['outlineOn', 'ditherOn', 'quantOn', 'bloomOn', 'shaftsOn', 'causticOn', 'waveOn', 'hazeOn'] as const;
+  const LK = ['outlineOn', 'ditherOn', 'quantOn', 'bloomOn', 'waterScreen', 'shaftsOn', 'causticOn', 'waveOn', 'hazeOn'] as const;
   const RK = ['postLow', 'pixelScale', 'dprCap', 'surfelDensity', 'fx', 'fpsCap', 'autoQuality', 'lodBias'] as const;
   const SK = ['on', 'cull', 'lod'] as const;
   const keepScale = { s: SK.map((k) => SCALE[k]), sim: SIM.on };

@@ -48,6 +48,7 @@ uniform vec3 uWaterFog;
 uniform vec3 uWaterAbsorb;
 uniform float uWaterDensity;
 uniform float uWaterHaze;
+uniform float uWaterScreen;
 uniform float uCaustic;
 uniform float uWaterAtten;
 uniform float uCurrent;
@@ -125,6 +126,8 @@ vec3 pppLandTint(vec3 c, vec3 p, vec3 n, float sh) {
   return mix(c, lc, land);
 }
 vec3 pppWaterTint(vec3 c, vec3 p) {
+  // 新方式では深度つきの低解像度画素に一度だけ掛ける。照明・コースティクスはマテリアル側のまま。
+  if (uWaterScreen > 0.5) return c;
   float top = pppWaterTop(p);
   // 水槽の水面ちょうどは境目をなめらかに（既存の見た目と同じ幅）
   float under = top > -1e3 ? 1.0 : 0.0;
@@ -342,6 +345,7 @@ uniform float uPaletteSpread;
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform float uMaskOut;
+uniform float uSceneColor;
 // 1 = 低解像度のターゲットへ描く（画素 = 低解像度の画素そのもの。画面へは postBlitFragment で拡大して写す）
 uniform float uLowPass;
 // 見た目の調整（水槽探検。既定は切 = これまでと同じ）。uGrade = (露出の倍率, コントラスト, 彩度, 明るさ)・uTint = 色温度の掛け算
@@ -377,23 +381,23 @@ void main() {
     return;
   }
   vec3 col;
-  if (sky) {
+  if (uSceneColor > 0.5 || !sky) {
+    col = texture2D(tColor, uv).rgb;
+  } else {
     float t = smoothstep(0.05, 1.0, uv.y);
     col = mix(uSkyHorizon, uSkyTop, t);
-  } else {
-    col = texture2D(tColor, uv).rgb;
-    if (uOutline > 0.0) {
-      // 深度の段差で輪郭を検出（手前側の画素を暗くする）
-      float ld = linDepth(d);
-      vec2 px = 1.0 / uLowRes;
-      float m = 0.0;
-      m = max(m, sampleLin(uv + vec2(px.x, 0.0)) - ld);
-      m = max(m, sampleLin(uv - vec2(px.x, 0.0)) - ld);
-      m = max(m, sampleLin(uv + vec2(0.0, px.y)) - ld);
-      m = max(m, sampleLin(uv - vec2(0.0, px.y)) - ld);
-      float edge = step(uOutlineThresh, m);
-      col = mix(col, col * uOutlineDarken, edge * uOutline);
-    }
+  }
+  if (!sky && uOutline > 0.0) {
+    // 深度の段差で輪郭を検出（手前側の画素を暗くする）
+    float ld = linDepth(d);
+    vec2 px = 1.0 / uLowRes;
+    float m = 0.0;
+    m = max(m, sampleLin(uv + vec2(px.x, 0.0)) - ld);
+    m = max(m, sampleLin(uv - vec2(px.x, 0.0)) - ld);
+    m = max(m, sampleLin(uv + vec2(0.0, px.y)) - ld);
+    m = max(m, sampleLin(uv - vec2(0.0, px.y)) - ld);
+    float edge = step(uOutlineThresh, m);
+    col = mix(col, col * uOutlineDarken, edge * uOutline);
   }
   if (uBloom.x > 0.0) {
     // 明るい所のにじみ：まわりの低解像度の画素を 2 重の輪で 16 回読み、閾値を超えた分を足す
