@@ -1,4 +1,4 @@
-// Vite の aquarium.html?nosave で起動完了後に実行する。
+// Vite の aquarium.html?nosave で起動完了後に実行する。実行後は再読み込みする。
 // await (await import('/docs/aquarium/tools/field_body_test.js')).testFieldBodies()
 export async function testFieldBodies(a = window.__aqua) {
   const { AquariumWorld } = await import('/src/aquarium/AquariumWorld.ts');

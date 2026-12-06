@@ -1029,6 +1029,7 @@ export class FieldEditor {
       this.cam.yaw = Math.atan2(d.x, d.z);
       this.cam.pitch = Math.asin(clamp(d.y / (d.length() || 1), -0.99, 0.99));
       V.fieldView = { frame: (a, b, c, e) => this.frame(a, b, c, e) };
+      V.updateFieldBodies(true);
       this.tc.enabled = true;
       this.refreshAll();
     } else {
