@@ -81,7 +81,8 @@ defineFieldProp({
 ```
 
 - 旧形式の `equip`（`lightX` など絶対値）は読み込むと `equip:light` / `equip:bag` の変換へ移す（`FIELD_MIGRATE`。照明：移動 x = 中心 x の差・移動 y = 下面の差・倍率 x = 幅の比。袋：置き場所の差）。
-- ゲームのセーブは版 13。可動の岩・流木は配置 JSON の安定した ID で位置・向き・吸水率を記録する。発泡スチロールは元の配置 ID と破断面を `tanks[id].props` に記録する。[セーブの仕様](../save-format.md)
+- 底魚の出現地点は `AquaBottomFish` が `applyLayoutTo` で登録する。XZ・向き・初期行動の属性と複製・削除は既存の配置 JSON に入る。プレイ中の位置は出現地点の安定した ID ごとに保存する。[底魚の配置](../bottom-fish.md)
+- ゲームのセーブは版 14。可動の岩・流木は配置 JSON の安定した ID で位置・向き・吸水率を記録する。発泡スチロールは元の配置 ID と破断面を `tanks[id].props` に記録する。[セーブの仕様](../save-format.md)
 
 ## 特殊な編集を足すとき
 

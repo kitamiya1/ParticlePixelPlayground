@@ -8,6 +8,7 @@
 // - 直近の操作入力と内部状態の記録（10 回 / 秒・30 秒分）：不具合報告の JSON（state.debugLog）に入れる
 // - デバッグ表示（DEBUG_VIEW。開発用設定ボード「デバッグ表示」で個別に入 / 切）：画面全体の透明な Canvas に描く。全部切なら Canvas を隠して何もしない
 
+import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from './AquaBottomFish';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
 import { ARM_REACH, CLAW_TUNE, PROP_KIND, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
@@ -58,6 +59,7 @@ export interface DebugCtx {
   world: AquariumWorld;
   props: PropSystem;
   life: AquaLife;
+  bottomLife: BottomFishLife;
   worms: WormSystem;
   buddy: BuddySystem;
   crab: CrabController;
@@ -102,6 +104,8 @@ interface Spawned {
   /** そのほかの生き物（淡水の生き物・ゴカイ・スナモグリ）：取り除く・いまの位置 */
   drop?: () => void;
   pos?: () => readonly number[];
+  status?: () => string;
+  place?: (x: number, z: number) => boolean;
   /** 鋏の窓口が挟んでいる個体（取り除く前に鋏を空にする） */
   obj?: unknown;
 }
@@ -146,6 +150,16 @@ export const SPAWN_DEFS: SpawnDef[] = [
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
     },
   },
+  ...BOTTOM_KINDS.map((kind): SpawnDef => ({
+    id: kind, group: kind, label: `生き物：${SPECIES[kind].name}`, radius: size => BOTTOM_BODY[kind].half * size,
+    make: (c, x, _y, z, size, k) => {
+      const f = c.bottomLife.spawn(kind, x, z, size, `test-${kind}-${k}`, c.crab.heading);
+      if (!f) return null;
+      return { label: SPECIES[kind].name, pos: () => [f.x, f.y, f.z],
+        status: () => `${BOTTOM_STATES[f.state]}・向き ${(Math.round(f.heading * 180 / Math.PI) % 360 + 360) % 360}°`,
+        place: (px, pz) => c.bottomLife.place(f, px, pz), drop: () => c.bottomLife.remove(f) };
+    },
+  })),
   ...(Object.keys(FRESH_CAP).filter((k) => k !== 'case') as FreshKind[]).map((kind): SpawnDef => ({
     id: kind, label: `生き物：${SPECIES[kind].name}`, radius: () => 0.12,
     make: (c, x, _y, z) => {
@@ -291,7 +305,7 @@ export class DebugTools {
           break;
         }
       }
-      if (!hit) break;
+      if (!hit && !C.bottomLife.fish.some(f => C.bottomLife.active(f) && Math.hypot(px - f.x, pz - f.z) < r + BOTTOM_BODY[f.kind].width * f.size)) break;
     }
     return [px, pz];
   }
@@ -472,6 +486,13 @@ export class DebugTools {
       } else if (a === 'stuckcopy') void navigator.clipboard?.writeText(JSON.stringify(C.crab.stuckLog, null, 1)).then(() => C.toast('引っ掛かりの記録をコピーしました'));
       else if (a === 'stuckclear') C.crab.stuckLog.length = 0;
       else if (a === 'rterrain') confirmDo('保存せずに読み込み直し、地形（と最後の保存より後の進捗すべて）を最後の保存の状態へ戻しますか？', () => C.reloadNoSave());
+      else if (a.startsWith('move')) {
+        const s = this.spawned[Number(a.slice(4))];
+        const pt = q<HTMLInputElement>('input[value="pt"]').checked;
+        const x = pt ? num('.dbg-x', C.crab.x) : C.crab.x + Math.sin(C.crab.heading)*0.8;
+        const z = pt ? num('.dbg-z', C.crab.z) : C.crab.z + Math.cos(C.crab.heading)*0.8;
+        if (s?.place && !s.place(x,z)) C.toast('水中の底に空間がある地点を指定してください');
+      }
       else if (a.startsWith('rm')) {
         const s = this.spawned[Number(a.slice(2))];
         if (s) this.remove(s);
@@ -493,7 +514,7 @@ export class DebugTools {
     const html = this.spawned.length
       ? `<div class="db-note">生成した物 ${this.spawned.length} 個</div>` + this.spawned.map((s, i) => {
         const at = s.prop ? s.prop.p : s.critter ? [s.critter.x, s.critter.y, s.critter.z] : s.pos ? s.pos() : null;
-        return `<div class="db-bar">${s.label}${at ? `（${at[0].toFixed(1)}, ${at[2].toFixed(1)}）` : ''}${s.terrain ? '' : ` <button type="button" data-d="rm${i}" title="削除">×</button>`}</div>`;
+        return `<div class="db-bar">${s.label}${at ? `（${at[0].toFixed(1)}, ${at[2].toFixed(1)}）` : ''}${s.status ? ` ${s.status()}` : ''}${s.place ? ` <button type="button" data-d="move${i}">再配置</button>` : ''}${s.terrain ? '' : ` <button type="button" data-d="rm${i}" title="削除">×</button>`}</div>`;
       }).join('')
       : '';
     if (list.innerHTML !== html) list.innerHTML = html;
@@ -726,6 +747,9 @@ export class DebugOverlay {
 
   private life() {
     const C = this.c, L = C.life, cr = C.crab, R = 7;
+    for (const f of C.bottomLife.fish) if (C.bottomLife.active(f) && Math.hypot(f.x-cr.x,f.z-cr.z) < R) {
+      this.label([f.x, f.y + 0.15, f.z], `${SPECIES[f.kind].name}・${BOTTOM_STATES[f.state]}`);
+    }
     for (const f of L.fish) {
       if (!this.near(f.x, f.z, R) || f.eat?.gone) continue;
       this.ring(f.x, f.y, f.z, LIFE_TUNE.fleeFish, f.fear > 0.05 ? 'rgba(255,110,90,0.55)' : 'rgba(150,200,255,0.25)', 'y', 20);

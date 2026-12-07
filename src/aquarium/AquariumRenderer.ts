@@ -27,6 +27,8 @@ import type { SplatPointSet } from '../render/shared/PointSet';
 import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import type { RenderSettings } from '../settings';
 import type { AquaCamera } from './AquaCamera';
+import { BOTTOM_BODY, BOTTOM_KINDS, type BottomFishLife, type BottomKind } from './AquaBottomFish';
+import { bottomSkin } from './bottomFishModel';
 import type { AquaLife } from './AquaLife';
 import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
@@ -149,6 +151,13 @@ varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vMisc;
+#ifdef BOTTOM_FISH
+uniform sampler2D uSkin;
+varying vec3 vFin;
+varying vec3 vBody;
+varying vec3 vAxis;
+varying float vSkin;
+#endif
 #ifdef FRACTURE
 uniform vec4 uFracturePlane;
 uniform vec4 uFracturePoint;
@@ -172,7 +181,7 @@ float pppBeamLight(vec3 p) {
   return k;
 }
 #endif
-#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED)
+#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED) || defined(BOTTOM_FISH)
 ${BAYER}
 #endif
 #ifdef CUTAWAY
@@ -224,6 +233,25 @@ void main() {
 #endif
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
+#ifdef BOTTOM_FISH
+  vec2 uv = vec2(vBody.z * 0.48 + 0.5, atan(vBody.y, vBody.x + 0.000001) / 6.2831853);
+  vec4 skin = texture2D(uSkin, uv);
+  vec3 axial = vAxis - n * dot(n, vAxis);
+  vec3 tangent = axial * inversesqrt(max(dot(axial, axial), 0.00001));
+  vec2 slope = (skin.gb * 2.0 - 1.0) * vSkin;
+  n = normalize(n + slope.x * tangent + slope.y * cross(tangent, n));
+  base *= mix(1.0, 0.24 + skin.r, vSkin);
+  float rayWidth = max(fwidth(vFin.x), 0.015);
+  if (vFin.z > 0.5) {
+    float line = abs(fract(vFin.x + 0.5) - 0.5);
+    float ray = (1.0 - smoothstep(0.025, 0.075 + min(rayWidth, 0.16), line))
+      * (1.0 - smoothstep(0.15, 0.65, rayWidth));
+    base *= 0.96 - 0.32 * ray;
+    // Screen-door transmission keeps membranes in the existing opaque instanced pass.
+    float coverage = mix(0.98, 0.82 + 0.16 * ray, vFin.y);
+    if (bayer4(gl_FragCoord.xy) > coverage) discard;
+  }
+#endif
 #ifdef FRACTURE
   vec3 fp = vFracturePosition;
   vec3 aa = fwidth(fp);
@@ -262,6 +290,14 @@ void main() {
   base *= 1.0 + q * 0.13 * vMisc.y * detail;
   vec4 wp = vec4(vWorld, 1.0);
   vec3 c = pppWorldLit(vec3(0.0), wp, n, base, 0.0, vMisc.x);
+#ifdef BOTTOM_FISH
+  vec3 h = normalize(uSunDir + normalize(cameraPosition - vWorld));
+  float facing = clamp(dot(n, normalize(cameraPosition - vWorld)), 0.0, 1.0);
+  float wet = 1.0 - skin.a;
+  float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
+  c += uSunColor * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
+  c += vFin.z * base * uSunColor * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
+#endif
 #ifdef USE_BEAMS
   c += base * vec3(1.0, 0.94, 0.78) * pppBeamLight(vWorld) * 0.95 * max(dot(n, -uBeamD[0].xyz), 0.3);
 #endif
@@ -289,6 +325,13 @@ const creatureVertex = /* glsl */ `
 attribute vec3 aColor;
 attribute vec2 aMisc;
 attribute vec2 iAnim;
+#ifdef BOTTOM_FISH
+uniform vec3 uBody;
+varying vec3 vFin;
+varying vec3 vBody;
+varying vec3 vAxis;
+varying float vSkin;
+#endif
 #ifdef REGEN
 // プラナリアの再生：x = 失った側（1 = 頭・−1 = 尾・0 = 全身）、y = 再生の進み（0..1）
 attribute vec2 iRegen;
@@ -314,7 +357,23 @@ void main() {
     p.z += iTug.x * (1.0 - stair);
   }
 #endif
-#if defined(SNAIL)
+#if defined(BOTTOM_FISH)
+  vBody = position / uBody;
+  vSkin = step(0.9, aMisc.x);
+  bool fin = aMisc.x > 0.6 && aMisc.x < 0.8;
+  vFin = fin ? vec3(aColor.r * aColor.b * 255.0, aColor.g, 1.0) : vec3(0.0);
+  bool loach = uBody.z < 0.4;
+  float weight = loach ? (0.07 + 0.93 * tail) : (0.015 + tail * tail);
+  float wave = iAnim.x + vBody.z * (loach ? 4.8 : 2.9);
+  float amp = weight * uBody.z * (loach ? 0.22 : 0.15) * iAnim.y;
+  p.x += sin(wave) * amp;
+  float bend = cos(wave) * amp * (loach ? 4.8 : 2.9) / uBody.z;
+  n.z -= bend * n.x;
+  vAxis = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(bend, 0.0, 1.0));
+  float probe = (1.0 - vSkin - vFin.z) * aMisc.x * uBody.x;
+  p.x += probe * 0.55 * sin(iAnim.x * 0.65 + sign(p.x));
+  p.y += probe * 0.42 * cos(iAnim.x * 0.53 + sign(p.x));
+#elif defined(SNAIL)
   // カワニナ：柔らかい体（aMisc.x = 1）を殻の口へ引っ込める（iAnim.y = 出ている量）。触角はゆっくり揺れる
   float inn = aMisc.x * (1.0 - iAnim.y);
   p = mix(p, vec3(0.0, 0.035, 0.02), inn * 0.95);
@@ -375,6 +434,9 @@ void main() {
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   vColor = aColor;
+#ifdef BOTTOM_FISH
+  if (fin) vColor = loach ? vec3(0.59,0.54,0.40) : vec3(0.42,0.47,0.43);
+#endif
 #ifdef REGEN
   vColor = mix(vColor, vec3(0.7, 0.62, 0.53), rg * 0.7);
   // 眼点（aMisc.x = 2）：頭の再生が 6 割を越えるまで出ない
@@ -644,6 +706,8 @@ export class AquariumRenderer {
   private readonly v4 = new THREE.Vector3();
   private readonly s4 = new THREE.Vector3(1, 1, 1);
   private readonly life: AquaLife;
+  private readonly bottomLife: BottomFishLife;
+  private readonly bottomMeshes = new Map<BottomKind, THREE.InstancedMesh>();
   private bubbleMat!: THREE.ShaderMaterial;
   private mouthT = 2;
   private fallSprayT = 0;
@@ -815,7 +879,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
   ) {
     this.bonesU = { value: rig.bones };
@@ -897,6 +961,17 @@ export class AquariumRenderer {
 
     // 探索の要素：光る石・小さな生き物
     this.life = explore.life;
+    this.bottomLife = explore.bottomLife;
+    for (const kind of BOTTOM_KINDS) {
+      const b = BOTTOM_BODY[kind];
+      const cap = this.bottomLife.fish.filter(f => f.kind === kind).length + DEBUG_EXTRA;
+      const mesh = this.creatureMesh(explore.bottomMeshes[kind], cap, false, { BOTTOM_FISH: '' });
+      const mat = mesh.material as THREE.ShaderMaterial;
+      mat.uniforms.uSkin = { value: bottomSkin(kind) };
+      mat.uniforms.uBody = { value: new THREE.Vector3(b.width, b.height, b.half) };
+      mesh.count = 0;
+      this.bottomMeshes.set(kind, mesh);
+    }
     const glow = new THREE.Mesh(triGeometry(explore.glowMesh), new THREE.ShaderMaterial({ uniforms: { ...this.uniforms }, defines: { PPP_WATER: '' }, vertexShader: meshVertex, fragmentShader: glowFragment }));
     glow.frustumCulled = false;
     this.meshScene.add(glow);
@@ -1232,6 +1307,20 @@ export class AquariumRenderer {
 
   /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
   private updateCreatures(crab: CrabController) {
+    for (const [kind, mesh] of this.bottomMeshes) {
+      const anim = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
+      let count = 0;
+      for (const f of this.bottomLife.fish) {
+        if (f.kind !== kind || !this.bottomLife.active(f)) continue;
+        this.e4.set(-f.pitch, f.heading, 0, 'YXZ');
+        this.q4.setFromEuler(this.e4);
+        this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(f.size));
+        mesh.setMatrixAt(count, this.m4);
+        anim.setXY(count++, f.phase, f.activity);
+      }
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = anim.needsUpdate = true;
+    }
     const L = this.life;
     this.fishMesh.count = Math.min(L.fish.length, this.fishMesh.instanceMatrix.count);
     this.shrimpMesh.count = Math.min(L.shrimp.length, this.shrimpMesh.instanceMatrix.count);
