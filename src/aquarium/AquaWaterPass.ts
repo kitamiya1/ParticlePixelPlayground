@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { postVertex } from '../render/shaders';
 import type { PixelPipeline } from '../render/PixelPipeline';
+import { SWIM_WAVE_SLOTS } from './SwimmerSurface';
 import { waterDetail } from './aquaShaders';
 import { LOOK } from './AquaLook';
 
@@ -26,7 +27,7 @@ export class AquaWaterPass {
     });
     const post = p.post.uniforms;
     this.material = new THREE.ShaderMaterial({
-      defines: { WATER_VOLUMES: volumes.length },
+      defines: { WATER_VOLUMES: volumes.length, SWIM_WAVES: SWIM_WAVE_SLOTS },
       vertexShader: postVertex,
       fragmentShader: waterComposite,
       depthTest: false,
@@ -47,6 +48,8 @@ export class AquaWaterPass {
         uDrain: surfaceParams('uDrain', new THREE.Vector3()),
         uFall: surfaceParams('uFall', new THREE.Vector3()),
         uFallFx: surfaceParams('uFallFx', new THREE.Vector2()),
+        uSwimWave: volumes[0].surface.material.uniforms.uSwimWave,
+        uSwimShape: volumes[0].surface.material.uniforms.uSwimShape,
         uRipple: surfaceParams('uRipple', new THREE.Vector4(0, 0, -10, 0)),
         uRipple2: surfaceParams('uRipple2', new THREE.Vector4(0, 0, -10, 0)),
         uAir: surfaceParams('uAir', new THREE.Vector4()),
@@ -234,7 +237,7 @@ void main() {
     // 目の直前で反射・屈折を弱める。近クリップ面で交差そのものは切らない。
     float coverage = smoothstep(0.0, clamp(uClip.x, 0.16, 0.25), nearest) * smoothstep(0.0, 0.045, end - nearest);
     bool exiting = ray.dir.y > 0.0;
-    WaterDetail detail = waterDetail(p, uMax[i].y, uRipple[i], uRipple2[i], uFall[i], uFallFx[i], uAir[i]);
+    WaterDetail detail = waterDetail(p, uMax[i].y, uRipple[i], uRipple2[i], uFall[i], uFallFx[i], uAir[i], i==0);
     vec3 n = exiting ? -detail.normal : detail.normal;
     // 波の法線が接線を越える画素では平面の法線へ戻して、裏向きの屈折を防ぐ。
     n = normalize(mix(vec3(0, exiting ? -1.0 : 1.0, 0), n, smoothstep(0.0, 0.12, -dot(ray.dir, n))));

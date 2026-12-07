@@ -46,7 +46,7 @@ void main() {
 #else
   bool below = cameraPosition.y < uWaterY;
 #endif
-  WaterDetail detail = waterDetail(vWorld, uWaterY, uRipple, uRipple2, uFall, uFallFx, uAir);
+  WaterDetail detail = waterDetail(vWorld, uWaterY, uRipple, uRipple2, uFall, uFallFx, uAir, true);
   vec3 n = detail.normal;
   float shimmer = detail.shimmer;
   float foam = detail.foam;
@@ -106,9 +106,38 @@ float ring(vec2 p, vec4 r, float t) {
   float front = age * 1.6;
   return sin((d - front) * 14.0) * exp(-abs(d - front) * 4.0) * exp(-age * 1.4) * r.w;
 }
-WaterDetail waterDetail(vec3 vWorld, float level, vec4 uRipple, vec4 uRipple2, vec3 uFall, vec2 uFallFx, vec4 uAir) {
+#ifdef SWIM_WAVES
+uniform vec4 uSwimWave[SWIM_WAVES]; // source XZ, birth, amplitude
+uniform vec3 uSwimShape[SWIM_WAVES]; // forward XZ; signed scale (wake < 0)
+float swimmerRipples(vec2 point) {
+  float sum=0.;
+  for(int j=0;j<SWIM_WAVES;j++) {
+    vec4 w=uSwimWave[j];
+    float age=uTime-w.z;
+    if(age<0. || age>1.45 || w.w<=0.) continue;
+    vec3 shape=uSwimShape[j];
+    vec2 q=(point-w.xy)/max(.35,abs(shape.z));
+    if(dot(q,q)>3.3) continue;
+    if(shape.z>0.) {
+      sum+=ring(q,vec4(0.,0.,w.z,w.w),uTime);
+    } else {
+      // Two diverging crests behind the last position of the moving body.
+      float aft=-dot(q,shape.xy), side=abs(dot(q,vec2(shape.y,-shape.x)));
+      float crest=side-(.055+.37*aft+.20*age);
+      float envelope=smoothstep(-.08,.06,aft)*(1.-smoothstep(.15,.65+age*.35,aft));
+      sum+=w.w*envelope*exp(-abs(crest)*14.-age*2.)*cos(crest*31.);
+    }
+  }
+  return sum;
+}
+#endif
+WaterDetail waterDetail(vec3 vWorld, float level, vec4 uRipple, vec4 uRipple2, vec3 uFall, vec2 uFallFx, vec4 uAir, bool swimmers) {
   vec2 g = waveGrad(vWorld.xz, uTime) * uWaveAmp;
   float rp = ring(vWorld.xz, uRipple, uTime) + ring(vWorld.xz, uRipple2, uTime);
+#ifdef SWIM_WAVES
+  float crests=swimmers?swimmerRipples(vWorld.xz):0.;
+  rp+=crests;
+#endif
   // カニが水面近くを動くと小さな波紋
   float cd = length(vWorld.xz - uCharPos.xz);
   rp += sin(cd * 16.0 - uTime * 7.0) * exp(-cd * 3.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, abs(uCharPos.y + 0.24 - level)));
@@ -144,6 +173,9 @@ WaterDetail waterDetail(vec3 vWorld, float level, vec4 uRipple, vec4 uRipple2, v
     float sp = fract(sin(dot(floor(vWorld.xz * 26.0) + floor(uTime * 9.0) * vec2(3.1, 7.7), vec2(12.9898, 78.233))) * 43758.5453);
     foam = max(foam, step(1.0 - 0.35 * min(uAir.w, 1.5), sp) * (1.0 - smoothstep(0.0, uAir.z * 0.6, ad)) * 0.8);
   }
+#ifdef SWIM_WAVES
+  foam=max(foam,.36*smoothstep(.04,.60,crests));
+#endif
   return WaterDetail(n, shimmer, foam);
 }
 float drainStreak(vec2 dq, float dr, float radius) {

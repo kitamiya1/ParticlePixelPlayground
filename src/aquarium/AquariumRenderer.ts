@@ -28,8 +28,10 @@ import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import type { RenderSettings } from '../settings';
 import type { AquaCamera } from './AquaCamera';
 import { BOTTOM_BODY, BOTTOM_KINDS, type BottomFishLife, type BottomKind } from './AquaBottomFish';
+import { STROKE_TUNE } from './FrogStroke';
+import { SWIM_WAVE_SLOTS, type SwimmerSurfaceEvent } from './SwimmerSurface';
 import { frogSkin } from './frogModel';
-import { FROG_BODY, type FrogLife } from './AquaFrog';
+import { FROG_BODY, type Frog, type FrogLife } from './AquaFrog';
 import type { Newt } from './AquaNewt';
 import { newtSkin } from './newtModel';
 import { NEWT_BODY, type NewtLife } from './AquaNewt';
@@ -379,6 +381,41 @@ varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vMisc;
+#ifdef FROG
+attribute vec4 iFrogPose; // relaxation, extension, forefoot reach, trailing forearms
+// Rotate local +Z towards +X, then lower the limb. Work on one side and mirror at the end.
+mat3 frogJoint(float sweep, float down, float drop) {
+  float c=cos(sweep), s=sin(sweep), v=cos(down), w=sin(down), a=cos(drop), b=sin(drop);
+  return mat3(a,-b,0.,b,a,0.,0.,0.,1.) * mat3(1.,0.,0.,0.,v,w,0.,-w,v) * mat3(c,0.,-s,0.,1.,0.,s,0.,c);
+}
+void frogLimb(inout vec3 p,inout vec3 n,float group,float weight) {
+  float side=sign(p.x), relax=iFrogPose.x, ext=iFrogPose.y, reach=iFrogPose.z, trail=iFrogPose.w;
+  p.x*=side; n.x*=side;
+  vec3 root, joint, end;
+  mat3 upper, lower;
+  if(group>.5) {
+    root=vec3(.077,-.012,-.119); joint=vec3(.158,-.026,-.004); end=vec3(.153,-.061,-.177);
+    upper=frogJoint(2.40*ext+.18*relax, .66*relax*(1.-ext), .18*relax);
+    lower=frogJoint(.24*ext, -.75*relax*(1.-ext), 0.);
+  } else {
+    root=vec3(.086,-.003,.069); joint=vec3(.145,-.039,.029); end=vec3(.135,-.074,.126);
+    upper=frogJoint(-.75*trail-.38*reach, -.24*relax, .68*relax);
+    lower=frogJoint(.22*relax, 1.22*relax+.95*trail-.66*reach, .18*relax);
+  }
+  vec3 elbow=root+upper*(joint-root);
+  float blend=smoothstep(group>.5?.38:.32,group>.5?.58:.53,weight);
+  vec3 pos=mix(root+upper*(p-root),elbow+lower*(p-joint),blend);
+  vec3 norm=mix(upper*n,lower*n,blend);
+  if(group>.5 && weight>.72) {
+    vec3 ankle=elbow+lower*(end-joint);
+    mat3 paddle=frogJoint(2.64*ext+.45*relax,.65*relax*(1.-ext),.26*ext);
+    float heel=smoothstep(.72,.94,weight);
+    pos=mix(pos,ankle+paddle*(p-end),heel);
+    norm=mix(norm,paddle*n,heel);
+  }
+  p=pos; n=normalize(norm); p.x*=side; n.x*=side;
+}
+#endif
 void main() {
   vec3 p = position, n = normal;
   float tail = aMisc.y;
@@ -398,24 +435,8 @@ void main() {
   vSkin = aMisc.x > .9 ? 1.0 : (abs(aMisc.x-.65)<.02 ? .46 : 0.0);
   vFin = vec3(0.);
   vAxis = normalize(mat3(modelMatrix)*mat3(instanceMatrix)*vec3(0.,0.,1.));
-  float extension = max(0.,iAnim.y)*smoothstep(-.42,.86,sin(iAnim.x));
-  if(abs(aMisc.x-.65)<.02 || abs(aMisc.x-.55)<.02) {
-    float w=aMisc.y;
-    if(aMisc.x<.60) {
-      // The paddle sweeps outwards from the ankle, then trails the extended shank.
-      vec2 ankle=vec2(sign(p.x)*.153,-.177);
-      float angle=sign(p.x)*extension*2.56, c=cos(angle), s=sin(angle);
-      mat2 turn=mat2(c,-s,s,c);
-      p.xz=ankle+turn*(p.xz-ankle);
-      n.xz=turn*n.xz;
-      w=.82;
-    }
-    p.z -= extension*(.31*w + .05*sin(w*3.14159));
-    p.x -= sign(p.x)*extension*.055*w;
-    p.y += extension*.025*w;
-  } else if(abs(aMisc.x-.35)<.02) {
-    p.z -= .058*extension*aMisc.y;
-    p.y += .018*extension*aMisc.y;
+  if(abs(aMisc.x-.65)<.02 || abs(aMisc.x-.55)<.02 || abs(aMisc.x-.35)<.02) {
+    frogLimb(p,n,aMisc.x,aMisc.y);
   } else if(abs(aMisc.x-.8)<.02) {
     float vocal = iAnim.y < -1.5 && iAnim.y > -2.5 ? sin(.5*iAnim.x)*(.90+.10*cos(5.*iAnim.x)) : 0.;
     float throat = .0035*(1.+sin(iAnim.x)) + .047*max(0.,vocal);
@@ -811,6 +832,9 @@ export class AquariumRenderer {
   private fallMesh: THREE.Mesh | null = null;
   private fallBuiltW = -1;
   private rippleSlot = 0;
+  private swimmerSlot = 0;
+  private frogDraw = new WeakMap<Frog, { x:number; y:number; z:number; heading:number; pitch:number;
+    relax:number; extend:number; reach:number; trail:number; afloat:number }>();
   private readonly zero = new THREE.Vector2();
   readonly stats = { tris: 0, surfels: 0, bubbles: 0, passes: 0 };
   /**
@@ -1208,10 +1232,13 @@ export class AquariumRenderer {
     this.fxObjs.halos = halos;
     const wf = world.waterfall;
     this.waterMat = new THREE.ShaderMaterial({
+      defines: { SWIM_WAVES: SWIM_WAVE_SLOTS },
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
       uniforms: {
         uTime: u.uTime, uSunDir: u.uSunDir, uWaterY: u.uWaterY, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp,
+        uSwimWave: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector4(0,0,-10,0)) },
+        uSwimShape: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector3()) },
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
         uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], 0.8) },
         // 滝の着水点の波紋・乱れの強さと、泡の広がり（AquaFall の FALL_TUNE。0 なら従来どおり）
@@ -1287,6 +1314,8 @@ export class AquariumRenderer {
     const capacity = natural + DEBUG_EXTRA;
     const mesh = this.creatureMesh(base, capacity, false, { BOTTOM_FISH: '', [species]: '' });
     mesh.geometry.setAttribute('iMarking', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
+    if(species==='FROG') mesh.geometry.setAttribute('iFrogPose',
+      new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage));
     const mat = mesh.material as THREE.ShaderMaterial;
     mat.uniforms.uSkin = { value: skin };
     mat.uniforms.uBody = { value: new THREE.Vector3(body.width,body.height,body.half) };
@@ -1415,14 +1444,18 @@ export class AquariumRenderer {
   }
 
   private updateAmphibians<T extends Pick<Newt,'x'|'y'|'z'|'pitch'|'heading'|'held'|'phase'|'size'|'activity'|'marking'>>(
-    life: { animals: T[]; active(f:T): boolean }, mesh: THREE.InstancedMesh) {
+    life: { animals: T[]; active(f:T): boolean }, mesh: THREE.InstancedMesh,
+    pose?: (f:T,index:number)=>void) {
     const markings = mesh.geometry.getAttribute('iMarking') as THREE.InstancedBufferAttribute;
     const gait = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     let drawn = 0;
     for (const f of life.animals) {
       if (!life.active(f)) continue;
-      this.e4.set(-f.pitch, f.heading, f.held ? Math.sin(f.phase) * .48 : 0, 'YXZ');
-      this.m4.compose(this.v4.set(f.x,f.y,f.z), this.q4.setFromEuler(this.e4), this.s4.setScalar(f.size));
+      if(pose) pose(f,drawn);
+      else {
+        this.e4.set(-f.pitch, f.heading, f.held ? Math.sin(f.phase) * .48 : 0, 'YXZ');
+        this.m4.compose(this.v4.set(f.x,f.y,f.z), this.q4.setFromEuler(this.e4), this.s4.setScalar(f.size));
+      }
       mesh.setMatrixAt(drawn,this.m4);
       markings.setX(drawn,f.marking); gait.setXY(drawn++,f.phase,f.activity);
     }
@@ -1430,9 +1463,40 @@ export class AquariumRenderer {
     mesh.instanceMatrix.needsUpdate = markings.needsUpdate = gait.needsUpdate = true;
   }
 
-  private updateCreatures(crab: CrabController) {
+  private updateFrogs(dt:number,time:number) {
+    const pose=this.frogMesh.geometry.getAttribute('iFrogPose') as THREE.InstancedBufferAttribute;
+    const follow=1-Math.exp(-dt*19), joint=1-Math.exp(-dt*16);
+    this.updateAmphibians(this.frogs,this.frogMesh,(f,i)=>{
+      let d=this.frogDraw.get(f);
+      if(!d || Math.hypot(f.x-d.x,f.y-d.y,f.z-d.z)>f.size) {
+        d={x:f.x,y:f.y,z:f.z,heading:f.heading,pitch:f.pitch,relax:f.relax,extend:f.extend,
+          reach:f.reach,trail:f.trail,afloat:f.afloat};
+        this.frogDraw.set(f,d);
+      }
+      const position=f.held?1:follow;
+      d.x+=(f.x-d.x)*position; d.y+=(f.y-d.y)*position; d.z+=(f.z-d.z)*position;
+      d.heading+=Math.atan2(Math.sin(f.heading-d.heading),Math.cos(f.heading-d.heading))*follow;
+      const pitch=f.pitch*(1-f.afloat)+(.18*STROKE_TUNE.floatPose)*f.afloat;
+      d.pitch+=(pitch-.24*f.plunge-d.pitch)*follow;
+      d.relax+=((f.held?.3:f.relax*STROKE_TUNE.floatPose)-d.relax)*joint;
+      d.extend+=((f.held?.48+.45*Math.sin(f.phase):f.extend)-d.extend)*joint;
+      d.reach+=(f.reach-d.reach)*joint; d.trail+=(f.trail-d.trail)*joint;
+      d.afloat+=((f.held?0:f.afloat)-d.afloat)*joint;
+      // Same two long waves as waterDetail.waveGrad. The body follows the swell while the nostrils stay clear.
+      const w1=(.9*d.x+.4*d.z)*1.3+time*1.1, w2=(-.5*d.x+.8*d.z)*2.1+time*1.6;
+      const wave=d.afloat*STROKE_TUNE.bob*Math.min(1.5,this.uniforms.uWaveAmp.value);
+      const heave=wave*f.size*(.009*Math.sin(w1)+.005*Math.sin(w2));
+      const roll=f.held?.48*Math.sin(f.phase):wave*.048*Math.cos(w2);
+      this.e4.set(-d.pitch-wave*.035*Math.cos(w1),d.heading,roll,'YXZ');
+      this.m4.compose(this.v4.set(d.x,d.y+heave,d.z),this.q4.setFromEuler(this.e4),this.s4.setScalar(f.size));
+      pose.setXYZW(i,d.relax,d.extend,d.reach,d.trail);
+    });
+    pose.needsUpdate=true;
+  }
+
+  private updateCreatures(crab: CrabController, dt:number, time:number) {
     this.updateAmphibians(this.newts,this.newtMesh);
-    this.updateAmphibians(this.frogs,this.frogMesh);
+    this.updateFrogs(dt,time);
     for (const [kind, mesh] of this.bottomMeshes) {
       const anim = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       let count = 0;
@@ -1959,13 +2023,29 @@ export class AquariumRenderer {
     u.value.set(x, z, time, power);
   }
 
+  swimmerSurface(e:SwimmerSurfaceEvent) {
+    const time=this.uniforms.uTime.value;
+    if(e.kind==='entry') {
+      this.waterCrossing(e.x,e.level,e.z,e.power,true,time,.44*e.size,0);
+    }
+    const power=e.power*(e.waveGain??1);
+    if(power<=.02) return;
+    const radius=e.size*Math.min(1.55,.50+.52*Math.sqrt(power))*(e.kind==='entry'?1.35:1);
+    const i=this.swimmerSlot++ % SWIM_WAVE_SLOTS, u=this.waterMat.uniforms;
+    u.uSwimWave.value[i].set(e.x,e.z,time,power);
+    u.uSwimShape.value[i].set(Math.sin(e.heading),Math.cos(e.heading),e.kind==='wake'?-radius:radius);
+  }
+
+  private waterCrossing(x:number,y:number,z:number,power:number,enter:boolean,time:number,scale=1,rippleGain=1) {
+    if(Math.abs(y-TANK.waterY)<.01 && rippleGain>0) this.ripple(x,z,(.6+power)*scale*rippleGain,time);
+    this.spawn(1,x,y+.05*scale,z,Math.round((6+power*14)*scale),.2*scale,.05*scale,(2.6+power*2)*Math.sqrt(scale));
+    if(enter) this.spawn(0,x,y-.3*scale,z,Math.round((8+power*12)*scale),.3*scale,.045*scale,1.2);
+  }
+
   private handleEvents(events: CrabEvent[], crab: CrabController, time: number) {
     for (const e of events) {
       if (e.kind === 'enterWater' || e.kind === 'exitWater') {
-        // 波紋は水槽の水面だけ（濾過槽の水面はしぶきと泡）
-        if (Math.abs(e.y - TANK.waterY) < 0.01) this.ripple(e.x, e.z, 0.6 + e.power, time);
-        this.spawn(1, e.x, e.y + 0.05, e.z, Math.round(6 + e.power * 14), 0.2, 0.05, 2.6 + e.power * 2);
-        if (e.kind === 'enterWater') this.spawn(0, e.x, e.y - 0.3, e.z, Math.round(8 + e.power * 12), 0.3, 0.045, 1.2);
+        this.waterCrossing(e.x,e.y,e.z,e.power,e.kind==='enterWater',time);
       } else if (e.kind === 'swimStart') {
         this.spawn(0, e.x, e.y + 0.2, e.z, 8, 0.25, 0.04, 1.0);
       } else if (e.kind === 'stroke') {
@@ -2123,7 +2203,7 @@ export class AquariumRenderer {
 
     this.handleEvents(crab.drainEvents(), crab, time);
     this.updateBubbles(dt, crab);
-    this.updateCreatures(crab);
+    this.updateCreatures(crab,dt,time);
     this.worms?.update(time);
     this.digFx.update(dt, crab);
     {

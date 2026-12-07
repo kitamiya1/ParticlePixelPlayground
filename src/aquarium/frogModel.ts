@@ -52,9 +52,9 @@ export function buildFrog(coarse = false) {
     // Folded thigh runs forwards; the narrower shank doubles back to the ankle.
     const hip=at(.077,-.012,-.119), knee=at(.158,-.026,-.004), ankle=at(.153,-.061,-.177);
     const foot=at(.188,-.076,-.086);
-    tube([hip,at(.13,-.013,-.068),knee], [.034,.054,.033],.65,[0,.26,.48],olive,facets);
-    tube([knee,at(.161,-.035,-.088),ankle],[.033,.034,.018],.65,[.48,.58,.82],ochre,facets);
-    tube([ankle,foot],[.018,.014],.55,[.82,1],ochre,facets);
+    // Continuous joint rings keep the folded knee and heel closed throughout the stroke.
+    tube([at(.057,-.012,-.11),hip,at(.13,-.013,-.068),knee,at(.161,-.035,-.088),ankle,foot],
+      [.013,.034,.054,.034,.032,.018,.014],.65,[0,0,.26,.48,.58,.82,1],olive,facets);
     const toes: V3[]=[];
     for (let j=0;j<5;j++) {
       const tip=at(.159+j*.016,-.081,-.041+.034*Math.sin(j*.78));
@@ -62,8 +62,10 @@ export function buildFrog(coarse = false) {
       toes.push(tip);
     }
     for (let j=1;j<toes.length;j++) {
-      const web=(p:V3,k:number)=>mb.vertex(...(p.map((v,i)=>foot[i]+k*(v-foot[i])) as V3),0,1,0,...ochre,.55,1);
-      mb.tri(web(foot,1),web(toes[j-1],.80),web(toes[j],.80),0,1,0);
+      for(const normalY of [1,-1]) {
+        const web=(p:V3,k:number)=>mb.vertex(...(p.map((v,i)=>foot[i]+k*(v-foot[i])) as V3),0,normalY,0,...ochre,.55,1);
+        mb.tri(web(foot,1),web(toes[j-1],.80),web(toes[j],.80),0,normalY,0);
+      }
     }
     const hand=at(.135,-.074,.126);
     tube([at(.086,-.003,.069),at(.145,-.039,.029),hand],[.027,.021,.011],.35,[0,.42,1],ochre,facets);
