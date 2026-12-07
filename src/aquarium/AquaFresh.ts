@@ -25,10 +25,10 @@ import { bodyMotion, bodyPose, poseChanged } from './AquaFieldBodies';
 
 import { clamp, lerp, mulberry32, smoothstep, type Rng } from '../core/math';
 import type { DevParams } from '../dev/DevParams';
-import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
+import { clawSpring, GRIP_FORCE, stepPreySpring, type GrabCreature, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
 import type { Eaten } from './AquaLife';
 import { BurrowTug, scaleTug, type TugSpec } from './AquaTug';
-import { CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 
@@ -227,7 +227,7 @@ function caddisSpec(): TugSpec {
   const give = clamp(T.caddisGive, 0.3, 0.97);
   // （中盤の終わりは give の 8 割より先にしない：段階の順を保つ）
   const stages = S.stages.map((st, i) => (i === 1 ? { ...st, until: Math.min(st.until, give * 0.8) } : { ...st }));
-  return scaleTug({ ...S, extLen: Math.max(0.02, T.caddisPull), give, hold: S.hold.map((h) => h * T.caddisHold) as [number, number, number, number], stages }, CREATURE_SIZE.caddis);
+  return scaleTug({ ...S, extLen: Math.max(0.02, T.caddisPull), give, hold: S.hold.map((h) => h * T.caddisHold) as [number, number, number, number], stages }, CREATURE_SIZE.caddis, preyPhysicsSize('caddis'));
 }
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1227,12 +1227,12 @@ export class FreshLife {
 
 // ---------------- 鋏で挟む（左右の鋏に 1 つずつ） ----------------
 
-/** 種類ごとの、挟まれたときの重さ・握られる力（これを越えて暴れると逃げる）・暴れる強さと間隔 */
-const HELD: Record<FreshKind, { name: string; mass: number; grip: number; every: readonly [number, number]; kickT: number }> = {
-  caddis: { name: SPECIES.caddis.name, mass: 0.04, grip: GRIP_FORCE * 0.6, every: [0.6, 1.2], kickT: 0.1 },
-  mayfly: { name: SPECIES.mayfly.name, mass: 0.04, grip: GRIP_FORCE * 0.45, every: [0.3, 0.7], kickT: 0.08 },
-  snail: { name: SPECIES.snail.name, mass: 0.12, grip: GRIP_FORCE * 0.9, every: [9, 9], kickT: 0 },
-  planaria: { name: SPECIES.planaria.name, mass: 0.04, grip: GRIP_FORCE * 0.5, every: [0.5, 1.1], kickT: 0.25 },
+/** 挟む部位の幅、質量、握る力の上限、暴れる間隔と長さ。 */
+const HELD: Record<FreshKind, { name: string; width: number; mass: number; grip: number; every: readonly [number, number]; kickT: number }> = {
+  caddis: { name: SPECIES.caddis.name, width: 0.034, mass: 0.04, grip: GRIP_FORCE * 0.6, every: [0.6, 1.2], kickT: 0.1 },
+  mayfly: { name: SPECIES.mayfly.name, width: 0.025, mass: 0.04, grip: GRIP_FORCE * 0.45, every: [0.3, 0.7], kickT: 0.08 },
+  snail: { name: SPECIES.snail.name, width: 0.024, mass: 0.12, grip: GRIP_FORCE * 0.9, every: [9, 9], kickT: 0 },
+  planaria: { name: SPECIES.planaria.name, width: 0.012, mass: 0.04, grip: GRIP_FORCE * 0.5, every: [0.5, 1.1], kickT: 0.25 },
 };
 
 const kickOf = (k: FreshKind) => (k === 'caddis' ? FRESH_TUNE.caddisKick : k === 'mayfly' ? FRESH_TUNE.mayflyKick : k === 'planaria' ? FRESH_TUNE.planKick : 0);
@@ -1251,7 +1251,7 @@ export class FreshGrab implements GrabCreature {
   held: Critter | null = null;
   /** 巣から引き抜いている間（トビケラ） */
   private tug: BurrowTug | null = null;
-  /** 面に付いたカワニナを剥がしている間（付いていた所） */
+  /** 面に付いたカワニナを剥がしている間の、殻を挟んでいる点 */
   private anchor: V3 | null = null;
   private readonly v: V3 = [0, 0, 0];
   private readonly kd: V3 = [0, 0, 0];
@@ -1279,6 +1279,11 @@ export class FreshGrab implements GrabCreature {
     return c?.kind === 'snail' ? 'shell' : 'soft';
   }
 
+  thick(): number {
+    const c = this.held ?? this.cand;
+    return c ? HELD[c.kind].width * CREATURE_SIZE[c.kind] * c.size : 0.04;
+  }
+
   /** 巣の中・面に付いたまま（食べられない：踏ん張っている） */
   get anchored(): boolean {
     return !!this.tug || !!this.anchor;
@@ -1295,14 +1300,16 @@ export class FreshGrab implements GrabCreature {
     return true;
   }
 
-  /** 挟む所（巣の中の幼虫は頭） */
+  /** 挟む所（トビケラは頭、カワニナは殻の細い側）。 */
   private point(c: Critter): V3 {
     if (c.kind === 'caddis' && c.home && c.state === 'case') {
-      const cs = c.home, k = (CASE_HALF + 0.015 * c.out) * CREATURE_SIZE.caddis;
-      return [cs.c[0] + cs.axis[0] * k, cs.c[1] + cs.axis[1] * k, cs.c[2] + cs.axis[2] * k];
+      const m = this.sys.mouth(c.home), k = CADDIS_TUG.peekLen * CREATURE_SIZE.caddis;
+      return [m[0] + c.home.axis[0] * k, m[1] + c.home.axis[1] * k, m[2] + c.home.axis[2] * k];
     }
-    const lift = c.kind === 'snail' ? 0.05 : 0.015;
-    return [c.x + c.n[0] * lift, c.y + c.n[1] * lift, c.z + c.n[2] * lift];
+    const size = CREATURE_SIZE[c.kind] * c.size;
+    const lift = (c.kind === 'snail' ? 0.074 : c.kind === 'caddis' ? 0.004 : 0.015) * size;
+    const along = (c.kind === 'snail' ? -0.128 : c.kind === 'caddis' ? 0.047 : 0) * size;
+    return [c.x + c.n[0] * lift + c.f[0] * along, c.y + c.n[1] * lift + c.f[1] * along, c.z + c.n[2] * lift + c.f[2] * along];
   }
 
   nearest(from: readonly number[]): { p: V3; d: number } | null {
@@ -1332,7 +1339,17 @@ export class FreshGrab implements GrabCreature {
     return this.p;
   }
 
-  aim(_at: readonly number[]) {}
+  aim(at: readonly number[]) {
+    // 到達判定の nearest が別の個体を調べても、選ばれた点の個体を挟む。
+    for (const c of this.sys.all()) {
+      if (!this.sys.active(c) || this.sys.caught.has(c) || c.eat?.gone || c.state === 'hidden') continue;
+      const p = this.point(c);
+      if (!p.every((v, i) => v === at[i])) continue;
+      this.cand = c;
+      this.name = HELD[c.kind].name;
+      return;
+    }
+  }
 
   onGrab() {
     const c = this.cand;
@@ -1362,7 +1379,7 @@ export class FreshGrab implements GrabCreature {
       this.grip = spec.grip;
     } else if (c.kind === 'snail' && (c.state === 'crawl' || c.state === 'hide') && this.sys.onSurface(c)) {
       // 面に付いている（付ける面が本当にある時だけ）：殻に引っ込み、剥がすまで動かない
-      this.anchor = [c.x, c.y, c.z];
+      this.anchor = this.point(c);
       c.peel = 0;
       c.out = 0;
       this.grip = GRIP_FORCE * 0.95;
@@ -1411,13 +1428,19 @@ export class FreshGrab implements GrabCreature {
     this.tt += dt;
     if (this.tug) {
       const T = this.tug;
+      if (c.home) T.mouth.splice(0, 3, ...this.sys.mouth(c.home));
       const r = T.stepHeld(dt, a0, a1);
       this.syncTug(c);
       if (r.done) {
         // スポッ：抜けた幼虫は鋏に挟まれたまま（巣は空のまま残る）。たまっていた張りが一気に抜け、幼虫は勢いで鋏の側へ飛ぶ
         // （鋏がばねで受け止めて小さく反動する）。しばらく激しく身をよじる
+        const contact = T.gripPoint();
         this.tug = null;
         this.sys.popLarva(c, T.dir);
+        const head = this.point(c);
+        c.x += contact[0] - head[0];
+        c.y += contact[1] - head[1];
+        c.z += contact[2] - head[2];
         const k = FRESH_TUNE.caddisRecoil * clamp(T.tension / 2.5, 0.5, 1.3);
         this.v[0] = T.dir[0] * k;
         this.v[1] = T.dir[1] * k;
@@ -1427,14 +1450,14 @@ export class FreshGrab implements GrabCreature {
       }
       return { ...r, done: false };
     }
-    const kv = dt > 0 ? 1 / dt : 0;
-    const out: V3 = [0, 0, 0];
     if (this.anchor) {
       // 剥がす：付いた所は動かない（ばねの力はカニへ返る）。張りが踏ん張りを越えている間だけ少しずつ剥がれる
       const A = this.anchor;
+      const kv = dt > 0 ? 1 / dt : 0;
+      const out: V3 = [0, 0, 0];
       const ex = a1[0] - A[0], ey = a1[1] - A[1], ez = a1[2] - A[2];
       const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv, (a1[1] - a0[1]) * kv, (a1[2] - a0[2]) * kv, 2.0, this.grip, out);
-      const T = Math.hypot(out[0], out[1], out[2]), H = FRESH_TUNE.snailHold * CREATURE_SIZE.snail ** 2;
+      const T = Math.hypot(out[0], out[1], out[2]), H = FRESH_TUNE.snailHold * (preyPhysicsSize('snail') * c.size / 1.2) ** 2;
       if (T > H) c.peel = (c.peel ?? 0) + ((T - H) / H) * 2.2 * dt;
       c.out = 0;
       if ((c.peel ?? 0) >= 1) {
@@ -1445,7 +1468,7 @@ export class FreshGrab implements GrabCreature {
       return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
     }
     const H = HELD[c.kind];
-    const size = CREATURE_SIZE[c.kind] * c.size, mass = H.mass * size ** 3;
+    const size = CREATURE_SIZE[c.kind] * c.size, physicsSize = preyPhysicsSize(c.kind) * c.size;
     // 暴れる（食べられ始めた・口元へ運ばれている間は動かない）
     const dead = !!c.eat || this.subdued;
     this.nextT -= dt;
@@ -1474,25 +1497,12 @@ export class FreshGrab implements GrabCreature {
     this.popT = Math.max(0, this.popT - dt);
     const wig = dead || c.kind === 'snail' ? 0 : Math.sin(this.tt * (c.kind === 'planaria' ? 9 : 24 + 16 * popW)) * (c.kind === 'planaria' ? 0.5 : 0.8 + 0.6 * popW);
     const gp = this.point(c);
-    const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
-    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], mass, this.grip, out);
-    const area = size ** 2;
-    const fx = out[0] + (this.kd[0] * kick + this.kd[2] * wig) * area, fy = out[1] + this.kd[1] * kick * area, fz = out[2] + (this.kd[2] * kick - this.kd[0] * wig) * area;
-    for (const [j, f] of [fx, fy, fz].entries()) this.v[j] = (this.v[j] + (f / mass) * dt) * Math.exp(-dt * 6);
-    let nx = c.x + this.v[0] * dt, ny = c.y + this.v[1] * dt, nz = c.z + this.v[2] * dt;
-    const W = this.sys.world;
-    const r = RADIUS[c.kind] * size * 0.8;
-    for (let k = 0; k < 3; k++) {
-      const d = W.contactSolid(nx, ny + 0.02, nz);
-      if (d >= r) break;
-      const n = W.contactNormal(nx, ny + 0.02, nz);
-      nx += n[0] * (r - d);
-      ny += n[1] * (r - d);
-      nz += n[2] * (r - d);
-    }
-    c.x = nx;
-    c.y = ny;
-    c.z = nz;
+    const area = physicsSize ** 2, radius = RADIUS[c.kind] * size * 0.8;
+    const offset: V3 = [gp[0] - c.x, gp[1] - c.y, gp[2] - c.z];
+    const resistance: V3 = [(this.kd[0] * kick + this.kd[2] * wig) * area, this.kd[1] * kick * area, (this.kd[2] * kick - this.kd[0] * wig) * area];
+    const r = stepPreySpring(dt, a0, a1, c, this.v, offset, resistance, this.sys.world, {
+      mass: H.mass * physicsSize ** 3, grip: this.grip, radius, lift: c.kind === 'snail' ? radius : 0.02,
+    });
     // 体の向き：体を起こし、暴れる向きへ少しずつ
     c.n[0] += (0 - c.n[0]) * 0.1; c.n[1] += (1 - c.n[1]) * 0.1; c.n[2] += (0 - c.n[2]) * 0.1;
     normalize(c.n);
@@ -1502,8 +1512,7 @@ export class FreshGrab implements GrabCreature {
       c.act = c.kind === 'planaria' ? Math.sin(this.tt * 5) : 1;
     } else if (c.kind !== 'planaria') c.act = 0;
     tangent(c.f, c.n);
-    const over = raw / this.grip;
-    return { force: out, over, tugOver: kick > 0 ? over : 0, stretch: Math.hypot(ex, ey, ez), done: false };
+    return { ...r, tugOver: kick > 0 ? r.over : 0, done: false };
   }
 
   /** 挟んでいるプラナリアを切る（切れた尾の側を返す。切れない大きさ・種類なら null） */
@@ -1558,7 +1567,7 @@ export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespa
     snailSpeed: { label: 'カワニナ：這う速さ', cat: FW, min: 0.005, max: 0.3, unit: 'm/秒' },
     snailAlertR: { label: 'カワニナ：引っ込む距離（警戒）', cat: FW, min: 0, max: 3, unit: 'm', desc: 'カニがこの距離の中で動くと殻に引っ込む（鋏の先が触れても）' },
     snailHide: { label: 'カワニナ：引っ込んでいる時間', cat: FW, min: 0.5, max: 20, unit: '秒' },
-    snailHold: { label: 'カワニナ：剥がす力（捕獲の抵抗）', cat: FW, min: 0.5, max: 7.5, unit: 'N', desc: '鋏の張りがこれを越えている間だけ剥がれていく（握る力 7.6 を越えると鋏が滑る）' },
+    snailHold: { label: 'カワニナ：剥がす力（捕獲の抵抗）', cat: FW, min: 0.5, max: 7.5, unit: 'N', desc: '標準サイズの剥離抵抗。殻を挟む鋏の張りがこの値を越えると剥がれていく' },
     snailRespawn: { label: 'カワニナ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
     shellMax: { label: 'カワニナ：空の殻の数の上限', cat: FW, kind: 'int', min: 1, max: 30, unit: '個', desc: '食べた後に捨てた殻。越えたら古い殻から消える' },
     planN: { label: 'プラナリア：数（初めと再出現の目標）', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹' },

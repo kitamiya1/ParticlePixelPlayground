@@ -84,7 +84,8 @@ export interface Driftwood {
 const MOVABLE = new Set(['step', 'pillar', 'shore', 'ledge1', 'landfront', 'branchy', 'mossball1', 'mossball2', 'mossball3', 'mossball4']);
 const bodyAttrs = (name: string, wood: boolean): FieldAttr[] => [
   { key: 'fixed', label: '固定する', kind: 'bool', def: !MOVABLE.has(name) },
-  { key: 'mass', label: '質量', kind: 'num', def: wood ? 1.8 : 12, min: 0.05, max: 250, step: 0.05, unit: 'カニ比' },
+  // 吸水・全没した大型流木の実効重量が、初期カニの両腕（計 16 N）を超えるようにする。
+  { key: 'mass', label: '質量', kind: 'num', def: wood ? 3.1 : 12, min: 0.05, max: 250, step: 0.05, unit: 'kg' },
   { key: 'buoyancy', label: '全没時の浮力 / 自重（乾燥時）', kind: 'num', def: wood ? 1.35 : 0.38, min: 0, max: 3, step: 0.01 },
   { key: 'absorption', label: '吸水時の浮力の減少', kind: 'num', def: wood ? 0.58 : 0, min: 0, max: 3, step: 0.01 },
   { key: 'soaked', label: '初期吸水率', kind: 'num', def: wood ? 1 : 0, min: 0, max: 1, step: 0.01 },

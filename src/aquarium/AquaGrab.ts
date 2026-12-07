@@ -164,6 +164,11 @@ export const CLAW_TUNE = {
  */
 export const PROP_TUNE = { gAir: 24, sink: 1, drag: 1, mu: 1, bounce: 1, mass: 1, restSpeed: 0.04, restSpin: 0.15, restT: 0.5, boxIter: 2, maxStep: 0.04 };
 
+/** 片腕の上限。軽い物を挟んで跳んだときは、ばねを受け止める余裕を持たせる。 */
+function propArmForce(mass: number): number {
+  return GRIP_FORCE * CLAW_TUNE.arm * GROWTH_MUL.grip * (1 + 1.5 * Math.max(0, 1 - mass / 0.8));
+}
+
 /** 地面の近くで調べる支点の向き（真下・横 4 方向・斜め下 4 方向） */
 const PROBE_DIRS: readonly (readonly [number, number, number])[] = [
   [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
@@ -190,6 +195,44 @@ export function clawSpring(ex: number, ey: number, ez: number, rvx: number, rvy:
   }
   out[0] = fx; out[1] = fy; out[2] = fz;
   return fl;
+}
+
+/** 挟まれた小動物のばねと衝突。軽い個体や長いフレームでも発散しない刻みに分ける。 */
+export function stepPreySpring(
+  dt: number, a0: readonly number[], a1: readonly number[], body: { x: number; y: number; z: number },
+  v: V3, offset: V3, resistance: V3, world: AquariumWorld,
+  { mass, grip, radius, lift }: { mass: number; grip: number; radius: number; lift: number },
+) {
+  const steps = Math.max(1, Math.ceil(dt * Math.max(120, 2 * Math.sqrt(SPRING_K / mass)))), h = dt / steps;
+  const av = a1.map((a, i) => (a - a0[i]) / dt), decay = Math.exp(-h * 6);
+  const force: V3 = [0, 0, 0], f: V3 = [0, 0, 0];
+  let over = 0, stretch = 0;
+  for (let i = 1; i <= steps; i++) {
+    const ex = a0[0] + av[0] * h * i - body.x - offset[0];
+    const ey = a0[1] + av[1] * h * i - body.y - offset[1];
+    const ez = a0[2] + av[2] * h * i - body.z - offset[2];
+    const raw = clawSpring(ex, ey, ez, av[0] - v[0], av[1] - v[1], av[2] - v[2], mass, grip, f);
+    over = Math.max(over, raw / grip);
+    stretch = Math.hypot(ex, ey, ez);
+    for (let j = 0; j < 3; j++) {
+      force[j] += f[j] / steps;
+      v[j] = (v[j] + (f[j] + resistance[j]) * h / mass) * decay;
+    }
+    body.x += v[0] * h;
+    body.y += v[1] * h;
+    body.z += v[2] * h;
+    for (let k = 0; k < 3; k++) {
+      const d = world.contactSolid(body.x, body.y + lift, body.z);
+      if (d >= radius) break;
+      const n = world.contactNormal(body.x, body.y + lift, body.z), depth = radius - d;
+      body.x += n[0] * depth;
+      body.y += n[1] * depth;
+      body.z += n[2] * depth;
+      const inward = Math.min(0, v[0] * n[0] + v[1] * n[1] + v[2] * n[2]);
+      for (let j = 0; j < 3; j++) v[j] -= n[j] * inward;
+    }
+  }
+  return { force, over, stretch };
 }
 
 export interface FieldBodyShape extends FieldBodyPhysics {
@@ -1163,7 +1206,7 @@ export class PropSystem {
     const ex = a[0] - gx, ey = a[1] - gy, ez = a[2] - gz;
     // 腕の力：軽い物（小石・貝殻）は小さく持てるので余裕がある（跳んだ瞬間に引っ張られても落とさない）。重い石（0.8 以上）は GRIP_FORCE のまま
     // （成長：握る力・運ぶ力の倍率 GROWTH_MUL.grip）
-    const arm = GRIP_FORCE * CLAW_TUNE.arm * GROWTH_MUL.grip * (1 + 1.5 * Math.max(0, 1 - pr.mass / 0.8));
+    const arm = propArmForce(pr.mass);
     clawSpring(ex, ey, ez, h.av[0] - vp[0], h.av[1] - vp[1], h.av[2] - vp[2], mEff, arm, f);
     const fl = Math.hypot(f[0], f[1], f[2]);
     const cap = arm * Math.min(1.6, gripFriction(h.req.grip ?? 1) * CLAW_TUNE.grip);
@@ -2904,10 +2947,11 @@ export class GrabSystem {
       const F = r.force;
       const fl = Math.hypot(F[0], F[1], F[2]);
       // 重さ：握る力に対して物がどれだけ重いか（引きずっている・持ち上げている）
-      const strain = clamp(fl / GRIP_FORCE, 0, 1);
+      const strain = clamp(fl / propArmForce(pr.mass), 0, 1);
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.4));
       // （第 5 段階：重さによる歩きの遅れを弱めた。以前は 1 − 0.45 × strain²）
-      this.tow = { ax: -F[0] / CRAB_MASS, ay: -F[1] / CRAB_MASS, az: -F[2] / CRAB_MASS, slow: 1 - 0.28 * strain * strain };
+      const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3;
+      this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain };
       // 滑り落ちる：伸びすぎ・鋏が届かない状態が続いた
       // （鋏が大きく届かない = 鋏と物が離れて見える、ときは早めに滑らせる）
       // （口元へ運んで食べている間は滑らない：feeding）

@@ -14,9 +14,9 @@
 // 名前や「挟める」は常には出さない（触れて・挟んでみると、動き・抵抗・音で分かる）。
 
 import * as THREE from 'three';
-import { clawSpring, GRIP_FORCE, Prop, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
+import { GRIP_FORCE, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
-import { CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
@@ -783,7 +783,7 @@ export class LifeGrab implements GrabCreature {
 
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
     const c = this.held!, C = CRITTER[c.kind], b = c.c;
-    const size = CREATURE_SIZE[c.kind], mass = C.mass * size ** 3;
+    const size = CREATURE_SIZE[c.kind], physicsSize = preyPhysicsSize(c.kind);
     this.t += dt;
     // 暴れる：エビは間をおいて尾で強く跳ね（後ろ・上へ）、小魚は尾を左右に振り続けて、ときどき強く身をよじる
     // （食べられ始めた個体・口元へ運ばれている間は動かない）
@@ -809,34 +809,14 @@ export class LifeGrab implements GrabCreature {
     let kick = 0;
     if (this.kickT > 0) {
       this.kickT -= dt;
-      kick = C.kick * size ** 2;
+      kick = C.kick * physicsSize ** 2;
     }
-    const wig = (dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6) * size ** 2;
-    const gp = this.gripPoint();
-    const kv = dt > 0 ? 1 / dt : 0;
-    const out: V3 = [0, 0, 0];
-    const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
-    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], mass, this.grip, out);
-    // 生き物の体を進める（ばねで鋏へ、暴れる力で離れる）
-    const fx = out[0] + this.kd[0] * kick + this.kd[2] * wig, fy = out[1] + this.kd[1] * kick, fz = out[2] + this.kd[2] * kick - this.kd[0] * wig;
-    this.v[0] = (this.v[0] + (fx / mass) * dt) * Math.exp(-dt * 6);
-    this.v[1] = (this.v[1] + (fy / mass) * dt) * Math.exp(-dt * 6);
-    this.v[2] = (this.v[2] + (fz / mass) * dt) * Math.exp(-dt * 6);
-    let nx = b.x + this.v[0] * dt, ny = b.y + this.v[1] * dt, nz = b.z + this.v[2] * dt;
-    // 地形・ガラス・管にめり込ませない
-    const w = this.world;
-    for (let k = 0; k < 3; k++) {
-      const lift = c.kind === 'shrimp' ? 0.04 * size : 0;
-      const d = w.contactSolid(nx, ny + lift, nz), r = C.r * size;
-      if (d >= r) break;
-      const n = w.contactNormal(nx, ny + lift, nz);
-      nx += n[0] * (r - d);
-      ny += n[1] * (r - d);
-      nz += n[2] * (r - d);
-    }
-    b.x = nx;
-    b.y = ny;
-    b.z = nz;
+    const wig = (dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6) * physicsSize ** 2;
+    const lift = c.kind === 'shrimp' ? 0.04 * size : 0;
+    const resistance: V3 = [this.kd[0] * kick + this.kd[2] * wig, this.kd[1] * kick, this.kd[2] * kick - this.kd[0] * wig];
+    const r = stepPreySpring(dt, a0, a1, b, this.v, [0, lift, 0], resistance, this.world, {
+      mass: C.mass * physicsSize ** 3, grip: this.grip, radius: C.r * size, lift,
+    });
     // 体の向き：暴れる向きへ少しずつ（小魚は頭を振る）
     if (dead) {
       // 動かない
@@ -851,7 +831,6 @@ export class LifeGrab implements GrabCreature {
       s.heading += kick > 0 ? 0.3 : 0;
     }
     // 暴れて握る力を越えた分：over（GrabSystem が滑らせる）
-    const over = raw / this.grip;
-    return { force: out, over, tugOver: kick > 0 ? over : 0, stretch: Math.hypot(ex, ey, ez), done: false };
+    return { ...r, tugOver: kick > 0 ? r.over : 0, done: false };
   }
 }
