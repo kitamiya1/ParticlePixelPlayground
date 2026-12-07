@@ -15,6 +15,7 @@ import { sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual
 import { LAMP_DIR, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
+import { AquaDigCollision } from './AquaDigCollision';
 import { applyLayoutTo, attrOf, boxCenter, ceilingDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
 import { anyCurrent, currentAt } from './AquaCurrent';
 
@@ -80,7 +81,7 @@ export interface Driftwood {
   base?: { sdf: Sdf; box: Box3Like; pivot: V3 };
 }
 
-const MOVABLE = new Set(['step', 'pillar', 'shore', 'ledge1', 'landfront', 'branchy']);
+const MOVABLE = new Set(['step', 'pillar', 'shore', 'ledge1', 'landfront', 'branchy', 'mossball1', 'mossball2', 'mossball3', 'mossball4']);
 const bodyAttrs = (name: string, wood: boolean): FieldAttr[] => [
   { key: 'fixed', label: '固定する', kind: 'bool', def: !MOVABLE.has(name) },
   { key: 'mass', label: '質量', kind: 'num', def: wood ? 1.8 : 12, min: 0.05, max: 250, step: 0.05, unit: 'カニ比' },
@@ -166,6 +167,7 @@ export class AquariumWorld {
   readonly stand = new AquaStand();
   /** カニが掘った空洞（砂だけを削る） */
   readonly dig: DigField;
+  readonly digCollision: AquaDigCollision;
   readonly rocks: RockFormation[] = [];
   readonly woods: Driftwood[] = [];
   readonly fieldShapes: (RockFormation | Driftwood)[] = [];
@@ -211,6 +213,7 @@ export class AquariumWorld {
     this.nz = Math.round((TANK.maxZ - TANK.minZ) / this.cell) + 1;
     this.height = new Float32Array(this.nx * this.nz);
     this.dig = new DigField(this.stand.columns);
+    this.digCollision = new AquaDigCollision(this.dig);
     for (let j = 0; j < this.nz; j++) {
       for (let i = 0; i < this.nx; i++) {
         this.height[j * this.nx + i] = this.rawHeight(TANK.minX + i * this.cell, TANK.minZ + j * this.cell);
@@ -665,6 +668,18 @@ export class AquariumWorld {
     return pi < 0.6 ? Math.max(d, -pi) : d;
   }
 
+  private refineBodySand(d: number, x: number, y: number, z: number, reach: number): number {
+    if (d <= 0.025 || d >= reach || !this.digCollision.hasChunk(x, z)) return d;
+    // SDF が指す接触点に砂があれば、通常の接触（固めた砂や斜面を含む）。
+    // 空洞の継ぎ目など、接触点まで行っても空いている場合だけ表面の距離を調べ直す。
+    const sd = (a: number, b: number, c: number) => this.substrateDistance(a, b, c, 'live');
+    if (Math.abs(sd(x, y - d, z)) <= 0.02) return d;
+    const n = gradient(sd, x, y, z);
+    const gap = sd(x - n[0] * d, y - n[1] * d, z - n[2] * d);
+    if (gap <= 0.045) return d;
+    return lerp(d, this.digCollision.refine(d, x, y, z, reach), smoothstep(0.045, 0.12, gap));
+  }
+
   solid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
     return Math.min(this.substrateDistance(x, y, z, view, loose), this.hardSolid(x, y, z));
   }
@@ -717,8 +732,8 @@ export class AquariumWorld {
    * カニの当たり判定：水槽の中身（solid）+ ガラス・底板・台の天板・透明な管・濾過槽・水槽台・部屋。
    * solid は水槽の中身だけ（植物の配置・日照の焼き込み・生き物が使う）で、こちらはカニの移動用。
    */
-  contactSolid(x: number, y: number, z: number): number {
-    const d = this.staticContactSolid(x, y, z);
+  contactSolid(x: number, y: number, z: number, bodyReach = 0): number {
+    const d = this.staticContactSolid(x, y, z, 'live', undefined, 0, bodyReach);
     return this.dyn ? Math.min(d, this.dyn.dist(x, y, z, false, d)) : d;
   }
 
@@ -729,10 +744,15 @@ export class AquariumWorld {
   dyn: { dist(x: number, y: number, z: number, includeHeld?: boolean, limit?: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean): number } | null = null;
 
   /** contactSolid のうち動かない物だけ（箱は含めない） */
-  staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0): number {
+  staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0, bodyReach = 0): number {
     const S = this.stand;
     let d = Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
-    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) d = Math.min(d, this.substrateDistance(x, y, z, view, loose) + bedAllowance, this.fixedHardSolid(x, y, z));
+    if (this.insideTank(x, z) && y > DECK.top - 0.5) {
+      let sand = this.substrateDistance(x, y, z, view, loose);
+      d = Math.min(d, this.fixedHardSolid(x, y, z));
+      if (bodyReach > 0 && sand < d) sand = this.refineBodySand(sand, x, y, z, bodyReach);
+      d = Math.min(d, sand + bedAllowance);
+    }
     return d;
   }
 
@@ -763,8 +783,8 @@ export class AquariumWorld {
     return Math.max(ROOM.floorY, this.sandTop(x, y, z, ROOM.floorY));
   }
 
-  contactNormal(x: number, y: number, z: number): [number, number, number] {
-    return gradient((a, b, c) => this.contactSolid(a, b, c), x, y, z);
+  contactNormal(x: number, y: number, z: number, bodyReach = 0): [number, number, number] {
+    return gradient((a, b, c) => this.contactSolid(a, b, c, bodyReach), x, y, z);
   }
 
   /**
@@ -817,11 +837,14 @@ export class AquariumWorld {
     return d < 1 ? Math.max(d, this.contactSolid(x, y, z)) : Infinity;
   }
 
-  climbSolid(x: number, y: number, z: number): number {
+  climbSolid(x: number, y: number, z: number, bodyReach = 0): number {
     const extra = this.equipmentClimbDistance(x, y, z);
     const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
     if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, this.dyn?.fieldDist?.(x, y, z) ?? Infinity, Math.max(-e, DECK.top - 0.5 - y, 0.6));
-    let d = this.solid(x, y, z);
+    const hard = this.hardSolid(x, y, z);
+    let sand = this.substrateDistance(x, y, z, 'live');
+    if (bodyReach > 0 && sand < hard && this.insideTank(x, z)) sand = this.refineBodySand(sand, x, y, z, bodyReach);
+    let d = Math.min(sand, hard);
     for (const c of this.stand.columns) {
       if (y > c.top + 0.4) continue;
       d = Math.max(d, c.r + 0.02 - Math.hypot(x - c.x, z - c.z));
@@ -829,17 +852,17 @@ export class AquariumWorld {
     return Math.min(d, extra);
   }
 
-  climbNormal(x: number, y: number, z: number): [number, number, number] {
-    return gradient((a, b, c) => this.climbSolid(a, b, c), x, y, z);
+  climbNormal(x: number, y: number, z: number, bodyReach = 0): [number, number, number] {
+    return gradient((a, b, c) => this.climbSolid(a, b, c, bodyReach), x, y, z);
   }
 
   /** 高さ場が接触面のときは、坂の入口でも高さ場自体の傾きを使う。 */
-  climbEntryNormal(x: number, y: number, z: number): [number, number, number] {
+  climbEntryNormal(x: number, y: number, z: number, bodyReach = 0): [number, number, number] {
     const n = this.groundNormal(x, z);
     const base = (y - this.groundAt(x, z)) * n[1];
-    const d = this.climbSolid(x, y, z);
+    const d = this.climbSolid(x, y, z, bodyReach);
     if (Math.abs(base - d) < 1e-6 && Math.abs(this.dig.cut(base, x, y, z) - base) < 1e-6) return n;
-    return this.climbNormal(x, y, z);
+    return this.climbNormal(x, y, z, bodyReach);
   }
 
   /**

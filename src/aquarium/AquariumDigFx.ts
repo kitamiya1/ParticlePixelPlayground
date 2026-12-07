@@ -18,6 +18,7 @@ import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import { buildDigChunk, type LightGrid, type PebbleInfo, type TerrainChunks } from './AquariumBuild';
 import { DIG, diggable, type DigMaterial } from './AquariumDig';
+import type { AquaDigCollision } from './AquaDigCollision';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController, CrabEvent } from './CrabController';
 import { cursorVertex, pointFragment, sandVertex } from './aquaShaders';
@@ -91,7 +92,7 @@ export class AquariumDigFx {
   private readonly cursor: THREE.Points;
   private cursorT = 0;
   /** 作り直し中のまとまり（区画の番号・次に作る位置・できた三角形・始めた時刻） */
-  private work: { ids: number[]; next: number; built: Map<number, { geo: THREE.BufferGeometry; tris: number }>; t0: number } | null = null;
+  private work: { ids: number[]; next: number; built: Map<number, { geo: THREE.BufferGeometry; tris: number; collision: ReturnType<AquaDigCollision['prepare']> }>; t0: number } | null = null;
 
   constructor(private readonly d: DigFxDeps) {
     const dig = d.world.dig;
@@ -153,7 +154,7 @@ export class AquariumDigFx {
     const i = id % dig.ncx, j = Math.floor(id / dig.ncx);
     const t0 = performance.now();
     const tm = buildDigChunk(d.world, d.light, i, j, 'snap');
-    this.work!.built.set(id, { geo: d.toGeometry(tm), tris: tm.triCount });
+    this.work!.built.set(id, { geo: d.toGeometry(tm), tris: tm.triCount, collision: d.world.digCollision.prepare(tm) });
     const ms = performance.now() - t0;
     this.stats.rebuilds++;
     this.stats.lastMs = ms;
@@ -167,6 +168,7 @@ export class AquariumDigFx {
     const dig = d.world.dig;
     const w = this.work!;
     for (const [id, b] of w.built) {
+      d.world.digCollision.commit(id, b.collision);
       let mesh = this.meshes.get(id);
       if (mesh) {
         mesh.geometry.dispose();
