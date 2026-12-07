@@ -18,7 +18,8 @@ export function nextBreathingPhase(state: string, y: number, air: number, timer:
 
 export class AmphibiousMotion {
   private flow = [0, 0, 0];
-  constructor(readonly world: AquariumWorld, readonly half: number, readonly clearance: number) {}
+  constructor(readonly world: AquariumWorld, readonly half: number, readonly clearance: number,
+    private readonly glassContact = false) {}
 
   top(x: number, z: number) { return this.world.surfaceBelow(x, TANK.topY, z); }
 
@@ -41,8 +42,13 @@ export class AmphibiousMotion {
     const flow = underwater ? currentAt(f.x, f.y, f.z, this.flow) : [0, 0, 0];
     const drift = swimming ? .18 : .015;
     const step = Math.min(speed * dt, distance);
-    const x = f.x + sx * step + flow[0] * drift * dt, z = f.z + sz * step + flow[2] * drift * dt;
-    if (!this.world.insideTank(x, z, reach)) return false;
+    let x = f.x + sx * step + flow[0] * drift * dt, z = f.z + sz * step + flow[2] * drift * dt;
+    let wall = false;
+    if (this.glassContact) {
+      wall = this.world.panelSolid(x + sx * reach * .75, f.y, z + sz * reach * .75, 'tank') < r ||
+          this.world.panelSolid(x, f.y, z, 'tank') < r;
+      if (wall) { x = f.x; z = f.z; }
+    } else if (!this.world.insideTank(x, z, reach)) return false;
     const floor = this.world.surfaceBelow(x, f.y + r + .10, z);
     const nose = this.world.surfaceBelow(x + reach * sx * .72, f.y + reach + r, z + reach * sz * .72);
     const slope = clamp(Math.atan2(nose - floor, reach * .72), -.8, .8);
@@ -70,6 +76,6 @@ export class AmphibiousMotion {
     }
     f.x = x; f.y = y; f.z = z;
     f.pitch += (pitch - f.pitch) * Math.min(1, dt * 9);
-    return true;
+    return !wall;
   }
 }

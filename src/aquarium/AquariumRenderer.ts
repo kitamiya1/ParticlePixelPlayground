@@ -28,6 +28,9 @@ import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import type { RenderSettings } from '../settings';
 import type { AquaCamera } from './AquaCamera';
 import { BOTTOM_BODY, BOTTOM_KINDS, type BottomFishLife, type BottomKind } from './AquaBottomFish';
+import { frogSkin } from './frogModel';
+import { FROG_BODY, type FrogLife } from './AquaFrog';
+import type { Newt } from './AquaNewt';
 import { newtSkin } from './newtModel';
 import { NEWT_BODY, type NewtLife } from './AquaNewt';
 import { bottomSkin } from './bottomFishModel';
@@ -159,7 +162,7 @@ varying vec3 vFin;
 varying vec3 vBody;
 varying vec3 vAxis;
 varying float vSkin;
-#ifdef NEWT
+#if defined(NEWT) || defined(FROG)
 varying float vMarking;
 #endif
 #endif
@@ -240,7 +243,9 @@ void main() {
   vec3 base = vColor;
 #ifdef BOTTOM_FISH
   vec2 uv = vec2(vBody.z * 0.48 + 0.5, atan(vBody.y, vBody.x + 0.000001) / 6.2831853);
-#ifdef NEWT
+#ifdef FROG
+  uv = vec2(.32*vBody.z,.25*vBody.x) + vec2(vMarking,fract(vMarking*7.7));
+#elif defined(NEWT)
   uv += vec2(vMarking, fract(vMarking * 7.7));
 #endif
   vec4 skin = texture2D(uSkin, uv);
@@ -248,7 +253,14 @@ void main() {
   vec3 tangent = axial * inversesqrt(max(dot(axial, axial), 0.00001));
   vec2 slope = (skin.gb * 2.0 - 1.0) * vSkin;
   n = normalize(n + slope.x * tangent + slope.y * cross(tangent, n));
-#ifdef NEWT
+#ifdef FROG
+  vec3 dorsal = mix(vec3(.36,.34,.17), vec3(.43,.53,.19), vMarking);
+  float back = smoothstep(-.45,.18,vBody.y);
+  float stripe = (1.0-smoothstep(.035,.080,abs(vBody.x))) * smoothstep(.35,.75,vBody.y);
+  vec3 mottled = mix(dorsal,vec3(.12,.115,.065),skin.r*back*.91);
+  vec3 pigment = mix(vec3(.78,.75,.55),mottled,back);
+  base = mix(base,mix(pigment,vec3(.68,.71,.37),stripe),vSkin);
+#elif defined(NEWT)
   float underside = 1.0 - smoothstep(-0.48, -0.18, vBody.y + 0.07 * skin.r);
   vec3 vermilion = mix(vec3(0.15,0.104,0.083),vec3(0.88,0.19,0.065),skin.r);
   base = mix(base * (0.86 + 0.22 * skin.r), vermilion, underside * step(0.9,vSkin));
@@ -308,7 +320,7 @@ void main() {
   vec3 h = normalize(uSunDir + normalize(cameraPosition - vWorld));
   float facing = clamp(dot(n, normalize(cameraPosition - vWorld)), 0.0, 1.0);
   float wet = 1.0 - skin.a;
-#ifdef NEWT
+#if defined(NEWT) || defined(FROG)
   wet *= mix(1.0, 0.48, smoothstep(uWaterY - 0.04, uWaterY + 0.15, vWorld.y));
 #endif
   float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
@@ -342,7 +354,7 @@ const creatureVertex = /* glsl */ `
 attribute vec3 aColor;
 attribute vec2 aMisc;
 attribute vec2 iAnim;
-#ifdef NEWT
+#if defined(NEWT) || defined(FROG)
 attribute float iMarking;
 #endif
 #ifdef BOTTOM_FISH
@@ -351,7 +363,7 @@ varying vec3 vFin;
 varying vec3 vBody;
 varying vec3 vAxis;
 varying float vSkin;
-#ifdef NEWT
+#if defined(NEWT) || defined(FROG)
 varying float vMarking;
 #endif
 #endif
@@ -380,7 +392,42 @@ void main() {
     p.z += iTug.x * (1.0 - stair);
   }
 #endif
-#if defined(NEWT)
+#if defined(FROG)
+  vBody = position / uBody;
+  vMarking = iMarking;
+  vSkin = aMisc.x > .9 ? 1.0 : (abs(aMisc.x-.65)<.02 ? .46 : 0.0);
+  vFin = vec3(0.);
+  vAxis = normalize(mat3(modelMatrix)*mat3(instanceMatrix)*vec3(0.,0.,1.));
+  float extension = max(0.,iAnim.y)*smoothstep(-.42,.86,sin(iAnim.x));
+  if(abs(aMisc.x-.65)<.02 || abs(aMisc.x-.55)<.02) {
+    float w=aMisc.y;
+    if(aMisc.x<.60) {
+      // The paddle sweeps outwards from the ankle, then trails the extended shank.
+      vec2 ankle=vec2(sign(p.x)*.153,-.177);
+      float angle=sign(p.x)*extension*2.56, c=cos(angle), s=sin(angle);
+      mat2 turn=mat2(c,-s,s,c);
+      p.xz=ankle+turn*(p.xz-ankle);
+      n.xz=turn*n.xz;
+      w=.82;
+    }
+    p.z -= extension*(.31*w + .05*sin(w*3.14159));
+    p.x -= sign(p.x)*extension*.055*w;
+    p.y += extension*.025*w;
+  } else if(abs(aMisc.x-.35)<.02) {
+    p.z -= .058*extension*aMisc.y;
+    p.y += .018*extension*aMisc.y;
+  } else if(abs(aMisc.x-.8)<.02) {
+    float vocal = iAnim.y < -1.5 && iAnim.y > -2.5 ? sin(.5*iAnim.x)*(.90+.10*cos(5.*iAnim.x)) : 0.;
+    float throat = .0035*(1.+sin(iAnim.x)) + .047*max(0.,vocal);
+    vec3 cheek = vec3(sign(p.x)*.105,-.014,.086);
+    p = cheek + (p-cheek)*(1.+max(0.,vocal)*1.18);
+    p.x += sign(p.x)*throat*.68;
+    p.y -= throat*.35;
+  } else if(abs(aMisc.x-.2)<.02 && iAnim.y < -2.5) {
+    p.y -= .045*aMisc.y*max(0.,sin(.5*iAnim.x));
+    p.z += .018*aMisc.y*max(0.,sin(.5*iAnim.x));
+  }
+#elif defined(NEWT)
   vBody = position / uBody;
   vMarking = iMarking;
   bool limb = aMisc.x > 0.1 && aMisc.x < 0.9;
@@ -477,7 +524,7 @@ void main() {
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   vColor = aColor;
-#if defined(BOTTOM_FISH) && !defined(NEWT)
+#if defined(BOTTOM_FISH) && !defined(NEWT) && !defined(FROG)
   if (fin) vColor = loach ? vec3(0.59,0.54,0.40) : vec3(0.42,0.47,0.43);
 #endif
 #ifdef REGEN
@@ -749,6 +796,8 @@ export class AquariumRenderer {
   private readonly v4 = new THREE.Vector3();
   private readonly s4 = new THREE.Vector3(1, 1, 1);
   private readonly life: AquaLife;
+  private readonly frogs: FrogLife;
+  private readonly frogMesh: THREE.InstancedMesh;
   private readonly newts: NewtLife;
   private readonly newtMesh: THREE.InstancedMesh;
   private readonly bottomLife: BottomFishLife;
@@ -924,7 +973,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
   ) {
     this.bonesU = { value: rig.bones };
@@ -1007,13 +1056,9 @@ export class AquariumRenderer {
     // 探索の要素：光る石・小さな生き物
     this.life = explore.life;
     this.newts = explore.newts;
-    const capacity = this.newts.animals.length + DEBUG_EXTRA;
-    this.newtMesh = this.creatureMesh(explore.newtMesh, capacity, false, { BOTTOM_FISH: '', NEWT: '' });
-    this.newtMesh.geometry.setAttribute('iMarking', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
-    const skinMaterial = this.newtMesh.material as THREE.ShaderMaterial;
-    skinMaterial.uniforms.uSkin = { value: newtSkin() };
-    skinMaterial.uniforms.uBody = { value: new THREE.Vector3(NEWT_BODY.width, NEWT_BODY.height, NEWT_BODY.half) };
-    this.newtMesh.count = 0;
+    this.frogs = explore.frogs;
+    this.newtMesh = this.amphibianMesh(explore.newtMesh, this.newts.animals.length, 'NEWT', NEWT_BODY, newtSkin());
+    this.frogMesh = this.amphibianMesh(explore.frogMesh, this.frogs.animals.length, 'FROG', FROG_BODY, frogSkin());
     this.bottomLife = explore.bottomLife;
     for (const kind of BOTTOM_KINDS) {
       const b = BOTTOM_BODY[kind];
@@ -1238,6 +1283,17 @@ export class AquariumRenderer {
     return new THREE.ShaderMaterial({ uniforms, defines, vertexShader: meshVertex, fragmentShader: meshFragment, side: THREE.FrontSide });
   }
 
+  private amphibianMesh(base: TriMesh, natural: number, species: string, body: typeof NEWT_BODY, skin: THREE.Texture) {
+    const capacity = natural + DEBUG_EXTRA;
+    const mesh = this.creatureMesh(base, capacity, false, { BOTTOM_FISH: '', [species]: '' });
+    mesh.geometry.setAttribute('iMarking', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
+    const mat = mesh.material as THREE.ShaderMaterial;
+    mat.uniforms.uSkin = { value: skin };
+    mat.uniforms.uBody = { value: new THREE.Vector3(body.width,body.height,body.half) };
+    mesh.count = 0;
+    return mesh;
+  }
+
   private creatureMesh(m: TriMesh, count: number, fish: boolean, extra: Record<string, string> = {}): THREE.InstancedMesh {
     const g = triGeometry(m);
     g.setAttribute('iAnim', new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage));
@@ -1358,21 +1414,25 @@ export class AquariumRenderer {
     return count;
   }
 
-  /** 小さな生き物の位置・向き・動きの位相をインスタンスへ写す */
-  private updateCreatures(crab: CrabController) {
-    const newt = this.newtMesh;
-    const markings = newt.geometry.getAttribute('iMarking') as THREE.InstancedBufferAttribute;
-    const gait = newt.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
+  private updateAmphibians<T extends Pick<Newt,'x'|'y'|'z'|'pitch'|'heading'|'held'|'phase'|'size'|'activity'|'marking'>>(
+    life: { animals: T[]; active(f:T): boolean }, mesh: THREE.InstancedMesh) {
+    const markings = mesh.geometry.getAttribute('iMarking') as THREE.InstancedBufferAttribute;
+    const gait = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     let drawn = 0;
-    for (const f of this.newts.animals) {
-      if (!this.newts.active(f)) continue;
+    for (const f of life.animals) {
+      if (!life.active(f)) continue;
       this.e4.set(-f.pitch, f.heading, f.held ? Math.sin(f.phase) * .48 : 0, 'YXZ');
       this.m4.compose(this.v4.set(f.x,f.y,f.z), this.q4.setFromEuler(this.e4), this.s4.setScalar(f.size));
-      newt.setMatrixAt(drawn,this.m4);
+      mesh.setMatrixAt(drawn,this.m4);
       markings.setX(drawn,f.marking); gait.setXY(drawn++,f.phase,f.activity);
     }
-    newt.count = drawn;
-    newt.instanceMatrix.needsUpdate = markings.needsUpdate = gait.needsUpdate = true;
+    mesh.count = drawn;
+    mesh.instanceMatrix.needsUpdate = markings.needsUpdate = gait.needsUpdate = true;
+  }
+
+  private updateCreatures(crab: CrabController) {
+    this.updateAmphibians(this.newts,this.newtMesh);
+    this.updateAmphibians(this.frogs,this.frogMesh);
     for (const [kind, mesh] of this.bottomMeshes) {
       const anim = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       let count = 0;
