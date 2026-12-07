@@ -41,6 +41,7 @@ export const HABITAT_LABEL: Record<Habitat, string> = { fresh: '淡水', brackis
 /** 生き物の種類と、想定する実在の生き物・生息環境 */
 export const SPECIES = {
   sawagani: { name: 'サワガニ', model: '渓流・沢', habitat: ['fresh'] },
+  newt: { name: 'アカハライモリ', model: 'アカハライモリ（Cynops pyrrhogaster）', habitat: ['fresh'] },
   loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'] },
   catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'] },
   fish: { name: '小魚', model: 'オイカワ・カワムツなど川の小魚', habitat: ['fresh'] },

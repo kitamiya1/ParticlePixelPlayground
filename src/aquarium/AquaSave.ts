@@ -25,6 +25,7 @@ import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import type { AirSave, EquipSave } from './AquaEquip';
 import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
 import { CRAY_REMAINS_MAX } from './AquaCrayfish';
+import { NEWT_STATES, type NewtSave } from './AquaNewt';
 import { BOTTOM_STATES, type BottomSave } from './AquaBottomFish';
 import { CRAY_BONE_COUNT } from './crayfishModel';
 
@@ -109,6 +110,7 @@ export interface TankSave {
   props: PropSave[];
   crayfish: CraySave | null;
   bottomFish: BottomSave[];
+  newts: NewtSave[];
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -334,6 +336,22 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 12) d = { ...d, version: 13 };
   if (d.version === 13) d = { ...d, version: 14 };
   return d;
+}
+
+function readNewts(v: unknown, ctx: SaveContext): NewtSave[] {
+  const rows: NewtSave[] = [];
+  if (!Array.isArray(v)) return rows;
+  for (const s of v) {
+    if (!isObj(s) || typeof s.id !== 'string' || s.id.length > 100 ||
+        typeof s.state !== 'string' || !Object.hasOwn(NEWT_STATES,s.state)) continue;
+    const values = [s.x,s.y,s.z,s.heading,s.pitch,s.phase,s.timer,s.air,s.tx,s.tz,s.satiated];
+    if (!values.every(n => typeof n === 'number' && Number.isFinite(n))) continue;
+    const [x,y,z,heading,pitch,phase,timer,air,tx,tz,satiated] = values as number[];
+    if (!inBox(x,y,z,ctx.tankBox) || Math.abs(tx)>100 || Math.abs(tz)>100) continue;
+    rows.push({id:s.id, state:s.state as NewtSave['state'],x,y,z,heading,pitch,phase,tx,tz,
+      timer: Math.min(60,timer), air: Math.min(150,air), satiated: Math.min(60,Math.max(0,satiated))});
+  }
+  return rows;
 }
 
 function readBottomFish(v: unknown, ctx: SaveContext): BottomSave[] {
@@ -696,7 +714,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         continue;
       }
       if (!isObj(t) || !isObj(t.dig)) fail(`水槽 ${id} の情報の形が違います`);
-      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx) };
+      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx), newts: readNewts(t.newts, ctx) };
     }
 
     const buddies: BuddySave[] = [];
