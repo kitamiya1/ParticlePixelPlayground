@@ -153,6 +153,7 @@ varying vec3 vNormal;
 varying vec2 vMisc;
 #ifdef BOTTOM_FISH
 uniform sampler2D uSkin;
+varying vec3 vFin;
 varying vec3 vBody;
 varying vec3 vAxis;
 varying float vSkin;
@@ -180,7 +181,7 @@ float pppBeamLight(vec3 p) {
   return k;
 }
 #endif
-#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED)
+#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED) || defined(BOTTOM_FISH)
 ${BAYER}
 #endif
 #ifdef CUTAWAY
@@ -239,7 +240,17 @@ void main() {
   vec3 tangent = axial * inversesqrt(max(dot(axial, axial), 0.00001));
   vec2 slope = (skin.gb * 2.0 - 1.0) * vSkin;
   n = normalize(n + slope.x * tangent + slope.y * cross(tangent, n));
-  base *= mix(1.0, 0.22 + skin.r, vSkin);
+  base *= mix(1.0, 0.24 + skin.r, vSkin);
+  float rayWidth = max(fwidth(vFin.x), 0.015);
+  if (vFin.z > 0.5) {
+    float line = abs(fract(vFin.x + 0.5) - 0.5);
+    float ray = (1.0 - smoothstep(0.025, 0.075 + min(rayWidth, 0.16), line))
+      * (1.0 - smoothstep(0.15, 0.65, rayWidth));
+    base *= 0.96 - 0.32 * ray;
+    // Screen-door transmission keeps membranes in the existing opaque instanced pass.
+    float coverage = mix(0.98, 0.82 + 0.16 * ray, vFin.y);
+    if (bayer4(gl_FragCoord.xy) > coverage) discard;
+  }
 #endif
 #ifdef FRACTURE
   vec3 fp = vFracturePosition;
@@ -281,7 +292,11 @@ void main() {
   vec3 c = pppWorldLit(vec3(0.0), wp, n, base, 0.0, vMisc.x);
 #ifdef BOTTOM_FISH
   vec3 h = normalize(uSunDir + normalize(cameraPosition - vWorld));
-  c += uSunColor * skin.a * vSkin * 0.28 * pow(max(0.0, dot(n, h)), 32.0);
+  float facing = clamp(dot(n, normalize(cameraPosition - vWorld)), 0.0, 1.0);
+  float wet = 1.0 - skin.a;
+  float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
+  c += uSunColor * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
+  c += vFin.z * base * uSunColor * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
 #endif
 #ifdef USE_BEAMS
   c += base * vec3(1.0, 0.94, 0.78) * pppBeamLight(vWorld) * 0.95 * max(dot(n, -uBeamD[0].xyz), 0.3);
@@ -312,6 +327,7 @@ attribute vec2 aMisc;
 attribute vec2 iAnim;
 #ifdef BOTTOM_FISH
 uniform vec3 uBody;
+varying vec3 vFin;
 varying vec3 vBody;
 varying vec3 vAxis;
 varying float vSkin;
@@ -344,6 +360,8 @@ void main() {
 #if defined(BOTTOM_FISH)
   vBody = position / uBody;
   vSkin = step(0.9, aMisc.x);
+  bool fin = aMisc.x > 0.6 && aMisc.x < 0.8;
+  vFin = fin ? vec3(aColor.r * aColor.b * 255.0, aColor.g, 1.0) : vec3(0.0);
   bool loach = uBody.z < 0.4;
   float weight = loach ? (0.07 + 0.93 * tail) : (0.015 + tail * tail);
   float wave = iAnim.x + vBody.z * (loach ? 4.8 : 2.9);
@@ -352,7 +370,7 @@ void main() {
   float bend = cos(wave) * amp * (loach ? 4.8 : 2.9) / uBody.z;
   n.z -= bend * n.x;
   vAxis = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(bend, 0.0, 1.0));
-  float probe = (1.0 - vSkin) * aMisc.x * uBody.x;
+  float probe = (1.0 - vSkin - vFin.z) * aMisc.x * uBody.x;
   p.x += probe * 0.55 * sin(iAnim.x * 0.65 + sign(p.x));
   p.y += probe * 0.42 * cos(iAnim.x * 0.53 + sign(p.x));
 #elif defined(SNAIL)
@@ -416,6 +434,9 @@ void main() {
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   vColor = aColor;
+#ifdef BOTTOM_FISH
+  if (fin) vColor = loach ? vec3(0.59,0.54,0.40) : vec3(0.42,0.47,0.43);
+#endif
 #ifdef REGEN
   vColor = mix(vColor, vec3(0.7, 0.62, 0.53), rg * 0.7);
   // 眼点（aMisc.x = 2）：頭の再生が 6 割を越えるまで出ない
