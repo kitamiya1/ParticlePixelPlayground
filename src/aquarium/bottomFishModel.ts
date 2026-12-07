@@ -141,7 +141,7 @@ export function buildBottomFish(kind: BottomKind, coarse = false) {
 }
 
 // A periodic noise field wraps around the body without a seam at the belly.
-function noiseGrid(cols: number, rows: number, random: () => number) {
+export function noiseGrid(cols: number, rows: number, random: () => number) {
   const field = Float32Array.from({ length: cols * rows }, random);
   const at = (x: number, y: number) => field[((y % rows + rows) % rows) * cols + (x % cols + cols) % cols];
   return (u: number, v: number) => {
@@ -181,7 +181,11 @@ export function bottomSkin(kind: BottomKind) {
     data[i + 1] = 128 + 64 * (at(x - 1, y) - at(x + 1, y));
     data[i + 2] = 128 + 64 * (at(x, y - 1) - at(x, y + 1));
   }
-  const t = new THREE.DataTexture(data, W, H);
+  return packedSkin(data, W, H);
+}
+
+export function packedSkin(data: Uint8Array<ArrayBuffer>, width: number, height: number) {
+  const t = new THREE.DataTexture(data, width, height);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = t.needsUpdate = true;

@@ -8,6 +8,7 @@
 // - 直近の操作入力と内部状態の記録（10 回 / 秒・30 秒分）：不具合報告の JSON（state.debugLog）に入れる
 // - デバッグ表示（DEBUG_VIEW。開発用設定ボード「デバッグ表示」で個別に入 / 切）：画面全体の透明な Canvas に描く。全部切なら Canvas を隠して何もしない
 
+import { NEWT_BODY, NEWT_STATES, NewtGrip, type NewtLife } from './AquaNewt';
 import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from './AquaBottomFish';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
@@ -60,6 +61,7 @@ export interface DebugCtx {
   props: PropSystem;
   life: AquaLife;
   bottomLife: BottomFishLife;
+  newts: NewtLife;
   worms: WormSystem;
   buddy: BuddySystem;
   crab: CrabController;
@@ -150,6 +152,15 @@ export const SPAWN_DEFS: SpawnDef[] = [
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
     },
   },
+  { id: 'newt', label: '生き物：アカハライモリ', group: 'newt', radius: size => NEWT_BODY.half * size,
+    make: (c, x, _y, z, size, k) => {
+      const f = c.newts.spawn(x,z,size,`test-newt-${k}`,c.crab.heading);
+      if (!f) return null;
+      const grip = new NewtGrip(c.newts,f);
+      c.addCreature(grip);
+      return { label: SPECIES.newt.name, pos: () => [f.x,f.y,f.z], status: () => f.held ? '抵抗' : NEWT_STATES[f.state],
+        place: (px,pz) => c.newts.place(f,px,pz), drop: () => { c.dropCreature(grip); c.newts.remove(f); } };
+    } },
   ...BOTTOM_KINDS.map((kind): SpawnDef => ({
     id: kind, group: kind, label: `生き物：${SPECIES[kind].name}`, radius: size => BOTTOM_BODY[kind].half * size,
     make: (c, x, _y, z, size, k) => {
@@ -305,7 +316,7 @@ export class DebugTools {
           break;
         }
       }
-      if (!hit && !C.bottomLife.fish.some(f => C.bottomLife.active(f) && Math.hypot(px - f.x, pz - f.z) < r + BOTTOM_BODY[f.kind].width * f.size)) break;
+      if (!hit && !C.newts.animals.some(f => C.newts.active(f) && Math.hypot(px-f.x,pz-f.z) < r + NEWT_BODY.width*f.size) && !C.bottomLife.fish.some(f => C.bottomLife.active(f) && Math.hypot(px - f.x, pz - f.z) < r + BOTTOM_BODY[f.kind].width * f.size)) break;
     }
     return [px, pz];
   }
@@ -747,6 +758,9 @@ export class DebugOverlay {
 
   private life() {
     const C = this.c, L = C.life, cr = C.crab, R = 7;
+    for (const f of C.newts.animals) if (C.newts.active(f) && this.near(f.x,f.z,R)) {
+      this.label([f.x,f.y+.16,f.z], `アカハライモリ・${f.held ? '抵抗' : NEWT_STATES[f.state]}`);
+    }
     for (const f of C.bottomLife.fish) if (C.bottomLife.active(f) && Math.hypot(f.x-cr.x,f.z-cr.z) < R) {
       this.label([f.x, f.y + 0.15, f.z], `${SPECIES[f.kind].name}・${BOTTOM_STATES[f.state]}`);
     }
