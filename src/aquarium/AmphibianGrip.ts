@@ -1,6 +1,5 @@
 import { clawSpring, GRIP_FORCE, type GrabCreature, type V3 } from './AquaGrab';
-import type { AmphibiousBody } from './AmphibiousMotion';
-import type { AquariumWorld } from './AquariumWorld';
+import type { AmphibiousBody, AmphibiousMotion } from './AmphibiousMotion';
 
 interface GrippedAmphibian extends AmphibiousBody { held: boolean; phase: number; activity: number }
 
@@ -10,7 +9,7 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
   readonly bonus = 0;
   readonly prey = true;
   private readonly velocity: V3 = [0,0,0];
-  constructor(readonly life: { world: AquariumWorld; active(f: T): boolean }, readonly animal: T,
+  constructor(readonly life: { motion: AmphibiousMotion; active(f: T): boolean }, readonly animal: T,
     readonly name: string, private readonly width: number, private readonly struggle: () => number,
     private readonly release: (f: T) => void) {}
   get rb() { return this.width * this.animal.size; }
@@ -38,12 +37,12 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
       over = Math.max(over,clawSpring(e[0],e[1],e[2],rv[0],rv[1],rv[2],mass,this.grip,force)/this.grip);
       stretch = Math.hypot(...e);
       f.phase = (f.phase + t*17) % (2 * Math.PI); f.activity = 1.25;
-      const kick = Math.sin(f.phase) * .85 * this.struggle();
+      const kick = Math.sin(f.phase) * .85 * this.struggle() * f.size ** 2;
       v[0] += (force[0]+kick*Math.cos(f.heading))*t/mass;
-      v[1] += (force[1]-.12)*t/mass;
+      v[1] += (force[1]-.12*f.size**3)*t/mass;
       v[2] += (force[2]-kick*Math.sin(f.heading))*t/mass;
       const x=f.x+v[0]*t, y=f.y+v[1]*t, z=f.z+v[2]*t;
-      if (this.life.world.contactSolid(x,y,z)>this.rb*.55) { f.x=x; f.y=y; f.z=z; }
+      if (this.life.motion.fits(f,x,y,z,f.heading,f.pitch)) { f.x=x; f.y=y; f.z=z; }
       else v.fill(0);
     }
     return {force,over,tugOver: over*Math.abs(Math.sin(f.phase)),stretch,done:false};

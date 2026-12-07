@@ -93,7 +93,7 @@ import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
-import { CREATURE_SIZE, registerCreatureSizes } from './AquaCreatureSize';
+import { baseCreatureSize, CREATURE_SIZE, registerCreatureSizes } from './AquaCreatureSize';
 import { EnemySystem } from './AquaEnemy';
 import { LIMB_IDS, LIMB_LABEL, LIMB_TUNE } from './AquaLimbs';
 import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_DESC, KIND_LABEL, KIND_TUNE, kindOf, Lineage, NPC_MODE_LABEL, NPC_TUNE, PAL_TUNE, PALETTES, type CrabBody, type CrabKind, type CrabRec, type DeathWhy } from './AquaLineage';
@@ -193,7 +193,7 @@ async function boot() {
 
   const devOn = devModeFromUrl();
   const dev = new DevParams('aquarium', { enabled: devOn });
-  const model = { kind: 0, legacyScale: 1 };
+  const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
   registerCrabModelTunables(dev, model, sawagani, () => { modelDirty = true; });
@@ -2632,7 +2632,8 @@ async function boot() {
       const c = G.creature;
       const freshHeld = c === freshGrabR ? freshGrabR.held : c === freshGrabL ? freshGrabL.held : null;
       if ((species === 'sunamogri' && c === buddy.tug) || (species === 'gokai' && worms.worms.some((w) => c === w || c === w.grip2)) ||
-        (species === 'caddis' && freshHeld?.kind === 'caddis')) G.release();
+        freshHeld?.kind === species || (species === 'frog' && c instanceof FrogGrip) || (species === 'newt' && c instanceof NewtGrip) ||
+        (G === grab ? lifeGrabR.held?.kind : lifeGrabL.held?.kind) === species) G.release();
     }
     if (species === 'sunamogri') buddy.resize();
     if (species === 'gokai') {
@@ -2640,6 +2641,9 @@ async function boot() {
       for (const w of worms.worms) w.resize(CREATURE_SIZE.gokai);
     }
     if (species === 'caddis') fresh.resizeCases();
+    if (species === 'loach' || species === 'catfish') bottomLife.resize(species);
+    if (species === 'frog') frogs.resize();
+    if (species === 'newt') newts.resize();
   });
   applyEnv();
   // 外敵（ザリガニの体・行動・捕獲と脱出）と部位欠損の調整（形を変えたら次のフレームでメッシュを作り直す：CrayView.sync）
@@ -2660,7 +2664,7 @@ async function boot() {
     childSoft: { label: '生まれた子の殻の柔らかさ', cat: BC, min: 0, max: 1, step: 0.05 },
   });
   dev.bind(JUV_TUNE, 'juv', {
-    size0: { label: '幼体の生まれたときの大きさ', cat: BC, min: 0.25, max: 1, step: 0.01, unit: '倍', desc: '初期のカニに対する倍率。カワニナ（殻の長さ約 0.3 m）より一回り大きい脚の広がり', apply: juvApply },
+    size0: { label: '幼体の生まれたときの大きさ', cat: BC, min: 0.25, max: 1, step: 0.01, unit: '倍', desc: '初期のカニに対する倍率。標準の甲幅は約 11 mm 相当', apply: juvApply },
     stages: { label: '幼体の脱皮の回数', cat: BC, min: 1, max: 6, step: 1, kind: 'int', apply: juvApply },
     need: { label: '幼体の脱皮 1 回の栄養（使う）', cat: BC, min: 0, max: 100, step: 1 },
     speedPow: { label: '幼体の速さの指数（体の大きさ^）', cat: BC, min: 0, max: 1.5, step: 0.05, apply: juvApply },

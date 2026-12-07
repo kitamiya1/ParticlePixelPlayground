@@ -169,6 +169,9 @@ export interface FreshThreat {
 
 /** 体の半径（挟める所） */
 const RADIUS: Record<FreshKind, number> = { caddis: 0.04, mayfly: 0.045, snail: 0.065, planaria: 0.045 };
+export function freshRadius(c: Pick<Critter, 'kind' | 'size'>) {
+  return RADIUS[c.kind] * CREATURE_SIZE[c.kind] * c.size;
+}
 /** 巣の長さの半分・太さ（AquariumBuild.buildCaddisCaseMesh と合わせる） */
 export const CASE_HALF = 0.11;
 export const CASE_R = 0.034;
@@ -1309,7 +1312,7 @@ export class FreshGrab implements GrabCreature {
       if (!S.active(c) || S.caught.has(c) || c.eat?.gone || c.state === 'hidden') continue;
       if (Math.abs(c.x - from[0]) > 0.6 || Math.abs(c.z - from[2]) > 0.6) continue;
       const p = this.point(c);
-      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - RADIUS[c.kind] * CREATURE_SIZE[c.kind] * c.size;
+      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - freshRadius(c);
       if (d > 0.35 || (best && d >= best.d)) continue;
       best = { p, d: Math.max(0, d), c };
     }

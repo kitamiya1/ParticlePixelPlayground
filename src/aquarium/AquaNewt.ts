@@ -1,7 +1,8 @@
 import { clamp, mulberry32 } from '../core/math';
 import { AmphibiousMotion, nextBreathingPhase } from './AmphibiousMotion';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
-import { livesHere, type Critter, type FreshLife } from './AquaFresh';
+import { freshRadius, livesHere, type Critter, type FreshLife } from './AquaFresh';
 import type { Prop } from './AquaGrab';
 import { AmphibianGrip } from './AmphibianGrip';
 import type { Threat } from './AquaLife';
@@ -38,9 +39,9 @@ export class NewtLife {
       { fid: 'newt:adult2', x: 3, z: 1.85, heading: -.8, state: 'shore', size: 1 },
     ];
     applyLayoutTo(homes, h => h.fid, (h, id) => {
-      const y = this.motion.top(h.x, h.z);
+      const y = this.motion.top(h.x, h.z), size = h.size * CREATURE_SIZE.newt;
       return registerField({ id, kind: 'newt', label: 'アカハライモリの出現地点', cat: '生き物', adapter: 'static',
-        box: { min: [h.x - .12, y, h.z - .33], max: [h.x + .12, y + .11, h.z + .33] },
+        box: { min: [h.x - .12 * size, y, h.z - NEWT_BODY.half * size], max: [h.x + .12 * size, y + .11 * size, h.z + NEWT_BODY.half * size] },
         ops: { move: [true,false,true], rot: [false,true,false], dup: true, del: true },
         attrs: [{ key: 'size', label: '成体の大きさ', kind: 'num', def: 1, min: .5, max: 2, step: .05 },
           { key: 'start', label: '初期行動', kind: 'enum', def: starts.findIndex(s => s === h.state),
@@ -52,18 +53,18 @@ export class NewtLife {
 
   active(f: Newt) { return f.debug || livesHere('newt'); }
   place(f: Newt, x: number, z: number) {
-    if (f.held || !this.world.insideTank(x, z, NEWT_BODY.half * f.size)) return false;
-    const y = this.motion.top(x, z) + NEWT_BODY.clearance * f.size;
-    if (y >= TANK.topY || this.world.solid(x, y, z) <= 0) return false;
+    if (f.held) return false;
+    const y = this.motion.placement(f, x, z);
+    if (y === undefined) return false;
     Object.assign(f, { x, y, z, pitch: 0, tx: x + Math.sin(f.heading), tz: z + Math.cos(f.heading) });
     return true;
   }
   spawn(x: number, z: number, size: number, id: string, heading: number, state: Mode = 'walk', debug = true) {
     let hash = 2166136261;
     for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
-    const f: Newt = { id, debug, size, state, x, y: 0, z, heading, pitch: 0, phase: this.rng() * angle,
+    const f: Newt = { id, debug, get size() { return size * CREATURE_SIZE.newt; }, state, x, y: 0, z, heading, pitch: 0, phase: this.rng() * angle,
       activity: 0, tx: x, tz: z, timer: 4, air: NEWT_TUNE.airTime * (.22 + this.rng() * .56), satiated: 0, marking: mulberry32(hash)(), held: false, clock: new SimClock() };
-    if (!this.place(f, x, z)) return null;
+    if (!(debug ? this.place(f, x, z) : this.motion.recover(f, (px, pz) => this.place(f, px, pz)))) return null;
     if (state === 'shore' || state === 'enter') this.target(f, state);
     this.animals.push(f);
     return f;
@@ -77,8 +78,14 @@ export class NewtLife {
     const saved = new Map(rows.map(s => [s.id,s]));
     for (const f of this.animals) {
       const s = saved.get(f.id);
-      if (s && this.world.insideTank(s.x, s.z, NEWT_BODY.half * f.size) && this.world.solid(s.x,s.y,s.z) >= 0) Object.assign(f,s);
-      else this.place(f,f.x,f.z);
+      if (s && this.motion.fits(f, s.x, s.y, s.z, s.heading, s.pitch)) Object.assign(f,s);
+      else this.motion.recover(f, (x, z) => this.place(f, x, z));
+    }
+  }
+
+  resize() {
+    for (const f of this.animals) {
+      if (!this.motion.fits(f, f.x, f.y, f.z, f.heading, f.pitch)) this.motion.recover(f, (x, z) => this.place(f, x, z));
     }
   }
 
@@ -143,7 +150,8 @@ export class NewtLife {
         };
         for (const p of pellets) if (!p.held && consider(p.p[0],p.p[1],p.p[2])) pellet=p;
         for (const list of [fresh.mayflies, fresh.planaria]) for (const c of list) {
-          if (fresh.active(c) && !c.eat && !fresh.caught.has(c) && c.state !== 'hidden' && consider(c.x,c.y,c.z)) { prey=c; pellet=undefined; }
+          if (fresh.active(c) && !c.eat && !fresh.caught.has(c) && c.state !== 'hidden' &&
+              freshRadius(c) <= NEWT_BODY.width * f.size && consider(c.x,c.y,c.z)) { prey=c; pellet=undefined; }
         }
         if (pellet || prey) {
           f.state = nearest < NEWT_BODY.half * f.size * 1.65 ? 'bite' : 'hunt'; f.timer = .7;

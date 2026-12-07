@@ -67,6 +67,7 @@ export class EnemySystem {
   moltT = 0;
   deadT: number | null = null;
   private respawnCheckT = 0;
+  private checkInitialSpaceIn = .25;
   crayPrey = 0;
   private readonly crayLoads = new Set<LimbId>();
   /** 生き物の環境（淡水）・開発用設定ボードで出しているか */
@@ -89,12 +90,7 @@ export class EnemySystem {
     const w = d.world;
     // 住処：大きな岩（柱の岩）の根元の、開けた側。見つからなければ水槽の奥の左
     this.cf = new Crayfish(w, [-3.3, 0, -5.6]);
-    const sh = findShelter(w, -3.3, -6.6, 0.9, 2.4, this.cf.clearR, avoid) ?? findShelter(w, -2.2, -5.7, 0.7, 2.2, this.cf.clearR, avoid);
-    if (sh) {
-      this.cf.setHome(sh.x, sh.z);
-      this.cf.homeYaw = sh.yaw;
-      this.cf.placeHome();
-    }
+    this.placeCrayHome(true);
     this.view = new CrayView(d.view);
     this.view.sync();
     this.remains = new CrayRemains(d.props, d.view, this.view);
@@ -120,9 +116,9 @@ export class EnemySystem {
     if (!on && was) {
       this.cf.releaseAll('debug');
       for (const G of [this.d.grabR, this.d.grabL]) if (G.holdingCreature === this.gripR || G.holdingCreature === this.gripL) G.release();
-      this.cf.placeHome();
+      this.placeCrayHome();
     }
-    if (on && !was) this.cf.placeHome();
+    if (on && !was) this.placeCrayHome();
   }
 
   /** 住処へ戻す・落ち着かせる（開発用設定ボード） */
@@ -130,13 +126,37 @@ export class EnemySystem {
     this.cf.releaseAll('debug');
     this.cf.cooldown = 0;
     this.cf.pain = 0;
-    this.cf.placeHome();
+    this.placeCrayHome();
+  }
+
+  private placeCrayHome(search = false) {
+    const cf = this.cf;
+    if (search || !cf.fits(cf.home[0], cf.home[1], cf.home[2], cf.homeYaw)) this.findCrayHome();
+    cf.placeHome();
+  }
+
+  private findCrayHome() {
+    const cf = this.cf, w = this.d.world;
+    const fits = (x: number, y: number, z: number, yaw: number) => cf.fits(x, y - .04, z, yaw);
+    const sh = findShelter(w, -3.3, -5.6, 2.4, 5, cf.clearR, this.avoid, fits)
+      ?? findShelter(w, -3.3, -6.6, .9, 2.4, cf.clearR, this.avoid, fits)
+      ?? findShelter(w, -2.2, -5.7, .7, 2.2, cf.clearR, this.avoid, fits)
+      ?? findShelter(w, -7, -5.5, .8, 3.1, cf.clearR, this.avoid, fits);
+    if (sh) {
+      cf.setHome(sh.x, sh.z);
+      cf.homeYaw = sh.yaw;
+    }
   }
 
   resizeCray() {
     const cf = this.cf;
     for (const [grab, grip] of [[this.d.grabR, this.gripR], [this.d.grabL, this.gripL]] as const) if (grab.creature === grip) grab.release();
     cf.resizeClaws();
+    if (!cf.fits(cf.home[0], cf.home[1], cf.home[2], cf.homeYaw)) this.findCrayHome();
+    if (!cf.fits(cf.x, cf.y, cf.z, cf.heading)) {
+      cf.releaseAll('debug');
+      this.placeCrayHome();
+    }
   }
 
   testEscape() {
@@ -214,6 +234,14 @@ export class EnemySystem {
       this.limbs.update(dt, this.loaded);
       this.onEvents([]);
       return { tow: null, driveCap: null };
+    }
+    if (this.checkInitialSpaceIn > 0) {
+      this.checkInitialSpaceIn -= dt;
+      if (this.checkInitialSpaceIn <= 0) {
+        // 保存された物を配置し、最初の剛体更新を終えた後の住処を確認する。
+        if (!cf.fits(cf.home[0], cf.home[1], cf.home[2], cf.homeYaw)) this.findCrayHome();
+        if (!cf.fits(cf.x, cf.y, cf.z, cf.heading)) this.placeCrayHome();
+      }
     }
     const c = (this.sense = this.buildSense(run));
     if (!this.stepMolt(dt)) cf.update(dt, c);
@@ -302,9 +330,9 @@ export class EnemySystem {
       if (this.respawnCheckT > 0) return;
       this.respawnCheckT = 1;
       const w = this.d.world, y = w.surfaceBelow(x, 8, z);
-      if (w.waterLevelAt(x, y, z) - y < 0.5 * cf.s || w.contactSolid(x, y + cf.clearR + 0.03 * cf.s, z) < 0.92 * cf.clearR) {
+      if (w.waterLevelAt(x, y, z) - y < 0.5 * cf.s || !cf.fits(x, y, z, cf.homeYaw)) {
         // 砂や岩で住処が塞がった場合は、近くの安全な床をときどき探す。
-        const sh = findShelter(w, x, z, 0.5, 2.5, cf.clearR, [...this.avoid, { x: this.d.crab.x, z: this.d.crab.z, r: T.respawnDistance }]);
+        const sh = findShelter(w, x, z, 0.5, 2.5, cf.clearR, [...this.avoid, { x: this.d.crab.x, z: this.d.crab.z, r: T.respawnDistance }], cf.fits.bind(cf));
         if (!sh) return;
         ({ x, z } = sh);
         cf.homeYaw = sh.yaw;
@@ -428,6 +456,7 @@ export class EnemySystem {
     const cf = this.cf;
     [cf.x, cf.y, cf.z] = save.at;
     cf.heading = save.heading;
+    if (!cf.fits(cf.x, cf.y, cf.z, cf.heading)) this.placeCrayHome();
     cf.limbs.restoreSave({ lost: save.lost, regenFrom: 0 }, 0);
     this.regenT = save.regenT;
     this.moltT = save.moltT;
