@@ -46,7 +46,7 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  */
 // 版 11：フィールドの可動物を props に追加。wet は吸水率で、積み木・旧データでは省略。
 // 版 12：ザリガニの欠損・脱皮・死亡・再出現と、残った部位・殻・遺体を tanks[id].crayfish に追加。
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -88,6 +88,15 @@ export interface PropSave {
   z: number;
   q: [number, number, number, number];
   wet?: number;
+  fracture?: { root: string; signature: string; cuts: CutSave[]; v: [number, number, number]; w: [number, number, number]; awake: boolean };
+}
+
+export interface CutSave {
+  n: [number, number, number];
+  d: number;
+  rough: number;
+  seed: number;
+  sign: 1 | -1;
 }
 
 /** 水槽 1 つ分の状態（将来：植物 plants・生き物 creatures を足す） */
@@ -319,6 +328,7 @@ export function migrate(raw: unknown): unknown {
     if (isObj(d.tanks)) for (const [id, t] of Object.entries(d.tanks)) tanks[id] = isObj(t) ? { ...t, crayfish: null } : t;
     d = { ...d, version: 12, tanks: isObj(d.tanks) ? tanks : d.tanks };
   }
+  if (d.version === 12) d = { ...d, version: 13 };
   return d;
 }
 
@@ -464,6 +474,21 @@ function readLineage(v: unknown, ctx: SaveContext): LineageSave {
 }
 
 /** 動かせる物の一覧の検証（id は文字列 64 文字まで・重複は拒否・位置は水槽の中・向きは有限で長さ 0 でない。600 個まで） */
+function readFracture(v: unknown): NonNullable<PropSave['fracture']> {
+  if (!isObj(v) || !Array.isArray(v.cuts) || v.cuts.length > 12 || typeof v.awake !== 'boolean') fail('破片の状態の形が違います');
+  const vector = (value: unknown, key: string, max: number): [number, number, number] => {
+    if (!Array.isArray(value) || value.length !== 3) fail(`破片の ${key} の形が違います`);
+    return [num(value[0], key, -max, max), num(value[1], key, -max, max), num(value[2], key, -max, max)];
+  };
+  const cuts = v.cuts.map((c: unknown): CutSave => {
+    if (!isObj(c) || (c.sign !== 1 && c.sign !== -1)) fail('破断面の形が違います');
+    const n = vector(c.n, '切断方向', 1.001);
+    if (Math.abs(Math.hypot(...n) - 1) > 0.01) fail('破断面の向きが正しくありません');
+    return { n, d: num(c.d, '切断位置', -100, 100), rough: num(c.rough, '凹凸', 0, 0.04), seed: num(c.seed, '破断面の種', 0, 10000), sign: c.sign };
+  });
+  return { root: str(v.root, '破片の元の物'), signature: str(v.signature, '元の形', 128), cuts, v: vector(v.v, '速度', 100), w: vector(v.w, '角速度', 100), awake: v.awake };
+}
+
 function readProps(v: unknown, id: string, ctx: SaveContext): PropSave[] {
   if (!Array.isArray(v)) fail(`水槽 ${id} の物の一覧の形が違います`);
   if (v.length > 600) fail(`水槽 ${id} の物が多すぎます`);
@@ -473,13 +498,15 @@ function readProps(v: unknown, id: string, ctx: SaveContext): PropSave[] {
     const pid = str(p.id, 'prop.id');
     if (out.some((q) => q.id === pid)) fail(`物 ${pid} が重複しています`);
     const x = num(p.x, 'prop.x'), y = num(p.y, 'prop.y'), z = num(p.z, 'prop.z');
-    const field = pid.startsWith('rock:') || pid.startsWith('wood:');
+    const fracture = p.fracture === undefined ? undefined : readFracture(p.fracture);
+    const field = pid.startsWith('rock:') || pid.startsWith('wood:') || fracture;
     if (!inBox(x, y, z, field ? ctx.worldBox : ctx.tankBox)) fail(`物 ${pid} の位置が保存範囲の外です`);
     if (!Array.isArray(p.q) || p.q.length !== 4) fail(`物 ${pid} の向きの形が違います`);
     const q = p.q.map((c, i) => num(c, `prop.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail(`物 ${pid} の向きが正しくありません`);
     const prop: PropSave = { id: pid, x, y, z, q };
     if (p.wet !== undefined) prop.wet = num(p.wet, 'prop.wet', 0, 1);
+    if (fracture) prop.fracture = fracture;
     out.push(prop);
   }
   return out;

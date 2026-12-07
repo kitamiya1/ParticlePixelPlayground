@@ -197,6 +197,10 @@ export interface FieldBodyShape extends FieldBodyPhysics {
   samples: Float32Array;
   buried: Float32Array;
   wet: number;
+  /** x, y, z, 体積比。実体積を分けて浮力とその作用点を求める。 */
+  hydro?: Float32Array;
+  hydroBand?: number;
+  tearable?: boolean;
 }
 
 export class Prop {
@@ -588,6 +592,7 @@ export class PropSystem {
   /** 箱の物（積み木）：世界の当たり判定（AquariumWorld.dyn）に入れる。いま進めている箱は自分を含めない（exclude） */
   private readonly boxes: Prop[] = [];
   readonly fieldBodies = new Map<string, Prop>();
+  private readonly supportLoads = new Map<Prop, { at: V3; force: number }[]>();
   private exclude: Prop | null = null;
   /**
    * カニ自身の当たり判定（体・脚）を進めている間 true（main が立てる）：鋏で挟んでいる箱を数えない。挟んだ板が体の下へ入り、
@@ -629,8 +634,8 @@ export class PropSystem {
     return pr;
   }
 
-  addFieldBody(id: string, name: string, center: V3, semi: V3, field: FieldBodyShape): Prop {
-    const pr = new Prop(id, 'stone', 1, center, 0, { semi, mass: field.mass, name, field });
+  addFieldBody(id: string, name: string, center: V3, semi: V3, field: FieldBodyShape, q?: Q4): Prop {
+    const pr = new Prop(id, 'stone', 1, center, 0, { semi, mass: field.mass, name, field, q });
     pr.save = true;
     // 元の配置では砂に埋まっている面もある。最初の支持変化までは配置を保つ。
     pr.awake = field.buoyancy - field.absorption * field.wet > 1;
@@ -651,9 +656,8 @@ export class PropSystem {
       const samples = pr.samples;
       pr.contact = false;
       for (let k = 0; k < samples.length; k += 3) {
-        const y = pr.p[1] + samples[k + 1];
+        const [x, y, z] = this.toWorld(pr, [samples[k], samples[k + 1], samples[k + 2]]);
         if (y > pr.p[1]) continue;
-        const x = pr.p[0] + samples[k], z = pr.p[2] + samples[k + 2];
         const below = Math.min(this.world.staticContactSolid(x, y - 0.035, z), this.dist(x, y - 0.035, z));
         if (below < 0.018 && Math.min(this.world.staticContactSolid(x, y + 0.025, z), this.dist(x, y + 0.025, z)) > below + 0.012) {
           pr.contact = true;
@@ -662,6 +666,34 @@ export class PropSystem {
       }
       this.exclude = null;
       if (!pr.contact) pr.wake();
+    }
+  }
+
+  supportLoad(pr: Prop, at: V3, force: number) {
+    if (!pr.field?.hydro || force <= 0) return;
+    let loads = this.supportLoads.get(pr);
+    if (!loads) this.supportLoads.set(pr, loads = []);
+    loads.push({ at, force });
+    pr.wake();
+  }
+
+  /** 近くの物が実際に接している面に、物の水中・空中の重さを掛ける。 */
+  private collectSupportLoads() {
+    const at: V3 = [0, 0, 0];
+    for (const pr of this.fieldBodies.values()) {
+      if (!pr.field?.hydro) continue;
+      for (const other of this.props) {
+        if (other === pr || other.fixed || other.held || other.p[1] <= pr.p[1] ||
+            Math.hypot(other.p[0] - pr.p[0], other.p[1] - pr.p[1], other.p[2] - pr.p[2]) > pr.rb + other.rb * 1.75 + 0.06) continue;
+        const y = this.lowest(other);
+        const d = surfaceDist(pr, other.p[0], y + 0.015, other.p[2]);
+        if (d < -0.1 || d > 0.05 || surfaceDist(pr, other.p[0], y + 0.055, other.p[2]) <= d + 0.015) continue;
+        at.splice(0, 3, other.p[0], y, other.p[2]);
+        if (this.world.staticContactSolid(...at) < 0.025) continue;
+        const level = this.world.waterLevelAt(...other.p);
+        const g = other.field ? this.fieldGravity(other) : lerp(PROP_TUNE.gAir, other.spec.sinkG * PROP_TUNE.sink, smoothstep(level + other.rm, level - other.rm, other.p[1]));
+        this.supportLoad(pr, [...at], other.mass * g);
+      }
     }
   }
 
@@ -692,12 +724,12 @@ export class PropSystem {
   }
 
   /** その点を支えている可動の面（付着物・乗っているカニで共用）。 */
-  fieldAt(p: readonly number[], tolerance: number): Prop | null {
-    let best: Prop | null = null, bd = tolerance;
+  fieldAt(p: readonly number[], tolerance: number, hydroTolerance = tolerance): Prop | null {
+    let best: Prop | null = null, bd = Math.max(tolerance, hydroTolerance);
     for (const pr of this.fieldBodies.values()) {
       if ((this.skipHeld && pr.held) || Math.hypot(p[0] - pr.p[0], p[1] - pr.p[1], p[2] - pr.p[2]) > pr.rb + bd) continue;
       const d = Math.abs(propSd(pr, ...this.toLocal(pr, p, this.tmpL)));
-      if (d < bd) { best = pr; bd = d; }
+      if (d < Math.min(bd, pr.field?.hydro ? hydroTolerance : tolerance)) { best = pr; bd = d; }
     }
     return best;
   }
@@ -1056,9 +1088,10 @@ export class PropSystem {
     if (this.curWakeT <= 0 && anyCurrent()) {
       this.curWakeT = 0.5;
       for (const pr of this.props) {
-        if (pr.awake || pr.fixed || pr.held || pr.field) continue;
+        if (pr.awake || pr.fixed || pr.held || pr.field && !pr.field.hydro) continue;
         const c = currentAt(pr.p[0], pr.p[1], pr.p[2], this.curTmp), S = pr.spec;
-        if (Math.hypot(c[0], c[1], c[2]) * S.drag * PROP_TUNE.drag > S.mu * PROP_TUNE.mu * S.sinkG * PROP_TUNE.sink * 0.8) pr.wake();
+        const g = pr.field ? Math.abs(this.fieldGravity(pr)) : S.sinkG * PROP_TUNE.sink;
+        if (Math.hypot(c[0], c[1], c[2]) * S.drag * PROP_TUNE.drag > Math.max(0.02, S.mu * PROP_TUNE.mu * g * 0.8)) pr.wake();
       }
     }
     // 動いている箱の上・横の箱も起こす（下の箱を引き抜いたら上の箱が落ちる）
@@ -1067,7 +1100,11 @@ export class PropSystem {
       if (!a.awake || (!a.held && Math.hypot(a.v[0], a.v[1], a.v[2]) < 0.03 && Math.hypot(a.w[0], a.w[1], a.w[2]) < 0.2)) continue;
       for (const b of this.boxes) if (!b.awake && !a.field && !b.field && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) < a.rb + b.rb + 0.03) b.wake();
     }
-    if (dt <= 0) return out;
+    if (dt <= 0) {
+      this.supportLoads.clear();
+      return out;
+    }
+    this.collectSupportLoads();
     this.acc = Math.min(this.acc + dt, 0.05);
     let n = 0;
     const total = Math.max(1, Math.floor(this.acc / SUB));
@@ -1099,6 +1136,7 @@ export class PropSystem {
     if (n > 0) for (const o of out) for (let i = 0; i < 3; i++) o.force[i] /= n;
     if (n > 0) for (const b of this.boxes) if (b.awake) this.notifySand(b);
     this.afterStep(dt);
+    this.supportLoads.clear();
     return out;
   }
 
@@ -1587,10 +1625,27 @@ export class PropSystem {
   private wetT = 0;
 
   private submerged(pr: Prop, level: number): number {
+    if (pr.field?.hydro) return this.hydroMoment(pr, level);
     const [a, b, c] = pr.semi, q = pr.q;
     const ex = qrot(q, a, 0, 0)[1], ey = qrot(q, 0, b, 0)[1], ez = qrot(q, 0, 0, c)[1];
     const depth = Math.max(0.03, Math.hypot(ex, ey, ez) * 0.72);
     return smoothstep(level + depth, level - depth, pr.p[1]);
+  }
+
+  private hydroMoment(pr: Prop, level: number, moment?: V3): number {
+    const f = pr.field!, samples = f.hydro!, band = f.hydroBand!;
+    const r = this.tmp2;
+    let s = 0;
+    for (let i = 0; i < samples.length; i += 4) {
+      qrot(pr.q, samples[i], samples[i + 1], samples[i + 2], r);
+      const weight = samples[i + 3] * smoothstep(level + band, level - band, pr.p[1] + r[1]);
+      s += weight;
+      if (moment) {
+        moment[0] -= r[2] * weight;
+        moment[2] += r[0] * weight;
+      }
+    }
+    return s;
   }
 
   private fieldGravity(pr: Prop, submerged = this.submerged(pr, this.world.waterLevelAt(...pr.p))): number {
@@ -1614,13 +1669,27 @@ export class PropSystem {
     let contactAny = false;
     for (let sub = 0; sub < N; sub++) {
       const level = this.world.waterLevelAt(p[0], p[1], p[2]);
-      const s = pr.field ? this.submerged(pr, level) : smoothstep(level + pr.rm, level - pr.rm, p[1]);
+      const hydro = pr.field?.hydro;
+      f.fill(0);
+      const s = hydro ? this.hydroMoment(pr, level, f) : pr.field ? this.submerged(pr, level) : smoothstep(level + pr.rm, level - pr.rm, p[1]);
       if (pr.field) pr.field.wet = lerp(pr.field.wet, s, 1 - Math.exp(-h / 75));
       const g = pr.field ? this.fieldGravity(pr, s) : lerp(PROP_TUNE.gAir, S.sinkG * PROP_TUNE.sink, s);
       v[1] -= g * h;
-      const kd = Math.exp(-h * lerp(0.15, S.drag * PROP_TUNE.drag, s));
-      this.dragToWater(p, v, kd, s);
-      const kwd = Math.exp(-h * lerp(0.6, 2.4, s));
+      if (hydro) {
+        const lift = PROP_TUNE.gAir * pr.field!.buoyancy * pr.baseMass * PROP_TUNE.sink;
+        let tx = f[0] * lift, tz = f[2] * lift;
+        for (const load of this.supportLoads.get(pr) ?? []) {
+          v[1] -= load.force * h / pr.mass;
+          tx += (load.at[2] - p[2]) * load.force;
+          tz -= (load.at[0] - p[0]) * load.force;
+        }
+        this.invIw(pr, tx, 0, tz, tmp);
+        for (let i = 0; i < 3; i++) wv[i] += tmp[i] * h;
+      }
+      const wetDrag = hydro ? Math.sqrt(s) : s;
+      const kd = Math.exp(-h * lerp(0.15, (hydro ? 3.6 : S.drag) * PROP_TUNE.drag, wetDrag));
+      this.dragToWater(p, v, kd, wetDrag);
+      const kwd = Math.exp(-h * lerp(0.6, hydro ? 8 : 2.4, s));
       wv[0] *= kwd; wv[1] *= kwd; wv[2] *= kwd;
       // 鋏のばね（つかみ点に力 → 中心の加速 + 力のモーメントで回る）
       if (hs) {
@@ -1727,7 +1796,7 @@ export class PropSystem {
             if (d >= SKIN) continue;
             // 上に載っている箱には押されない（積み重ねは下から順に支える：上の箱は自分で下の箱の上へ押し戻る。
             // 下の箱まで上の箱から逃げると、床との間で挟まれて弾き出される）
-            if (this.fromBox && (n[1] < -0.55 || this.fromAbove) && !(pr.field && (held || g < 0))) continue;
+            if (this.fromBox && (n[1] < -0.55 || this.fromAbove) && !(pr.field && (held || !hydro && g < 0))) continue;
             if (m >= this.jac.length) break;
             const J = this.jac[m++];
             J.r[0] = r[0]; J.r[1] = r[1]; J.r[2] = r[2];
@@ -2324,6 +2393,7 @@ export class GrabSystem {
   /** 挟んだ物の接触の音の種類 */
   touchSound(): ClawTouchSound {
     const pr = this.target;
+    if (pr?.field?.material === 'foam') return 'soft';
     if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' || pr.kind === 'molt' || pr.kind === 'limb' || pr.kind === 'corpse' ? 'shell' : 'stone';
     const cr = this.creature;
     if (cr === this.fixed) return this.fixed.name === '流木' ? 'wood' : 'stone';
@@ -2377,6 +2447,22 @@ export class GrabSystem {
     if (this.focus) this.sq = Math.max(this.sq, this.c0 + 0.1);
     this.slipT = this.heavyT = 0;
     this.events.push({ kind: 'grab', prop: pr });
+  }
+
+  /** 分離した面を挟み続ける。閉じ具合と操作中の入力を引き継ぐ。 */
+  transferHold(from: Prop, to: Prop | null, at: V3) {
+    if (this.holding !== from) return;
+    if (!to) {
+      this.release('pop');
+      return;
+    }
+    this.unholdProp(from);
+    this.target = to;
+    this.local = this.props.surfaceLocal(to, ...at);
+    this.holdProp(to);
+    this.qGrab = [...to.q];
+    this.twistAtGrab = this.twist;
+    this.slipT = this.heavyT = 0;
   }
 
   /** すぐ離す（瞬間移動・管に入った等）。kind = 離した理由（生き物が抜けたときは 'pop'） */

@@ -42,7 +42,7 @@ export const CLIMBABLE: ReadonlySet<SurfaceMaterial> = new Set(['sand', 'soil', 
 
 /** 共通剛体として登録するフィールド物の物性。 */
 export interface FieldBodyPhysics {
-  material: 'rock' | 'wood';
+  material: 'rock' | 'wood' | 'foam';
   mass: number;
   buoyancy: number;
   absorption: number;

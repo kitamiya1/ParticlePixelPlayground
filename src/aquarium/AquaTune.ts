@@ -18,6 +18,7 @@ import { LIFE_TUNE } from './AquaLife';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { SAND_PHYS } from './AquaSand';
+import { FOAM_TUNE } from './AquaFoam';
 import { STIR_TUNE } from './AquaStir';
 import { CLING_TUNE, CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
@@ -484,6 +485,13 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     restSpin: { label: '静止：止まったとみなす回る速さ', cat: PH, min: 0.02, max: 0.6, unit: 'rad/秒' },
     restT: { label: '静止：眠るまでの時間', cat: PH, min: 0.1, max: 2, unit: '秒' },
     boxIter: { label: '積み上げ：押し戻しの回数', cat: PH, kind: 'int', min: 1, max: 6, unit: '回', desc: '箱（積み木）の当たりを解く回数。多いほど積み重ねが安定するが重い' },
+  });
+  P.bind(FOAM_TUNE, 'foam', {
+    density: { label: '密度', cat: PH, group: '発泡スチロール', min: 0.1, max: 3, step: 0.02, unit: '質量/m³' },
+    displacement: { label: '浮力（排水量あたり）', cat: PH, group: '発泡スチロール', min: 0.25, max: 5, step: 0.05, unit: '質量/m³' },
+    strength: { label: '破断強度', cat: PH, group: '発泡スチロール', min: 1, max: 14, step: 0.2, unit: '力' },
+    minSize: { label: '剛体として残る最小寸法', cat: PH, group: '発泡スチロール', min: 0.12, max: 0.75, step: 0.01, unit: 'm', desc: 'この寸法の立方体より体積が小さい破片は粒になる' },
+    maxPieces: { label: '破片数の上限（板ごと）', cat: PH, group: '発泡スチロール', min: 2, max: 12, kind: 'int', unit: '個' },
   });
   // ---------------- 生き物の挙動 ----------------
   const LF = '生き物の挙動';

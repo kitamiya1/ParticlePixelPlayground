@@ -1,4 +1,7 @@
 import { addFieldBodies, bodyMotion, bodyPose, fieldRider, poseChanged } from './AquaFieldBodies';
+import { addPackingFoam } from './AquaFoam';
+import { FractureSystem } from './AquaFracture';
+import { FractureView } from './AquaFractureView';
 import { COMPARE, registerCompare } from './AquaRenderCompare';
 import { AquaCompareBoard } from './AquaCompareBoard';
 // 水槽探検ゲーム（aquarium.html）の入口。描画方式の比較（index.html）とは別ページで、比較機能には手を入れない。
@@ -274,6 +277,9 @@ async function boot() {
   const blocksArea = addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
   const blocks = blocksArea.list;
   const fieldBodies = [...props.fieldBodies.values()];
+  const fractures = new FractureSystem(world, props);
+  const packing = addPackingFoam(fractures);
+  props.checkFieldSupports();
   // 淡水の小さな生き物（AquaFresh）：トビケラの巣（岩・流木）・隠れ石の下のカゲロウ・カワニナ・プラナリア。
   // スナモグリの巣穴・発見物・挟める物・検証エリアからは離す（隠れ石は挟める物として足す）
   const fresh = new FreshLife(world, props, {
@@ -320,6 +326,8 @@ async function boot() {
     worms,
     fresh: { sys: fresh, meshes: freshMeshes, cap: FRESH_CAP },
   }, { light: built.light, plantAnchors: plants.anchors, plantOwners: plants.owners });
+  const fractureView = new FractureView(view, built.light);
+  for (const piece of packing) fractureView.add(piece, true);
   view.crabMeshScale = effScale();
   {
     const gl = view.renderer.getContext();
@@ -1032,6 +1040,8 @@ async function boot() {
     if (tank) {
       restoreInfo.prims = world.dig.restore(tank.dig.prims);
       restoreInfo.fieldBodies = restoreBlocks(props, fieldBodies, tank.props);
+      fractures.restore(tank.props);
+      for (const piece of fractures.pieces.values()) if (piece.cuts.length) fractureView.add(piece);
       syncFieldBodies();
     }
     // 読み込んだ通常の砂山を一度ずつ調べる（フィールドの岩・流木を動かした後は、支えを失った砂が落ちる・急な所が流れる）
@@ -1160,7 +1170,7 @@ async function boot() {
     saveId: '',
     player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
-    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: blocksToSave([...blocks, ...fieldBodies]), crayfish: enemy.craySave() } },
+    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.craySave() } },
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
@@ -3074,6 +3084,7 @@ async function boot() {
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
+  Object.assign(debug, { fractures, fractureView });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({
@@ -3497,9 +3508,17 @@ async function boot() {
         { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
       ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding' && limbs.has(i === 0 ? 'clawR' : 'clawL')) : [];
       const carryRider = fieldRider(world, props, crab, dt, rig.feet ?? undefined);
+      fractures.updateMaterials();
       const res = props.updateMany(dt, crab, reqs, tips);
       const carried = carryRider?.();
-      if (syncFieldBodies()) saver.markMoved();
+      if (syncFieldBodies() || [...fractures.pieces.keys()].some(p => p.awake && Math.hypot(...p.v, ...p.w) > 0.005)) saver.markMoved();
+      for (const e of fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
+        for (const { request, piece, point } of e.grips) (request === reqR ? grab : grabL).transferHold(e.old.body, piece, point);
+        fractureView.split(e);
+        audio.tear();
+        audio.pop(0.22);
+        saver.markImportant();
+      }
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
@@ -3667,6 +3686,7 @@ async function boot() {
     const R = view.renderer;
     R.info.reset();
     perf.gpuTimer?.begin();
+    fractureView.update(fractures);
     view.render(settings, camera, crab, time, renderDt);
     perf.gpuTimer?.end();
     drawStats.calls = R.info.render.calls;

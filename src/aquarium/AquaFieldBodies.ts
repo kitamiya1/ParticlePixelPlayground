@@ -5,12 +5,13 @@ import { qconj, qmul, qrot, type Prop, type PropSystem, type Q4, type V3 } from 
 import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { CrabFeet } from './CrabFeet';
+import { PROP_TUNE } from './AquaGrab';
 
 /** 各軸の両側から表面を探す。底面を細かく採り、接触点数はソルバーの上限内に収める。 */
-function surfaceSamples(sd: Sdf, box: BoxLike, center: V3): Float32Array {
-  const pts: number[] = [];
+export function surfaceSamples(sd: Sdf, box: BoxLike, center: V3, dense = true): Float32Array {
+  const pts: number[] = [], inner: number[] = [];
   for (const axis of [1, 0, 2]) {
-    const u = (axis + 1) % 3, v = (axis + 2) % 3, n = axis === 1 ? 7 : 4;
+    const u = (axis + 1) % 3, v = (axis + 2) % 3, n = axis === 1 ? (dense ? 7 : 5) : 4;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const p: V3 = [0, 0, 0];
       p[u] = box.min[u] + (box.max[u] - box.min[u]) * (i + 0.5) / n;
@@ -18,9 +19,15 @@ function surfaceSamples(sd: Sdf, box: BoxLike, center: V3): Float32Array {
       for (const dir of [1, -1]) {
         const from = dir === 1 ? box.min[axis] : box.max[axis], to = dir === 1 ? box.max[axis] : box.min[axis];
         const step = (to - from) / 48;
+        let first = true, wasInside = false;
         for (let t = 0; t <= 48; t++) {
           p[axis] = from + t * step;
-          if (sd(...p) > 0) continue;
+          const isInside = sd(...p) <= 0;
+          if (!isInside || wasInside) {
+            wasInside = isInside;
+            continue;
+          }
+          wasInside = true;
           let inside = p[axis], outside = t ? inside - step : inside;
           for (let k = 0; k < 8; k++) {
             p[axis] = (inside + outside) * 0.5;
@@ -28,13 +35,15 @@ function surfaceSamples(sd: Sdf, box: BoxLike, center: V3): Float32Array {
             else outside = p[axis];
           }
           p[axis] = inside;
-          if (pts.length < 156 * 3) pts.push(p[0] - center[0], p[1] - center[1], p[2] - center[2]);
-          break;
+          const out = first ? pts : inner;
+          if (out.length < 156 * 3) out.push(p[0] - center[0], p[1] - center[1], p[2] - center[2]);
+          if (dense) break;
+          first = false;
         }
       }
     }
   }
-  return new Float32Array(pts);
+  return new Float32Array(pts.concat(inner.slice(0, 156 * 3 - pts.length)));
 }
 
 export function addFieldBodies(world: AquariumWorld, props: PropSystem) {
@@ -87,8 +96,13 @@ export function fieldRider(world: AquariumWorld, props: PropSystem, crab: CrabCo
   const n = crab.climbing ? crab.climbN : crab.groundN, r = crab.radius;
   const center: V3 = [crab.x, crab.y + r, crab.z];
   const at: V3 = [center[0] - n[0] * r, center[1] - n[1] * r, center[2] - n[2] * r];
-  const body = props.fieldAt(at, 0.085);
+  // 浮く板が下がった直後も、接地ソルバーの余白内なら面に荷重を掛ける。
+  const body = props.fieldAt(at, 0.085, 0.12);
   if (!body || body.held || world.staticContactSolid(...at) < -0.025) return null;
+  if (!crab.climbing && n[1] > 0.55) {
+    const mass = 0.85 * (r / 0.24) ** 3;
+    props.supportLoad(body, at, mass * PROP_TUNE.gAir * (1 - 0.64 * crab.submerged));
+  }
   const old = bodyPose(body), vy = body.v[1];
   const planted = feet?.feet.filter(f => f.valid && !f.swing && props.fieldAt(f.pos, 0.065) === body) ?? [];
   return () => {
