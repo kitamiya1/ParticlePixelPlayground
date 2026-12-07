@@ -676,16 +676,17 @@ export class PropSystem {
       const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
       const bound = Math.hypot(dx, dy, dz) - pr.rb;
       if (bound > 0.5 || (bound > 0 && bound > d)) d = Math.min(d, bound);
-      else d = Math.min(d, this.boundedSd(pr, dx, dy, dz));
+      else d = Math.min(d, this.boundedSd(pr, dx, dy, dz, d));
     }
     return d;
   }
 
-  private boundedSd(pr: Prop, dx: number, dy: number, dz: number): number {
+  /** 外接箱は既知の距離を縮められない候補の除外だけに使う。 */
+  private boundedSd(pr: Prop, dx: number, dy: number, dz: number, best: number): number {
     const l = qinv(pr.q, dx, dy, dz, this.tmpL);
     if (pr.field) {
       const b = Math.max(Math.abs(l[0]) - pr.semi[0], Math.abs(l[1]) - pr.semi[1], Math.abs(l[2]) - pr.semi[2]);
-      if (b > 0.12) return b;
+      if (b > 0 && b >= best) return Infinity;
     }
     return propSd(pr, ...l);
   }
@@ -725,9 +726,12 @@ export class PropSystem {
   private boxBounds() {
     this.bmin.fill(Infinity);
     this.bmax.fill(-Infinity);
-    for (const b of this.boxes) for (let i = 0; i < 3; i++) {
-      this.bmin[i] = Math.min(this.bmin[i], b.p[i] - b.rb);
-      this.bmax[i] = Math.max(this.bmax[i], b.p[i] + b.rb);
+    for (const b of this.boxes) {
+      const r = b.field ? b.rb : Math.hypot(...b.semi);
+      for (let i = 0; i < 3; i++) {
+        this.bmin[i] = Math.min(this.bmin[i], b.p[i] - r);
+        this.bmax[i] = Math.max(this.bmax[i], b.p[i] + r);
+      }
     }
   }
 
@@ -773,15 +777,16 @@ export class PropSystem {
     return d;
   }
 
-  dist(x: number, y: number, z: number, includeHeld = false): number {
-    if (x < this.bmin[0] - 0.5 || x > this.bmax[0] + 0.5 || y < this.bmin[1] - 0.5 || y > this.bmax[1] + 0.5 || z < this.bmin[2] - 0.5 || z > this.bmax[2] + 0.5) return 1e3;
-    let d = 1e3;
+  dist(x: number, y: number, z: number, includeHeld = false, limit = 1e3): number {
+    const margin = Math.max(0, limit), lo = this.bmin, hi = this.bmax;
+    if (x < lo[0] - margin || x > hi[0] + margin || y < lo[1] - margin || y > hi[1] + margin || z < lo[2] - margin || z > hi[2] + margin) return limit;
+    let d = limit;
     for (const b of this.boxes) {
       if (b === this.exclude || (!includeHeld && this.skipHeld && b.held)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
       const c = Math.hypot(dx, dy, dz) - (b.field ? b.rb : b.rb * 1.75);
       if (c > 0 && c > d) continue;
-      d = Math.min(d, this.boundedSd(b, dx, dy, dz));
+      d = Math.min(d, this.boundedSd(b, dx, dy, dz, d));
     }
     return d;
   }
@@ -799,7 +804,7 @@ export class PropSystem {
     let best: Prop | null = null, bd = Infinity;
     for (const b of this.boxes) {
       if (b === this.exclude) continue;
-      const d = this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2]);
+      const d = this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2], bd);
       if (d < bd) {
         bd = d;
         best = b;
@@ -820,7 +825,8 @@ export class PropSystem {
   solidSkip(x: number, y: number, z: number, skip: Prop | null): number {
     const ex = this.exclude;
     this.exclude = skip && skip.box ? skip : null;
-    const d = Math.min(this.world.staticContactSolid(x, y, z), this.dist(x, y, z));
+    const fixed = this.world.staticContactSolid(x, y, z);
+    const d = this.dist(x, y, z, false, fixed);
     this.exclude = ex;
     return d;
   }
@@ -1448,7 +1454,7 @@ export class PropSystem {
     if (!F.on) return this.dist(x, y, z);
     let d = 1e3;
     for (const b of F.cand) {
-      d = Math.min(d, this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2]));
+      d = Math.min(d, this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2], d));
     }
     return d;
   }

@@ -719,14 +719,14 @@ export class AquariumWorld {
    */
   contactSolid(x: number, y: number, z: number): number {
     const d = this.staticContactSolid(x, y, z);
-    return this.dyn ? Math.min(d, this.dyn.dist(x, y, z)) : d;
+    return this.dyn ? Math.min(d, this.dyn.dist(x, y, z, false, d)) : d;
   }
 
   /**
    * 動く固体（積み木の検証エリアの箱。AquaGrab の PropSystem）：contactSolid に足す（カニ・小石・生き物が箱に乗る・ぶつかる）。
    * 岩・流木の距離は fieldDist で掘削・登攀・カメラにも使う
    */
-  dyn: { dist(x: number, y: number, z: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean): number } | null = null;
+  dyn: { dist(x: number, y: number, z: number, includeHeld?: boolean, limit?: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean): number } | null = null;
 
   /** contactSolid のうち動かない物だけ（箱は含めない） */
   staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0): number {
