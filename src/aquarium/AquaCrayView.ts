@@ -71,7 +71,7 @@ export class CrayView {
     // ハサミ：肩 → 肘（腕）・肘 → 先（手）・可動指
     for (const k of cf.claws) this.claw(cf, k);
     // 歩脚：付け根は体（起こすと上がる）・足先は根の座標の地面。左右交互の 4 本ずつで踏み替える
-    const moving = Math.min(1, cf.speed / (0.15 * s) + (cf.state === 'flee' ? 0 : 0));
+    const moving = cf.air ? 0 : Math.min(1, cf.speed / (0.15 * s));
     for (const sx of [1, -1] as const) {
       CRAY_LEGS.forEach((L, i) => {
         const Lm = T.legLen * (i === 0 ? 0.92 : 1);
@@ -80,8 +80,8 @@ export class CrayView {
         const ph = cf.phase + group * Math.PI;
         const swing = Math.sin(ph) * 0.07 * s * moving;
         const lift = Math.max(0, Math.cos(ph)) * 0.05 * s * moving + (cf.air ? 0.04 * s : 0);
-        // 跳ねて逃げる間は脚を前へたたむ
-        const tuck = cf.curl;
+        // 滑走中も脚を少したたみ、腹を戻すときに走り足にしない。
+        const tuck = cf.air ? 0.4 + cf.curl * 0.6 : cf.curl;
         const foot = this.vb.set(sx * L.out * s * Lm * (1 - 0.35 * tuck), lift + tuck * 0.06 * s, L.fwd * s * Lm + swing + tuck * 0.1 * s);
         const rest = crayLegRest(sx, s * Lm);
         const r = this.vc.set(rest[0], rest[1], rest[2]);
@@ -91,12 +91,13 @@ export class CrayView {
         B[crayLegBone(sx, i)].compose(hip, this.q, this.vx.set(sc, sc, sc));
       });
     }
-    // 腹：2 つの節 + 尾扇。跳ねるときは下へ巻き込む。ふだんはゆっくり上下にそよがせる
-    const idle = Math.sin(this.t * 1.3) * 0.04, c = cf.curl;
+    // 腹：2 つの節と尾扇を下へ巻き込む。滑走では伸び、停止中はゆっくり上下にそよぐ。
+    const idle = cf.swimming ? 0 : Math.sin(this.t * 1.3) * 0.04, bend = cf.tailBend;
     const L1 = CRAY_ABD.seg1 * s * T.tailLen, L2 = CRAY_ABD.seg2 * s * T.tailLen;
-    B[CRAY_BONE.abd1].copy(this.pitch).multiply(this.m1.makeTranslation(CRAY_ABD.base[0] * s, CRAY_ABD.base[1] * s, CRAY_ABD.base[2] * s)).multiply(this.m2.makeRotationX(-(c * 0.85 + idle + 0.05)));
-    B[CRAY_BONE.abd2].copy(B[CRAY_BONE.abd1]).multiply(this.m1.makeTranslation(0, -0.005 * s, -L1)).multiply(this.m2.makeRotationX(-(c * 1.0 + idle * 0.8)));
-    B[CRAY_BONE.fan].copy(B[CRAY_BONE.abd2]).multiply(this.m1.makeTranslation(0, -0.005 * s, -L2)).multiply(this.m2.makeRotationX(-(c * 0.7 - 0.05)));
+    B[CRAY_BONE.abd1].copy(this.pitch).multiply(this.m1.makeTranslation(CRAY_ABD.base[0] * s, CRAY_ABD.base[1] * s, CRAY_ABD.base[2] * s)).multiply(this.m2.makeRotationX(-(bend * CRAY_ABD.fold1 + idle + 0.05)));
+    B[CRAY_BONE.abd2].copy(B[CRAY_BONE.abd1]).multiply(this.m1.makeTranslation(0, -0.005 * s, -L1)).multiply(this.m2.makeRotationX(-(bend * CRAY_ABD.fold2 + idle * 0.8)));
+    const fanBend = bend * (1 - CRAY_ABD.fold1 - CRAY_ABD.fold2);
+    B[CRAY_BONE.fan].copy(B[CRAY_BONE.abd2]).multiply(this.m1.makeTranslation(0, -0.005 * s, -L2)).multiply(this.m2.makeRotationX(0.05 - fanBend)).multiply(this.m1.makeScale(1 - cf.curl * 0.25, 1, 1));
     // 第 2 触角：ゆっくり揺れる（警戒・威嚇では大きく前へ振る）
     const alert = cf.state === 'alert' || cf.state === 'notice' || cf.state === 'threat' || cf.state === 'lost' ? 1 : 0;
     for (const [sx, bone] of [[1, CRAY_BONE.antL], [-1, CRAY_BONE.antR]] as const) {

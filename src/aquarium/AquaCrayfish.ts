@@ -8,7 +8,7 @@
 //   伸ばす）→ 捕獲（届いた部位を挟む）。見えなくなると見失い（最後に見た所を探す）、しばらくで追跡を終えて住処へ帰る。
 //   追跡は住処から leash まで。地形の段・岩・水の外は越えない。体の当たり判定の球（clear）が通れない狭い穴・隙間にカニが入ると
 //   追えない（掘った小さな穴・岩の割れ目へ逃げられる）。カニが大きい（力関係 ratio）と、威嚇して後退し、近づかれる・挟まれると
-//   腹を曲げて後ろへ跳ねて逃げる（逃走）。
+//   水中では腹を曲げて尾を打ち、後ろへ泳いで逃げる。陸上では脚で後退する。
 // - 捕獲：左右のハサミは別々に動き、閉じた瞬間にハサミの先の近くにあるカニの部位（歩脚・ハサミ・体）を挟む。挟んだ部位と、口の前の
 //   引き寄せる所（アンカー）を、ばね（K・減衰）でつなぐ。力の上限は把持力（grip。挟まれているハサミは、カニに挟み返されると
 //   pinchPain だけ弱まる）。カニは自分の脚で踏ん張る・引く力（drive：カニの体の大きさ・脚の数・柔らかさで決まる）の範囲でしか
@@ -26,9 +26,12 @@
 
 import { clamp, lerp, mulberry32 } from '../core/math';
 import type { DevParams } from '../dev/DevParams';
-import { clawSpring, type GrabCreature, type V3 } from './AquaGrab';
+import { clawSpring, gripFriction, type GrabCreature, type V3 } from './AquaGrab';
 import type { AquariumWorld } from './AquariumWorld';
+import type { Flow } from './AquariumStand';
+import { stir } from './AquaStir';
 import { TANK } from './aquaConst';
+import { CRAY_ABD } from './crayfishModel';
 import type { LimbId } from './AquaLimbs';
 
 // ---------------- 調整値 ----------------
@@ -41,7 +44,7 @@ export const CRAY_TUNE = {
   size: 1.0, clawSize: 1.0, tailLen: 1.0, legLen: 1.0, antLen: 1.0,
   colorBody: 0x7a2418, colorClaw: 0xb02c1a, colorDark: 0x3a0f0a, colorBelly: 0xc9795a,
   // 移動
-  walk: 0.5, chase: 1.45, lunge: 3.4, back: 0.7, flip: 4.2, turn: 3.2, step: 0.2,
+  walk: 0.5, chase: 1.45, lunge: 3.4, back: 0.7, turn: 3.2, step: 0.2,
   // 知覚・縄張り
   sight: 4.5, fov: 1.15, feel: 1.1, hear: 2.6, territory: 3.6, leash: 7.5, loseT: 2.2, searchT: 3.5,
   // 威嚇・攻撃
@@ -53,6 +56,13 @@ export const CRAY_TUNE = {
   // 暮らし
   hungerRate: 0.004, restMin: 8, restMax: 20, eatTime: 18,
 };
+
+export const CRAY_SWIM = {
+  thrust: 4.8, flip: 6, lift: 2.15, interval: 0.34, strokes: 3,
+  angle: 115, fold: 0.075, drag: 2.5, resistance: 1, silt: 1,
+};
+const TAIL_HOLD = 0.045;
+const TAIL_RETURN = 0.13;
 
 /**
  * 捕食の調整（開発用設定ボード「外敵：ザリガニ」の捕食）。2026-12-03
@@ -106,6 +116,7 @@ export interface CrabSense {
   /** カニが引っ張れる力（N。体の大きさ・脚の数・柔らかさ・走っている）と体の重さ */
   pull: number;
   mass: number;
+  grippingCray: boolean;
 }
 
 /** 捕獲の結果（カニへ返す力） */
@@ -153,11 +164,11 @@ export class Crayfish {
   /** 体を起こす角（威嚇）と坂の傾き（rad。前が上がる = +） */
   raise = 0;
   slope = 0;
-  /** 腹を曲げる量（0..1。後ろへ跳ねるとき）・歩行の位相・速さ */
+  /** 腹を曲げる量（0..1）・歩行の位相・速さ */
   curl = 0;
   phase = 0;
   speed = 0;
-  /** 体の上下（跳ねて宙にいる） */
+  /** 体の上下（底を離れている間） */
   vy = 0;
   air = false;
   present = true;
@@ -177,8 +188,14 @@ export class Crayfish {
   sees = false;
   senseT = 0;
   attackT = 0;
-  /** 跳ねて逃げる向き */
-  private flipV: [number, number] = [0, 0];
+  /** 水中での逃走速度・尾打ちの経過時間と回数 */
+  readonly swimV: V3 = [0, 0, 0];
+  swimming = false;
+  private strokeT = 0;
+  private strokes = 0;
+  private strokeHeading = 0;
+  private testSwim = false;
+  private readonly flow: Flow = { vx: 0, vy: 0, vz: 0, k: 0, ride: false };
   private stuckT = 0;
   private side = 1;
   /** 引っ張られた・押された外からの力（N。カニのハサミ・体の押し合い。毎フレーム 0 へ） */
@@ -186,7 +203,7 @@ export class Crayfish {
   readonly drag: V3 = [0, 0, 0];
   readonly claws: [CrayClaw, CrayClaw];
   readonly events: CrayEvent[] = [];
-  readonly stats = { grabs: 0, slips: 0, tears: 0, flees: 0, misses: 0, notices: 0, lost: 0, maxForce: 0, preys: 0 };
+  readonly stats = { grabs: 0, slips: 0, tears: 0, flees: 0, tailStrokes: 0, swimContacts: 0, misses: 0, notices: 0, lost: 0, maxForce: 0, preys: 0 };
   private readonly rng = mulberry32(4242);
   /** 捕獲の時間の合計（直近。長く捕まえていたら興味を失う） */
   private holdSum = 0;
@@ -241,6 +258,10 @@ export class Crayfish {
     this.heading = this.homeYaw;
     this.vy = 0;
     this.air = false;
+    this.swimming = this.testSwim = false;
+    this.swimV.fill(0);
+    this.extF.fill(0);
+    this.drag.fill(0);
     this.curl = this.raise = 0;
     for (const c of this.claws) {
       c.hold = null;
@@ -253,6 +274,26 @@ export class Crayfish {
   }
 
   // ---------------- 体の座標 ----------------
+
+  get tailBend(): number {
+    return this.curl * CRAY_SWIM.angle * Math.PI / 180;
+  }
+
+  /** 腹部の中央・尾扇の基部（体の座標。描画と同じ節の回転） */
+  tailLocal(out: V3, fan = false): V3 {
+    const s = this.s, tl = CRAY_TUNE.tailLen;
+    const a = 0.05 + this.tailBend * CRAY_ABD.fold1;
+    const b = a + this.tailBend * CRAY_ABD.fold2;
+    const l1 = CRAY_ABD.seg1 * s * tl, l2 = CRAY_ABD.seg2 * s * tl;
+    out[0] = 0;
+    out[1] = CRAY_ABD.base[1] * s - Math.sin(a) * l1 - Math.cos(a) * 0.005 * s;
+    out[2] = CRAY_ABD.base[2] * s - Math.cos(a) * l1 + Math.sin(a) * 0.005 * s;
+    if (fan) {
+      out[1] -= Math.sin(b) * l2 + Math.cos(b) * 0.005 * s;
+      out[2] -= Math.cos(b) * l2 - Math.sin(b) * 0.005 * s;
+    }
+    return out;
+  }
 
   /** 体の座標 → 世界（体を起こす角・坂の傾きは後ろの付け根のまわり。脚は根の座標なので pitch = false） */
   toWorld(l: readonly number[], out: V3 = [0, 0, 0], pitch = true): V3 {
@@ -315,11 +356,11 @@ export class Crayfish {
 
   /** 当たり判定の球（世界）：頭胸部・腹の前・腹の後ろ・左右のハサミ */
   spheres(): { p: V3; r: number; part: 'body' | 'tail' | 'clawL' | 'clawR' }[] {
-    const s = this.s, tl = CRAY_TUNE.tailLen;
+    const s = this.s;
     const out: { p: V3; r: number; part: 'body' | 'tail' | 'clawL' | 'clawR' }[] = [
       { p: this.toWorld([0, 0.19 * s, 0.13 * s]), r: 0.16 * s, part: 'body' },
-      { p: this.toWorld([0, 0.17 * s, -0.16 * s * tl]), r: 0.13 * s, part: 'tail' },
-      { p: this.toWorld([0, 0.13 * s, -0.42 * s * tl]), r: 0.1 * s, part: 'tail' },
+      { p: this.toWorld(this.tailLocal([0, 0, 0])), r: 0.12 * s, part: 'tail' },
+      { p: this.toWorld(this.tailLocal([0, 0, 0], true)), r: 0.08 * s, part: 'tail' },
     ];
     for (const c of this.claws) {
       const h = this.handCenter(c);
@@ -365,21 +406,21 @@ export class Crayfish {
   }
 
   /** (nx, nz) へ進めるか：水の中・水槽の中・段が低い・体の球が通る隙間がある。進めるなら床の高さ */
-  canStep(nx: number, nz: number, stepLen: number): number | null {
+  canStep(nx: number, nz: number, stepLen: number, land = false): number | null {
     const w = this.world, s = this.s;
-    if (!w.insideTank(nx, nz, 0.45 * s) || w.pipeClear(nx, nz) < 0.3 * s) return null;
-    const fy = w.surfaceBelow(nx, this.y + 0.45 * s, nz);
+    if (!land && (!w.insideTank(nx, nz, 0.45 * s) || w.pipeClear(nx, nz) < 0.3 * s)) return null;
+    const fy = land ? w.contactSurfaceBelow(nx, this.y + 0.45 * s, nz) : w.surfaceBelow(nx, this.y + 0.45 * s, nz);
     const rise = fy - this.y;
     if (rise > Math.max(CRAY_TUNE.step * s, stepLen * 1.2)) return null;
     if (this.y - fy > 0.6 * s) return null;
-    if (!this.wet(fy)) return null;
+    if (!land && !this.wet(fy)) return null;
     const R = this.clearR;
     if (w.contactSolid(nx, fy + R + 0.03 * s, nz) < R * 0.92) return null;
     return fy;
   }
 
   /** (tx, tz) の向きへ speed で歩く（back = 後ろ向きに下がる：顔は faceX, faceZ へ）。進めなければ左右にずらす。進めたか */
-  private walk(tx: number, tz: number, speed: number, dt: number, back = false): boolean {
+  private walk(tx: number, tz: number, speed: number, dt: number, back = false, land = false): boolean {
     const dx = tx - this.x, dz = tz - this.z;
     const d = Math.hypot(dx, dz);
     if (d < 1e-3) return true;
@@ -388,7 +429,7 @@ export class Crayfish {
     for (const off of [0, this.side * 0.5, -this.side * 0.5, this.side * 1.0, -this.side * 1.0, this.side * 1.5, -this.side * 1.5]) {
       const a = base + off;
       const nx = this.x + Math.sin(a) * step, nz = this.z + Math.cos(a) * step;
-      const fy = this.canStep(nx, nz, step);
+      const fy = this.canStep(nx, nz, step, land);
       if (fy === null) continue;
       if (off !== 0) this.side = off > 0 ? 1 : -1;
       this.x = nx;
@@ -417,9 +458,10 @@ export class Crayfish {
   }
 
   /** 床へ寄せる・落ちる・固体から出す */
-  private settle(dt: number) {
+  private settle(dt: number, land = false) {
     const w = this.world, s = this.s;
-    const fy = w.surfaceBelow(this.x, this.y + 0.45 * s, this.z);
+    const surface = land ? w.contactSurfaceBelow : w.surfaceBelow;
+    const fy = surface.call(w, this.x, this.y + 0.45 * s, this.z);
     if (this.air || this.y > fy + 0.06 * s) {
       this.air = true;
       this.vy -= 4.5 * dt;
@@ -434,16 +476,16 @@ export class Crayfish {
       this.vy = 0;
       this.y += (fy - this.y) * (1 - Math.exp(-dt * 18));
     }
-    if (w.contactSolid(this.x, this.y + this.clearR, this.z) < this.clearR * 0.5) this.y = w.surfaceBelow(this.x, this.y + 1.5 * s, this.z);
+    if (w.contactSolid(this.x, this.y + this.clearR, this.z) < this.clearR * 0.5) this.y = surface.call(w, this.x, this.y + 1.5 * s, this.z);
     // 坂：頭と尾の下の床の高さから
     const ch = Math.sin(this.heading), cz = Math.cos(this.heading), L = 0.3 * s;
-    const fa = w.surfaceBelow(this.x + ch * L, this.y + 0.4 * s, this.z + cz * L), fb = w.surfaceBelow(this.x - ch * L, this.y + 0.4 * s, this.z - cz * L);
+    const fa = surface.call(w, this.x + ch * L, this.y + 0.4 * s, this.z + cz * L), fb = surface.call(w, this.x - ch * L, this.y + 0.4 * s, this.z - cz * L);
     const sl = clamp(Math.atan2(fa - fb, 2 * L), -0.45, 0.45);
     this.slope += (sl - this.slope) * (1 - Math.exp(-dt * 6));
   }
 
   /** 外からの力（カニのハサミで引かれた・体で押された）で滑る（踏ん張る力を越えた分だけ） */
-  private applyExternal(dt: number) {
+  private applyExternal(dt: number, land = false) {
     const F = this.extF, s = this.s;
     const fl = Math.hypot(F[0], F[2]);
     const tr = CRAY_TUNE.traction * s * s * s;
@@ -458,12 +500,138 @@ export class Crayfish {
     const sp = Math.hypot(this.drag[0], this.drag[2]);
     if (sp > 1e-3) {
       const nx = this.x + this.drag[0] * dt, nz = this.z + this.drag[2] * dt;
-      if (this.canStep(nx, nz, sp * dt + 0.02) !== null) {
+      if (this.canStep(nx, nz, sp * dt + 0.02, land) !== null) {
         this.x = nx;
         this.z = nz;
       } else this.drag[0] = this.drag[2] = 0;
     }
     F[0] = F[1] = F[2] = 0;
+  }
+
+  private get swimCeiling(): number {
+    return this.world.waterLevelAt(this.x, this.y, this.z) - this.clearR - 0.03 * this.s;
+  }
+
+  /** 水中は底の高さで移動を決めず、今いる高さで胴と尾の余白を調べる。 */
+  private swimClearance(x: number, y: number, z: number, bx: number, bz: number): number {
+    const w = this.world, s = this.s, r = this.clearR;
+    const body = w.contactSolid(x, y + r + 0.025 * s, z) - r * 0.93;
+    if (body < 0) return body;
+    const tail = (0.18 + (1 - this.curl) * 0.34 * CRAY_TUNE.tailLen) * s;
+    return Math.min(body, w.contactSolid(x + bx * tail, y + 0.16 * s, z + bz * tail) - 0.10 * s);
+  }
+
+  private beginStroke(c: CrabSense, first: boolean) {
+    const dx = this.x - c.x, dz = this.z - c.z, d = Math.hypot(dx, dz) || 1;
+    const bx = -Math.sin(this.heading), bz = -Math.cos(this.heading);
+    const away = this.testSwim ? 0 : first ? 0.35 : 0.6;
+    const desired = Math.atan2(lerp(bx, dx / d, away), lerp(bz, dz / d, away));
+    const y = Math.min(this.swimCeiling, this.y + 0.13 * this.s);
+    let best = -Infinity, direction = this.heading + Math.PI;
+    for (const offset of [0, this.side * 0.65, -this.side * 0.65, this.side * 1.25, -this.side * 1.25]) {
+      const a = desired + offset, x = Math.sin(a), z = Math.cos(a);
+      const reach = 0.34 * this.s;
+      const room = this.swimClearance(this.x + x * reach, y, this.z + z * reach, x, z);
+      const score = Math.min(0.25 * this.s, room) - Math.abs(offset) * 0.12 * this.s;
+      if (score > best) {
+        direction = a;
+        best = score;
+      }
+    }
+    // 体の旋回は尾打ちと滑走の間に少しずつ追従する。
+    this.strokeHeading = direction;
+    this.strokeT = 0;
+    this.strokes++;
+    this.stats.tailStrokes++;
+    this.events.push({ kind: 'flip' });
+    if (CRAY_SWIM.silt > 0) {
+      const p = this.toWorld(this.tailLocal(this.tmp, true), this.tmp2);
+      const fy = this.world.surfaceBelow(p[0], p[1] + 0.12 * this.s, p[2]);
+      const near = clamp(1 - Math.max(0, p[1] - fy) / (0.36 * this.s), 0, 1);
+      if (near > 0) stir('creatureThrash', p[0], fy, p[2], CRAY_SWIM.silt * near, { dir: [-Math.sin(direction), 0.4, -Math.cos(direction)] });
+    }
+  }
+
+  private swimEscape(dt: number, c: CrabSense, threatened: boolean) {
+    const T = CRAY_SWIM, s = this.s, V = this.swimV;
+    const recovery = T.fold + TAIL_HOLD + TAIL_RETURN;
+    const interval = Math.max(T.interval, recovery);
+    if (!this.strokes || (this.strokes < Math.round(T.strokes) && (threatened || this.testSwim) && this.strokeT >= interval)) {
+      this.beginStroke(c, this.strokes === 0);
+    }
+    this.face(-Math.sin(this.strokeHeading), -Math.cos(this.strokeHeading), dt, 3);
+    const before = clamp(this.strokeT / T.fold, 0, 1);
+    this.strokeT += dt;
+    const fold = clamp(this.strokeT / T.fold, 0, 1);
+    const extend = clamp((this.strokeT - T.fold - TAIL_HOLD) / TAIL_RETURN, 0, 1);
+    this.curl = fold * (2 - fold) * (1 - extend * extend * (3 - 2 * extend));
+
+    // 水流に対する抵抗と、脚が底を離れたときの把持・押し合いの力。
+    const flow = this.world.flowAt(this.x, this.y + this.clearR, this.z, this.flow);
+    const blend = 1 - Math.exp(-T.drag * dt);
+    const follow = Math.min(1, flow.k * 0.2);
+    const mass = 3 * s ** 3;
+    const kick = (fold * (2 - fold) - before * (2 - before)) * T.thrust * s;
+    V[0] += (flow.vx * follow - V[0]) * blend + Math.sin(this.strokeHeading) * kick + this.extF[0] / mass * dt;
+    V[2] += (flow.vz * follow - V[2]) * blend + Math.cos(this.strokeHeading) * kick + this.extF[2] / mass * dt;
+    const lift = (1 - before) ** 3 - (1 - fold) ** 3;
+    V[1] = this.vy + (flow.vy * follow - this.vy) * blend + lift * T.lift * s + (this.extF[1] / mass - 4.5 * s) * dt;
+    this.extF.fill(0);
+    const speed = Math.hypot(V[0], V[2]);
+    const cap = T.flip * s;
+    if (speed > cap) {
+      V[0] *= cap / speed;
+      V[2] *= cap / speed;
+    }
+    V[1] = clamp(V[1], -3 * s, 3 * s);
+    this.moveSwim(dt);
+    this.vy = V[1];
+    this.speed = Math.hypot(V[0], V[2]);
+    this.slope *= Math.exp(-dt * 8);
+    if (!this.air && this.strokeT >= interval && this.speed < 0.28 * s) this.finishFlee();
+  }
+
+  private moveSwim(dt: number) {
+    const V = this.swimV, w = this.world, s = this.s;
+    const steps = Math.max(1, Math.ceil(Math.hypot(...V) * dt / (0.12 * s)));
+    const h = dt / steps, ceiling = this.swimCeiling;
+    const bx = -Math.sin(this.heading), bz = -Math.cos(this.heading);
+    for (let i = 0; i < steps; i++) {
+      const y = Math.min(ceiling, this.y + V[1] * h);
+      const cy = y + this.clearR + 0.025 * s;
+      if (w.contactSolid(this.x, cy, this.z) >= this.clearR * 0.93) {
+        this.air ||= y > this.y;
+        this.y = y;
+        if (y === ceiling && V[1] > 0) V[1] = 0;
+      } else if (V[1] < 0 && w.contactNormal(this.x, cy, this.z)[1] > 0.45) {
+        if (this.air) {
+          const floor = w.contactSurfaceBelow(this.x, this.y + 0.1 * s, this.z);
+          if (Math.abs(floor - this.y) < 0.15 * s && this.swimClearance(this.x, floor, this.z, bx, bz) >= 0) this.y = floor;
+        }
+        this.air = false;
+        V[1] = 0;
+      } else V[1] = 0;
+
+      const x = this.x + V[0] * h, z = this.z + V[2] * h;
+      if (this.swimClearance(x, this.y, z, bx, bz) >= 0) {
+        this.x = x;
+        this.z = z;
+      } else if (Math.abs(V[0]) + Math.abs(V[2]) > 0.01) {
+        // 接線方向へ滑らせる。塞がれた軸を落とし、次の尾打ちで空いた方を選ぶ。
+        this.stats.swimContacts++;
+        if (this.swimClearance(x, this.y, this.z, bx, bz) >= 0) this.x = x;
+        else V[0] = 0;
+        if (this.swimClearance(this.x, this.y, z, bx, bz) >= 0) this.z = z;
+        else V[2] = 0;
+      }
+    }
+  }
+
+  private finishFlee() {
+    this.swimming = this.testSwim = false;
+    this.swimV.fill(0);
+    this.pain = 0;
+    this.setState('home');
   }
 
   // ---------------- 知覚 ----------------
@@ -488,7 +656,7 @@ export class Crayfish {
 
   /** カニが見える・感じるか（視野・距離・見通し・触角・動き） */
   private perceive(c: CrabSense): boolean {
-    if (!c.inTank) return false;
+    if (!c.inTank && this.y < this.swimCeiling) return false;
     const T = CRAY_TUNE, s = this.s;
     const E = this.eye();
     const dx = c.x - this.x, dz = c.z - this.z;
@@ -557,10 +725,10 @@ export class Crayfish {
     const afraid = ratio > T.courage;
     const inTerr = homeD < T.territory;
     // 痛み：挟まれて痛い（力関係で我慢の限度が変わる）→ 放して逃げる
-    if (this.pain > T.painFlee / Math.max(0.5, ratio) && this.state !== 'flee') this.startFlee(c, 'pain');
+    if (this.pain > T.painFlee / Math.max(0.5, ratio) && this.state !== 'flee') this.startFlee('pain');
 
-    // 体を起こす・腹を曲げる（目標）
-    let raiseT = 0, curlT = 0;
+    // 体を起こす角の目標。
+    let raiseT = 0;
     const st = this.state;
     if (this.goMeal(dt, st, c, dist)) {
       // （遺体へ向かっている：ほかの行動はしない）
@@ -597,7 +765,7 @@ export class Crayfish {
       }
       case 'home': {
         if (this.sees && this.cooldown <= 0 && this.reacts(c, dist, inTerr, afraid)) break;
-        const moved = this.walk(this.home[0], this.home[2], T.walk * s, dt);
+        const moved = this.walk(this.home[0], this.home[2], T.walk * s, dt, false, this.y > this.swimCeiling);
         if (!moved) this.stuckT += dt;
         if (meHome < 0.2 || this.stuckT > 3) {
           this.stuckT = 0;
@@ -734,28 +902,35 @@ export class Crayfish {
         raiseT = 0.3;
         this.face(dx, dz, dt, 1.2);
         const bx = -dx / Math.max(1e-3, dist), bz = -dz / Math.max(1e-3, dist);
-        if (dist < 3) this.walk(this.x + bx, this.z + bz, T.back * s, dt, true);
-        if (afraid && dist < 0.75 * s + c.r) this.startFlee(c, 'close');
+        if (dist < 3) this.walk(this.x + bx, this.z + bz, T.back * s, dt, true, this.y > this.swimCeiling);
+        if (afraid && dist < 0.75 * s + c.r) this.startFlee('close');
         else if (dist > 3 || this.stateT > 6 || !this.sees) this.setState(meHome > 0.5 ? 'home' : 'rest');
         break;
       }
       case 'flee': {
-        // 腹を曲げて後ろへ跳ねる（尾扇で水をかく）→ 着地して住処へ
-        const k = clamp(1 - this.stateT / 0.45, 0, 1);
-        curlT = this.stateT < 0.35 ? 1 : 0;
-        const nx = this.x + this.flipV[0] * dt * k, nz = this.z + this.flipV[1] * dt * k;
-        if (this.canStep(nx, nz, 0.5) !== null) {
-          this.x = nx;
-          this.z = nz;
+        if (this.swimming && this.y <= this.swimCeiling + 0.02 * s) {
+          const threatened = c.grippingCray || (this.sees && dist < 3 * s + c.r && Math.abs(c.cy - this.y) < 1.4 * s);
+          this.swimEscape(dt, c, threatened);
+          raiseT = clamp(-this.vy * 0.14, -0.22, 0.16);
+        } else {
+          this.swimming = false;
+          const bx = -Math.sin(this.heading), bz = -Math.cos(this.heading);
+          if (!this.testSwim) this.face(dx, dz, dt, 1.6);
+          if (!this.air) this.walk(this.x + bx, this.z + bz, T.back * 2.3 * s, dt, true, true);
+          this.applyExternal(dt, true);
+          this.settle(dt, true);
+          if (this.stateT >= 0.85 && !this.air) this.finishFlee();
         }
-        if (this.stateT > 1.0) this.setState('home');
         break;
       }
     }
     this.raise += (raiseT - this.raise) * (1 - Math.exp(-dt * 6));
-    this.curl += (curlT - this.curl) * (1 - Math.exp(-dt * (curlT > this.curl ? 22 : 5)));
-    this.applyExternal(dt);
-    this.settle(dt);
+    if (st !== 'flee') {
+      const land = this.y > this.swimCeiling;
+      this.applyExternal(dt, land);
+      this.settle(dt, land);
+    }
+    if (!this.swimming) this.curl *= Math.exp(-dt * 14);
     this.updateClaws(dt, c);
   }
 
@@ -806,19 +981,24 @@ export class Crayfish {
     for (const c of this.claws) if (!c.hold && !c.carry) c.closing = 0.26;
   }
 
-  private startFlee(c: CrabSense, why: 'pain' | 'close') {
+  /** ボードからは現在の向きへ、設定した回数まで泳ぐ。 */
+  testEscape() {
+    this.startFlee('test');
+  }
+
+  private startFlee(why: 'pain' | 'close' | 'test') {
     for (const k of this.claws) if (k.hold) this.release(k, why === 'pain' ? 'pain' : 'lost');
-    const dx = this.x - c.x, dz = this.z - c.z, d = Math.hypot(dx, dz) || 1;
-    // 後ろ（尾の向き）へ、カニから離れる向きを混ぜて
-    const bx = -Math.sin(this.heading) * 0.6 + (dx / d) * 0.4, bz = -Math.cos(this.heading) * 0.6 + (dz / d) * 0.4, bl = Math.hypot(bx, bz) || 1;
-    this.flipV = [(bx / bl) * CRAY_TUNE.flip * this.s, (bz / bl) * CRAY_TUNE.flip * this.s];
-    this.vy = 1.3;
-    this.air = true;
+    this.swimming = this.y <= this.swimCeiling;
+    this.testSwim = why === 'test';
+    this.swimV[0] = this.drag[0];
+    this.swimV[2] = this.drag[2];
+    this.drag.fill(0);
+    this.strokeT = this.strokes = this.curl = 0;
     this.pain = 0;
     this.cooldown = Math.max(this.cooldown, CRAY_TUNE.cooldown * 0.6);
     this.stats.flees++;
-    this.events.push({ kind: 'flip' });
     this.setState('flee');
+    this.stateT = 0;
   }
 
   // ---------------- ハサミ ----------------
@@ -1113,6 +1293,7 @@ export class Crayfish {
     const k = this.claws;
     const d = c ? Math.hypot(c.x - this.x, c.z - this.z) : NaN;
     return `${CRAY_STATE_LABEL[this.state]}（${this.stateT.toFixed(1)} 秒）・距離 ${d.toFixed(2)}・${this.sees ? '見えている' : `見えない ${this.unseenT.toFixed(1)} 秒`}・空腹 ${(this.hunger * 100).toFixed(0)}%・痛み ${this.pain.toFixed(2)}・興味なし ${this.cooldown.toFixed(0)} 秒` +
+      `\n${this.swimming ? `後方遊泳 ${this.strokes} 打・${this.speed.toFixed(1)} m/秒` : '尾打ち待機'}・尾打ち累計 ${this.stats.tailStrokes}・水泳中の接触 ${this.stats.swimContacts}` +
       `${c ? `・力関係 ${this.ratio(c).toFixed(2)}` : ''}・捕食の進み ${(this.prey * 100).toFixed(0)}%${this.preyable ? '' : '（捕食できない大きさ）'}${this.meal ? '・遺体を食べに行く' : ''}\n` +
       k.map((x) => `${x.side === 'L' ? '左' : '右'}のハサミ：${x.hold ? `挟んでいる ${x.hold}（${x.holdT.toFixed(1)} 秒・力 ${x.force.toFixed(1)} N・滑り ${(x.slipT / CRAY_TUNE.slipT * 100).toFixed(0)}%・挟み返され ${(x.pinch * 100).toFixed(0)}%）` : x.carry ? `持ち帰り ${x.carry}` : `開き ${(x.open * 100).toFixed(0)}%`}`).join('\n');
   }
@@ -1126,7 +1307,7 @@ export class CrayGrip implements GrabCreature {
   readonly p: V3 = [0, 0, 0];
   readonly rb = 0.09;
   get grip(): number {
-    return 9 * this.cf.s;
+    return 9 * this.strength();
   }
   readonly soft = 0.12;
   readonly touchSound = 'shell' as const;
@@ -1134,13 +1315,11 @@ export class CrayGrip implements GrabCreature {
   /** 挟んでいる部位と、その部位の中心からのずれ（体の座標） */
   part: 'body' | 'tail' | 'clawL' | 'clawR' | null = null;
   private readonly off: V3 = [0, 0, 0];
-  /** プレイヤーの鋏の握る強さ（main が書く） */
-  squeeze = 1;
   held = false;
   /** 直近の力（N） */
   force = 0;
 
-  constructor(private readonly cf: Crayfish) {}
+  constructor(private readonly cf: Crayfish, private readonly strength: () => number, private readonly squeeze: () => number) {}
 
   grabbable(): boolean {
     return this.cf.present && this.cf.state !== 'flee';
@@ -1159,9 +1338,7 @@ export class CrayGrip implements GrabCreature {
       out[2] = 0.13 * s;
       return { c: out, r: 0.15 * s };
     }
-    out[0] = 0;
-    out[1] = 0.16 * s;
-    out[2] = -0.25 * s * CRAY_TUNE.tailLen;
+    cf.tailLocal(out);
     return { c: out, r: 0.11 * s };
   }
 
@@ -1226,15 +1403,19 @@ export class CrayGrip implements GrabCreature {
     const ex = a1[0] - p[0], ey = a1[1] - p[1], ez = a1[2] - p[2];
     const k = dt > 0 ? 1 / dt : 0;
     const out: V3 = [0, 0, 0];
-    const s = this.cf.s;
-    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k, (a1[2] - a0[2]) * k, 3 * s * s * s, this.grip, out);
+    const cf = this.cf, s = cf.s, grip = this.grip, squeeze = this.squeeze();
+    const resist = cf.swimming ? CRAY_SWIM.resistance : 0;
+    const V = cf.swimV;
+    const limit = grip * (squeeze >= 0.999 ? 1 : Math.min(1, gripFriction(squeeze)));
+    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k - V[0] * resist, (a1[1] - a0[1]) * k - V[1] * resist,
+      (a1[2] - a0[2]) * k - V[2] * resist, 3 * s ** 3, limit, out);
     const fl = Math.hypot(out[0], out[1], out[2]);
     this.force = fl;
     // ザリガニへ：引かれた力（踏ん張る力を越えた分だけ動く）と、挟まれた痛み（握る強さ・力）
-    this.cf.extF[0] += out[0];
-    this.cf.extF[2] += out[2];
-    if (this.part) this.cf.pinched(this.part, (fl + 3 * this.squeeze) * this.squeeze, dt);
-    return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
+    for (let i = 0; i < 3; i++) cf.extF[i] += out[i];
+    if (this.part) cf.pinched(this.part, (fl + 3 * squeeze) * squeeze, dt);
+    const tugOver = Math.max(0, -(out[0] * V[0] + out[1] * V[1] + out[2] * V[2])) * resist / (2 * grip);
+    return { force: out, over: raw / grip, tugOver, stretch: Math.hypot(ex, ey, ez), done: false };
   }
 }
 
@@ -1272,6 +1453,7 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
   const B = '外敵：ザリガニの体';
   const M = '外敵：ザリガニの行動';
   const G = '外敵：捕獲と脱出';
+  const S = '外敵：ザリガニの後方遊泳';
   P.bind(CRAY_TUNE, 'cray', {
     size: { label: '体の大きさ', cat: B, min: 0.5, max: 2, step: 0.05, unit: '倍', desc: '体長 約 1.05 m × 倍率（初期のカニの甲羅の幅 0.58 m）。当たり判定・届く長さ・力も比例', apply: onModel },
     clawSize: { label: 'ハサミの大きさ', cat: B, min: 0.6, max: 1.6, step: 0.05, unit: '倍', apply: onModel },
@@ -1286,7 +1468,6 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
     chase: { label: '追う速さ', cat: M, min: 0.3, max: 4, step: 0.05, unit: 'm/秒', desc: 'カニの歩き 2.3・走り 4.4' },
     lunge: { label: '突進の速さ', cat: M, min: 0.5, max: 8, step: 0.1, unit: 'm/秒' },
     back: { label: '後退の速さ', cat: M, min: 0.1, max: 2, step: 0.05, unit: 'm/秒' },
-    flip: { label: '跳ねて逃げる速さ', cat: M, min: 0.5, max: 8, step: 0.1, unit: 'm/秒' },
     turn: { label: '向きを変える速さ', cat: M, min: 0.5, max: 8, step: 0.1, unit: 'rad/秒' },
     step: { label: '越えられる段', cat: M, min: 0.02, max: 0.6, step: 0.01, unit: 'm' },
     sight: { label: '警戒距離（見える距離）', cat: M, min: 0.5, max: 10, step: 0.1, unit: 'm', desc: '止まっているカニは 55%' },
@@ -1322,7 +1503,19 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
     passiveHold: { label: '動かしていない間の踏ん張り', cat: G, min: 0, max: 1, step: 0.05, unit: '割', desc: '移動の入力が無い間は、引く力のこの割合までしか踏ん張らない（じっとしているとザリガニの口元へ引き寄せられる）' },
     runPull: { label: '走って引く倍率', cat: G, min: 1, max: 3, step: 0.05, unit: '倍' },
     pinchPain: { label: '挟み返したときの把持力の低下', cat: G, min: 0, max: 1, step: 0.05, unit: '割' },
-    painFlee: { label: '痛みで逃げ出す限度', cat: G, min: 0.2, max: 10, step: 0.1, desc: '挟まれた痛みがこれ ÷ 力関係 を越えると、放して跳ねて逃げる' },
+    painFlee: { label: '痛みで逃げ出す限度', cat: G, min: 0.2, max: 10, step: 0.1, desc: '挟まれた痛みがこれ ÷ 力関係 を越えると、放して逃げる' },
+  });
+  P.bind(CRAY_SWIM, 'cray', {
+    thrust: { label: '尾打ちの推進力', cat: S, min: 0, max: 12, step: 0.1, unit: 'm/秒', desc: '尾打ち 1 回で増える速さ（体の大きさ 1）' },
+    flip: { label: '後方遊泳の最高速度', cat: S, min: 0.5, max: 12, step: 0.1, unit: 'm/秒' },
+    lift: { label: '浮き上がる強さ', cat: S, min: 0, max: 4, step: 0.05, unit: 'm/秒' },
+    interval: { label: '尾打ちの間隔', cat: S, min: 0.18, max: 1, step: 0.01, unit: '秒', desc: '腹部を伸ばし終えるまで次の尾打ちは待つ' },
+    strokes: { label: '連続する尾打ちの上限', cat: S, min: 1, max: 8, step: 1, kind: 'int', unit: '回' },
+    angle: { label: '腹部と尾扇を曲げる角度', cat: S, min: 30, max: 150, step: 1, unit: '度' },
+    fold: { label: '腹部を曲げきる時間', cat: S, min: 0.025, max: 0.18, step: 0.005, unit: '秒' },
+    drag: { label: '水中抵抗', cat: S, min: 0.8, max: 8, step: 0.1, unit: '/秒' },
+    resistance: { label: '捕獲時の抵抗力', cat: S, min: 0, max: 3, step: 0.05, unit: '倍' },
+    silt: { label: '尾打ちの砂煙りの強さ', cat: S, min: 0, max: 3, step: 0.05, unit: '倍' },
   });
   const E = '外敵：捕食と死亡';
   P.bind(PREY_TUNE, 'prey', {

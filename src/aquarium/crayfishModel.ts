@@ -39,7 +39,7 @@ export const CRAY_LEGS = [
 export const crayLegRest = (sx: 1 | -1, L: number): [number, number, number] => [sx * 0.27 * L, -0.11 * L, 0];
 
 /** 腹部の付け根（体の座標）・節の長さ */
-export const CRAY_ABD = { base: [0, 0.17, -0.13] as const, seg1: 0.21, seg2: 0.19 };
+export const CRAY_ABD = { base: [0, 0.17, -0.13] as const, seg1: 0.21, seg2: 0.19, fold1: 0.36, fold2: 0.42 };
 /** 第 2 触角の根元（体の座標） */
 export const CRAY_ANT = [0.045, 0.235, 0.33] as const;
 /** 可動指の付け根（手のボーンの座標。外 = sx·X） */

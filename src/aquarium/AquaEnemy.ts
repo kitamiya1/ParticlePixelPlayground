@@ -88,8 +88,9 @@ export class EnemySystem {
     }
     this.view = new CrayView(d.view);
     this.view.sync();
-    this.gripR = new CrayGrip(this.cf);
-    this.gripL = new CrayGrip(this.cf);
+    const strength = () => GROWTH_MUL.grip * (1 - d.soft() * CRAY_TUNE.softBonus);
+    this.gripR = new CrayGrip(this.cf, strength, () => d.grabR.gripNow);
+    this.gripL = new CrayGrip(this.cf, strength, () => d.grabL.gripNow);
     d.grabR.creatures.push(this.gripR);
     d.grabL.creatures.push(this.gripL);
     this.pieces = new LimbPieces<Prop>((p) => d.props.remove(p));
@@ -119,6 +120,20 @@ export class EnemySystem {
     this.cf.cooldown = 0;
     this.cf.pain = 0;
     this.cf.placeHome();
+  }
+
+  testEscape() {
+    if (!this.present) this.testOn = true;
+    this.setPresent(true);
+    this.cf.testEscape();
+  }
+
+  /** 把持のばねの反作用を、逃走中はカニの重さに応じて体へ伝える。 */
+  escapeTow(grab: GrabSystem): Tow | null {
+    const held = grab.holdingCreature, t = grab.tow;
+    if (this.cf.state !== 'flee' || !t || (held !== this.gripR && held !== this.gripL)) return null;
+    const mass = CRAB_MASS * this.d.size() ** 2;
+    return { ax: t.ax / mass, ay: t.ay / mass, az: t.az / mass, slow: t.slow };
   }
 
   // ---------------- プレイヤーの体 ----------------
@@ -163,6 +178,7 @@ export class EnemySystem {
     return {
       x: crab.x, y: crab.y, z: crab.z, cy: crab.y + crab.radius, r: crab.radius, speed: crab.speed,
       inTank: crab.region === 'tank', size, soft, parts, pull, mass: CRAB_MASS * size * size,
+      grippingCray: this.gripR.held || this.gripL.held,
     };
   }
 
