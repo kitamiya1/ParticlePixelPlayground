@@ -2225,9 +2225,9 @@ async function boot() {
     M.check(crab, crab.x, crab.y, crab.z, crab.vx, crab.vy, crab.vz, dt, { kind: 'crabKick', land: null, contact: crab.grounded, kickAccel: 16, thrashSpeed: 99 });
     // 操作していない個体・繁殖相手
     lineage.blockers().forEach((b, i) => M.checkPos('lin' + i, b.x, b.y - b.r / 1.6, b.z, dt, { kind: 'crabKick', land: 'crabLand', kickAccel: 16, thrashSpeed: 99, scale: 0.8 }));
-    // ザリガニ：後ろへ跳ねる・急に向かってくる・逃げる
+    // ザリガニ：突進や地上の動き。水中の尾打ちは尾扇の位置から直接送る。
     const cf = enemy.cf;
-    if (cf.present) M.checkPos(cf, cf.x, cf.y, cf.z, dt, { kind: 'creatureKick', thrash: 'creatureThrash', land: 'objectDrop', kickAccel: 10, thrashSpeed: 1.8, scale: 1.2 });
+    if (cf.present) M.checkPos(cf, cf.x, cf.y, cf.z, dt, { kind: 'creatureKick', thrash: 'creatureThrash', land: 'objectDrop', contact: !cf.swimming, kickAccel: 10, thrashSpeed: 1.8, scale: 1.2 });
     // エビ（逃げる）・小魚（底のそばで逃げる）
     for (const sh of life.shrimp) M.check(sh, sh.x, sh.y, sh.z, sh.vx, sh.vy, sh.vz, dt, { kind: 'creatureKick', thrash: 'creatureThrash', kickAccel: 14, thrashSpeed: 1.6, scale: 0.5 });
     for (const f of life.fish) if (!f.eat) M.check(f, f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, { kind: 'creatureKick', thrash: 'creatureThrash', land: null, kickAccel: 22, thrashSpeed: 2.2, scale: 0.45 });
@@ -2812,6 +2812,7 @@ async function boot() {
     btn(eb, 'ザリガニを消す', enemyTest(() => (enemy.testOn = false)));
     btn(eb, '環境に任せる', () => (enemy.testOn = null));
     btn(eb, '住処へ戻す（リセット）', enemyTest(() => enemy.reset()));
+    btn(eb, '後方遊泳テスト', enemyTest(() => enemy.testEscape()));
     btn(eb, 'カニの前へ移す', enemyTest(() => {
       const cf = enemy.cf, h = crab.heading, d = 1.3;
       cf.x = crab.x + Math.sin(h) * d;
@@ -3375,11 +3376,12 @@ async function boot() {
       const mv = !inFocus ? input.moveAxis() : fmOn ? { x: fm.x, y: fm.y } : shuffle ? { x: bm[0] * Math.cos(cyaw) - bm[1] * Math.sin(cyaw), y: -bm[0] * Math.sin(cyaw) - bm[1] * Math.cos(cyaw) } : { x: 0, y: 0 };
       if (moveLatch && (Math.hypot(mv.x, mv.y) < 0.2 || Math.abs(Math.atan2(Math.sin(Math.atan2(mv.x, mv.y) - moveLatch.ang), Math.cos(Math.atan2(mv.x, mv.y) - moveLatch.ang))) > 1.0)) moveLatch = null;
         // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
-      const towAll = mergeTow(mergeTow(grab.tow, grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
+      const escapeR = enemy.escapeTow(grab), escapeL = enemy.escapeTow(grabL);
+      const towAll = mergeTow(mergeTow(escapeR ? null : grab.tow, escapeL ? null : grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow0 = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
       // 外敵に挟まれている：その力は集中モードでも横へ効く（踏ん張れるのはカニの引く力まで：driveCap）
       const foe = enemy.step(dt, !inFocus && input.isRunning(), Math.hypot(mv.x, mv.y) > 0.2);
-      const tow = mergeTow(tow0, foe.tow);
+      const tow = mergeTow(tow0, mergeTow(foe.tow, mergeTow(escapeR, escapeL)));
       // （カニ自身の体・脚の当たりは、挟んでいる箱を数えない：自分の持つ板に乗って浮かない）
       props.skipHeld = true;
       const moltOn = moltStep(dt) || deathStep(dt) || crabPanel.isOpen;
