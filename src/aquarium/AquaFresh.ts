@@ -27,7 +27,8 @@ import { clamp, lerp, mulberry32, smoothstep, type Rng } from '../core/math';
 import type { DevParams } from '../dev/DevParams';
 import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
 import type { Eaten } from './AquaLife';
-import { BurrowTug, type TugSpec } from './AquaTug';
+import { BurrowTug, scaleTug, type TugSpec } from './AquaTug';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 
@@ -219,7 +220,7 @@ function caddisSpec(): TugSpec {
   const give = clamp(T.caddisGive, 0.3, 0.97);
   // （中盤の終わりは give の 8 割より先にしない：段階の順を保つ）
   const stages = S.stages.map((st, i) => (i === 1 ? { ...st, until: Math.min(st.until, give * 0.8) } : { ...st }));
-  return { ...S, extLen: Math.max(0.02, T.caddisPull), give, hold: S.hold.map((h) => h * T.caddisHold) as [number, number, number, number], stages };
+  return scaleTug({ ...S, extLen: Math.max(0.02, T.caddisPull), give, hold: S.hold.map((h) => h * T.caddisHold) as [number, number, number, number], stages }, CREATURE_SIZE.caddis);
 }
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -443,7 +444,8 @@ export class FreshLife {
     const n = s.n;
     const axis: V3 = [this.rng() - 0.5, 0.35, this.rng() - 0.5];
     tangent(axis, n);
-    const c: V3 = [s.p[0] + n[0] * CASE_R * 0.8, s.p[1] + n[1] * CASE_R * 0.8, s.p[2] + n[2] * CASE_R * 0.8];
+    const lift = CASE_R * 0.8 * CREATURE_SIZE.caddis;
+    const c: V3 = [s.p[0] + n[0] * lift, s.p[1] + n[1] * lift, s.p[2] + n[2] * lift];
     const cs: CaddisCase = { c, axis, n: [n[0], n[1], n[2]], larva: null, refillT: 0, debug };
     this.cases.push(cs);
     const body = this.props.fieldAt(s.p, 0.06);
@@ -466,14 +468,27 @@ export class FreshLife {
 
   /** 巣の口（世界） */
   mouth(cs: CaddisCase): V3 {
-    return [cs.c[0] + cs.axis[0] * CASE_HALF, cs.c[1] + cs.axis[1] * CASE_HALF, cs.c[2] + cs.axis[2] * CASE_HALF];
+    const h = CASE_HALF * CREATURE_SIZE.caddis;
+    return [cs.c[0] + cs.axis[0] * h, cs.c[1] + cs.axis[1] * h, cs.c[2] + cs.axis[2] * h];
+  }
+
+  private caseSize = CREATURE_SIZE.caddis;
+
+  resizeCases() {
+    const lift = (CREATURE_SIZE.caddis - this.caseSize) * CASE_R * 0.8;
+    if (!lift) return;
+    this.caseSize = CREATURE_SIZE.caddis;
+    for (const cs of this.cases) {
+      for (let i = 0; i < 3; i++) cs.c[i] += cs.n[i] * lift;
+      if (cs.larva?.state === 'case') this.syncInCase(cs.larva);
+    }
   }
 
   /** 巣の中の幼虫：体の中心 = 口から少し奥（out = 出ている量。頭と胸が出る） */
   private syncInCase(L: Critter) {
     const cs = L.home!;
     const m = this.mouth(cs);
-    const k = -0.07 + 0.06 * L.out * FRESH_TUNE.caddisPeek;
+    const k = (-0.07 + 0.06 * L.out * FRESH_TUNE.caddisPeek) * CREATURE_SIZE.caddis;
     L.x = m[0] + cs.axis[0] * k;
     L.y = m[1] + cs.axis[1] * k;
     L.z = m[2] + cs.axis[2] * k;
@@ -622,7 +637,7 @@ export class FreshLife {
   /** 食べかけ・落とした個体：底へ沈んで止まる。着いたら true */
   private fall(c: Critter, dt: number): boolean {
     const W = this.world;
-    const floor = W.surfaceBelow(c.x, c.y + 0.25, c.z) + 0.004;
+    const floor = W.surfaceBelow(c.x, c.y + 0.25, c.z) + 0.004 * CREATURE_SIZE[c.kind];
     c.n[0] += (0 - c.n[0]) * 0.2; c.n[1] += (1 - c.n[1]) * 0.2; c.n[2] += (0 - c.n[2]) * 0.2;
     normalize(c.n);
     tangent(c.f, c.n);
@@ -639,9 +654,11 @@ export class FreshLife {
   /** 底を歩く（岩・流木の側面へは入らない。入れなければ向きを変える）。進めたら true */
   private walkFloor(c: Critter, v: number, dt: number): boolean {
     const W = this.world;
+    const size = CREATURE_SIZE[c.kind];
+    v *= size;
     const nx = clamp(c.x + c.f[0] * v * dt, TANK.minX + 0.25, TANK.maxX - 0.25);
     const nz = clamp(c.z + c.f[2] * v * dt, TANK.minZ + 0.25, TANK.maxZ - 0.25);
-    let ok = W.solid(nx, c.y + 0.06, nz) > 0.025 && W.pipeClear(nx, nz) > 0.08;
+    let ok = W.solid(nx, c.y + 0.06 * size, nz) > 0.025 * size && W.pipeClear(nx, nz) > 0.08 * size;
     const floor = ok ? W.surfaceBelow(nx, c.y + 0.25, nz) : c.y;
     if (ok && floor > TANK.waterY - 0.3) ok = false;
     if (!ok) {
@@ -650,7 +667,7 @@ export class FreshLife {
     }
     c.x = nx;
     c.z = nz;
-    c.y += (floor + 0.004 - c.y) * (1 - Math.exp(-dt * 20));
+    c.y += (floor + 0.004 * size - c.y) * (1 - Math.exp(-dt * 20));
     c.n[0] = 0; c.n[1] = 1; c.n[2] = 0;
     tangent(c.f, c.n);
     return true;
@@ -662,6 +679,9 @@ export class FreshLife {
    */
   private crawl(c: Critter, v: number, dt: number, snap: boolean, gap: number) {
     const W = this.world;
+    const size = CREATURE_SIZE[c.kind];
+    v *= size;
+    gap *= size;
     c.turn += (this.rng() - 0.5) * dt * 1.2;
     c.turn = clamp(c.turn, -0.7, 0.7);
     rotate(c.f, c.n, c.turn * dt);
@@ -958,7 +978,7 @@ export class FreshLife {
    * いちばん古い殻を消す（増え続けて重くならない）
    */
   dropShell(at: readonly number[], away: readonly number[], f: readonly number[]): Prop {
-    const pr = this.props.add(`fresh-shell${this.shellN++}`, 'snailShell', at[0], at[2], at[1] + 0.05, 1, Math.atan2(f[0], f[2]));
+    const pr = this.props.add(`fresh-shell${this.shellN++}`, 'snailShell', at[0], at[2], at[1] + 0.05, CREATURE_SIZE.snail, Math.atan2(f[0], f[2]));
     pr.p[0] = at[0];
     pr.p[1] = Math.max(pr.p[1], at[1]);
     pr.p[2] = at[2];
@@ -1094,7 +1114,7 @@ export class FreshLife {
     c.size = piece;
     c.lost = 'tail';
     c.regen = 0;
-    const back = 0.12 * piece;
+    const back = 0.12 * piece * CREATURE_SIZE.planaria;
     const p = this.make('planaria', c.x - c.f[0] * back, c.y - c.f[1] * back + 0.02, c.z - c.f[2] * back);
     p.f[0] = c.f[0]; p.f[1] = c.f[1]; p.f[2] = c.f[2];
     p.size = piece;
@@ -1213,7 +1233,10 @@ const kickOf = (k: FreshKind) => (k === 'caddis' ? FRESH_TUNE.caddisKick : k ===
 export class FreshGrab implements GrabCreature {
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
-  readonly rb = 0.06;
+  get rb(): number {
+    const c = this.held ?? this.cand;
+    return c ? 0.06 * CREATURE_SIZE[c.kind] * c.size : 0.06;
+  }
   grip = GRIP_FORCE * 0.6;
   readonly bonus = 0;
   readonly prey = true;
@@ -1268,7 +1291,7 @@ export class FreshGrab implements GrabCreature {
   /** 挟む所（巣の中の幼虫は頭） */
   private point(c: Critter): V3 {
     if (c.kind === 'caddis' && c.home && c.state === 'case') {
-      const cs = c.home, k = CASE_HALF + 0.015 * c.out;
+      const cs = c.home, k = (CASE_HALF + 0.015 * c.out) * CREATURE_SIZE.caddis;
       return [cs.c[0] + cs.axis[0] * k, cs.c[1] + cs.axis[1] * k, cs.c[2] + cs.axis[2] * k];
     }
     const lift = c.kind === 'snail' ? 0.05 : 0.015;
@@ -1282,7 +1305,7 @@ export class FreshGrab implements GrabCreature {
       if (!S.active(c) || S.caught.has(c) || c.eat?.gone || c.state === 'hidden') continue;
       if (Math.abs(c.x - from[0]) > 0.6 || Math.abs(c.z - from[2]) > 0.6) continue;
       const p = this.point(c);
-      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - RADIUS[c.kind] * Math.sqrt(c.size);
+      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - RADIUS[c.kind] * CREATURE_SIZE[c.kind] * c.size;
       if (d > 0.35 || (best && d >= best.d)) continue;
       best = { p, d: Math.max(0, d), c };
     }
@@ -1323,7 +1346,7 @@ export class FreshGrab implements GrabCreature {
       // 巣から引き抜く：スナモグリの引き抜き（BurrowTug）を軽く・短くした手応え
       const cs = c.home;
       const spec = caddisSpec();
-      const T = new BurrowTug(this.sys.mouth(cs), spec, this.rng);
+      const T = new BurrowTug(this.sys.mouth(cs), spec, this.rng, CREATURE_SIZE.caddis);
       T.dir[0] = cs.axis[0]; T.dir[1] = cs.axis[1]; T.dir[2] = cs.axis[2];
       T.peek = 1;
       T.u = spec.peekLen;
@@ -1364,7 +1387,7 @@ export class FreshGrab implements GrabCreature {
   /** 巣の中の幼虫を BurrowTug の体の軸に合わせる（頭 = つかみ点） */
   private syncTug(c: Critter) {
     const T = this.tug!, m = T.mouth, d = T.dir;
-    const k = T.u - 0.05;
+    const k = T.u - 0.05 * CREATURE_SIZE.caddis;
     c.x = m[0] + d[0] * k;
     c.y = m[1] + d[1] * k;
     c.z = m[2] + d[2] * k;
@@ -1404,7 +1427,7 @@ export class FreshGrab implements GrabCreature {
       const A = this.anchor;
       const ex = a1[0] - A[0], ey = a1[1] - A[1], ez = a1[2] - A[2];
       const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv, (a1[1] - a0[1]) * kv, (a1[2] - a0[2]) * kv, 2.0, this.grip, out);
-      const T = Math.hypot(out[0], out[1], out[2]), H = FRESH_TUNE.snailHold;
+      const T = Math.hypot(out[0], out[1], out[2]), H = FRESH_TUNE.snailHold * CREATURE_SIZE.snail ** 2;
       if (T > H) c.peel = (c.peel ?? 0) + ((T - H) / H) * 2.2 * dt;
       c.out = 0;
       if ((c.peel ?? 0) >= 1) {
@@ -1415,6 +1438,7 @@ export class FreshGrab implements GrabCreature {
       return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
     }
     const H = HELD[c.kind];
+    const size = CREATURE_SIZE[c.kind] * c.size, mass = H.mass * size ** 3;
     // 暴れる（食べられ始めた・口元へ運ばれている間は動かない）
     const dead = !!c.eat || this.subdued;
     this.nextT -= dt;
@@ -1444,12 +1468,13 @@ export class FreshGrab implements GrabCreature {
     const wig = dead || c.kind === 'snail' ? 0 : Math.sin(this.tt * (c.kind === 'planaria' ? 9 : 24 + 16 * popW)) * (c.kind === 'planaria' ? 0.5 : 0.8 + 0.6 * popW);
     const gp = this.point(c);
     const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
-    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], H.mass, this.grip, out);
-    const fx = out[0] + this.kd[0] * kick + this.kd[2] * wig, fy = out[1] + this.kd[1] * kick, fz = out[2] + this.kd[2] * kick - this.kd[0] * wig;
-    for (const [j, f] of [fx, fy, fz].entries()) this.v[j] = (this.v[j] + (f / H.mass) * dt) * Math.exp(-dt * 6);
+    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], mass, this.grip, out);
+    const area = size ** 2;
+    const fx = out[0] + (this.kd[0] * kick + this.kd[2] * wig) * area, fy = out[1] + this.kd[1] * kick * area, fz = out[2] + (this.kd[2] * kick - this.kd[0] * wig) * area;
+    for (const [j, f] of [fx, fy, fz].entries()) this.v[j] = (this.v[j] + (f / mass) * dt) * Math.exp(-dt * 6);
     let nx = c.x + this.v[0] * dt, ny = c.y + this.v[1] * dt, nz = c.z + this.v[2] * dt;
     const W = this.sys.world;
-    const r = RADIUS[c.kind] * 0.8;
+    const r = RADIUS[c.kind] * size * 0.8;
     for (let k = 0; k < 3; k++) {
       const d = W.contactSolid(nx, ny + 0.02, nz);
       if (d >= r) break;

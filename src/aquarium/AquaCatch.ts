@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { clawSpring, GRIP_FORCE, Prop, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
@@ -673,7 +674,7 @@ const CRITTER = {
 export class LifeGrab implements GrabCreature {
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
-  readonly rb = 0.07;
+  get rb(): number { return 0.07 * CREATURE_SIZE[(this.held ?? this.cand)?.kind ?? 'shrimp']; }
   grip = CRITTER.shrimp.grip;
   readonly bonus = 0;
   /** 獲物（狙いで優先・少し遠くから挟める）・柔らかさ・接触の音（柔らかく湿った音） */
@@ -704,9 +705,9 @@ export class LifeGrab implements GrabCreature {
     let best: { p: V3; d: number; c: Critter } | null = null;
     const L = this.life;
     const test = (c: Critter) => {
-      const b = c.c, r = CRITTER[c.kind].r * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1);
+      const b = c.c, r = CRITTER[c.kind].r * CREATURE_SIZE[c.kind] * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1);
       if (L.caught.has(b) || b.eat?.gone) return;
-      const y = c.kind === 'shrimp' ? b.y + 0.04 : b.y;
+      const y = c.kind === 'shrimp' ? b.y + 0.04 * CREATURE_SIZE.shrimp : b.y;
       const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
       if (d > 0.35 || (best && d >= best.d)) return;
       best = { p: [b.x, y, b.z], d: Math.max(0, d), c };
@@ -724,7 +725,7 @@ export class LifeGrab implements GrabCreature {
     const c = this.held ?? this.cand;
     if (c) {
       this.p[0] = c.c.x;
-      this.p[1] = c.kind === 'shrimp' ? c.c.y + 0.04 : c.c.y;
+      this.p[1] = c.kind === 'shrimp' ? c.c.y + 0.04 * CREATURE_SIZE.shrimp : c.c.y;
       this.p[2] = c.c.z;
     }
     return this.p;
@@ -782,6 +783,7 @@ export class LifeGrab implements GrabCreature {
 
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
     const c = this.held!, C = CRITTER[c.kind], b = c.c;
+    const size = CREATURE_SIZE[c.kind], mass = C.mass * size ** 3;
     this.t += dt;
     // 暴れる：エビは間をおいて尾で強く跳ね（後ろ・上へ）、小魚は尾を左右に振り続けて、ときどき強く身をよじる
     // （食べられ始めた個体・口元へ運ばれている間は動かない）
@@ -807,29 +809,30 @@ export class LifeGrab implements GrabCreature {
     let kick = 0;
     if (this.kickT > 0) {
       this.kickT -= dt;
-      kick = C.kick;
+      kick = C.kick * size ** 2;
     }
-    const wig = dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6;
+    const wig = (dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6) * size ** 2;
     const gp = this.gripPoint();
     const kv = dt > 0 ? 1 / dt : 0;
     const out: V3 = [0, 0, 0];
     const ex = a1[0] - gp[0], ey = a1[1] - gp[1], ez = a1[2] - gp[2];
-    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], C.mass, this.grip, out);
+    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * kv - this.v[0], (a1[1] - a0[1]) * kv - this.v[1], (a1[2] - a0[2]) * kv - this.v[2], mass, this.grip, out);
     // 生き物の体を進める（ばねで鋏へ、暴れる力で離れる）
     const fx = out[0] + this.kd[0] * kick + this.kd[2] * wig, fy = out[1] + this.kd[1] * kick, fz = out[2] + this.kd[2] * kick - this.kd[0] * wig;
-    this.v[0] = (this.v[0] + (fx / C.mass) * dt) * Math.exp(-dt * 6);
-    this.v[1] = (this.v[1] + (fy / C.mass) * dt) * Math.exp(-dt * 6);
-    this.v[2] = (this.v[2] + (fz / C.mass) * dt) * Math.exp(-dt * 6);
+    this.v[0] = (this.v[0] + (fx / mass) * dt) * Math.exp(-dt * 6);
+    this.v[1] = (this.v[1] + (fy / mass) * dt) * Math.exp(-dt * 6);
+    this.v[2] = (this.v[2] + (fz / mass) * dt) * Math.exp(-dt * 6);
     let nx = b.x + this.v[0] * dt, ny = b.y + this.v[1] * dt, nz = b.z + this.v[2] * dt;
     // 地形・ガラス・管にめり込ませない
     const w = this.world;
     for (let k = 0; k < 3; k++) {
-      const d = w.contactSolid(nx, ny + 0.04, nz);
-      if (d >= C.r) break;
-      const n = w.contactNormal(nx, ny + 0.04, nz);
-      nx += n[0] * (C.r - d);
-      ny += n[1] * (C.r - d);
-      nz += n[2] * (C.r - d);
+      const lift = c.kind === 'shrimp' ? 0.04 * size : 0;
+      const d = w.contactSolid(nx, ny + lift, nz), r = C.r * size;
+      if (d >= r) break;
+      const n = w.contactNormal(nx, ny + lift, nz);
+      nx += n[0] * (r - d);
+      ny += n[1] * (r - d);
+      nz += n[2] * (r - d);
     }
     b.x = nx;
     b.y = ny;

@@ -34,6 +34,7 @@
 
 import { clamp, lerp, mulberry32, smoothstep, type Rng } from '../core/math';
 import { SPRING_K, type GrabCreature, type V3 } from './AquaGrab';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import type { BuddySave } from './AquaSave';
 import type { TugStage, TugStageSpec } from './AquaTug';
 import { TANK, type AquariumWorld } from './AquariumWorld';
@@ -202,10 +203,12 @@ export function wormSpec(feel: WormFeel, base: WormSpec = WORM_SPEC_BASE): WormS
   s.minStrain = 1 - (1 - s.minStrain) * T.minStrain;
   s.bendK = Math.min(1, s.bendK * T.bend);
   s.bendMin *= T.bendMin;
-  s.hold = s.hold.map((v) => v * T.hold) as WormSpec['hold'];
+  const size = CREATURE_SIZE.gokai;
+  s.hold = s.hold.map((v) => v * T.hold * size ** 2) as WormSpec['hold'];
+  s.holdRef *= size ** 2;
   s.rimMu *= T.rimMu;
   s.grip *= T.grip;
-  s.crawlSpeed *= T.crawl;
+  s.crawlSpeed *= T.crawl * size;
   return s;
 }
 
@@ -278,7 +281,8 @@ export class Worm implements GrabCreature {
   // ---- GrabCreature ----
   name = WORM_UNKNOWN;
   readonly p: V3 = [0, 0, 0];
-  readonly rb: number;
+  get rb(): number { return this.spec.radius * this.traits.thick * this.size * 1.4; }
+  size = CREATURE_SIZE.gokai;
   get grip(): number {
     return this.spec.grip;
   }
@@ -299,14 +303,14 @@ export class Worm implements GrabCreature {
   // ---- 体 ----
   readonly N: number;
   /** 節の自然な長さ（基準）・体長 */
-  readonly Lb: number;
-  readonly length: number;
+  get Lb(): number { return this.length / (this.N - 1); }
+  get length(): number { return this.traits.len * this.size; }
   readonly x: Float64Array;
   private readonly xp: Float64Array;
   readonly v: Float64Array;
   /** 逆質量（砂の中の節は 0） */
   readonly w: Float64Array;
-  private readonly invM: number;
+  private get invM(): number { return this.N / (this.spec.massPerLen * this.traits.len * this.size ** 3); }
   /** 節の太さ（先細りを含む基準の半径） */
   readonly rad: Float64Array;
   /** 節の間 i（i と i+1）：いまの自然な長さ・張力・伸び（いまの長さ / 基準の長さ） */
@@ -420,8 +424,6 @@ export class Worm implements GrabCreature {
     private readonly rng: Rng,
   ) {
     this.N = clamp(Math.round(traits.len / spec.segLen) + 1, 12, 20);
-    this.Lb = traits.len / (this.N - 1);
-    this.length = traits.len;
     const N = this.N;
     this.x = new Float64Array(N * 3);
     this.xp = new Float64Array(N * 3);
@@ -438,16 +440,34 @@ export class Worm implements GrabCreature {
     this.cx = new Float64Array(N * 3);
     this.cd = new Float64Array(N);
     this.roll = new Float64Array(N);
-    this.invM = (N / (spec.massPerLen * traits.len));
-    const R = spec.radius * traits.thick;
+    const R = spec.radius * traits.thick * this.size;
     for (let i = 0; i < N; i++) {
       const s = i / (N - 1);
       // 頭は少し細く、前の 1/4 がいちばん太く、尾へ細くなる
       this.rad[i] = R * (s < 0.22 ? lerp(0.72, 1, smoothstep(0, 0.22, s)) : lerp(1, 0.32, smoothstep(0.22, 1, s)));
     }
-    this.rb = R * 1.4;
     this.home = [home[0], home[1], home[2]];
     this.grip2 = new WormGrip2(this);
+  }
+
+  resize(size: number) {
+    if (this.size === size) return;
+    const k = size / this.size;
+    const head = this.head(), mouth = this.nb > 0 ? [...this.mouth] : null;
+    this.size = size;
+    for (let i = 0; i < this.N; i++) {
+      this.rad[i] *= k;
+      if (this.w[i] > 0) this.w[i] = this.invM;
+      for (let j = 0; j < 3; j++) this.x[i * 3 + j] = head[j] + (this.x[i * 3 + j] - head[j]) * k;
+    }
+    if (mouth) {
+      const length = Math.max(0, this.feed + (this.nb - 1) * this.Lb);
+      while (this.tunLen() < length && this.extendTunnel()) { /* 掘れる範囲で巣穴を延ばす */ }
+      if (this.tunLen() >= length) this.placeKinematic(0);
+      else this.layFree(mouth[0], mouth[1], mouth[2], Math.atan2(...this.openDir));
+    }
+    this.cv.fill(0);
+    this.xp.set(this.x);
   }
 
   /** 体の太さ（指の開きを合わせる：つかみ点の節の太さ × 2） */

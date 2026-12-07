@@ -211,9 +211,10 @@ function parts(S: CrayShape): Part[] {
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 /** ザリガニのメッシュ（ボーン番号つき） */
-export function buildCrayfishMesh(S: CrayShape): TriMesh {
+export function buildCrayfishMesh(S: CrayShape, keep = (1 << CRAY_BONE_COUNT) - 1): TriMesh {
   const mb = new MeshBuilder();
   for (const part of parts(S)) {
+    if (!(keep & (1 << part.bone))) continue;
     surfaceNets(part.sdf, part.box, part.cell, mb, (x, y, z, nx, ny, nz) => {
       const l = Math.hypot(nx, ny, nz) || 1;
       const c = part.color(x, y, z, nx / l, ny / l, nz / l);

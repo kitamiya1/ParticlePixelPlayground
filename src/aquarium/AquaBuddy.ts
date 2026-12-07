@@ -20,7 +20,8 @@
 // - カニが水槽の外・水の外・遠くの壁の上などにいるときは、追えるところで待つ（wait）。
 
 import { clamp, mulberry32, type Rng } from '../core/math';
-import { BurrowTug, SUNAMOGURI_TUG, type TugEvent } from './AquaTug';
+import { BurrowTug, scaleTug, SUNAMOGURI_TUG, type TugEvent } from './AquaTug';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { BuddyMode, BuddySave } from './AquaSave';
@@ -123,8 +124,16 @@ export class BuddySystem {
     const [bx, bz] = burrowXZ;
     this.burrow = [bx, world.groundAt(bx, bz), bz];
     this.home = [bx, bz];
-    this.tug = new BurrowTug(this.burrow, SUNAMOGURI_TUG, mulberry32(777));
+    this.tug = new BurrowTug(this.burrow, scaleTug(SUNAMOGURI_TUG, this.size), mulberry32(777), this.size);
     this.placeInBurrow();
+  }
+
+  get size(): number { return CREATURE_SIZE.sunamogri; }
+  private get radius(): number { return BODY_R * this.size; }
+
+  resize() {
+    this.tug.resize(scaleTug(SUNAMOGURI_TUG, this.size), this.size);
+    if (!this.found) this.placeInBurrow();
   }
 
   /** 保存する内容（テストで出している間は出す前の状態） */
@@ -188,7 +197,7 @@ export class BuddySystem {
   /** その場所に体を置けるか（固体の中でない・水の中・水槽の中） */
   private canStand(x: number, y: number, z: number): boolean {
     const w = this.world;
-    return w.insideTank(x, z, GLASS_GAP) && this.wet(y) && w.contactSolid(x, y + BODY_R + 0.02, z) > BODY_R * 0.6 && w.pipeClear(x, z) > 0.12;
+    return w.insideTank(x, z, GLASS_GAP * this.size) && this.wet(y) && w.contactSolid(x, y + this.radius + 0.02, z) > this.radius * 0.6 && w.pipeClear(x, z) > 0.12 * this.size;
   }
 
   /** 住みか：水の中の底なら x, z のまま。そうでなければ巣穴 */
@@ -204,7 +213,7 @@ export class BuddySystem {
    */
   private canStep(nx: number, nz: number, allowDrop: number, stepLen: number): number | null {
     const w = this.world;
-    if (!w.insideTank(nx, nz, GLASS_GAP) || w.pipeClear(nx, nz) < 0.12) return null;
+    if (!w.insideTank(nx, nz, GLASS_GAP * this.size) || w.pipeClear(nx, nz) < 0.12 * this.size) return null;
     const fy = w.surfaceBelow(nx, this.y + 0.3, nz);
     const rise = fy - this.y;
     // 急な上り（約 56° より急・壁）
@@ -212,7 +221,7 @@ export class BuddySystem {
     if (this.y - fy > allowDrop) return null;
     if (!this.wet(fy)) return null;
     // 頭の上の隙間（トンネルの天井・岩の張り出し・ガラス）
-    if (w.contactSolid(nx, fy + BODY_R + 0.04, nz) < BODY_R * 0.8) return null;
+    if (w.contactSolid(nx, fy + this.radius + 0.04, nz) < this.radius * 0.8) return null;
     return fy;
   }
 
@@ -229,14 +238,15 @@ export class BuddySystem {
     const T = this.tug, d = T.dir, g = T.p;
     const s = T.stretch;
     this.stretch = s;
-    this.x = g[0] - d[0] * (GRIP_Z + s);
-    this.y = g[1] - d[1] * (GRIP_Z + s);
-    this.z = g[2] - d[2] * (GRIP_Z + s);
+    const length = GRIP_Z * this.size + s;
+    this.x = g[0] - d[0] * length;
+    this.y = g[1] - d[1] * length;
+    this.z = g[2] - d[2] * length;
     const h = Math.hypot(d[0], d[2]);
     this.heading = h > 0.05 ? Math.atan2(d[0], d[2]) : Math.atan2(this.pullDir[0], this.pullDir[1]);
     this.pitch = Math.atan2(d[1], h);
     // 穴の口の位置（体の座標の z。節を伸ばした後の座標）と、そこから後ろを真下へ曲げる角
-    this.bendZ = GRIP_Z + s - T.u;
+    this.bendZ = length - T.u;
     this.bendA = Math.PI / 2 - this.pitch;
     // もがく：挟まれている間は引き戻すたびに大きく、終盤は激しく
     const wig = T.held ? 0.08 + 0.24 * T.env + (T.stage === 'late' ? 0.12 : 0) : 0.06 * this.peek;
@@ -320,7 +330,7 @@ export class BuddySystem {
     this.bendZ = -1;
     this.y = Math.max(this.y, by + 0.05);
     // 体がまだ穴の上なら、口の真上から（固体の中から始めない）
-    if (this.world.contactSolid(this.x, this.y + BODY_R, this.z) < BODY_R) {
+    if (this.world.contactSolid(this.x, this.y + this.radius, this.z) < this.radius) {
       this.x = bx;
       this.y = by + 0.08;
       this.z = bz;
@@ -362,7 +372,7 @@ export class BuddySystem {
       this.vx = this.vz = 0;
     }
     // 壁（岩・流木）に当たったら水平に止まる
-    if (w.contactSolid(nx, this.y + BODY_R, nz) < BODY_R) {
+    if (w.contactSolid(nx, this.y + this.radius, nz) < this.radius) {
       nx = this.x;
       nz = this.z;
       this.vx = this.vz = 0;
@@ -400,7 +410,7 @@ export class BuddySystem {
     const dx = tx - this.x, dz = tz - this.z;
     const d = Math.hypot(dx, dz);
     if (d < 1e-3) return true;
-    const step = Math.min(speed * dt, d);
+    const step = Math.min(speed * this.size * dt, d);
     const base = Math.atan2(dx, dz);
     // まっすぐ → 左右へずらす。前に回り込めた側を先に試す（縦の管・岩の柱のような丸い物を同じ側から回り込み、左右に迷わない）
     const s = this.side;
@@ -449,7 +459,7 @@ export class BuddySystem {
       this.y += (fy - this.y) * (1 - Math.exp(-dt * 20));
     }
     // 万一、固体の中に入った（足元の砂を掘られた等で床が上がった）ら上へ出す
-    if (this.world.contactSolid(this.x, this.y + BODY_R, this.z) < 0) this.y = this.world.surfaceBelow(this.x, this.y + 1.2, this.z);
+    if (this.world.contactSolid(this.x, this.y + this.radius, this.z) < 0) this.y = this.world.surfaceBelow(this.x, this.y + 1.2, this.z);
   }
 
   private updateFree(dt: number, crab: CrabController) {

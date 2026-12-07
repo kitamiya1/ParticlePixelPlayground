@@ -1,6 +1,6 @@
 // 最初の外敵：アメリカザリガニ（ゲームロジック側。Three.js に依存しない）。2026-12-03。
 //
-// 倒す敵ではなく、同じ水槽で暮らす危険な隣人。淡水の水槽に 1 匹。岩陰に住処を持ち、ふだんは休む・巡回する・餌を探す（底をハサミで
+// 同じ水槽で暮らす危険な隣人。淡水の水槽に 1 匹。岩陰に住処を持ち、ふだんは休む・巡回する・餌を探す（底をハサミで
 // つまんで口へ運ぶ）・住処へ帰る。カニを常に追うのではなく、距離・視界（視野の角度と、地形に遮られない見通し）・触角で感じる近さ・
 // 縄張り・空腹・カニとの力関係で反応する。
 //
@@ -31,8 +31,8 @@ import type { AquariumWorld } from './AquariumWorld';
 import type { Flow } from './AquariumStand';
 import { stir } from './AquaStir';
 import { TANK } from './aquaConst';
-import { CRAY_ABD } from './crayfishModel';
-import type { LimbId } from './AquaLimbs';
+import { CRAY_ABD, CRAY_LEGS, crayLegRest } from './crayfishModel';
+import { LEG_IDS, LIMB_LABEL, LIMB_TUNE, Limbs, legOf, type LimbId } from './AquaLimbs';
 
 // ---------------- 調整値 ----------------
 
@@ -41,7 +41,7 @@ import type { LimbId } from './AquaLimbs';
  */
 export const CRAY_TUNE = {
   // 体・見た目
-  size: 1.0, clawSize: 1.0, tailLen: 1.0, legLen: 1.0, antLen: 1.0,
+  size: 1.2, clawSize: 1.0, tailLen: 1.0, legLen: 1.0, antLen: 1.0,
   colorBody: 0x7a2418, colorClaw: 0xb02c1a, colorDark: 0x3a0f0a, colorBelly: 0xc9795a,
   // 移動
   walk: 0.5, chase: 1.45, lunge: 3.4, back: 0.7, turn: 3.2, step: 0.2,
@@ -63,6 +63,12 @@ export const CRAY_SWIM = {
 };
 const TAIL_HOLD = 0.045;
 const TAIL_RETURN = 0.13;
+export const CRAY_LIMBS = { ...LIMB_TUNE, breakForce: 4, breakTime: 0.24 };
+export const CRAY_REMAINS_MAX = 12;
+export const CRAY_BODY = {
+  autoForce: 3, autoTime: 1.1, resistance: 4, preyOn: true, preySize: 0.95, preyForce: 4.5, preyTime: 4,
+  regenTime: 90, moltTime: 2.5, respawn: true, respawnTime: 120, respawnDistance: 3,
+};
 
 /**
  * 捕食の調整（開発用設定ボード「外敵：ザリガニ」の捕食）。2026-12-03
@@ -97,6 +103,9 @@ export type CrayEvent =
 
 /** カニの部位（歩脚・ハサミ = LimbId、体 = 'body'） */
 export type CrabPartId = LimbId | 'body';
+export type CrayPartId = CrabPartId | 'tail';
+export const crayClawId = (side: ClawSide): LimbId => side === 'L' ? 'clawL' : 'clawR';
+const GRIP_PARTS: readonly CrayPartId[] = ['clawL', 'clawR', ...LEG_IDS, 'body', 'tail'];
 
 /** main が毎フレーム渡すカニの状態 */
 export interface CrabSense {
@@ -157,6 +166,7 @@ export interface CrayClaw {
 }
 
 export class Crayfish {
+  readonly limbs = new Limbs(undefined, CRAY_LIMBS);
   x = 0;
   y = 0;
   z = 0;
@@ -172,6 +182,9 @@ export class Crayfish {
   vy = 0;
   air = false;
   present = true;
+  heldByCrab = 0;
+  /** 離れた部位を二点で押さえられた間だけ、尾打ちの可動域が小さくなる。 */
+  restraint = 0;
   state: CrayState = 'rest';
   stateT = 0;
   /** 住処（岩陰）と、巡回・餌探しの目標 */
@@ -224,6 +237,12 @@ export class Crayfish {
   get s(): number {
     return CRAY_TUNE.size;
   }
+  get mass(): number {
+    return 3 * this.s ** 3;
+  }
+  get canHunt(): boolean {
+    return this.limbs.has('clawL') || this.limbs.has('clawR');
+  }
   /** 当たり判定の球の半径（狭い所を通れるか） */
   get clearR(): number {
     return 0.27 * this.s;
@@ -262,7 +281,8 @@ export class Crayfish {
     this.swimV.fill(0);
     this.extF.fill(0);
     this.drag.fill(0);
-    this.curl = this.raise = 0;
+    this.curl = this.raise = this.slope = this.speed = this.restraint = 0;
+    this.prey = this.warned = this.attackT = this.holdSum = 0;
     for (const c of this.claws) {
       c.hold = null;
       c.carry = null;
@@ -271,6 +291,10 @@ export class Crayfish {
     }
     this.setState('rest');
     this.stateT = 0;
+  }
+
+  resizeClaws() {
+    for (const c of this.claws) this.clampTip(c);
   }
 
   // ---------------- 体の座標 ----------------
@@ -363,10 +387,59 @@ export class Crayfish {
       { p: this.toWorld(this.tailLocal([0, 0, 0], true)), r: 0.08 * s, part: 'tail' },
     ];
     for (const c of this.claws) {
+      if (!this.limbs.has(crayClawId(c.side))) continue;
       const h = this.handCenter(c);
       out.push({ p: this.toWorld(h), r: 0.07 * s * CRAY_TUNE.clawSize, part: c.side === 'L' ? 'clawL' : 'clawR' });
     }
     return out;
+  }
+
+  /** 根の座標での歩脚姿勢。把持点と描画で同じ歩幅・巻き込みを使う。 */
+  legPose(sx: 1 | -1, i: number, hip: V3, foot: V3): number {
+    const L = CRAY_LEGS[i], s = this.s, len = s * CRAY_TUNE.legLen * (i === 0 ? 0.92 : 1);
+    const a = this.raise + this.slope, py = 0.14 * s, pz = -0.12 * s;
+    const y = L.hip[1] * s - py, z = L.hip[2] * s - pz;
+    hip[0] = sx * L.hip[0] * s;
+    hip[1] = py + y * Math.cos(a) + z * Math.sin(a);
+    hip[2] = pz - y * Math.sin(a) + z * Math.cos(a);
+    const moving = this.air ? 0 : Math.min(1, this.speed / (0.15 * s));
+    const ph = this.phase + ((i + (sx > 0 ? 0 : 1)) % 2) * Math.PI;
+    const tuck = this.air ? 0.4 + this.curl * 0.6 : this.curl;
+    foot[0] = sx * L.out * len * (1 - 0.35 * tuck);
+    foot[1] = Math.max(0, Math.cos(ph)) * 0.05 * s * moving + (this.air ? 0.04 * s : 0) + tuck * 0.06 * s;
+    foot[2] = L.fwd * len + Math.sin(ph) * 0.07 * s * moving + tuck * 0.1 * s;
+    return len;
+  }
+
+  /** 部位の中心と半径。中心は体の根の座標（体の傾きを織り込み済み）。 */
+  gripCenter(part: CrayPartId, out: V3): number {
+    const s = this.s, leg = part === 'body' || part === 'tail' ? null : legOf(part);
+    if (leg) {
+      const foot: V3 = [0, 0, 0], len = this.legPose(leg.sx, leg.i, out, foot);
+      const reach = Math.hypot(...crayLegRest(leg.sx, len));
+      const d = Math.hypot(foot[0] - out[0], foot[1] - out[1], foot[2] - out[2]);
+      const k = 0.62 * clamp(d / reach, 0.7, 1.35) * reach / Math.max(1e-4, d);
+      for (let i = 0; i < 3; i++) out[i] = lerp(out[i], foot[i], k);
+      return 0.035 * s;
+    }
+    let r: number;
+    if (part === 'clawL' || part === 'clawR') {
+      this.handCenter(this.claws[part === 'clawL' ? 0 : 1], out);
+      r = 0.06 * s * CRAY_TUNE.clawSize;
+    } else if (part === 'tail') {
+      this.tailLocal(out);
+      r = 0.11 * s;
+    } else {
+      out[0] = 0;
+      out[1] = 0.19 * s;
+      out[2] = 0.13 * s;
+      r = 0.15 * s;
+    }
+    const a = this.raise + this.slope, py = 0.14 * s, pz = -0.12 * s;
+    const y = out[1] - py, z = out[2] - pz;
+    out[1] = py + y * Math.cos(a) + z * Math.sin(a);
+    out[2] = pz - y * Math.sin(a) + z * Math.cos(a);
+    return r;
   }
 
   /** 手（掌）の中ほど（体の座標）：肘と先の間 */
@@ -411,7 +484,7 @@ export class Crayfish {
     if (!land && (!w.insideTank(nx, nz, 0.45 * s) || w.pipeClear(nx, nz) < 0.3 * s)) return null;
     const fy = land ? w.contactSurfaceBelow(nx, this.y + 0.45 * s, nz) : w.surfaceBelow(nx, this.y + 0.45 * s, nz);
     const rise = fy - this.y;
-    if (rise > Math.max(CRAY_TUNE.step * s, stepLen * 1.2)) return null;
+    if (rise > Math.max(CRAY_TUNE.step * s * this.limbs.mul.step, stepLen * 1.2)) return null;
     if (this.y - fy > 0.6 * s) return null;
     if (!land && !this.wet(fy)) return null;
     const R = this.clearR;
@@ -424,7 +497,7 @@ export class Crayfish {
     const dx = tx - this.x, dz = tz - this.z;
     const d = Math.hypot(dx, dz);
     if (d < 1e-3) return true;
-    const step = Math.min(speed * dt, d);
+    const step = Math.min(speed * this.limbs.mul.speed * dt, d);
     const base = Math.atan2(dx, dz);
     for (const off of [0, this.side * 0.5, -this.side * 0.5, this.side * 1.0, -this.side * 1.0, this.side * 1.5, -this.side * 1.5]) {
       const a = base + off;
@@ -488,8 +561,8 @@ export class Crayfish {
   private applyExternal(dt: number, land = false) {
     const F = this.extF, s = this.s;
     const fl = Math.hypot(F[0], F[2]);
-    const tr = CRAY_TUNE.traction * s * s * s;
-    const m = 3 * s * s * s;
+    const tr = CRAY_TUNE.traction * s ** 3 * this.limbs.mul.pull;
+    const m = this.mass;
     if (fl > tr) {
       const k = (fl - tr) / fl / m;
       this.drag[0] += F[0] * k * dt;
@@ -570,12 +643,13 @@ export class Crayfish {
     const flow = this.world.flowAt(this.x, this.y + this.clearR, this.z, this.flow);
     const blend = 1 - Math.exp(-T.drag * dt);
     const follow = Math.min(1, flow.k * 0.2);
-    const mass = 3 * s ** 3;
-    const kick = (fold * (2 - fold) - before * (2 - before)) * T.thrust * s;
+    const mass = this.mass;
+    const stroke = 1 - this.restraint * 0.85;
+    const kick = (fold * (2 - fold) - before * (2 - before)) * T.thrust * s * stroke;
     V[0] += (flow.vx * follow - V[0]) * blend + Math.sin(this.strokeHeading) * kick + this.extF[0] / mass * dt;
     V[2] += (flow.vz * follow - V[2]) * blend + Math.cos(this.strokeHeading) * kick + this.extF[2] / mass * dt;
     const lift = (1 - before) ** 3 - (1 - fold) ** 3;
-    V[1] = this.vy + (flow.vy * follow - this.vy) * blend + lift * T.lift * s + (this.extF[1] / mass - 4.5 * s) * dt;
+    V[1] = this.vy + (flow.vy * follow - this.vy) * blend + lift * T.lift * s * stroke + (this.extF[1] / mass - 4.5 * s) * dt;
     this.extF.fill(0);
     const speed = Math.hypot(V[0], V[2]);
     const cap = T.flip * s;
@@ -722,7 +796,7 @@ export class Crayfish {
     const homeD = Math.hypot(c.x - this.home[0], c.z - this.home[2]);
     const meHome = Math.hypot(this.x - this.home[0], this.z - this.home[2]);
     const ratio = this.ratio(c);
-    const afraid = ratio > T.courage;
+    const afraid = ratio > T.courage || !this.canHunt;
     const inTerr = homeD < T.territory;
     // 痛み：挟まれて痛い（力関係で我慢の限度が変わる）→ 放して逃げる
     if (this.pain > T.painFlee / Math.max(0.5, ratio) && this.state !== 'flee') this.startFlee('pain');
@@ -978,12 +1052,16 @@ export class Crayfish {
 
   private lunge() {
     this.setState('lunge');
-    for (const c of this.claws) if (!c.hold && !c.carry) c.closing = 0.26;
+    for (const c of this.claws) if (this.limbs.has(crayClawId(c.side)) && !c.hold && !c.carry) c.closing = 0.26;
   }
 
   /** ボードからは現在の向きへ、設定した回数まで泳ぐ。 */
   testEscape() {
     this.startFlee('test');
+  }
+
+  escape() {
+    if (this.state !== 'flee') this.startFlee('pain');
   }
 
   private startFlee(why: 'pain' | 'close' | 'test') {
@@ -1010,6 +1088,7 @@ export class Crayfish {
   private updateClaws(dt: number, c: CrabSense) {
     const s = this.s * CRAY_TUNE.clawSize, st = this.state;
     for (const k of this.claws) {
+      if (!this.limbs.has(crayClawId(k.side))) continue;
       const T = k.target;
       this.restTip(k, T);
       let open = 0.15;
@@ -1272,7 +1351,7 @@ export class Crayfish {
   }
 
   /** プレイヤーのハサミに挟まれた（CrayGrip から）：力・どこを */
-  pinched(part: 'body' | 'tail' | 'clawL' | 'clawR', force: number, dt: number) {
+  pinched(part: CrayPartId, force: number, dt: number) {
     const g = CRAY_TUNE.grip * this.s * this.s;
     const k = clamp(force / Math.max(0.1, g * 0.5), 0, 1.5);
     if (part === 'clawL' || part === 'clawR') {
@@ -1305,7 +1384,10 @@ export class Crayfish {
 export class CrayGrip implements GrabCreature {
   name = 'ザリガニ';
   readonly p: V3 = [0, 0, 0];
-  readonly rb = 0.09;
+  get rb(): number {
+    const part = this.part;
+    return part ? this.cf.gripCenter(part, this.center) : 0.09 * this.cf.s;
+  }
   get grip(): number {
     return 9 * this.strength();
   }
@@ -1313,89 +1395,84 @@ export class CrayGrip implements GrabCreature {
   readonly touchSound = 'shell' as const;
   readonly slipReach = 0.12;
   /** 挟んでいる部位と、その部位の中心からのずれ（体の座標） */
-  part: 'body' | 'tail' | 'clawL' | 'clawR' | null = null;
+  part: CrayPartId | null = null;
   private readonly off: V3 = [0, 0, 0];
+  private readonly center: V3 = [0, 0, 0];
+  private readonly point: V3 = [0, 0, 0];
+  private readonly aimParts = new WeakMap<readonly number[], CrayPartId>();
   held = false;
   /** 直近の力（N） */
   force = 0;
+  pressure = 0;
+  holdTime = 0;
+  dangerT = 0;
+  get capacity(): number {
+    const s = this.squeeze();
+    return this.grip * (s >= 0.999 ? 1 : Math.min(1, gripFriction(s)));
+  }
 
   constructor(private readonly cf: Crayfish, private readonly strength: () => number, private readonly squeeze: () => number) {}
 
   grabbable(): boolean {
-    return this.cf.present && this.cf.state !== 'flee';
-  }
-
-  private center(part: 'body' | 'tail' | 'clawL' | 'clawR', out: V3): { c: V3; r: number } {
-    const cf = this.cf, s = cf.s;
-    if (part === 'clawL' || part === 'clawR') {
-      const k = cf.claws[part === 'clawL' ? 0 : 1];
-      cf.handCenter(k, out);
-      return { c: out, r: 0.06 * s * CRAY_TUNE.clawSize };
-    }
-    if (part === 'body') {
-      out[0] = 0;
-      out[1] = 0.19 * s;
-      out[2] = 0.13 * s;
-      return { c: out, r: 0.15 * s };
-    }
-    cf.tailLocal(out);
-    return { c: out, r: 0.11 * s };
+    return this.cf.present && (this.cf.state !== 'flee' || this.cf.heldByCrab > 0);
   }
 
   nearest(from: readonly number[]): { p: V3; d: number } | null {
     if (!this.grabbable()) return null;
     const cf = this.cf;
-    let best: { p: V3; d: number; part: 'body' | 'tail' | 'clawL' | 'clawR' } | null = null;
-    for (const part of ['clawL', 'clawR', 'body', 'tail'] as const) {
-      const { c, r } = this.center(part, [0, 0, 0]);
-      const w = cf.toWorld(c);
-      const dx = from[0] - w[0], dy = from[1] - w[1], dz = from[2] - w[2], l = Math.hypot(dx, dy, dz) || 1;
-      const d = l - r;
-      if (!best || d < best.d) best = { p: [w[0] + (dx / l) * r, w[1] + (dy / l) * r, w[2] + (dz / l) * r], d, part };
+    // 狙いが届かない距離では歩脚の姿勢を計算しない。
+    if (Math.hypot(from[0] - cf.x, from[1] - cf.y, from[2] - cf.z) > 2 + cf.s * (0.8 + cf.reach / cf.s + CRAY_TUNE.tailLen + CRAY_TUNE.legLen)) return null;
+    let best: { p: V3; d: number; part: CrayPartId; centerD: number } | null = null;
+    for (const part of GRIP_PARTS) {
+      if (part !== 'body' && part !== 'tail' && !cf.limbs.has(part)) continue;
+      const r = cf.gripCenter(part, this.center);
+      const w = cf.toWorld(this.center, this.point, false);
+      const dx = from[0] - w[0], dy = from[1] - w[1], dz = from[2] - w[2], l = Math.hypot(dx, dy, dz);
+      const d = Math.max(0, l - r), k = l > r ? r / l : 1;
+      if (!best || d < best.d || (d === best.d && l < best.centerD)) best = { p: [w[0] + dx * k, w[1] + dy * k, w[2] + dz * k], d, part, centerD: l };
     }
     if (!best) return null;
-    if (!this.held) this.name = best.part === 'body' ? 'ザリガニの甲羅' : best.part === 'tail' ? 'ザリガニの腹' : best.part === 'clawL' ? 'ザリガニの左のハサミ' : 'ザリガニの右のハサミ';
-    return { p: best.p, d: Math.max(0, best.d) };
+    // 到達経路の判定でも nearest が呼ばれるので、選ばれた点そのものに部位を対応させる。
+    this.aimParts.set(best.p, best.part);
+    if (!this.held) this.name = `ザリガニの${best.part === 'body' ? '甲羅' : best.part === 'tail' ? '腹' : LIMB_LABEL[best.part]}`;
+    return { p: best.p, d: best.d };
   }
 
   gripPoint(): readonly number[] {
     if (this.part) {
-      const { c } = this.center(this.part, [0, 0, 0]);
-      const l: V3 = [c[0] + this.off[0], c[1] + this.off[1], c[2] + this.off[2]];
-      this.cf.toWorld(l, this.p);
+      this.cf.gripCenter(this.part, this.center);
+      for (let i = 0; i < 3; i++) this.center[i] += this.off[i];
+      this.cf.toWorld(this.center, this.p, false);
     }
     return this.p;
   }
 
   aim(at: readonly number[]) {
-    // いちばん近い部位を選び、そこからのずれを体の座標で覚える
     const cf = this.cf;
-    let best: { part: 'body' | 'tail' | 'clawL' | 'clawR'; d: number } | null = null;
-    for (const part of ['clawL', 'clawR', 'body', 'tail'] as const) {
-      const { c, r } = this.center(part, [0, 0, 0]);
-      const w = cf.toWorld(c);
-      const d = Math.hypot(at[0] - w[0], at[1] - w[1], at[2] - w[2]) - r;
-      if (!best || d < best.d) best = { part, d };
-    }
-    this.part = best!.part;
-    const { c } = this.center(this.part, [0, 0, 0]);
-    const l = cf.toLocal(at);
-    this.off[0] = l[0] - c[0];
-    this.off[1] = l[1] - c[1];
-    this.off[2] = l[2] - c[2];
+    const selected = this.aimParts.get(at) ?? this.aimParts.get(this.nearest(at)?.p ?? at);
+    if (!selected) return;
+    this.part = selected;
+    cf.gripCenter(this.part, this.center);
+    const dx = at[0] - cf.x, dz = at[2] - cf.z, a = cf.heading;
+    this.off[0] = dx * Math.cos(a) - dz * Math.sin(a) - this.center[0];
+    this.off[1] = at[1] - cf.y - this.center[1];
+    this.off[2] = dx * Math.sin(a) + dz * Math.cos(a) - this.center[2];
     this.p[0] = at[0];
     this.p[1] = at[1];
     this.p[2] = at[2];
   }
 
   onGrab() {
+    if (!this.held) this.cf.heldByCrab++;
     this.held = true;
+    this.holdTime = 0;
   }
 
   onRelease() {
+    if (this.held) this.cf.heldByCrab--;
     this.held = false;
     this.part = null;
-    this.force = 0;
+    this.force = this.pressure = this.holdTime = this.dangerT = 0;
   }
 
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
@@ -1403,17 +1480,19 @@ export class CrayGrip implements GrabCreature {
     const ex = a1[0] - p[0], ey = a1[1] - p[1], ez = a1[2] - p[2];
     const k = dt > 0 ? 1 / dt : 0;
     const out: V3 = [0, 0, 0];
-    const cf = this.cf, s = cf.s, grip = this.grip, squeeze = this.squeeze();
-    const resist = cf.swimming ? CRAY_SWIM.resistance : 0;
+    const cf = this.cf, grip = this.grip, squeeze = this.squeeze();
+    const resist = cf.swimming ? CRAY_SWIM.resistance * cf.limbs.mul.pull : 0;
     const V = cf.swimV;
-    const limit = grip * (squeeze >= 0.999 ? 1 : Math.min(1, gripFriction(squeeze)));
     const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k - V[0] * resist, (a1[1] - a0[1]) * k - V[1] * resist,
-      (a1[2] - a0[2]) * k - V[2] * resist, 3 * s ** 3, limit, out);
+      (a1[2] - a0[2]) * k - V[2] * resist, cf.mass, this.capacity, out);
     const fl = Math.hypot(out[0], out[1], out[2]);
     this.force = fl;
+    this.pressure = (fl + 3 * squeeze) * squeeze;
+    this.holdTime += dt;
+    this.dangerT = this.pressure >= CRAY_BODY.autoForce * cf.s ** 2 ? this.dangerT + dt : 0;
     // ザリガニへ：引かれた力（踏ん張る力を越えた分だけ動く）と、挟まれた痛み（握る強さ・力）
     for (let i = 0; i < 3; i++) cf.extF[i] += out[i];
-    if (this.part) cf.pinched(this.part, (fl + 3 * squeeze) * squeeze, dt);
+    if (this.part) cf.pinched(this.part, this.pressure, dt);
     const tugOver = Math.max(0, -(out[0] * V[0] + out[1] * V[1] + out[2] * V[2])) * resist / (2 * grip);
     return { force: out, over: raw / grip, tugOver, stretch: Math.hypot(ex, ey, ez), done: false };
   }
@@ -1449,13 +1528,34 @@ export function findShelter(world: AquariumWorld, cx: number, cz: number, rMin: 
 }
 
 /** 開発用設定ボードへ登録 */
-export function registerCrayTunables(P: DevParams, onModel: () => void) {
+export function registerCrayTunables(P: DevParams, onModel: () => void, onLimbs: () => void) {
   const B = '外敵：ザリガニの体';
   const M = '外敵：ザリガニの行動';
   const G = '外敵：捕獲と脱出';
   const S = '外敵：ザリガニの後方遊泳';
+  const D = '外敵：ザリガニの欠損と再生';
+  const F = '外敵：カニによるザリガニの捕食';
+  P.bind(CRAY_LIMBS, 'crayLimb', {
+    breakForce: { label: '脚・ハサミが傷み始める力（体格 1）', cat: D, min: 0.5, max: 25, step: 0.1, unit: 'N' },
+    breakTime: { label: '力が切断基準の 2 倍のときに取れる時間', cat: D, min: 0.05, max: 5, step: 0.01, unit: '秒' },
+    pullPerLeg: { label: '歩脚 1 本の欠損で落ちる抵抗力', cat: D, min: 0, max: 0.2, step: 0.01, apply: onLimbs },
+  });
+  P.bind(CRAY_BODY, 'crayBody', {
+    autoForce: { label: '自切を始める圧力（体格 1）', cat: D, min: 0.5, max: 30, step: 0.1, unit: 'N' },
+    autoTime: { label: '自切まで圧力を受け続ける時間', cat: D, min: 0.1, max: 10, step: 0.1, unit: '秒' },
+    regenTime: { label: '欠損してから脱皮が可能になる時間', cat: D, min: 0, max: 3600, step: 1, unit: '秒' },
+    moltTime: { label: '脱皮にかかる時間', cat: D, min: 0.2, max: 30, step: 0.1, unit: '秒' },
+    resistance: { label: '捕食に対するザリガニの抵抗（体格 1）', cat: F, min: 0, max: 25, step: 0.1, unit: 'N' },
+    preyOn: { label: 'カニがザリガニを捕食できる', cat: F, kind: 'bool' },
+    preySize: { label: '捕食できる体格比の上限（ザリガニ ÷ カニ）', cat: F, min: 0.2, max: 3, step: 0.05, unit: '倍' },
+    preyForce: { label: '抵抗を引いた後に必要な把持力（体格 1）', cat: F, min: 0.5, max: 30, step: 0.1, unit: 'N' },
+    preyTime: { label: '捕食に必要な拘束の基準時間', cat: F, min: 0.25, max: 30, step: 0.25, unit: '秒' },
+    respawn: { label: '死亡後に新しい個体が出現する', cat: F, kind: 'bool' },
+    respawnTime: { label: '再出現までの時間', cat: F, min: 0, max: 3600, step: 1, unit: '秒' },
+    respawnDistance: { label: '再出現時にカニが住処から離れている距離', cat: F, min: 0, max: 20, step: 0.25, unit: 'm' },
+  });
   P.bind(CRAY_TUNE, 'cray', {
-    size: { label: '体の大きさ', cat: B, min: 0.5, max: 2, step: 0.05, unit: '倍', desc: '体長 約 1.05 m × 倍率（初期のカニの甲羅の幅 0.58 m）。当たり判定・届く長さ・力も比例', apply: onModel },
+    size: { label: 'ザリガニ', cat: '生き物の大きさ', min: 0.5, max: 2, step: 0.05, unit: '倍', desc: '体長 約 1.05 m × 倍率。長さは体格に比例し、把持力は 2 乗、質量は 3 乗に比例', apply: onModel },
     clawSize: { label: 'ハサミの大きさ', cat: B, min: 0.6, max: 1.6, step: 0.05, unit: '倍', apply: onModel },
     tailLen: { label: '腹部の長さ', cat: B, min: 0.6, max: 1.5, step: 0.05, unit: '倍', apply: onModel },
     legLen: { label: '歩脚の長さ', cat: B, min: 0.6, max: 1.5, step: 0.05, unit: '倍', apply: onModel },
@@ -1489,7 +1589,7 @@ export function registerCrayTunables(P: DevParams, onModel: () => void) {
     courage: { label: '強気（逃げ始める力関係）', cat: M, min: 0.5, max: 3, step: 0.02, desc: 'カニの大きさ ÷ ザリガニの大きさ がこれを越えると、威嚇して後退・近づかれると逃げる' },
     softBonus: { label: '柔らかいカニを弱く見る割合', cat: M, min: 0, max: 1, step: 0.05 },
     grip: { label: '把持力', cat: G, min: 1, max: 40, step: 0.5, unit: 'N', desc: 'カニの引く力がこれを越えるとハサミが滑る（大きさの 2 乗を掛ける）' },
-    bodyGrip: { label: '甲羅を挟んだときの把持力の倍率', cat: G, min: 0.2, max: 1.5, step: 0.05, unit: '倍', desc: '甲羅は丸く滑りやすいので、脚・ハサミより外れやすい（初期のカニが走って引くと振りほどける程度。歩いて引くだけでは外れない）' },
+    bodyGrip: { label: '甲羅を挟んだときの把持力の倍率', cat: G, min: 0.2, max: 1.5, step: 0.05, unit: '倍', desc: '甲羅は丸く滑りやすい。初期のカニは岩などを支点にするか、ハサミを挟み返すと脱出しやすい' },
     spring: { label: '挟んだ所のばね', cat: G, min: 10, max: 300, step: 5, unit: 'N/m' },
     damp: { label: '挟んだ所の減衰', cat: G, min: 0, max: 40, step: 0.5 },
     slipT: { label: '滑って外れるまで', cat: G, min: 0.05, max: 3, step: 0.05, unit: '秒' },

@@ -24,7 +24,7 @@ import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarg
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { AquaGamepad } from './AquaGamepad';
-import { scaledLegacyShape } from './crabModel';
+import { LEGACY_SHAPE, scaledLegacyShape } from './crabModel';
 import { buildSawaganiMesh, sawaganiSettings, sawaganiShape } from './SawaganiModel';
 import { DecorProps, type DecorItemDef } from './AquaDecor';
 import type { PebbleInfo } from './AquariumBuild';
@@ -83,6 +83,7 @@ import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
+import { CREATURE_SIZE, registerCreatureSizes } from './AquaCreatureSize';
 import { EnemySystem } from './AquaEnemy';
 import { LIMB_IDS, LIMB_LABEL, LIMB_TUNE } from './AquaLimbs';
 import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_DESC, KIND_LABEL, KIND_TUNE, kindOf, Lineage, NPC_MODE_LABEL, NPC_TUNE, PAL_TUNE, PALETTES, type CrabBody, type CrabKind, type CrabRec, type DeathWhy } from './AquaLineage';
@@ -495,7 +496,7 @@ async function boot() {
     world, view, crab, rig, props, grabR: grab, grabL,
     shape: () => shape,
     soft: () => growth.soft,
-    size: () => growth.size * model.legacyScale,
+    size: () => model.kind === 1 ? shape.radius / LEGACY_SHAPE.radius : growth.size * model.legacyScale,
     toast: (m) => toast(m),
     sound: (k, pan) => {
       if (k === 'grab') audio.clawShut(pan, true);
@@ -506,6 +507,7 @@ async function boot() {
     },
     vibrate: (ms) => vibrate(ms),
     onPrey: () => onPrey(),
+    onCrayChange: (important) => important ? saver.markImportant() : saver.markMoved(),
     pal: () => lineage.palOf(lineage.active),
   }, [
     { x: world.spawn.x, z: world.spawn.z, r: 4 },
@@ -592,6 +594,7 @@ async function boot() {
       finish() {
         clawHolding(pr)?.consume();
         if (pr.food?.kind === 'pellet') equip.removePellet(pr);
+        else if (pr.food?.kind === 'crayfish') enemy.remains.remove(pr);
         else weeds.remove(pr);
       },
       at: () => pr.p,
@@ -603,7 +606,7 @@ async function boot() {
       id: `${kind}${kind === 'fish' ? life.fish.indexOf(b as Fish) : life.shrimp.indexOf(b as Shrimp)}`,
       kind,
       name: FOOD_KIND[kind].name,
-      size: 1,
+      get size() { return CREATURE_SIZE[kind] ** 2; },
       get left() {
         return b.eat?.left ?? 1;
       },
@@ -624,7 +627,7 @@ async function boot() {
         const arm = holdingLife(b);
         if (arm) clawHolding(arm)?.consume();
       },
-      at: () => [b.x, b.y + (kind === 'shrimp' ? 0.04 : 0), b.z],
+      at: () => [b.x, b.y + (kind === 'shrimp' ? 0.04 * CREATURE_SIZE.shrimp : 0), b.z],
     }));
   /** 引き抜いたゴカイ（1 口目から動かなくなり、残りに合わせて体が短くなる。食べ終えると消える） */
   const wormFood = (w: Worm): Food =>
@@ -632,7 +635,7 @@ async function boot() {
       id: w.id,
       kind: 'worm',
       name: WORM_NAME,
-      size: (w.traits.len / 0.87) * w.traits.thick,
+      get size() { return (w.traits.len / 0.87) * w.traits.thick * w.size ** 2; },
       get left() {
         return w.left;
       },
@@ -659,7 +662,7 @@ async function boot() {
         name: SPECIES[c.kind].name,
         // （プラナリアは切ると小さくなる：いまの大きさ）
         get size() {
-          return c.size;
+          return c.size * CREATURE_SIZE[c.kind] ** 2;
         },
         get left() {
           return c.eat?.left ?? 1;
@@ -1059,6 +1062,7 @@ async function boot() {
     enemy.applyLimbs();
     setGrowthScale(growth.size);
     if (tank) life.restoreEaten(tank.food.critters);
+    if (tank?.crayfish) enemy.restoreCray(tank.crayfish);
     // 積み木の検証エリア（版 4）：置いた・組み立てた位置と向き
     if (tank) restoreInfo.blocks = restoreBlocks(props, blocks, tank.props);
     // 設備（版 9）：スイッチ・袋・床の粒。滝の侵食で削ってまだ返していない砂は、地形へ返す続きにする（手持ちに足さない）
@@ -1156,7 +1160,7 @@ async function boot() {
     saveId: '',
     player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
-    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: blocksToSave([...blocks, ...fieldBodies]) } },
+    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: blocksToSave([...blocks, ...fieldBodies]), crayfish: enemy.craySave() } },
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
@@ -1975,7 +1979,7 @@ async function boot() {
         audio.munch(FOOD_KIND[e.food.kind].sound, e.amount);
         eatFx(2 + Math.round(e.amount * 14), e.food.kind);
         if (Math.random() < 0.5) view.tugFx('bubble', mouthAt[0], mouthAt[1], mouthAt[2], 1);
-        if (e.first && (e.food.kind === 'shrimp' || e.food.kind === 'fish' || e.food.kind === 'worm')) saver.markImportant();
+        if (e.first && (e.food.kind === 'crayfish' || e.food.kind === 'shrimp' || e.food.kind === 'fish' || e.food.kind === 'worm')) saver.markImportant();
         else saver.markDirty();
       } else if (e.kind === 'finish') {
         audio.gulp();
@@ -2560,9 +2564,23 @@ async function boot() {
     return `${s.enabled ? '生息可' : '環境で無効'}・登録 ${s.registered}・生存 ${s.alive}・食べかけ ${s.partial}・描画 ${s.drawn}・捕獲 ${s.caught}・再出現待ち ${s.waiting}（距離待ち ${s.distanceWait}）・異常値 ${s.invalid}・水槽外 ${s.outside}・地形内 ${s.buried}`;
   };
   registerFreshTunables(dev, applyEnv, AquaLife.RESPAWN);
+  registerCreatureSizes(dev, (species) => {
+    for (const G of [grab, grabL]) {
+      const c = G.creature;
+      const freshHeld = c === freshGrabR ? freshGrabR.held : c === freshGrabL ? freshGrabL.held : null;
+      if ((species === 'sunamogri' && c === buddy.tug) || (species === 'gokai' && worms.worms.some((w) => c === w || c === w.grip2)) ||
+        (species === 'caddis' && freshHeld?.kind === 'caddis')) G.release();
+    }
+    if (species === 'sunamogri') buddy.resize();
+    if (species === 'gokai') {
+      worms.setFeel(worms.feel);
+      for (const w of worms.worms) w.resize(CREATURE_SIZE.gokai);
+    }
+    if (species === 'caddis') fresh.resizeCases();
+  });
   applyEnv();
   // 外敵（ザリガニの体・行動・捕獲と脱出）と部位欠損の調整（形を変えたら次のフレームでメッシュを作り直す：CrayView.sync）
-  registerCrayTunables(dev, () => {});
+  registerCrayTunables(dev, () => enemy.resizeCray(), () => enemy.cf.limbs.applyMul());
   // 繁殖・個体（AquaLineage・AquaGrowth.JUV_TUNE）：幼体の大きさを変えたら、操作中の幼体の形を作り直す
   const BC = '繁殖・個体';
   const juvApply = () => {
@@ -3452,7 +3470,7 @@ async function boot() {
             toast('砂がいっぱいで掘れない。穴から出て、別の場所に盛って減らそう');
           }
         }
-        view.extraProps = sheds.length || enemy.pieces.list.length || corpses.list.length || equip.pellets.length ? [...fresh.shells, ...sheds, ...enemy.pieceProps, ...corpses.propList, ...equip.pellets] : fresh.shells;
+        view.extraProps = sheds.length || enemy.pieces.list.length || enemy.remains.props.length || corpses.list.length || equip.pellets.length ? [...fresh.shells, ...sheds, ...enemy.pieceProps, ...corpses.propList, ...equip.pellets] : fresh.shells;
         AquariumRenderer.setPal(view.crabPalU.value, lineage.palOf(lineage.active));
       }
       camera.update(dt, input, crab);
@@ -3485,6 +3503,7 @@ async function boot() {
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
+      enemy.stepCrayBody(dt);
       // 抜けた・ちぎれた水草のかけらを、その鋏に挟ませる
       plantGrabR.flush();
       plantGrabL.flush();
