@@ -37,6 +37,11 @@ type TunableSpecies = keyof typeof labels;
 const tunableSpecies = Object.keys(labels) as TunableSpecies[];
 export const CREATURE_SIZE = Object.fromEntries(tunableSpecies.map(species => [species, baseCreatureSize(species)])) as Record<TunableSpecies, number>;
 
+/** 小さな獲物の質量・抵抗は、共通縮尺導入前の標準倍率 1.2 で調整した値を基準にする。 */
+export function preyPhysicsSize(species: 'fish' | 'shrimp' | 'caddis' | 'mayfly' | 'snail' | 'planaria'): number {
+  return 1.2 * CREATURE_SIZE[species] / baseCreatureSize(species);
+}
+
 export function registerCreatureSizes(P: DevParams, apply: (species: TunableSpecies) => void) {
   for (const species of tunableSpecies) {
     const { mm, model } = CREATURE_SCALE[species];

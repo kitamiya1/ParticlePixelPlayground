@@ -19,7 +19,7 @@
 // 鋏の側（滑り・反作用・遅くなる）は AquaGrab.GrabSystem が受け持つ（握る力を越えて引き続けると滑る）。
 
 import { clamp, lerp, smoothstep, type Rng } from '../core/math';
-import { clawSpring, type GrabCreature } from './AquaGrab';
+import { clawSpring, SPRING_K, type GrabCreature } from './AquaGrab';
 
 type V3 = [number, number, number];
 
@@ -132,10 +132,10 @@ const VISIBLE_FROM = 0.03;
 const TIP = 0.1;
 const PART_R = 0.05;
 
-export function scaleTug(spec: TugSpec, size: number): TugSpec {
-  const area = size ** 2;
+export function scaleTug(spec: TugSpec, size: number, physicsSize = size): TugSpec {
+  const area = physicsSize ** 2;
   return {
-    ...spec, mass: spec.mass * size ** 3, hideLen: spec.hideLen * size, peekLen: spec.peekLen * size,
+    ...spec, mass: spec.mass * physicsSize ** 3, hideLen: spec.hideLen * size, peekLen: spec.peekLen * size,
     extLen: spec.extLen * size, bodyMax: spec.bodyMax * size, bodyK: spec.bodyK * size,
     hold: [spec.hold[0] * area, spec.hold[1] * area, spec.hold[2] * area, spec.hold[3] * area], holdRef: spec.holdRef * area,
   };
@@ -363,7 +363,8 @@ export class BurrowTug implements GrabCreature {
     if (dt <= 0) return { force, over, tugOver, stretch, done: false };
     this.peek = 1;
     this.struggle(dt);
-    const n = Math.max(1, Math.round(dt / SUB)), h = dt / n;
+    const stiffness = SPRING_K + 4 * S.bodyK; // 穴の口で押し縮めたときが最も硬い。
+    const n = Math.max(1, Math.ceil(dt * Math.max(1 / SUB, 2 * Math.sqrt(stiffness / S.mass)))), h = dt / n;
     const avx = (a1[0] - a0[0]) / dt, avy = (a1[1] - a0[1]) / dt, avz = (a1[2] - a0[2]) / dt;
     const f: V3 = [0, 0, 0];
     const cB = 2 * S.bodyZeta * Math.sqrt(S.bodyK * S.mass);
