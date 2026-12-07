@@ -39,6 +39,7 @@ import type { Find } from './AquariumSpots';
 import { LAMP_DIR, TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController, CrabEvent } from './CrabController';
 import { CRAB_BONE, CRAB_BONE_COUNT } from './crabModel';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
@@ -1105,14 +1106,14 @@ export class AquariumRenderer {
     const S = F.sys;
     const eatS = (c: Critter) => (!c.eat ? 1 : c.eat.gone ? 0 : Math.max(0.2, Math.cbrt(c.eat.left)));
     let n = 0;
-    for (const cs of S.cases) if (S.caseActive(cs) && n < F.caseM.instanceMatrix.count) this.putBasis(F.caseM, n++, cs.c[0], cs.c[1], cs.c[2], cs.n, cs.axis, 1, 0, 1);
+    for (const cs of S.cases) if (S.caseActive(cs) && n < F.caseM.instanceMatrix.count) this.putBasis(F.caseM, n++, cs.c[0], cs.c[1], cs.c[2], cs.n, cs.axis, CREATURE_SIZE.caddis, 0, 1);
     F.caseM.count = n;
     const fill = (m: THREE.InstancedMesh, list: readonly Critter[], act: (c: Critter) => number, scale: (c: Critter) => number = () => 1) => {
       let k = 0;
       for (const c of list) {
         if (!S.active(c) || k >= m.instanceMatrix.count) continue;
         // （カワニナは中身だけ食べる：殻は小さくならない。食べ終えたら空の殻が物として出る）
-        const s = (m === F.snail ? (c.eat?.gone ? 0 : 1) : eatS(c)) * scale(c);
+        const s = (m === F.snail ? (c.eat?.gone ? 0 : 1) : eatS(c)) * scale(c) * CREATURE_SIZE[c.kind];
         if (s <= 0) continue;
         this.putBasis(m, k++, c.x, c.y, c.z, c.n, c.f, s, c.phase, act(c));
       }
@@ -1166,7 +1167,7 @@ export class AquariumRenderer {
     L.fish.forEach((f, i) => {
       this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) : 0));
+      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) * CREATURE_SIZE.fish : 0));
       this.fishMesh.setMatrixAt(i, this.m4);
       fa.setXY(i, f.phase, f.fear);
     });
@@ -1176,7 +1177,7 @@ export class AquariumRenderer {
     L.shrimp.forEach((s, i) => {
       this.e4.set(0, s.heading, 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(s.x, s.y, s.z), this.q4, this.s4.setScalar(L.shrimpOn || s.debug ? eatScale(s.eat) : 0));
+      this.m4.compose(this.v4.set(s.x, s.y, s.z), this.q4, this.s4.setScalar(L.shrimpOn || s.debug ? eatScale(s.eat) * CREATURE_SIZE.shrimp : 0));
       this.shrimpMesh.setMatrixAt(i, this.m4);
       sa.setXY(i, s.phase, s.state === 'dart' && !s.eat ? 1 : 0);
     });
@@ -1193,14 +1194,15 @@ export class AquariumRenderer {
       // 体の軸（+z = 頭）を pitch だけ上へ起こし（巣穴の中は頭が上）、横に roll
       this.e4.set(-B.pitch, B.heading, B.roll, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(B.x, B.y, B.z), this.q4, this.s4);
+      this.m4.compose(this.v4.set(B.x, B.y, B.z), this.q4, this.s4.setScalar(B.size));
       bm.setMatrixAt(0, this.m4);
       const ba = bm.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       ba.setXY(0, B.phase, B.act);
       const bt = bm.geometry.getAttribute('iTug') as THREE.InstancedBufferAttribute;
-      bt.setXYZ(0, B.stretch, B.bendZ, B.found ? 0 : B.bendA);
+      bt.setXYZ(0, B.stretch / B.size, B.bendZ / B.size, B.found ? 0 : B.bendA);
       bm.instanceMatrix.needsUpdate = ba.needsUpdate = bt.needsUpdate = true;
     }
+    this.s4.setScalar(1);
     // 挟める物：位置・向き（四元数）・大きさ
     this.updateShedViews(crab);
     this.updateLimbViews();
@@ -2170,9 +2172,11 @@ export class AquariumRenderer {
       const g = mesh.geometry;
       if (!g.boundingSphere) g.computeBoundingSphere();
       const e = mesh.matrixWorld.elements, s = Math.hypot(e[0], e[1], e[2]);
-      c.copy(g.boundingSphere!.center).applyMatrix4(mesh.matrixWorld);
+      const prop = mesh.userData.limbProp as Prop | undefined;
+      if (prop) c.fromArray(prop.p);
+      else c.copy(g.boundingSphere!.center).applyMatrix4(mesh.matrixWorld);
       // （脚・鋏はボーンで動くので、静止姿勢の球より 1.5 倍の余裕）
-      const r = g.boundingSphere!.radius * s * 1.5;
+      const r = Math.max(g.boundingSphere!.radius * s, prop?.rb ?? 0) * 1.5;
       const vis = SCALE.freeze || view.sphereVisible(c.x, c.y, c.z, r);
       // three.js の判定は使わず、描くかを layers で決める（visible は持ち主が決める）
       mesh.layers.set(vis || !SCALE.on ? 0 : 31);
@@ -2205,26 +2209,19 @@ export class AquariumRenderer {
   setLimbPose(prop: Prop, bones: THREE.Matrix4[], keep: number, off: readonly number[], tri: TriMesh = this.crabTri, look: { pal?: PalSpec | null; tint?: [number, number] } = {}) {
     this.dropLimbView(prop);
     const B = maskBones(bones, ~keep);
-    const mat = this.meshMaterial(true);
-    mat.uniforms.uBones = { value: B };
-    mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
+    const mesh = this.addBonedMesh(tri, B);
+    mesh.userData.limbProp = prop;
+    const mat = mesh.material as THREE.ShaderMaterial;
     const tc = look.tint?.[0] ?? 0xffffff;
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((tc >> 16) & 255) / 255, ((tc >> 8) & 255) / 255, (tc & 255) / 255, look.tint?.[1] ?? 0) };
     mat.uniforms.uCrabPal = { value: palVecs(look.pal ?? null) };
-    const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
-    mesh.userData.tri = tri;
-    mesh.frustumCulled = false;
-    mesh.matrixAutoUpdate = false;
-    this.meshScene.add(mesh);
     this.limbViews.set(prop, { mesh, off: new THREE.Vector3(off[0], off[1], off[2]), bones: B });
   }
 
   private dropLimbView(prop: Prop) {
     const v = this.limbViews.get(prop);
     if (!v) return;
-    this.meshScene.remove(v.mesh);
-    this.releaseGeo(v.mesh.userData.tri as TriMesh);
-    (v.mesh.material as THREE.Material).dispose();
+    this.removeBonedMesh(v.mesh);
     this.limbViews.delete(prop);
   }
 
@@ -2238,7 +2235,7 @@ export class AquariumRenderer {
     for (const p of [...this.limbViews.keys()]) if (!seen.has(p)) this.dropLimbView(p);
     for (const [p, v] of this.limbViews) {
       this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
-      this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(1));
+      this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(p.food?.kind === 'crayfish' ? 0.45 + 0.55 * Math.cbrt(p.left) : 1));
       v.mesh.matrix.copy(this.m4).multiply(this.limbOff.makeTranslation(-v.off.x, -v.off.y, -v.off.z));
       v.mesh.matrixWorld.copy(v.mesh.matrix);
     }

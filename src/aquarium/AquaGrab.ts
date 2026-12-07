@@ -244,7 +244,7 @@ export class Prop {
    * 食べ物（AquaEat）：種類（null = 食べられない物）・大きさ（栄養と時間の倍率）・残り（0..1。見た目が縮む）。
    * eating = 口元で食べている（カニの体から押し出さない：口に入っている）
    */
-  food: { kind: 'algae' | 'plant' | 'pellet'; size: number } | null = null;
+  food: { kind: 'algae' | 'plant' | 'pellet' | 'crayfish'; size: number } | null = null;
   /** 抜け殻・切り離した部位：描かないカニのボーンの印（ビット。AquariumRenderer） */
   miss = 0;
   left = 1;

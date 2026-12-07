@@ -67,7 +67,8 @@ export const LIMB_TUNE = {
 };
 
 /** 欠損による倍率（main が毎フレーム Limbs から決める。CrabController・CrabRig・外敵が読む） */
-export const LIMB_MUL = { speed: 1, step: 1, climb: 1, canClimb: true, tilt: 0, pull: 1 };
+const limbMultipliers = () => ({ speed: 1, step: 1, climb: 1, canClimb: true, tilt: 0, pull: 1 });
+export const LIMB_MUL = limbMultipliers();
 
 export type LimbEvent = { kind: 'lost'; id: LimbId; why: 'autotomy' | 'torn' | 'debug' } | { kind: 'regen'; ids: LimbId[] };
 
@@ -79,6 +80,8 @@ export interface LimbSave {
 }
 
 export class Limbs {
+  constructor(readonly mul = limbMultipliers(), readonly tune = LIMB_TUNE) {}
+
   private readonly lostSet = new Set<LimbId>();
   /** 傷み（0..1。1 で取れる） */
   readonly stress: Record<LimbId, number> = Object.fromEntries(LIMB_IDS.map((id) => [id, 0])) as Record<LimbId, number>;
@@ -143,18 +146,18 @@ export class Limbs {
 
   /** 再生のための脱皮ができるか（部位が欠けていて、前の脱皮から regenNutrition 以上食べた） */
   canRegen(total: number): boolean {
-    return this.anyLost && total - this.regenFrom >= LIMB_TUNE.regenNutrition;
+    return this.anyLost && total - this.regenFrom >= this.tune.regenNutrition;
   }
 
   /**
    * 外敵に挟まれた部位へ力を掛ける（1 フレーム。force = 引っ張る力 N、soft = ソフトシェルの柔らかさ 0..1）。
    * 傷み始める力を越えた分に比例して傷みが溜まり、1 に届いたら true（取る処理 = lose は呼ぶ側：物を残す・外敵に持たせる）
    */
-  applyLoad(id: LimbId, force: number, dt: number, soft: number): boolean {
+  applyLoad(id: LimbId, force: number, dt: number, soft: number, size = 1): boolean {
     if (!this.has(id)) return false;
     this.load[id] = force;
-    const T = LIMB_TUNE;
-    const lim = T.breakForce * (1 - soft * (1 - T.softMul));
+    const T = this.tune;
+    const lim = T.breakForce * size ** 2 * (1 - soft * (1 - T.softMul));
     const over = (force - lim) / Math.max(0.1, lim);
     if (over > 0) this.stress[id] += (dt * over) / Math.max(0.05, T.breakTime);
     else this.stress[id] = Math.max(0, this.stress[id] - dt * T.heal);
@@ -166,13 +169,13 @@ export class Limbs {
     for (const id of LIMB_IDS) {
       if (loaded.has(id)) continue;
       this.load[id] = 0;
-      if (this.stress[id] > 0) this.stress[id] = Math.max(0, this.stress[id] - dt * LIMB_TUNE.heal);
+      if (this.stress[id] > 0) this.stress[id] = Math.max(0, this.stress[id] - dt * this.tune.heal);
     }
   }
 
   /** 欠損による倍率を LIMB_MUL へ書く */
   applyMul() {
-    const T = LIMB_TUNE, M = LIMB_MUL;
+    const T = this.tune, M = this.mul;
     const g = this.legs(), lostLegs = 8 - g.n;
     const side = (g.L <= 2 ? 1 : 0) + (g.R <= 2 ? 1 : 0);
     M.speed = Math.max(T.minSpeed, 1 - T.legSpeed * lostLegs - T.sideSpeed * side * (g.n < 8 ? 1 : 0));
@@ -194,7 +197,7 @@ export class Limbs {
 
   restoreSave(s: LimbSave | undefined, total: number) {
     this.lostSet.clear();
-    for (const id of LIMB_IDS) this.stress[id] = 0;
+    for (const id of LIMB_IDS) this.stress[id] = this.load[id] = 0;
     if (s) for (const id of s.lost) if ((LIMB_IDS as readonly string[]).includes(id)) this.lostSet.add(id as LimbId);
     this.regenFrom = s ? Math.min(s.regenFrom, total) : total;
     this.applyMul();

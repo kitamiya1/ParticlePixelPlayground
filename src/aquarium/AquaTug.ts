@@ -132,11 +132,20 @@ const VISIBLE_FROM = 0.03;
 const TIP = 0.1;
 const PART_R = 0.05;
 
+export function scaleTug(spec: TugSpec, size: number): TugSpec {
+  const area = size ** 2;
+  return {
+    ...spec, mass: spec.mass * size ** 3, hideLen: spec.hideLen * size, peekLen: spec.peekLen * size,
+    extLen: spec.extLen * size, bodyMax: spec.bodyMax * size, bodyK: spec.bodyK * size,
+    hold: [spec.hold[0] * area, spec.hold[1] * area, spec.hold[2] * area, spec.hold[3] * area], holdRef: spec.holdRef * area,
+  };
+}
+
 export class BurrowTug implements GrabCreature {
   readonly name: string;
   readonly grip: number;
   /** 挟める所の半径 */
-  readonly rb = 0.07;
+  get rb(): number { return 0.07 * this.size; }
   /** 柔らかさ・接触の音（触角・鋏の付け根：柔らかく湿った音） */
   readonly soft = 0.4;
   readonly touchSound = 'soft' as const;
@@ -177,11 +186,21 @@ export class BurrowTug implements GrabCreature {
   private tugT = 0;
   private nextTug = 0.8;
 
-  constructor(mouth: readonly number[], readonly spec: TugSpec, private readonly rng: Rng) {
+  constructor(mouth: readonly number[], public spec: TugSpec, private readonly rng: Rng, private size = 1) {
     this.name = spec.name;
     this.grip = spec.grip;
     this.mouth = [mouth[0], mouth[1], mouth[2]];
     this.u = spec.hideLen;
+    this.syncP();
+  }
+
+  resize(spec: TugSpec, size: number) {
+    const k = size / this.size;
+    this.spec = spec;
+    this.size = size;
+    this.u *= k;
+    this.uV *= k;
+    this.off *= k;
     this.syncP();
   }
 
@@ -197,7 +216,7 @@ export class BurrowTug implements GrabCreature {
   }
 
   grabbable(): boolean {
-    return !this.popped && !this.held && this.peek > 0.75 && this.u > 0.05;
+    return !this.popped && !this.held && this.peek > 0.75 && this.u > 0.05 * this.size;
   }
 
   /**
@@ -207,16 +226,16 @@ export class BurrowTug implements GrabCreature {
   nearest(from: readonly number[]): { p: V3; d: number } | null {
     if (!this.grabbable()) return null;
     const m = this.mouth, d = this.dir;
-    const t = clamp((from[0] - m[0]) * d[0] + (from[1] - m[1]) * d[1] + (from[2] - m[2]) * d[2], VISIBLE_FROM, this.u + TIP);
+    const t = clamp((from[0] - m[0]) * d[0] + (from[1] - m[1]) * d[1] + (from[2] - m[2]) * d[2], VISIBLE_FROM * this.size, this.u + TIP * this.size);
     const p: V3 = [m[0] + d[0] * t, m[1] + d[1] * t, m[2] + d[2] * t];
-    return { p, d: Math.hypot(from[0] - p[0], from[1] - p[1], from[2] - p[2]) - PART_R };
+    return { p, d: Math.hypot(from[0] - p[0], from[1] - p[1], from[2] - p[2]) - PART_R * this.size };
   }
 
   /** 鋏を閉じ始めた：狙う点（軸の上の位置をつかみ点からの差 off で持つ） */
   aim(at: readonly number[]) {
     const m = this.mouth, d = this.dir;
     const t = (at[0] - m[0]) * d[0] + (at[1] - m[1]) * d[1] + (at[2] - m[2]) * d[2];
-    this.off = clamp(t - this.u, VISIBLE_FROM - this.u, TIP);
+    this.off = clamp(t - this.u, VISIBLE_FROM * this.size - this.u, TIP * this.size);
   }
 
   gripPoint(): V3 {
@@ -226,7 +245,7 @@ export class BurrowTug implements GrabCreature {
 
   /** 案内の位置：挟んでいる・狙っている間はつかみ点、それ以外は見えている部分の中ほど */
   private syncP() {
-    const k = this.held ? this.u + this.off : Math.max(VISIBLE_FROM, this.u + TIP * 0.3);
+    const k = this.held ? this.u + this.off : Math.max(VISIBLE_FROM * this.size, this.u + TIP * 0.3 * this.size);
     this.p[0] = this.mouth[0] + this.dir[0] * k;
     this.p[1] = this.mouth[1] + this.dir[1] * k;
     this.p[2] = this.mouth[2] + this.dir[2] * k;
@@ -356,7 +375,7 @@ export class BurrowTug implements GrabCreature {
       this.bend(h, [ax, ay, az], this.leanNow());
       const d = this.dir, m = this.mouth;
       // 挟んだ所は穴の口より下へは入らない（引き込まれても、鋏は見えている所を挟んだまま）
-      this.off = Math.max(this.off, VISIBLE_FROM - this.u);
+      this.off = Math.max(this.off, VISIBLE_FROM * this.size - this.u);
       const ug = this.u + this.off;
       const gx = m[0] + d[0] * ug, gy = m[1] + d[1] * ug, gz = m[2] + d[2] * ug;
       const raw = clawSpring(ax - gx, ay - gy, az - gz, avx - d[0] * this.uV, avy - d[1] * this.uV, avz - d[2] * this.uV, S.mass, S.grip, f);

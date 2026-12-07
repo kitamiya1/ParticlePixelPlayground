@@ -11,7 +11,7 @@
 //   書き込みは「current が正常と分かっているときだけ」current を backup へ写してから current を書く（1 つのトランザクション）。
 //   読み込みで current が壊れていたら、current は消さずに隔離し、backup を試す。どちらも読めなければ初期状態で始める
 //   （壊れたデータは隔離に残るので、自動保存が上書きしても失われない）。
-// - 形式：format = 'ppp-aquarium-save'、version（いまは 11。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
+// - 形式：format = 'ppp-aquarium-save'、version（いまは 12。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
 //   データだけをゲームへ渡す。未知の場所・仲間の id は捨てる（警告）。形が合わない・数が有限でない・範囲外は全体を拒否する。
 // - 書き出し・読み込み（ファイル）：JSON。Float64Array は base64（リトルエンディアン）の文字列にする。
 // - 拡張：水槽ごとの tanks[id]（dig：掘った空洞と盛った砂を編集の順に 1 つの並びで持つ。food：食べられた生き物（版 3）。植物・繁殖個体は同じ所へ足す）、
@@ -23,6 +23,9 @@ import type { CrabBody, DeathWhy, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import type { AirSave, EquipSave } from './AquaEquip';
+import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
+import { CRAY_REMAINS_MAX } from './AquaCrayfish';
+import { CRAY_BONE_COUNT } from './crayfishModel';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
@@ -42,7 +45,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  *   版 9 までの盛った砂（種類 1）は通常の砂として読む（形はそのまま。下を掘ると支えを失った砂山は落ちる）
  */
 // 版 11：フィールドの可動物を props に追加。wet は吸水率で、積み木・旧データでは省略。
-export const SAVE_VERSION = 11;
+// 版 12：ザリガニの欠損・脱皮・死亡・再出現と、残った部位・殻・遺体を tanks[id].crayfish に追加。
+export const SAVE_VERSION = 12;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -92,6 +96,7 @@ export interface TankSave {
   food: FoodSave;
   /** 版 4 から */
   props: PropSave[];
+  crayfish: CraySave | null;
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -309,6 +314,11 @@ export function migrate(raw: unknown): unknown {
     d = { ...d, version: 10 };
   }
   if (d.version === 10) d = { ...d, version: 11 };
+  if (d.version === 11) {
+    const tanks: Record<string, unknown> = {};
+    if (isObj(d.tanks)) for (const [id, t] of Object.entries(d.tanks)) tanks[id] = isObj(t) ? { ...t, crayfish: null } : t;
+    d = { ...d, version: 12, tanks: isObj(d.tanks) ? tanks : d.tanks };
+  }
   return d;
 }
 
@@ -521,6 +531,47 @@ function readLimbs(v: unknown): LimbSave {
   return { lost, regenFrom: num(v.regenFrom, 'player.limbs.regenFrom', 0, 1e9) };
 }
 
+function readCray(v: unknown, ctx: SaveContext): CraySave | null {
+  if (v === null) return null;
+  if (!isObj(v) || !Array.isArray(v.remains) || v.remains.length > CRAY_REMAINS_MAX) fail('ザリガニの保存データの形が違います');
+  const vector = (raw: unknown, n: number, what: string, max: number): number[] => {
+    if (!Array.isArray(raw) || raw.length !== n) fail(`${what} の長さが違います`);
+    return Array.from(raw, (x) => num(x, what, -max, max));
+  };
+  const at = (raw: unknown): CraySave['at'] => {
+    const p = vector(raw, 3, 'ザリガニの位置', 1000) as CraySave['at'];
+    if (!inBox(...p, ctx.worldBox)) fail('ザリガニの位置がフィールドの外です');
+    return p;
+  };
+  const limb = (id: unknown): id is CraySave['lost'][number] => typeof id === 'string' && (LIMB_IDS as readonly string[]).includes(id);
+  const remains = v.remains.map((r): CrayRemainSave => {
+    if (!isObj(r) || !isObj(r.shape) || !isObj(r.shape.colors)) fail('ザリガニの残骸の形が違います');
+    const { part, shape } = r, c = r.shape.colors;
+    if (part !== 'body' && part !== 'shell' && !limb(part)) fail('ザリガニの部位が違います');
+    if (!Array.isArray(r.bones) || r.bones.length !== CRAY_BONE_COUNT) fail('ザリガニの姿勢の形が違います');
+    const q = vector(r.q, 4, 'ザリガニの残骸の向き', 2) as CrayRemainSave['q'];
+    if (Math.abs(Math.hypot(...q) - 1) > 0.1) fail('ザリガニの残骸の向きが正しくありません');
+    return {
+      part,
+      shape: {
+        s: num(shape.s, 'ザリガニの大きさ', 0.5, 2), claw: num(shape.claw, 'ハサミ', 0.6, 1.6),
+        tail: num(shape.tail, '腹部', 0.6, 1.5), leg: num(shape.leg, '歩脚', 0.6, 1.5), ant: num(shape.ant, '触角', 0.3, 1.6),
+        colors: { body: num(c.body, '体の色', 0, 0xffffff), claw: num(c.claw, 'ハサミの色', 0, 0xffffff), dark: num(c.dark, '暗部の色', 0, 0xffffff), belly: num(c.belly, '腹の色', 0, 0xffffff) },
+      },
+      keep: Math.floor(num(r.keep, 'ザリガニの残った部位', 1, (1 << CRAY_BONE_COUNT) - 1)),
+      bones: Array.from(r.bones, (b) => vector(b, 16, 'ザリガニの部位の姿勢', 10)),
+      off: vector(r.off, 3, 'ザリガニの残骸の中心', 5) as CrayRemainSave['off'],
+      at: at(r.at), q, left: num(r.left, 'ザリガニの食べ残し', 0, 1), age: num(r.age, 'ザリガニの残骸の経過', 0),
+    };
+  });
+  if (!Array.isArray(v.lost) || v.lost.some((id) => !limb(id))) fail('ザリガニの欠損部位が違います');
+  return {
+    at: at(v.at), heading: num(v.heading, 'ザリガニの向き'), lost: [...new Set(v.lost.filter(limb))],
+    regenT: num(v.regenT, 'ザリガニの脱皮待ち', 0, 3600), moltT: num(v.moltT, 'ザリガニの脱皮中', 0, 60),
+    deadT: v.deadT === null ? null : num(v.deadT, 'ザリガニの再出現待ち', 0, 3600), remains,
+  };
+}
+
 /** 食べられた生き物の一覧の検証（番号は整数 0〜9999・残り 0..1・位置は水槽の中。同じ個体の重複は拒否） */
 function readFood(v: unknown, id: string, ctx: SaveContext): FoodSave {
   if (!isObj(v) || !Array.isArray(v.critters)) fail(`水槽 ${id} の食べ物の情報の形が違います`);
@@ -597,7 +648,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         continue;
       }
       if (!isObj(t) || !isObj(t.dig)) fail(`水槽 ${id} の情報の形が違います`);
-      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx) };
+      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx) };
     }
 
     const buddies: BuddySave[] = [];

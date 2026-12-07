@@ -9,7 +9,8 @@
 
 import * as THREE from 'three';
 import { clamp } from '../core/math';
-import { CRAY_TUNE, CrayGrip, Crayfish, findShelter, type CrabPartId, type CrabSense, type CrayEvent } from './AquaCrayfish';
+import { CRAY_BODY, CRAY_LIMBS, CRAY_TUNE, CrayGrip, Crayfish, crayClawId, findShelter, type CrabPartId, type CrabSense, type CrayEvent } from './AquaCrayfish';
+import { CrayRemains, type CraySave } from './AquaCrayRemains';
 import { CrayView } from './AquaCrayView';
 import type { DebugDraw } from './AquaDebug';
 import { type GrabSystem, type Prop, type PropSystem, type Tow } from './AquaGrab';
@@ -49,17 +50,25 @@ export interface EnemyDeps {
   vibrate: (ms: number | number[]) => void;
   /** 捕食された（操作しているカニの死亡。main が遺体を残して次の個体へ） */
   onPrey: () => void;
+  onCrayChange: (important: boolean) => void;
   /** 操作しているカニの体色（切れた部位の色） */
   pal?: () => PalSpec | null;
 }
 
 export class EnemySystem {
-  readonly limbs = new Limbs();
+  readonly limbs = new Limbs(LIMB_MUL);
   readonly cf: Crayfish;
   readonly view: CrayView;
   readonly gripR: CrayGrip;
   readonly gripL: CrayGrip;
   readonly pieces: LimbPieces<Prop>;
+  readonly remains: CrayRemains;
+  regenT = 0;
+  moltT = 0;
+  deadT: number | null = null;
+  private respawnCheckT = 0;
+  crayPrey = 0;
+  private readonly crayLoads = new Set<LimbId>();
   /** 生き物の環境（淡水）・開発用設定ボードで出しているか */
   envOn = true;
   testOn: boolean | null = null;
@@ -76,7 +85,7 @@ export class EnemySystem {
   private readonly v = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
 
-  constructor(private readonly d: EnemyDeps, avoid: { x: number; z: number; r: number }[]) {
+  constructor(private readonly d: EnemyDeps, private readonly avoid: { x: number; z: number; r: number }[]) {
     const w = d.world;
     // 住処：大きな岩（柱の岩）の根元の、開けた側。見つからなければ水槽の奥の左
     this.cf = new Crayfish(w, [-3.3, 0, -5.6]);
@@ -88,6 +97,7 @@ export class EnemySystem {
     }
     this.view = new CrayView(d.view);
     this.view.sync();
+    this.remains = new CrayRemains(d.props, d.view, this.view);
     const strength = () => GROWTH_MUL.grip * (1 - d.soft() * CRAY_TUNE.softBonus);
     this.gripR = new CrayGrip(this.cf, strength, () => d.grabR.gripNow);
     this.gripL = new CrayGrip(this.cf, strength, () => d.grabL.gripNow);
@@ -104,6 +114,7 @@ export class EnemySystem {
 
   /** 出す・消す（消すときは放して住処へ戻す） */
   setPresent(on: boolean) {
+    on = on && this.deadT === null;
     const was = this.cf.present;
     this.cf.present = on;
     if (!on && was) {
@@ -122,7 +133,14 @@ export class EnemySystem {
     this.cf.placeHome();
   }
 
+  resizeCray() {
+    const cf = this.cf;
+    for (const [grab, grip] of [[this.d.grabR, this.gripR], [this.d.grabL, this.gripL]] as const) if (grab.creature === grip) grab.release();
+    cf.resizeClaws();
+  }
+
   testEscape() {
+    if (this.deadT !== null) return;
     if (!this.present) this.testOn = true;
     this.setPresent(true);
     this.cf.testEscape();
@@ -187,7 +205,7 @@ export class EnemySystem {
    */
   step(dt: number, run: boolean, active: boolean): { tow: Tow | null; driveCap: number | null } {
     const cf = this.cf;
-    const on = this.present;
+    const on = this.present && this.deadT === null;
     if (on !== cf.present) this.setPresent(on);
     this.view.sync();
     this.loaded.clear();
@@ -198,7 +216,7 @@ export class EnemySystem {
       return { tow: null, driveCap: null };
     }
     const c = (this.sense = this.buildSense(run));
-    cf.update(dt, c);
+    if (!this.stepMolt(dt)) cf.update(dt, c);
     const { tug, loads } = cf.hold(dt, c, (id) => this.partAt(id));
     // 部位へ力：取れたら持ち帰る
     for (const L of loads) {
@@ -266,7 +284,157 @@ export class EnemySystem {
 
   /** 切れた部位の物（描画の追加の物へ足す） */
   get pieceProps(): Prop[] {
-    return this.pieces.list.map((e) => e.obj);
+    return [...this.pieces.list.map((e) => e.obj), ...this.remains.props];
+  }
+
+  /** 把持のばねと滑りを両腕分更新してから、切断・自切・捕食を判定する。 */
+  stepCrayBody(dt: number) {
+    if (dt <= 0) return;
+    const cf = this.cf, T = CRAY_BODY;
+    if (this.remains.props.length || (this.deadT !== null && this.present && T.respawn) || (cf.present && cf.limbs.anyLost)) this.d.onCrayChange(false);
+    this.remains.update(dt, CRAY_LIMBS.pieceLife);
+    if (this.deadT !== null) {
+      if (!this.present || !T.respawn) return;
+      this.deadT = Math.min(3600, this.deadT + dt);
+      let [x, , z] = cf.home;
+      if (this.deadT < T.respawnTime || Math.hypot(this.d.crab.x - x, this.d.crab.z - z) < T.respawnDistance) return;
+      this.respawnCheckT -= dt;
+      if (this.respawnCheckT > 0) return;
+      this.respawnCheckT = 1;
+      const w = this.d.world, y = w.surfaceBelow(x, 8, z);
+      if (w.waterLevelAt(x, y, z) - y < 0.5 * cf.s || w.contactSolid(x, y + cf.clearR + 0.03 * cf.s, z) < 0.92 * cf.clearR) {
+        // 砂や岩で住処が塞がった場合は、近くの安全な床をときどき探す。
+        const sh = findShelter(w, x, z, 0.5, 2.5, cf.clearR, [...this.avoid, { x: this.d.crab.x, z: this.d.crab.z, r: T.respawnDistance }]);
+        if (!sh) return;
+        ({ x, z } = sh);
+        cf.homeYaw = sh.yaw;
+      }
+      this.deadT = null;
+      this.regenT = this.moltT = cf.pain = cf.cooldown = 0;
+      cf.limbs.restoreSave(undefined, 0);
+      cf.hunger = 0.3;
+      cf.setHome(x, z);
+      this.setPresent(true);
+      this.d.onCrayChange(true);
+      return;
+    }
+    if (!cf.present) return;
+    this.crayLoads.clear();
+    const grips = [this.gripR, this.gripL];
+    for (const grip of grips) {
+      const id = grip.part;
+      if (!grip.held || !id || id === 'body' || id === 'tail' || this.crayLoads.has(id)) continue;
+      this.crayLoads.add(id);
+      const other = grips.find((g) => g !== grip && g.held && g.part === id);
+      const force = grip.force + (other?.force ?? 0);
+      if (cf.limbs.applyLoad(id, force, dt, this.moltT > 0 ? 1 : 0, cf.s)) this.detachCray(id, 'torn');
+      else if (Math.max(grip.dangerT, other?.dangerT ?? 0) >= T.autoTime) this.detachCray(id, 'autotomy');
+    }
+    cf.limbs.update(dt, this.crayLoads);
+    cf.limbs.drainEvents();
+    const held = grips.filter((g) => g.held && g.part);
+    const clawBrace = 0.8 + (cf.limbs.has('clawL') ? 0.1 : 0) + (cf.limbs.has('clawR') ? 0.1 : 0);
+    const resistance = T.resistance * cf.s ** 2 * cf.limbs.mul.pull * clawBrace * (cf.swimming ? 1.25 : 1) * (this.moltT > 0 ? 0.55 : 1);
+    const capacity = held.reduce((sum, g) => sum + g.capacity, 0);
+    const pressure = held.reduce((sum, g) => sum + g.pressure, 0);
+    const net = Math.min(capacity, pressure) - resistance;
+    const core = held.some((g) => g.part === 'body' || g.part === 'tail');
+    cf.restraint = held.length === 2 && core && held[0].part !== held[1].part ? clamp(net / (8 * cf.s ** 2), 0, 1) : 0;
+    if (held.length && held.some((g) => g.holdTime >= 0.2)) cf.escape();
+    const sizeRatio = cf.s / Math.max(0.1, this.d.size());
+    if (!held.length || !T.preyOn || sizeRatio > T.preySize) {
+      this.crayPrey = 0;
+      return;
+    }
+    // 締め続けられる力から、姿勢を保つ力と実際の引き返しを差し引く。
+    const part = held.some((g) => g.part === 'body') ? 1 : held.some((g) => g.part === 'tail') ? 0.72 : 0.3;
+    const threshold = T.preyForce * cf.s ** 2;
+    const rate = part * (held.length > 1 ? 1.35 : 1) * clamp(net / threshold - 1, 0, 1.8) * (1.2 - 0.4 * sizeRatio);
+    this.crayPrey = rate > 0 ? this.crayPrey + dt * rate / T.preyTime : Math.max(0, this.crayPrey - dt);
+    if (this.crayPrey >= 1) this.killCray();
+  }
+
+  private detachCray(id: LimbId, why: 'autotomy' | 'torn') {
+    const cf = this.cf, p = this.remains.spawn(cf, id);
+    cf.limbs.lose(id, why);
+    const claw = cf.claws.find((k) => crayClawId(k.side) === id);
+    if (claw) {
+      cf.release(claw, 'lost');
+      claw.carry = null;
+      claw.closing = -1;
+      claw.pinch = 0;
+      const carried = this.carried.get(claw.side);
+      if (carried) {
+        this.carried.delete(claw.side);
+        carried.fixed = false;
+        carried.wake();
+      }
+    }
+    this.regenT = this.moltT = 0;
+    this.swapCrayGrips(p, id);
+    cf.escape();
+    this.d.sound(why === 'autotomy' ? 'cut' : 'tear', 0);
+    this.d.toast(`ザリガニの${LIMB_LABEL[id]}${why === 'autotomy' ? 'が自切で外れた' : 'が取れた'}`);
+    this.d.onCrayChange(true);
+  }
+
+  private swapCrayGrips(p: Prop, id?: LimbId) {
+    for (const [grab, grip] of [[this.d.grabR, this.gripR], [this.d.grabL, this.gripL]] as const) {
+      if (id !== undefined && grip.part !== id) continue;
+      if (grab.holdingCreature === grip) grab.forceHold(p, [...grip.gripPoint()]);
+      else if (grab.creature === grip) grab.release();
+    }
+  }
+
+  private killCray() {
+    const cf = this.cf, p = this.remains.spawn(cf, 'body');
+    this.swapCrayGrips(p);
+    this.deadT = this.crayPrey = this.moltT = 0;
+    this.respawnCheckT = 0;
+    cf.releaseAll('lost');
+    cf.present = false;
+    cf.restraint = 0;
+    this.view.update(cf, 0);
+    this.d.toast('ザリガニが動かなくなった。ハサミで口元に運んで食べられる');
+    this.d.onCrayChange(true);
+  }
+
+  private stepMolt(dt: number): boolean {
+    const cf = this.cf, T = CRAY_BODY;
+    if (!cf.limbs.anyLost) return false;
+    this.regenT = Math.min(T.regenTime, this.regenT + dt);
+    if (cf.holding || this.gripL.held || this.gripR.held || cf.air || cf.state === 'flee') return false;
+    if (this.moltT === 0 && (this.regenT < T.regenTime || cf.state !== 'rest')) return false;
+    if (this.moltT === 0) this.d.onCrayChange(false);
+    this.moltT += dt;
+    const f = Math.min(1, this.moltT / T.moltTime);
+    cf.speed = 0;
+    cf.curl = Math.sin(f * Math.PI) * 0.37;
+    cf.raise = Math.sin(f * Math.PI) * 0.2;
+    if (f < 1) return true;
+    this.remains.spawn(cf, 'shell');
+    cf.limbs.regenerate(0);
+    this.regenT = this.moltT = 0;
+    this.d.onCrayChange(true);
+    return true;
+  }
+
+  craySave(): CraySave {
+    const cf = this.cf;
+    return { at: [cf.x, cf.y, cf.z], heading: cf.heading, lost: cf.limbs.lost, regenT: this.regenT, moltT: this.moltT, deadT: this.deadT, remains: this.remains.toSave() };
+  }
+
+  restoreCray(save: CraySave) {
+    const cf = this.cf;
+    [cf.x, cf.y, cf.z] = save.at;
+    cf.heading = save.heading;
+    cf.limbs.restoreSave({ lost: save.lost, regenFrom: 0 }, 0);
+    this.regenT = save.regenT;
+    this.moltT = save.moltT;
+    this.deadT = save.deadT;
+    cf.present = this.present && save.deadT === null;
+    this.remains.restore(save.remains);
+    this.view.update(cf, 0);
   }
 
   // ---------------- 部位 ----------------
@@ -412,7 +580,9 @@ export class EnemySystem {
     const L = this.limbs, M = LIMB_MUL, g = L.legs();
     const st = LIMB_IDS.filter((id) => L.has(id) && (L.stress[id] > 0.01 || L.load[id] > 0.01)).map((id) => `${LIMB_LABEL[id]} 傷み ${(L.stress[id] * 100).toFixed(0)}%・力 ${L.load[id].toFixed(1)} N`);
     return [
-      this.cf.present ? this.cf.debugText(this.sense) : 'ザリガニ：出ていない',
+      this.cf.present ? this.cf.debugText(this.sense) : this.deadT === null ? 'ザリガニ：出ていない' : `ザリガニ：死亡・再出現待ち ${this.deadT.toFixed(1)} 秒`,
+      `ザリガニの欠損 ${this.cf.limbs.lost.map((id) => LIMB_LABEL[id]).join('・') || 'なし'}・脱皮待ち ${this.regenT.toFixed(1)} 秒・脱皮中 ${this.moltT.toFixed(1)} 秒`,
+      `ザリガニを押さえ込んだ割合 ${Math.round(this.crayPrey * 100)}%・遺体／部位／抜け殻 ${this.remains.props.length}`,
       `カニへの力 ${this.tug.force.toFixed(1)} N（把持力との比 ${(this.tug.strain * 100).toFixed(0)}%）・カニの引く力 ${this.sense ? this.sense.pull.toFixed(1) : '—'} N`,
       `失った部位：${L.lost.map((id) => LIMB_LABEL[id]).join('・') || 'なし'}（歩脚 左 ${g.L} / 右 ${g.R}）`,
       `欠損の倍率：速さ ${M.speed.toFixed(2)}・段 ${M.step.toFixed(2)}・登る ${M.canClimb ? M.climb.toFixed(2) : '不可'}・傾き ${M.tilt.toFixed(2)}・引く力 ${M.pull.toFixed(2)}`,
@@ -426,11 +596,11 @@ export class EnemySystem {
     const cf = this.cf, T = CRAY_TUNE, s = cf.s;
     if (!cf.present) return;
     const y = cf.y + 0.05;
-    D.ring(cf.home[0], cf.home[1] + 0.05, cf.home[2], T.territory * s, 'rgba(255,170,60,0.7)');
-    D.ring(cf.home[0], cf.home[1] + 0.05, cf.home[2], T.leash * s, 'rgba(255,70,60,0.55)');
+    D.ring(cf.home[0], cf.home[1] + 0.05, cf.home[2], T.territory, 'rgba(255,170,60,0.7)');
+    D.ring(cf.home[0], cf.home[1] + 0.05, cf.home[2], T.leash, 'rgba(255,70,60,0.55)');
     D.dot(cf.home, 'rgba(255,170,60,0.9)', 4);
     // 視野（扇形）
-    const e = cf.eye(), R = T.sight * s, pts: number[][] = [[e[0], y, e[2]]];
+    const e = cf.eye(), R = T.sight, pts: number[][] = [[e[0], y, e[2]]];
     for (let i = 0; i <= 12; i++) {
       const a = cf.heading - T.fov + (2 * T.fov * i) / 12;
       pts.push([e[0] + Math.sin(a) * R, y, e[2] + Math.cos(a) * R]);
