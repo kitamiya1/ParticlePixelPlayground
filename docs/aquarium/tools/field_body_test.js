@@ -53,6 +53,10 @@ export async function testFieldBodies(a = window.__aqua) {
           for (const y of mode === 'all' ? [0.25, 0.75, 1.25, 1.75] : [0.3, 0.72, 1.13]) w.dig.carveSphere([x, y, z], mode === 'all' ? 0.64 : 0.45);
         }
       }
+      tick(p, 1);
+      check(!rock.awake && distance(start, rock.p) < 0.001, '描画前の掘削は支持に反映しない', mode);
+      w.dig.snapshot();
+      w.dig.commit();
       let peakTilt = 0, peakRise = -Infinity;
       const t = performance.now();
       for (let i = 0; i < 120; i++) {

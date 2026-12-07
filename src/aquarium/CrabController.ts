@@ -774,9 +774,9 @@ export class CrabController {
         pushes: ep.pushes, push: r3(ep.push), lastPushN: v3(ep.pushN), minContact: r3(ep.minD), snapDown: r3(ep.snap), stepUps: ep.stepUps, wallFrames: ep.wall, edgeGuards: ep.guard,
       },
       flow: v3(this.lastFlow),
-      center: { d: r3(w.contactSolid(this.x, cy, this.z)), n: v3(w.contactNormal(this.x, cy, this.z)), climbD: r3(w.climbSolid(this.x, cy, this.z)), parts: w.contactParts(this.x, cy, this.z) },
+      center: { d: r3(w.contactSolid(this.x, cy, this.z, r + 0.08)), n: v3(w.contactNormal(this.x, cy, this.z, r + 0.08)), climbD: r3(w.climbSolid(this.x, cy, this.z, r + 0.18)), parts: w.contactParts(this.x, cy, this.z) },
       ahead: {
-        at: v3([ax, cy, az]), d: r3(w.contactSolid(ax, cy, az)), n: v3(w.contactNormal(ax, cy, az)), climbN: v3(w.climbNormal(ax, cy, az)), parts: w.contactParts(ax, cy, az),
+        at: v3([ax, cy, az]), d: r3(w.contactSolid(ax, cy, az, r + 0.08)), n: v3(w.contactNormal(ax, cy, az, r + 0.08)), climbN: v3(w.climbNormal(ax, cy, az, r + 0.18)), parts: w.contactParts(ax, cy, az),
         rise: r3(rise), stepH: r3(stepH), material: w.surfaceMaterial(ax + ux * r, cy, az + uz * r),
       },
       below: { gap: r3(this.y - w.contactSurfaceBelow(this.x, cy, this.z)), material: w.surfaceMaterial(this.x, this.y - 0.05, this.z) },
@@ -1338,10 +1338,11 @@ export class CrabController {
       // （越えられる低い段・坂は従来どおり斜めに押し上げる）。越えられない段に当たったら、震えずにその場で止まる
       const wallWalk = wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && !stepped;
       const stepH = ST.height * this.radius * GROWTH_MUL.step * LIMB_MUL.step;
+      const reach = this.radius + 0.08;
       for (let it = 0; it < 4; it++) {
-        const d = w.contactSolid(px, py, pz);
+        const d = w.contactSolid(px, py, pz, reach);
         if (d >= this.radius) break;
-        let n = w.contactNormal(px, py, pz);
+        let n = w.contactNormal(px, py, pz, reach);
         const h0 = Math.hypot(n[0], n[2]);
         if (wallWalk && n[1] > 0.05 && n[1] < 0.97 && h0 > 0.2) {
           const ex = n[0] / h0, ez = n[2] / h0, k = this.radius * 0.5;
@@ -1396,15 +1397,19 @@ export class CrabController {
       // 下り坂・段差：直前まで接地していて上へ跳んでいなければ、少し下の地面へ吸着する
       if (!this.grounded && wasGrounded && this.vy <= 0.5 && !this.swimming && !ride) {
         let t = 0;
+        let touching = false;
         for (let i = 0; i < 6; i++) {
-          const dd = w.contactSolid(px, py - t, pz) - this.radius;
-          if (dd < 0.004) break;
+          const dd = w.contactSolid(px, py - t, pz, reach) - this.radius;
+          if (dd < 0.004) {
+            touching = true;
+            break;
+          }
           t += dd;
           if (t > 0.32) break;
         }
         // 吸着するのは床（上向きの面）だけ。壁（透明な管・アクリル・岩の側面）に触れているだけなら接地にしない
         // （壁に沿って歩くと、宙に浮いたまま接地扱いになって壁を伝い登るのを防ぐ）
-        const nf = t <= 0.32 ? w.contactNormal(px, py - t, pz) : null;
+        const nf = touching ? w.contactNormal(px, py - t, pz, reach) : null;
         // 接地主導：縁を越えた所の段差（0.06 より大きい）へは吸着で一気に落とさず、脚で支えて下ろす（ledgeSupport）
         const held = !!this.ledge && !this.ledge.stepOff && t > 0.06;
         if (nf && nf[1] > floorNY && !held) {
@@ -1420,7 +1425,7 @@ export class CrabController {
       // （ガラス・管の前の隅でも同じ：押し付けている間に接地が外れて、脚が置き直しになり続けない）
       // （隅の押し戻しで少し上向きの速さが残り、体が跳ね続けるのも止める。跳んだ直後（上向きの速さが大きい）は除く）
       // （縁で脚に支えさせて降りている間は使わない：縁の角で胴体を下へ寄せると、脚より先に胴体が下りる）
-      if (!this.grounded && inp.lead && !this.ledge && this.vy <= 0.8 && !this.swimming && !ride && this.tumbleT <= 0 && w.contactSolid(px, py, pz) < this.radius + 0.03) {
+      if (!this.grounded && inp.lead && !this.ledge && this.vy <= 0.8 && !this.swimming && !ride && this.tumbleT <= 0 && w.contactSolid(px, py, pz, reach) < this.radius + 0.03) {
         const yb = py - this.radius + 0.05;
         const db = w.contactSolid(px, yb, pz);
         if (db < 0.12) {
@@ -1457,7 +1462,7 @@ export class CrabController {
         this.keepBack = null;
       }
       // 第 10 段階：縁の無い向き（縁に沿う・斜め・後ろ）へ漂って、足場の無い所へ出かけた：落とさずに縁の上で止める
-      if (inp.lead && wasGrounded && !this.grounded) {
+      if (inp.lead && wasGrounded && !this.grounded && !(hasInput && this.dugOpening(px, py - this.radius, pz, mx / mag, mz / mag))) {
         const g = this.edgeGuard(px, py, pz, ride);
         if (g) {
           px = g[0];
@@ -1474,10 +1479,10 @@ export class CrabController {
       const ux0 = hasInput ? mx / mag : 0, uz0 = hasInput ? mz / mag : 0;
       const stuck = this.grounded && hasInput && (px - this.x) * ux0 + (pz - this.z) * uz0 < 0.3 * maxSpeed * mag * dt;
       if ((!this.grounded || stuck) && hasInput && floorNY === DUG_FLOOR_NY && !this.swimming && !ride && this.vy < 1.2) {
-        if (w.contactSolid(px, py, pz) < this.radius + 0.03) {
+        if (w.contactSolid(px, py, pz, reach) < this.radius + 0.03) {
           const ux = mx / mag, uz = mz / mag;
-          const room = w.contactSolid(px + ux * 0.12, py + 0.18, pz + uz * 0.12);
-          const ahead = w.contactSolid(px + ux * 0.12, py, pz + uz * 0.12);
+          const room = w.contactSolid(px + ux * 0.12, py + 0.18, pz + uz * 0.12, reach);
+          const ahead = w.contactSolid(px + ux * 0.12, py, pz + uz * 0.12, reach);
           if (room > this.radius * 0.9 && ahead < this.radius) {
             // 接地にはしない（着地の出来事・歩行の位相を起こさない）。掘り続けられるよう、接地の猶予だけ延ばす
             this.vy = 1.2 * mag;
@@ -1492,7 +1497,7 @@ export class CrabController {
       // 押しても進めない縁の下のくぼみ：回り込める道があれば回り込む
       // （接地主導：前の脚が壁を探している間は回り込まない。0.8 秒探しても掛からなければ回り込む）
       const seekingWall = inp.lead && this.wallHoldT > 0 && !!this.faceHint && this.faceHint.kind === 'wall' && this.faceHint.t < 0.8;
-      if (!this.climbing && !this.pulling && hasInput && mag > 0.5 && !ride && !this.swimming && !inp.dig && this.region === 'tank' && this.grabWait <= 0 && !seekingWall && w.contactSolid(px, py, pz) < this.radius + 0.03) {
+      if (!this.climbing && !this.pulling && hasInput && mag > 0.5 && !ride && !this.swimming && !inp.dig && this.region === 'tank' && this.grabWait <= 0 && !seekingWall && w.contactSolid(px, py, pz, reach) < this.radius + 0.03) {
         this.tryMantleFromWalk(dt, px, py, pz, ux0, uz0, (px - this.x) * ux0 + (pz - this.z) * uz0 > 0.15 * maxSpeed * mag * dt, inp.cameraYaw);
       } else this.pushT = hasInput ? Math.max(0, this.pushT - dt) : 0;
       // 接地主導：前方の縁を探す・縁で待つ・崖の側面へ移る・踏み出す
@@ -1839,6 +1844,10 @@ export class CrabController {
         return;
       }
       const lip: [number, number, number] = [px + ux * r.a, r.lipY, pz + uz * r.a];
+      if (this.dugOpening(lip[0], lip[1], lip[2], ux, uz)) {
+        this.ledge = null;
+        return;
+      }
       // （下の足場までの高さは、探った向きと縁に垂直な向きの深い方：斜めに近づいても高い崖を段差と取り違えない）
       const drop = Math.max(r.drop, dropOut(w, lip, r.e));
       r.drop = drop;
@@ -1890,13 +1899,22 @@ export class CrabController {
   /** 縁で支えが足りなくなったときに、縁の上へ戻す量（このステップだけ。ledgeSupport が書き、step が使う） */
   private keepBack: [number, number] | null = null;
 
+  /** 掘った縁の先に、胴体を下ろせる開口があれば歩いて入れる。 */
+  private dugOpening(x: number, footY: number, z: number, ux: number, uz: number): boolean {
+    const w = this.world, r = this.radius, forward = r + 0.16;
+    if (!w.dig.count) return false;
+    const ax = x + ux * forward, az = z + uz * forward, y = footY - Math.min(0.14, r * 0.6);
+    return y < w.groundAt(ax, az) && w.dig.carve(ax, y, az) < -0.04 &&
+      w.contactSolid(ax, y + r, az, r + 0.08) >= r;
+  }
+
   /**
    * 小さな段・積み木へ乗る（STEP_TUNE）：体の球 (px, py, pz) が、進む向き (ux, uz) の前から物に食い込んでいて、当たった所とその先の
    * 上面が足元から height × 半径 以内で平らなら、食い込みが無くなるまで上へ持ち上げる量を返す（越えない・食い込んでいないなら 0）
    */
   private stepUp(px: number, py: number, pz: number, ux: number, uz: number): number {
     const w = this.world, r = this.radius, ST = STEP_TUNE;
-    const d = w.contactSolid(px, py, pz);
+    const d = w.contactSolid(px, py, pz, r + 0.08);
     if (d >= r - 0.0001) return 0;
     const n = w.contactNormal(px, py, pz);
     const hn = Math.hypot(n[0], n[2]);
@@ -2007,9 +2025,10 @@ export class CrabController {
    */
   private tryGrab(dt: number, inp: CrabInput, px: number, py: number, pz: number, mx: number, mz: number, mag: number, hasInput: boolean, floorNY: number, ride: boolean) {
     const w = this.world;
+    const reach = this.radius + 0.18;
     this.grabWait = Math.max(0, this.grabWait - dt);
     const base = !ride && !inp.dig && (this.region === 'tank' || w.equipmentClimbDistance(px, py, pz) < this.radius + 0.05) && this.vy < 2.5 && this.grabWait <= 0;
-    if (!base || w.climbSolid(px, py, pz) > this.radius + 0.05) {
+    if (!base || w.climbSolid(px, py, pz, reach) > this.radius + 0.05) {
       this.grabT = 0;
       return;
     }
@@ -2045,7 +2064,7 @@ export class CrabController {
     }
     const ux = mx / mag, uz = mz / mag;
     const ax = px + ux * 0.1, az = pz + uz * 0.1;
-    let n = inp.lead ? w.climbNormal(ax, py, az) : w.climbEntryNormal(ax, py, az);
+    let n = inp.lead ? w.climbNormal(ax, py, az, reach) : w.climbEntryNormal(ax, py, az, reach);
     // 張り出した面（下向き）へ床から張り付くときは、平均した向きで決め、狭い出っ張りなら張り付かない
     if (n[1] < 0) {
       const sn = this.surfaceNormal(ax, py, az);
@@ -2282,7 +2301,7 @@ export class CrabController {
       if (this.grounded) this.clingSpent = Math.max(0, this.clingSpent - dt * CLING_TUNE.recovery);
       return;
     }
-    const w = this.world, d = w.climbSolid(this.x, cy, this.z);
+    const w = this.world, d = w.climbSolid(this.x, cy, this.z, this.radius + 0.18);
     // 縁の乗り越えには、脚が開始面・終端面に掛かっていて胴だけが離れる区間がある。
     if (d > this.radius + 0.12 && (!this.mantle || this.clinging)) {
       this.releaseClimb('lost');
@@ -2291,7 +2310,7 @@ export class CrabController {
       return;
     }
     if (first || this.climbAge === 0) {
-      const n = w.climbNormal(this.x, cy, this.z);
+      const n = w.climbNormal(this.x, cy, this.z, this.radius + 0.18);
       this.climbAngle = Math.acos(clamp(n[1], -1, 1)) * 180 / Math.PI;
       this.ceilingPermitted = this.climbAngle > CLING_TUNE.angle - 4 && w.ceilingAllowed(this.x - n[0]*d, cy - n[1]*d, this.z - n[2]*d);
     }
@@ -2487,6 +2506,7 @@ export class CrabController {
   private climbMove(dt: number, inp: CrabInput, hasInput: boolean, s: number, cy: number): [number, number, number] {
     this.climbAge += dt;
     const w = this.world;
+    const reach = this.radius + 0.18;
     const n = this.climbN;
     // 接地主導：面の移りの途中（床 → 壁・壁 → 天井）
     if (this.xfer) return this.xferMove(dt, inp, hasInput, cy);
@@ -2569,23 +2589,23 @@ export class CrabController {
     let px = this.x + this.vx * dt, py = cy + this.vy * dt, pz = this.z + this.vz * dt;
     // 登れる面へ吸着
     for (let i = 0; i < 3; i++) {
-      const d = w.climbSolid(px, py, pz);
+      const d = w.climbSolid(px, py, pz, reach);
       if (d > this.radius + 0.5 || Math.abs(d - this.radius) < 0.002) break;
-      const m = w.climbNormal(px, py, pz);
+      const m = w.climbNormal(px, py, pz, reach);
       px -= m[0] * (d - this.radius);
       py -= m[1] * (d - this.radius);
       pz -= m[2] * (d - this.radius);
     }
     // そのほかの物（ガラス・管・底板など）の押し戻し
     for (let it = 0; it < 4; it++) {
-      const d = w.contactSolid(px, py, pz);
+      const d = w.contactSolid(px, py, pz, reach);
       if (d >= this.radius) break;
-      const m = w.contactNormal(px, py, pz);
+      const m = w.contactNormal(px, py, pz, reach);
       px += m[0] * (this.radius - d);
       py += m[1] * (this.radius - d);
       pz += m[2] * (this.radius - d);
     }
-    const d = w.climbSolid(px, py, pz);
+    const d = w.climbSolid(px, py, pz, reach);
     // 面の向き：まわりの点の法線を平均する（小さな出っ張り・くぼみで体の向きが跳ねない）
     const sn = this.surfaceNormal(px, py, pz);
     const m = sn.n;
@@ -2598,7 +2618,7 @@ export class CrabController {
     let corner: { n1: [number, number, number]; pf: [number, number, number] } | null = null;
     if (look) {
       const ax = px + look[0] * 0.16, ay = py + look[1] * 0.16, az = pz + look[2] * 0.16;
-      const da = w.climbSolid(ax, ay, az);
+      const da = w.climbSolid(ax, ay, az, reach);
       if (da < this.radius + 0.04) {
         const sa = this.surfaceNormal(ax, ay, az);
         const ma = sa.n;
@@ -2784,15 +2804,16 @@ export class CrabController {
    */
   surfaceNormal(px: number, py: number, pz: number): { n: [number, number, number]; cover: number } {
     const w = this.world;
-    const n0 = w.climbNormal(px, py, pz);
+    const reach = this.radius + 0.18;
+    const n0 = w.climbNormal(px, py, pz, reach);
     const t1 = tangentUnit(Math.abs(n0[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n0);
     const t2: [number, number, number] = [n0[1] * t1[2] - n0[2] * t1[1], n0[2] * t1[0] - n0[0] * t1[2], n0[0] * t1[1] - n0[1] * t1[0]];
     let sx = n0[0], sy = n0[1], sz = n0[2], cover = 1;
     for (let k = 0; k < 6; k++) {
       const a = (k * Math.PI) / 3, ca = Math.cos(a) * NORMAL_SAMPLE_R, sa = Math.sin(a) * NORMAL_SAMPLE_R;
       const qx = px + t1[0] * ca + t2[0] * sa, qy = py + t1[1] * ca + t2[1] * sa, qz = pz + t1[2] * ca + t2[2] * sa;
-      if (w.climbSolid(qx, qy, qz) > this.radius + 0.1) continue;
-      const m = w.climbNormal(qx, qy, qz);
+      if (w.climbSolid(qx, qy, qz, reach) > this.radius + 0.1) continue;
+      const m = w.climbNormal(qx, qy, qz, reach);
       sx += m[0];
       sy += m[1];
       sz += m[2];

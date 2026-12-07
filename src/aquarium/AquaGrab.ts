@@ -1483,7 +1483,7 @@ export class PropSystem {
         if (da > need + 0.02 + 0.25 * bd) return da;
       }
     }
-    return this.world.staticContactSolid(x, y, z, this.exclude?.field ? 'latest' : 'live', undefined, this.bedAllowance);
+    return this.world.staticContactSolid(x, y, z, 'live', undefined, this.bedAllowance);
   }
 
   /** 箱までの距離（小刻みの中では近くの箱だけ） */
@@ -1503,8 +1503,7 @@ export class PropSystem {
    */
   private contact(x: number, y: number, z: number, n: V3 | null, only = Infinity): number {
     const w = this.world;
-    const view = this.exclude?.field ? 'latest' : 'live';
-    const sd = (a: number, b: number, c: number) => w.staticContactSolid(a, b, c, view, undefined, this.bedAllowance);
+    const sd = (a: number, b: number, c: number) => w.staticContactSolid(a, b, c, 'live', undefined, this.bedAllowance);
     const db = this.boxAt(x, y, z);
     const ds = this.staticAt(x, y, z, Math.min(db, only === Infinity ? 0.02 : only));
     this.fromBox = false;
