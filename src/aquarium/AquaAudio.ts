@@ -118,6 +118,24 @@ export class AquaAudio {
 
   private airLoop: { hum: OscillatorNode; hf: BiquadFilterNode; hg: GainNode; src: AudioBufferSourceNode; bf: BiquadFilterNode; bg: GainNode } | null = null;
 
+  frogCall(volume: number, marking: number) {
+    if (volume < .002 || !this.canPlay()) return;
+    const ctx = this.ctx!, now = ctx.currentTime;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass'; filter.frequency.value = 880 + marking*240; filter.Q.value = 1.25;
+    filter.connect(this.master!);
+    for (let i=0; i<5; i++) {
+      const start=now+i*.065, osc=ctx.createOscillator();
+      osc.type='sawtooth';
+      osc.frequency.setValueAtTime(155+marking*30+i*4,start);
+      osc.frequency.exponentialRampToValueAtTime(110+marking*25,start+.050);
+      osc.connect(this.env(start,.006,.054,volume*.16)).connect(filter);
+      osc.start(start); osc.stop(start+.060);
+      if (i===4) osc.onended=()=>filter.disconnect();
+    }
+    this.stats.plays++;
+  }
+
   /**
    * エアレーションの音（毎フレーム。AquaAir）：ポンプの小さな唸り（ダイヤフラムの約 50 Hz の倍音）と、泡のぷくぷくという水音。
    * hum / bubble = 0..1（距離で弱めた後）。両方 0 なら止める（ノードを捨てる：電源を切っている間は何も鳴らさない）

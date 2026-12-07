@@ -25,6 +25,7 @@ import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import type { AirSave, EquipSave } from './AquaEquip';
 import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
 import { CRAY_REMAINS_MAX } from './AquaCrayfish';
+import { FROG_STATES, type FrogSave } from './AquaFrog';
 import { NEWT_STATES, type NewtSave } from './AquaNewt';
 import { BOTTOM_STATES, type BottomSave } from './AquaBottomFish';
 import { CRAY_BONE_COUNT } from './crayfishModel';
@@ -111,6 +112,7 @@ export interface TankSave {
   crayfish: CraySave | null;
   bottomFish: BottomSave[];
   newts: NewtSave[];
+  frogs: FrogSave[];
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -338,20 +340,27 @@ export function migrate(raw: unknown): unknown {
   return d;
 }
 
-function readNewts(v: unknown, ctx: SaveContext): NewtSave[] {
-  const rows: NewtSave[] = [];
+function readAmphibians<S extends string, T extends object>(v: unknown, ctx: SaveContext, states: Record<S,string>,
+  extra: (s: Record<string,unknown>) => T) {
+  const rows: (Omit<NewtSave,'state'> & {state:S} & T)[] = [];
   if (!Array.isArray(v)) return rows;
   for (const s of v) {
     if (!isObj(s) || typeof s.id !== 'string' || s.id.length > 100 ||
-        typeof s.state !== 'string' || !Object.hasOwn(NEWT_STATES,s.state)) continue;
+        typeof s.state !== 'string' || !Object.hasOwn(states,s.state)) continue;
     const values = [s.x,s.y,s.z,s.heading,s.pitch,s.phase,s.timer,s.air,s.tx,s.tz,s.satiated];
     if (!values.every(n => typeof n === 'number' && Number.isFinite(n))) continue;
     const [x,y,z,heading,pitch,phase,timer,air,tx,tz,satiated] = values as number[];
     if (!inBox(x,y,z,ctx.tankBox) || Math.abs(tx)>100 || Math.abs(tz)>100) continue;
-    rows.push({id:s.id, state:s.state as NewtSave['state'],x,y,z,heading,pitch,phase,tx,tz,
+    rows.push({id:s.id, state:s.state as S,x,y,z,heading,pitch,phase,tx,tz,
+      ...extra(s),
       timer: Math.min(60,timer), air: Math.min(150,air), satiated: Math.min(60,Math.max(0,satiated))});
   }
   return rows;
+}
+
+function frogFlight(s: Record<string,unknown>) {
+  const speed=(v:unknown,min:number,max:number)=>typeof v==='number' && Number.isFinite(v) ? Math.max(min,Math.min(max,v)) : 0;
+  return { vy:speed(s.vy,-20,12), forward:speed(s.forward,0,10) };
 }
 
 function readBottomFish(v: unknown, ctx: SaveContext): BottomSave[] {
@@ -714,7 +723,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         continue;
       }
       if (!isObj(t) || !isObj(t.dig)) fail(`水槽 ${id} の情報の形が違います`);
-      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx), newts: readNewts(t.newts, ctx) };
+      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx), newts: readAmphibians(t.newts, ctx, NEWT_STATES, () => ({})), frogs: readAmphibians(t.frogs, ctx, FROG_STATES, frogFlight) };
     }
 
     const buddies: BuddySave[] = [];

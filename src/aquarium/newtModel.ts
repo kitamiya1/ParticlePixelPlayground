@@ -1,18 +1,12 @@
 import { clamp, mulberry32 } from '../core/math';
-import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
+import { amphibianMesh } from './amphibianMesh';
 import type { V3 } from './AquaGrab';
 import { noiseGrid, packedSkin } from './bottomFishModel';
 
 const back: V3 = [56, 49, 42], eye: V3 = [20, 18, 15];
 /** misc.x identifies trunk, forelimbs, hindlimbs or eyes; misc.y weights distal limb motion. */
 export function buildNewt(coarse = false) {
-  const mb = new MeshBuilder();
-  function join(a: number[], b: number[]) {
-    for (let j=0; j<a.length; j++) {
-      const k=(j+1)%a.length;
-      mb.triByNormals(a[j],a[k],b[k]); mb.triByNormals(a[j],b[k],b[j]);
-    }
-  }
+  const { mb, join, tube } = amphibianMesh();
   // Long compressed tail, stout trunk, narrowed neck and broad blunt muzzle.
   const sections = [
     [-.33,.001,.002,.004],[-.30,.005,.018,.005],[-.24,.009,.031,.007],[-.17,.015,.036,.008],
@@ -37,21 +31,6 @@ export function buildNewt(coarse = false) {
       for (let j=0;j<sides;j++) mb.tri(end,ring[j],ring[(j+1)%sides],0,0,Math.sign(z));
     }
     last=ring;
-  }
-  function tube(path: V3[], radii: number[], mask: number, weights: number[], color: V3, facets=5) {
-    let prev: number[]=[];
-    path.forEach((p,i) => {
-      const a=path[Math.max(0,i-1)], b=path[Math.min(path.length-1,i+1)];
-      const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2], flat=Math.hypot(dx,dz)||1, len=Math.hypot(dx,dy,dz)||1;
-      const ring: number[]=[];
-      for (let j=0;j<facets;j++) {
-        const c=Math.cos(j*2*Math.PI/facets),s=Math.sin(j*2*Math.PI/facets);
-        const nx=c*dz/flat-s*dx*dy/(flat*len), ny=s*flat/len, nz=-c*dx/flat-s*dz*dy/(flat*len);
-        ring.push(mb.vertex(p[0]+radii[i]*nx,p[1]+radii[i]*ny,p[2]+radii[i]*nz,nx,ny,nz,...color,mask,weights[i]));
-      }
-      if (prev.length) join(prev,ring);
-      prev=ring;
-    });
   }
   for (const side of [-1,1]) {
     const at=(x:number,y:number,z:number): V3 => [x*side,y,z];

@@ -1,0 +1,248 @@
+import { clamp, mulberry32 } from '../core/math';
+import { AmphibianGrip } from './AmphibianGrip';
+import { AmphibiousMotion, nextBreathingPhase } from './AmphibiousMotion';
+import { applyLayoutTo, attrOf, registerField } from './AquaField';
+import { livesHere, type Critter, type FreshLife } from './AquaFresh';
+import type { Prop } from './AquaGrab';
+import type { Threat } from './AquaLife';
+import { SimClock, simTier } from './AquaScale';
+import { stir } from './AquaStir';
+import { TANK, type AquariumWorld } from './AquariumWorld';
+import type { CrabEvent } from './CrabController';
+
+export const FROG_BODY = { half: .215, width: .124, height: .086, clearance: .084 };
+export const FROG_TUNE = { jump: 1, swimSpeed: .66, rest: 5, airTime: 24, voice: .7, struggle: 1 };
+export const FROG_STATES = { rest: '休息', hop: '跳躍', swim: '遊泳', shore: '上陸', rise: '呼吸へ浮上',
+  breathe: '水面で呼吸', dive: '潜水', flee: '水中へ逃走', hunt: '探餌', bite: '捕食', call: '鳴く' };
+type Mode = keyof typeof FROG_STATES;
+export interface FrogSave {
+  id: string; x: number; y: number; z: number; heading: number; pitch: number; phase: number;
+  state: Mode; timer: number; air: number; tx: number; tz: number; satiated: number; vy: number; forward: number;
+}
+export interface Frog extends FrogSave {
+  size: number; marking: number; male: boolean; debug: boolean; held: boolean; clock: SimClock; activity: number;
+}
+const starts = ['rest','hop','swim','shore','rise','call','hunt'] as const;
+const tau = 2*Math.PI, gravity = 8;
+const airborne = (f: Frog) => f.forward !== 0 || f.vy !== 0;
+
+export class FrogLife {
+  readonly animals: Frog[] = [];
+  readonly motion: AmphibiousMotion;
+  private rng = mulberry32(4913);
+  private frame = 0;
+  private saveTime = 0;
+  constructor(readonly world: AquariumWorld, readonly splash: (e: CrabEvent) => void,
+    readonly voice: (f: Frog) => void) {
+    this.motion = new AmphibiousMotion(world,FROG_BODY.half,FROG_BODY.clearance,true);
+    const homes = [
+      {fid:'frog:adult1', x:2, z:2.3, heading:-1.4, male:true, size:1, start:0},
+      {fid:'frog:adult2', x:4.4, z:-.5, heading:1.1, male:false, size:1.13, start:0},
+    ];
+    applyLayoutTo(homes,h=>h.fid,(h,id)=>{
+      const y=this.motion.top(h.x,h.z);
+      return registerField({id,kind:'frog',cat:'生き物',label:'トウキョウダルマガエルの出現地点',adapter:'static',
+        box:{min:[h.x-.22,y,h.z-.22],max:[h.x+.22,y+.20,h.z+.22]},
+        ops:{move:[true,false,true],rot:[false,true,false],dup:true,del:true},
+        attrs:[{key:'size',kind:'num',label:'成体の大きさ',def:h.size,min:.5,max:2,step:.05},
+          {key:'male',kind:'bool',label:'雄（鳴嚢あり）',def:h.male},
+          {key:'start',kind:'enum',label:'初期行動',def:0,options:starts.map((s,i)=>[i,FROG_STATES[s]])}]});
+    },(h,xf,id)=>({...h,x:h.x+xf.t[0],z:h.z+xf.t[2],heading:h.heading+xf.r[1]*Math.PI/180,
+      size:clamp(attrOf(id,'size',h.size),.5,2),male:attrOf(id,'male',h.male),start:attrOf(id,'start',0)}));
+    for(const h of homes) this.spawn(h.x,h.z,h.size,h.fid,h.heading,starts[h.start],false,h.male);
+  }
+  active(f: Frog) { return f.debug || livesHere('frog'); }
+  place(f: Frog,x: number,z: number) {
+    if(f.held || !this.world.insideTank(x,z,FROG_BODY.half*f.size)) return false;
+    const y=this.motion.top(x,z)+FROG_BODY.clearance*f.size;
+    if(y>=TANK.topY || this.world.contactSolid(x,y,z)<=0) return false;
+    Object.assign(f,{x,y,z,tx:x,tz:z,pitch:0,vy:0,forward:0});
+    return true;
+  }
+  spawn(x:number,z:number,size:number,id:string,heading:number,state:Mode='rest',debug=true,male=true) {
+    let hash=2166136261;
+    for(const c of id) hash=Math.imul(hash^c.charCodeAt(0),16777619);
+    const f:Frog={id,x,y:0,z,size,heading,state,male,debug,clock:new SimClock(),held:false,phase:0,pitch:0,activity:0,
+      marking:mulberry32(hash)(),timer:1+this.rng()*3,air:FROG_TUNE.airTime*.65,satiated:0,tx:x,tz:z,vy:0,forward:0};
+    if(!this.place(f,x,z)) return null;
+    if(state==='call') { f.state='rest'; if(male && f.y>=TANK.waterY-.04) this.call(f); }
+    else if(state!=='rest') this.target(f,state);
+    this.animals.push(f); return f;
+  }
+  remove(f:Frog) { const i=this.animals.indexOf(f); if(i>=0) this.animals.splice(i,1); }
+  snapshot(): FrogSave[] {
+    return this.animals.filter(f=>!f.debug).map(({id,x,y,z,heading,pitch,phase,state,timer,air,tx,tz,satiated,vy,forward})=>
+      ({id,x,y,z,heading,pitch,phase,state,timer,air,tx,tz,satiated,vy,forward}));
+  }
+  restore(rows:FrogSave[]) {
+    const byId=new Map(rows.map(s=>[s.id,s]));
+    for(const f of this.animals) {
+      const s=byId.get(f.id);
+      if(s && this.world.insideTank(s.x,s.z) && this.world.contactSolid(s.x,s.y,s.z)>0) Object.assign(f,s);
+      if(f.state==='call' && !f.male) this.rest(f);
+    }
+  }
+  private rest(f:Frog) { f.state='rest'; f.timer=FROG_TUNE.rest*(.55+this.rng()); f.activity=0; }
+  private call(f:Frog) { f.state='call'; f.phase=0; f.timer=.39; }
+
+  // Evaluate reachable shores, water and perches. Height is relative to the real water
+  // column at each candidate, so a high ledge or the room floor is an unattractive landing.
+  private target(f:Frog,mode:Mode,threat?:Threat) {
+    let best=-Infinity;
+    const start=this.rng()*tau, scale=Math.sqrt(f.size)*FROG_TUNE.jump;
+    f.tx=f.x; f.tz=f.z;
+    for(let i=0;i<12;i++) {
+      const a=start+i*tau/12, d=(.7+this.rng()*.55)*scale;
+      const x=f.x+Math.sin(a)*d, z=f.z+Math.cos(a)*d, floor=this.motion.top(x,z);
+      if(this.world.waterLevelAt(x,TANK.waterY,z)!==TANK.waterY) continue;
+      const route=mode==='rise'?'rise':mode==='flee'||mode==='dive'||mode==='swim'?'enter':'shore';
+      const landing=Math.max(TANK.waterY,floor);
+      if(f.y>=TANK.waterY-.12 && landing-f.y > .47*scale*scale) continue;
+      const score=this.motion.routeScore(route,floor,f.y)+this.rng()*.20+
+        (threat?.speed ? .17*Math.hypot(x-threat.x,z-threat.z) : 0);
+      if(score>best) {best=score; f.tx=x; f.tz=z;}
+    }
+  }
+  escape(f:Frog,threat?:Threat) { f.state='flee'; f.timer=2.5; this.target(f,'flee',threat); }
+
+  private launch(f:Frog) {
+    const dx=f.tx-f.x,dz=f.tz-f.z,d=Math.hypot(dx,dz);
+    if(d<.045) return false;
+    const scale=Math.sqrt(f.size)*FROG_TUNE.jump;
+    const dest=Math.max(this.motion.top(f.tx,f.tz)+FROG_BODY.clearance*f.size,TANK.waterY-.045);
+    const vy=2.65*scale, disc=vy*vy-2*gravity*(dest-f.y);
+    if(disc<=0) return false;
+    const duration=(vy+Math.sqrt(disc))/gravity, speed=Math.min(d/duration,2.75*scale);
+    // Sample overhead/forward clearance before pushing off, including the actual glass.
+    const heading=Math.atan2(dx,dz), r=FROG_BODY.clearance*f.size;
+    for(const fraction of [.18,.42,.66,.85]) {
+      const t=duration*fraction, reach=speed*t+.09*f.size;
+      const x=f.x+dx/d*reach,z=f.z+dz/d*reach,y=f.y+vy*t-gravity*t*t*.5;
+      if(this.world.contactSolid(x,y,z)<r*.6) return false;
+    }
+    f.heading=heading; f.vy=vy; f.forward=speed; f.activity=1; f.phase=0;
+    return true;
+  }
+  private flight(f:Frog,dt:number) {
+    const steps=Math.ceil(dt/(1/90)), t=dt/steps, r=FROG_BODY.clearance*f.size;
+    for(let i=0;i<steps && airborne(f);i++) {
+      const y=f.y+f.vy*t-gravity*t*t*.5; f.vy-=gravity*t;
+      const sx=Math.sin(f.heading),sz=Math.cos(f.heading);
+      const x=f.x+sx*f.forward*t,z=f.z+sz*f.forward*t;
+      if(this.world.contactSolid(x+sx*.10*f.size,y,z+sz*.10*f.size)>r*.68 &&
+        this.world.contactSolid(x,y,z)>r*.68) { f.x=x; f.z=z; }
+      else f.forward=0;
+      if(f.vy<0 && f.y>=TANK.waterY-.035 && y<TANK.waterY-.035 &&
+          this.world.waterLevelAt(f.x,y,f.z)===TANK.waterY) {
+        this.splash({kind:'enterWater',x:f.x,y:TANK.waterY,z:f.z,power:clamp(-f.vy*.15,.15,.8)});
+        f.y=y; f.vy=f.forward=0;
+        f.state=f.state==='flee'?'flee':'swim'; f.timer=1.8; this.target(f,'swim'); break;
+      }
+      if(this.world.contactSolid(f.x,y,f.z)>r*.78) f.y=y;
+      else if(f.vy<0) { f.forward=f.vy=0; this.rest(f); break; }
+      else f.vy=-.01;
+      f.pitch=clamp(f.vy*.12,-.5,.46); f.phase+=t*6;
+    }
+  }
+
+  update(dt:number, threat:Threat, fresh:FreshLife, pellets:readonly Prop[], eat:(p:Prop)=>void) {
+    this.frame++;
+    for(const [i,f] of this.animals.entries()) {
+      if(!this.active(f)||f.held) continue;
+      const distance=Math.hypot(threat.x-f.x,threat.y-f.y,threat.z-f.z);
+      const t=f.clock.step(dt,simTier(distance),i,this.frame);
+      if(!t) continue;
+      f.timer-=t; f.satiated=Math.max(0,f.satiated-t);
+      if(airborne(f)) { this.flight(f,t); continue; }
+      const r=FROG_BODY.clearance*f.size, wet=f.y<TANK.waterY-.04;
+      const floor=this.world.surfaceBelow(f.x,f.y+r,f.z), supported=f.y<=floor+r+.07;
+      f.air=wet?f.air-t:FROG_TUNE.airTime;
+      if((threat.speed??0)>.24 && distance<1.1*f.size && f.state!=='flee') this.escape(f,threat);
+      else if(f.state==='rest' && !wet && !supported && f.y>TANK.waterY+.02) {f.vy=-.01;continue;}
+      else {
+        const floating = !supported && Math.abs(f.y-TANK.waterY)<.042;
+        const breath = f.state==='rest' && floating ? 'breathe' : nextBreathingPhase(f.state,f.y,f.air,f.timer);
+        if(breath==='rise' && f.state!=='rise') { f.state='rise'; this.target(f,'rise'); f.timer=3; }
+        else if(breath==='breathe') { f.state='breathe'; f.timer=1.4; f.air=FROG_TUNE.airTime; }
+        else if(breath==='dive' && f.male && this.rng()<.4) this.call(f);
+        else if(breath==='dive' || (f.state==='call' && f.timer<=0 && floating)) {
+          f.state=this.rng()<.52?'shore':'dive'; f.timer=2.8; this.target(f,f.state);
+        }
+        else if(f.timer<=0) {
+          if(f.state==='rise') { this.target(f,'rise'); f.timer=2; }
+          else if(f.state==='rest' || (wet && !supported && (f.state==='dive' || f.state==='swim'))) {
+            if(f.male && Math.abs(f.y-TANK.waterY)<.38 && !wet && this.rng()<.42) this.call(f);
+            else {
+              f.state=wet || !supported ? (this.rng()<.55?'shore':'swim') : 'hop'; f.timer=2.7;
+              this.target(f, f.state==='hop' && this.rng()<.58 ? 'dive' : f.state);
+            }
+          } else this.rest(f);
+        }
+      }
+      let meal: Prop|Critter|undefined, mealY=f.y;
+      if(!f.satiated && ['rest','swim','hunt','hop'].includes(f.state)) {
+        let best=.96*f.size;
+        const consider=(p:Prop|Critter,x:number,y:number,z:number)=>{
+          const d=Math.hypot(f.x-x,f.y-y,f.z-z);
+          if(d<best && this.world.solid((x+f.x)/2,(y+f.y)/2,(z+f.z)/2)>.005) {
+            best=d; meal=p; f.tx=x; f.tz=z; mealY=y;
+          }
+        };
+        for(const p of pellets) if(!p.held) consider(p,...p.p);
+        for(const c of fresh.mayflies) if(fresh.active(c)&&!c.eat&&!fresh.caught.has(c)&&c.state!=='hidden') consider(c,c.x,c.y,c.z);
+        if(meal) {
+          f.state='hunt'; f.timer=.8;
+          const dx=f.tx-f.x,dz=f.tz-f.z,aim=Math.atan2(dx,dz)-f.heading;
+          f.heading+=clamp(Math.atan2(Math.sin(aim),Math.cos(aim)),-8*t,8*t);
+          const reach=.20*f.size, mx=f.x+Math.sin(f.heading)*reach,mz=f.z+Math.cos(f.heading)*reach;
+          if(Math.hypot(mx-f.tx,f.y+.018*f.size-mealY,mz-f.tz)<.115*f.size) {
+            if('p' in meal) eat(meal); else fresh.eaten(meal);
+            f.state='bite'; f.timer=.16; f.phase=Math.PI; f.satiated=18;
+          }
+        }
+      }
+      const state=f.state;
+      if(state==='bite' || state==='call') {
+        if(state==='call' && f.phase===0) this.voice(f);
+        f.phase+=t*(state==='call'?tau/.39:Math.PI/.16);
+        f.activity=state==='call'?-2:-3;
+        continue;
+      }
+      if((state==='hop'||state==='hunt'||state==='flee'||state==='shore') && supported && f.y>TANK.waterY-.11) {
+        if(!this.launch(f)) {
+          if(state==='flee' && f.timer>.15) this.target(f,'flee',threat); else this.rest(f);
+        }
+        continue;
+      }
+      const swim=wet || (!supported && f.y<=TANK.waterY+.045);
+      const moving=swim && !['rest','breathe'].includes(state);
+      const surface=state==='rise'||state==='breathe';
+      let depth=swim?Math.min(TANK.waterY-.13,floor+r+.29):undefined;
+      if(surface || state==='shore') depth=TANK.waterY-.022;
+      else if(meal) depth=mealY;
+      else if(state==='rest' && swim) depth=supported?floor+r:TANK.waterY-.022;
+      f.phase=(f.phase+t*(moving?7.6:2.4))%tau;
+      f.activity=moving?.88:0;
+      const stroke=.25+1.5*Math.max(0,Math.cos(f.phase));
+      const speed=moving?FROG_TUNE.swimSpeed*stroke*(state==='flee'?2:1):0;
+      const moved=this.motion.move(f,t,f.tx,f.tz,speed,depth);
+      if(moving && supported && state==='flee' && Math.sin(f.phase)>0 && Math.sin(f.phase-7.6*t)<=0)
+        stir('creatureKick',f.x,floor,f.z,.48);
+      if(state==='breathe') f.pitch=.21;
+      if(state==='shore' && supported && !wet) this.rest(f);
+      else if(!moved && moving && state!=='hunt') this.target(f,state,threat);
+    }
+    this.saveTime+=dt;
+    if(this.saveTime<8) return false;
+    this.saveTime=0; return this.animals.some(f=>!f.debug && this.active(f));
+  }
+}
+
+export class FrogGrip extends AmphibianGrip<Frog> {
+  constructor(life:FrogLife,f:Frog) {
+    super(life,f,'トウキョウダルマガエル',FROG_BODY.width,()=>FROG_TUNE.struggle,animal=>{
+      animal.forward=0; animal.vy=0; life.escape(animal);
+      if(animal.y>TANK.waterY && animal.y>life.motion.top(animal.x,animal.z)+.18*animal.size) animal.vy=-.01;
+    });
+  }
+}

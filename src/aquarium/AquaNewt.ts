@@ -2,7 +2,8 @@ import { clamp, mulberry32 } from '../core/math';
 import { AmphibiousMotion, nextBreathingPhase } from './AmphibiousMotion';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
 import { livesHere, type Critter, type FreshLife } from './AquaFresh';
-import { clawSpring, GRIP_FORCE, type GrabCreature, type Prop, type V3 } from './AquaGrab';
+import type { Prop } from './AquaGrab';
+import { AmphibianGrip } from './AmphibianGrip';
 import type { Threat } from './AquaLife';
 import type { PlantField } from './AquaPlants';
 import { SimClock, simTier } from './AquaScale';
@@ -184,48 +185,11 @@ export class NewtLife {
   }
 }
 
-/** Each claw shares the same per-animal target, so the other claw sees the actual hold. */
-export class NewtGrip implements GrabCreature {
-  readonly name = 'アカハライモリ';
-  readonly grip = GRIP_FORCE * .55;
-  readonly bonus = 0;
-  readonly prey = true;
-  private readonly velocity: V3 = [0,0,0];
-  constructor(readonly life: NewtLife, readonly animal: Newt) {}
-  get rb() { return NEWT_BODY.width * this.animal.size; }
-  get p(): V3 { const f = this.animal; return [f.x,f.y,f.z]; }
-  grabbable() { return this.life.active(this.animal); }
-  nearest(from: readonly number[]) {
-    if (this.animal.held || !this.grabbable()) return null;
-    const p = this.p, d = Math.hypot(p[0]-from[0],p[1]-from[1],p[2]-from[2]) - this.rb;
-    return d <= .35 ? {p,d: Math.max(0,d)} : null;
-  }
-  gripPoint() { return this.p; }
-  aim() {}
-  onGrab() { this.animal.held = true; this.velocity.fill(0); }
-  onRelease() {
-    const f = this.animal;
-    f.held = false; f.state = 'flee'; f.timer = 1.1;
-    f.tx = f.x + Math.sin(f.heading)*2; f.tz = f.z + Math.cos(f.heading)*2;
-  }
-  stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
-    const f = this.animal, v = this.velocity, mass = .11 * f.size ** 3, force: V3 = [0,0,0];
-    const steps = Math.max(1,Math.ceil(dt*120)), t = dt/steps;
-    let over = 0, stretch = 0;
-    for (let i=1; i<=steps; i++) {
-      const e = this.p.map((p,j) => a0[j]+(a1[j]-a0[j])*i/steps-p);
-      const rv = v.map((u,j) => (a1[j]-a0[j])/Math.max(.001,dt)-u);
-      over = Math.max(over,clawSpring(e[0],e[1],e[2],rv[0],rv[1],rv[2],mass,this.grip,force)/this.grip);
-      stretch = Math.hypot(...e);
-      f.phase = (f.phase + t*17) % angle; f.activity = 1.25;
-      const kick = Math.sin(f.phase) * .85 * NEWT_TUNE.struggle;
-      v[0] += (force[0]+kick*Math.cos(f.heading))*t/mass;
-      v[1] += (force[1]-.12)*t/mass;
-      v[2] += (force[2]-kick*Math.sin(f.heading))*t/mass;
-      const x=f.x+v[0]*t, y=f.y+v[1]*t, z=f.z+v[2]*t;
-      if (this.life.world.contactSolid(x,y,z)>this.rb*.55) { f.x=x; f.y=y; f.z=z; }
-      else v.fill(0);
-    }
-    return {force,over,tugOver: over*Math.abs(Math.sin(f.phase)),stretch,done:false};
+export class NewtGrip extends AmphibianGrip<Newt> {
+  constructor(life: NewtLife, animal: Newt) {
+    super(life, animal, 'アカハライモリ', NEWT_BODY.width, () => NEWT_TUNE.struggle, f => {
+      f.state = 'flee'; f.timer = 1.1;
+      f.tx = f.x + Math.sin(f.heading)*2; f.tz = f.z + Math.cos(f.heading)*2;
+    });
   }
 }
