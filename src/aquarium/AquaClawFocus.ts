@@ -510,7 +510,7 @@ export class ClawFocus {
       dx = p[0] - g[0]; dy = p[1] - g[1]; dz = p[2] - g[2]; dl = Math.hypot(dx, dy, dz);
       // （挟んだ物が面に触れていて、下へ押し付けているときは 2 cm まで：置くときに強く押し付けて、縁で転がしてしまわない。
       // 持ち上げる・横へ引くときは LEAD のまま＝重い物も持ち上げられる）
-      const lead = G.holding?.contact && dy < 0 ? 0.02 : LEAD;
+      const lead = G.holding?.contact && dy < 0 ? (G.holding.field?.tearable ? 0.055 : 0.02) : LEAD;
       if (dl > lead) {
         const kk = lead / dl;
         p[0] = g[0] + dx * kk; p[1] = g[1] + dy * kk; p[2] = g[2] + dz * kk;
@@ -525,7 +525,7 @@ export class ClawFocus {
    */
   private keepSpan() {
     const pr = this.grabR.holding;
-    if (!pr || pr !== this.grabL.holding) {
+    if (!pr || pr !== this.grabL.holding || pr.field?.tearable) {
       this.span = 0;
       return;
     }

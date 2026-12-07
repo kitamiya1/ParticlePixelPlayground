@@ -353,6 +353,16 @@ export class AquariumDigFx {
 
   // ---------------- 砂粒・照準 ----------------
 
+  /** 破断で出る粒。既存の上限つき粒子プールを使う。 */
+  chips(at: readonly number[], axis: readonly number[], n: number, color: RGB) {
+    const [x, y, z] = at;
+    for (let i = 0; i < n; i++) {
+      const kick = (i % 2 ? 1 : -1) * (0.3 + Math.random() * 1.6);
+      this.add(x + rs(0.07), y + rs(0.04), z + rs(0.07), axis[0] * kick + rs(0.75), axis[1] * kick + 0.4 + Math.random() * 1.15,
+        axis[2] * kick + rs(0.75), 0.38 + Math.random() * 0.46, 0.016 + Math.random() * 0.031, 2, color);
+    }
+  }
+
   /** かき出し（dig）・掘れない物に当たった（digBlocked）出来事 */
   burst(e: CrabEvent) {
     const dir = e.dir ?? [0, 0, 1];

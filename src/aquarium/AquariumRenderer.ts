@@ -1,4 +1,5 @@
 import type { FieldMeshKind } from './AquaField';
+import type { FractureStrain } from './AquaFracture';
 // 水槽ゲームの描画。方式 F v2（Hybrid E+C）と同じ組み立て：
 // - E 側（三角形メッシュ）：底床・小石・岩・流木・水槽の枠・台と部屋・カニ（ボーンで剛体として動かす）。
 //   光は画素ごとに LIGHTING_CHUNK（方式 A〜F と共通）で計算し、水中表現（PPP_WATER）を足す。
@@ -31,7 +32,7 @@ import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
 import { WormView } from './AquaWormView';
 import type { FreshLife, Critter } from './AquaFresh';
-import { PROP_KIND, type Prop, type PropKind, type PropSystem } from './AquaGrab';
+import { PROP_KIND, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
 import { GROWTH_TUNE } from './AquaGrowth';
 import type { AquariumMeshes, LightGrid } from './AquariumBuild';
 import { AquariumDigFx } from './AquariumDigFx';
@@ -101,8 +102,19 @@ varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vMisc;
+#ifdef FRACTURE
+uniform vec3 uFractureOrigin;
+uniform vec4 uFracturePlane;
+uniform vec4 uFracturePoint;
+varying vec3 vFracturePosition;
+#endif
 void main() {
   vec3 p = position, n = normal;
+#ifdef FRACTURE
+  vFracturePosition = p - uFractureOrigin;
+  float edge = dot(uFracturePlane.xyz, vFracturePosition) - uFracturePlane.w;
+  p += uFracturePlane.xyz * clamp(edge * 7.0, -1.0, 1.0) * uFracturePoint.w * 0.015;
+#endif
 #ifdef SHED
   // 甲羅（胴のボーンの切れ目より上）は前の蝶番を軸に後ろが持ち上がる（後ろの隙間から中が空なのが見える）
   vLid = 0.0;
@@ -137,6 +149,12 @@ varying vec3 vColor;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vMisc;
+#ifdef FRACTURE
+uniform vec4 uFracturePlane;
+uniform vec4 uFracturePoint;
+uniform vec2 uFractureGrain;
+varying vec3 vFracturePosition;
+#endif
 #ifdef USE_BEAMS
 // 流木のトンネルの節穴から差す光：光の円柱の中にある面（内壁・床・カニ）を明るくする
 uniform vec4 uBeamP[3]; // 始点（節穴の少し外側。流木の外の水中は照らさない）, 半径
@@ -206,6 +224,21 @@ void main() {
 #endif
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
+#ifdef FRACTURE
+  vec3 fp = vFracturePosition;
+  vec3 aa = fwidth(fp);
+  float detailFoam = 1.0 - smoothstep(0.015, 0.047, max(max(aa.x, aa.y), aa.z));
+  float grains = sin(fp.x * 121.0 + fp.z * 53.0) * sin(fp.z * 112.0 - fp.y * 49.0) * sin(fp.y * 117.0 + fp.x * 31.0);
+  base *= 1.0 + detailFoam * (0.085 * grains - 0.11 * smoothstep(0.3, 0.74, -grains));
+  float strain = uFracturePoint.w;
+  if (strain > 0.24) {
+    float wave = sin(fp.x * 33.0 + fp.y * 19.0 + uFractureGrain.y) * sin(fp.z * 37.0 - fp.y * 21.0 + uFractureGrain.y * 1.7);
+    float edge = abs(dot(uFracturePlane.xyz, fp) - uFracturePlane.w + uFractureGrain.x * wave);
+    float line = 1.0 - smoothstep(strain * 0.009, strain * 0.02 + 0.005, edge);
+    float spread = 1.0 - smoothstep(strain * 0.77, strain * 1.07, length(fp - uFracturePoint.xyz));
+    base *= 1.0 - line * spread * smoothstep(0.24, 0.9, strain) * 0.78;
+  }
+#endif
 #ifdef USE_BONES
   {
     vec4 pal = vBone < 0.5 || vBone > ${CRAB_BONE.mxpL - 0.5} ? uCrabPal[0] : (vBone < ${CRAB_BONE.fingerR + 0.5} ? uCrabPal[1] : uCrabPal[2]);
@@ -686,18 +719,59 @@ export class AquariumRenderer {
   private readonly bodyIdentity = new THREE.Matrix4();
   private readonly bodyOne = new THREE.Vector3(1, 1, 1);
 
+  addFractureMesh(id: string, fine: TriMesh, coarse: TriMesh, home: V3, center: V3, template: boolean) {
+    const mat = this.meshMaterial(false, { FRACTURE: '', OCCLUDER_CUT: '' });
+    mat.uniforms.uFractureOrigin = { value: this.bodyOrigin.clone().set(home[0] - center[0], home[1] - center[1], home[2] - center[2]) };
+    mat.uniforms.uFracturePlane = { value: new THREE.Vector4() };
+    mat.uniforms.uFracturePoint = { value: new THREE.Vector4() };
+    mat.uniforms.uFractureGrain = { value: new THREE.Vector2() };
+    const mesh = new THREE.Mesh(this.acquireGeo(fine), mat);
+    mesh.matrixAutoUpdate = false;
+    mesh.frustumCulled = false;
+    mesh.userData = { tri: fine, fracture: true, template, center, compareCommon: true };
+    this.fieldBodyMeshes.set(id, mesh);
+    this.meshScene.add(mesh);
+    const tris = coarse.triCount > 0 && coarse.triCount < fine.triCount ? [fine, coarse] : [fine];
+    this.bonedLods.set(mesh, { tris, detail: tris.map(meanEdge), level: 0, held: new Set([fine]) });
+    this.stats.tris += fine.triCount;
+  }
+
+  removeFractureMesh(id: string) {
+    const mesh = this.fieldBodyMeshes.get(id);
+    if (!mesh || mesh.userData.template) return;
+    this.fieldBodyMeshes.delete(id);
+    this.removeBonedMesh(mesh);
+  }
+
+  setFractureStrain(id: string, strain?: FractureStrain) {
+    const mesh = this.fieldBodyMeshes.get(id);
+    if (!mesh) return;
+    const u = (mesh.material as THREE.ShaderMaterial).uniforms;
+    if (!strain) {
+      u.uFracturePoint.value.w = 0;
+      return;
+    }
+    const { cut, point, amount } = strain, c = mesh.userData.center as V3;
+    u.uFracturePoint.value.set(point[0] + c[0], point[1] + c[1], point[2] + c[2], Math.min(1, amount));
+    u.uFracturePlane.value.set(...cut.n, cut.d);
+    u.uFractureGrain.value.set(cut.rough, cut.seed);
+  }
+
   /** 描画と苔の区画に同じ剛体変換を掛ける。エディターでは登録済みの配置を表示する。 */
   updateFieldBodies(editing: boolean) {
     for (const [id, mesh] of this.fieldBodyMeshes) {
       const body = this.props?.fieldBodies.get(id);
-      if (!body) continue;
-      mesh.visible = this.fieldMeshes[body.field!.material === 'rock' ? 'rocks' : 'woods'].visible;
+      if (mesh.userData.fracture) {
+        mesh.visible = editing ? mesh.userData.template : !!body;
+        if (editing) (mesh.material as THREE.ShaderMaterial).uniforms.uFracturePoint.value.w = 0;
+      } else if (body) mesh.visible = this.fieldMeshes[body.field!.material === 'rock' ? 'rocks' : 'woods'].visible;
+      if (!mesh.visible || (!body && !editing)) continue;
       if (editing) {
         mesh.matrix.copy(this.bodyIdentity);
         const lod = this.bonedLods.get(mesh)!;
         mesh.geometry = this.geoCache.get(lod.tris[0])!.geo;
         lod.level = 0;
-      } else {
+      } else if (body) {
         this.q4.set(...body.q);
         this.bodyOrigin.set(...body.home).applyQuaternion(this.q4).negate();
         this.bodyOrigin.add(this.v4.set(...body.p));
