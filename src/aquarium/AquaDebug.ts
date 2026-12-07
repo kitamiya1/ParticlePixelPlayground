@@ -11,6 +11,7 @@
 import { FROG_BODY, FROG_STATES, FrogGrip, type FrogLife } from './AquaFrog';
 import { NEWT_BODY, NEWT_STATES, NewtGrip, type NewtLife } from './AquaNewt';
 import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from './AquaBottomFish';
+import { CREATURE_SIZE } from './AquaCreatureSize';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
 import { ARM_REACH, CLAW_TUNE, PROP_KIND, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
@@ -146,15 +147,15 @@ export const SPAWN_DEFS: SpawnDef[] = [
   propDef('stone', '重い石', 'stone'),
   propDef('rock', '岩（大きな石 ×2.2）', 'stone', 2.2),
   propDef('drift', '流木（太い棒 ×2.5）', 'rod', 2.5),
-  { id: 'shrimp', label: '生き物：エビ', group: 'shrimp', radius: () => 0.08, make: (c, x, _y, z) => ({ label: 'エビ', critter: c.life.spawnShrimp(x, z) }) },
+  { id: 'shrimp', label: '生き物：エビ', group: 'shrimp', radius: () => 0.08 * CREATURE_SIZE.shrimp, make: (c, x, _y, z) => ({ label: 'エビ', critter: c.life.spawnShrimp(x, z) }) },
   {
-    id: 'fish', label: '生き物：小魚', group: 'fish', radius: () => 0.08,
+    id: 'fish', label: '生き物：小魚', group: 'fish', radius: () => 0.08 * CREATURE_SIZE.fish,
     make: (c, x, y0, z) => {
       const g = c.world.contactSurfaceBelow(x, y0, z);
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
     },
   },
-  { id: 'newt', label: '生き物：アカハライモリ', group: 'newt', radius: size => NEWT_BODY.half * size,
+  { id: 'newt', label: '生き物：アカハライモリ', group: 'newt', radius: size => NEWT_BODY.half * size * CREATURE_SIZE.newt,
     make: (c, x, _y, z, size, k) => {
       const f = c.newts.spawn(x,z,size,`test-newt-${k}`,c.crab.heading);
       if (!f) return null;
@@ -163,7 +164,7 @@ export const SPAWN_DEFS: SpawnDef[] = [
       return { label: SPECIES.newt.name, pos: () => [f.x,f.y,f.z], status: () => f.held ? '抵抗' : NEWT_STATES[f.state],
         place: (px,pz) => c.newts.place(f,px,pz), drop: () => { c.dropCreature(grip); c.newts.remove(f); } };
     } },
-  { id: 'frog', label: '生き物：トウキョウダルマガエル', group: 'frog', radius: size => FROG_BODY.half * size,
+  { id: 'frog', label: '生き物：トウキョウダルマガエル', group: 'frog', radius: size => FROG_BODY.half * size * CREATURE_SIZE.frog,
     make: (c, x, _y, z, size, k) => {
       const f = c.frogs.spawn(x,z,size,`test-frog-${k}`,c.crab.heading);
       if (!f) return null;
@@ -173,7 +174,7 @@ export const SPAWN_DEFS: SpawnDef[] = [
         place: (px,pz) => c.frogs.place(f,px,pz), drop: () => { c.dropCreature(grip); c.frogs.remove(f); } };
     } },
   ...BOTTOM_KINDS.map((kind): SpawnDef => ({
-    id: kind, group: kind, label: `生き物：${SPECIES[kind].name}`, radius: size => BOTTOM_BODY[kind].half * size,
+    id: kind, group: kind, label: `生き物：${SPECIES[kind].name}`, radius: size => BOTTOM_BODY[kind].half * size * CREATURE_SIZE[kind],
     make: (c, x, _y, z, size, k) => {
       const f = c.bottomLife.spawn(kind, x, z, size, `test-${kind}-${k}`, c.crab.heading);
       if (!f) return null;
@@ -183,14 +184,14 @@ export const SPAWN_DEFS: SpawnDef[] = [
     },
   })),
   ...(Object.keys(FRESH_CAP).filter((k) => k !== 'case') as FreshKind[]).map((kind): SpawnDef => ({
-    id: kind, label: `生き物：${SPECIES[kind].name}`, radius: () => 0.12,
+    id: kind, label: `生き物：${SPECIES[kind].name}`, radius: () => 0.12 * CREATURE_SIZE[kind],
     make: (c, x, _y, z) => {
       const cr = c.fresh.spawn(kind, x, z);
       return cr ? { label: SPECIES[kind].name, obj: cr, drop: () => c.fresh.remove(cr), pos: () => [cr.x, cr.y, cr.z] } : null;
     },
   })),
   {
-    id: 'gokai', label: '生き物：ゴカイ（汽水・海水）', group: 'worm', radius: () => 0.3,
+    id: 'gokai', label: '生き物：ゴカイ（汽水・海水）', group: 'worm', radius: () => 0.3 * CREATURE_SIZE.gokai,
     make: (c, x, _y, z, _s, k) => {
       const w: Worm = c.worms.spawnDebug(x, z, k);
       c.addCreature(w);
@@ -207,7 +208,7 @@ export const SPAWN_DEFS: SpawnDef[] = [
     },
   },
   {
-    id: 'sunamogri', label: '生き物：スナモグリ（汽水・海水。決まった巣穴に 1 匹）', radius: () => 0.3,
+    id: 'sunamogri', label: '生き物：スナモグリ（汽水・海水。決まった巣穴に 1 匹）', radius: () => 0.3 * CREATURE_SIZE.sunamogri,
     make: (c) => {
       if (!c.buddy.absent) {
         c.toast('スナモグリはもう出ています（1 匹だけ）');

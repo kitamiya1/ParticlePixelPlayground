@@ -32,6 +32,7 @@ import type { Flow } from './AquariumStand';
 import { stir } from './AquaStir';
 import { TANK } from './aquaConst';
 import { CRAY_ABD, CRAY_LEGS, crayLegRest } from './crayfishModel';
+import { baseCreatureSize } from './AquaCreatureSize';
 import { LEG_IDS, LIMB_LABEL, LIMB_TUNE, Limbs, legOf, type LimbId } from './AquaLimbs';
 
 // ---------------- 調整値 ----------------
@@ -41,7 +42,7 @@ import { LEG_IDS, LIMB_LABEL, LIMB_TUNE, Limbs, legOf, type LimbId } from './Aqu
  */
 export const CRAY_TUNE = {
   // 体・見た目
-  size: 1.2, clawSize: 1.0, tailLen: 1.0, legLen: 1.0, antLen: 1.0,
+  size: baseCreatureSize('crayfish'), clawSize: 1.0, tailLen: 1.0, legLen: 1.0, antLen: 1.0,
   colorBody: 0x7a2418, colorClaw: 0xb02c1a, colorDark: 0x3a0f0a, colorBelly: 0xc9795a,
   // 移動
   walk: 0.5, chase: 1.45, lunge: 3.4, back: 0.7, turn: 3.2, step: 0.2,
@@ -260,6 +261,18 @@ export class Crayfish {
   }
   get holding(): boolean {
     return this.claws.some((c) => c.hold !== null);
+  }
+
+  /** 標準の胴体で、保存位置や住処から頭と尾を出せるか。 */
+  fits(x: number, y: number, z: number, yaw: number) {
+    const r = this.clearR;
+    if (!this.world.insideTank(x, z, r)) return false;
+    for (const a of [-.55 * CRAY_TUNE.tailLen, 0, .4]) {
+      const px = x + Math.sin(yaw) * a * this.s, pz = z + Math.cos(yaw) * a * this.s;
+      if (!this.world.insideTank(px, pz, r * .5) ||
+          this.world.contactSolid(px, y + r, pz) < r * (a === 0 ? .76 : .43)) return false;
+    }
+    return true;
   }
 
   setHome(x: number, z: number) {
@@ -1503,21 +1516,25 @@ export class CrayGrip implements GrabCreature {
 /**
  * 岩陰の住処：岩（center のまわり）の根元の、水中で、体の球が通り、岩の面に近い所（最も守られた所）
  */
-export function findShelter(world: AquariumWorld, cx: number, cz: number, rMin: number, rMax: number, clearR: number, avoid: { x: number; z: number; r: number }[] = []): { x: number; z: number; yaw: number } | null {
+export function findShelter(world: AquariumWorld, cx: number, cz: number, rMin: number, rMax: number, clearR: number,
+  avoid: { x: number; z: number; r: number }[] = [], fits?: Crayfish['fits']): { x: number; z: number; yaw: number } | null {
   let best: { x: number; z: number; yaw: number; score: number } | null = null;
   for (let a = 0; a < Math.PI * 2; a += 0.12) {
     for (let r = rMin; r <= rMax; r += 0.1) {
       const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-      if (!world.insideTank(x, z, 0.8)) continue;
+      if (!world.insideTank(x, z, Math.max(.8, clearR * 2))) continue;
       if (avoid.some((o) => Math.hypot(x - o.x, z - o.z) < o.r)) continue;
       const fy = world.surfaceBelow(x, 8, z);
-      if (fy + 0.5 > TANK.waterY) continue;
+      if (fy + clearR * 2 > TANK.waterY) continue;
       const free = world.contactSolid(x, fy + clearR + 0.03, z);
       if (free < clearR * 1.05) continue;
       // 前（岩から離れる向き）に開けている
       const yaw = Math.atan2(x - cx, z - cz);
-      const fx = x + Math.sin(yaw) * 0.6, fz = z + Math.cos(yaw) * 0.6;
-      if (world.contactSolid(fx, world.surfaceBelow(fx, 8, fz) + clearR, fz) < clearR) continue;
+      const reach = Math.max(.6, clearR * 2);
+      const fx = x + Math.sin(yaw) * reach, fz = z + Math.cos(yaw) * reach;
+      const nextY = world.surfaceBelow(fx, 8, fz);
+      if (Math.abs(nextY - fy) > reach * .55 || world.contactSolid(fx, nextY + clearR, fz) < clearR ||
+          (fits && (!fits(x, fy, z, yaw) || !fits(fx, nextY, fz, yaw)))) continue;
       // 岩の面への近さ（小さいほど守られている）と、張り出し（上に岩がある）
       const roof = world.solid(x, fy + 0.7, z) < 0.25 ? -0.3 : 0;
       const score = free + roof;
