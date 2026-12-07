@@ -19,6 +19,7 @@ import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCa
 import { AquaLife } from './AquaLife';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
 import { buildFrog } from './frogModel';
+import { STROKE_TUNE } from './FrogStroke';
 import { FROG_TUNE, FrogGrip, FrogLife } from './AquaFrog';
 import { buildNewt } from './newtModel';
 import { NEWT_TUNE, NewtGrip, NewtLife } from './AquaNewt';
@@ -259,7 +260,7 @@ async function boot() {
   for (const f of finds) world.dig.protectPoint(f.pos[0], f.pos[1], f.pos[2], 0.45 + 0.25 * f.scale);
   const tracker = new DiscoveryTracker(spots);
   const life = new AquaLife(world);
-  const frogs = new FrogLife(world, event => crab.events.push(event), f => {
+  const frogs = new FrogLife(world, event => view.swimmerSurface(event), f => {
     const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
     audio.frogCall(FROG_TUNE.voice / (1 + .3*distance), f.marking);
   });
@@ -2604,6 +2605,14 @@ async function boot() {
     return `${s.enabled ? '生息可' : '環境で無効'}・登録 ${s.registered}・生存 ${s.alive}・食べかけ ${s.partial}・描画 ${s.drawn}・捕獲 ${s.caught}・再出現待ち ${s.waiting}（距離待ち ${s.distanceWait}）・異常値 ${s.invalid}・水槽外 ${s.outside}・地形内 ${s.buried}`;
   };
   registerFreshTunables(dev, applyEnv, AquaLife.RESPAWN);
+  dev.bind(STROKE_TUNE, 'frogStroke', {
+    kick: { label: 'カエル：蹴り出しの強さ', cat: '淡水の生き物', min: .35, max: 2, unit: '倍' },
+    interval: { label: 'カエル：蹴りの間隔', cat: '淡水の生き物', min: .5, max: 2.8, unit: '秒' },
+    glide: { label: 'カエル：滑走の減速時間', cat: '淡水の生き物', min: .18, max: 1.3, unit: '秒' },
+    floatPose: { label: 'カエル：浮遊時の脚の脱力と顔の角度', cat: '淡水の生き物', min: .45, max: 1.4, unit: '倍' },
+    bob: { label: 'カエル：浮遊時の揺れ', cat: '淡水の生き物', min: 0, max: 1.6, unit: '倍' },
+    ripples: { label: 'カエル：波紋と航跡の強さ', cat: '淡水の生き物', min: 0, max: 2, unit: '倍' },
+  });
   dev.bind(FROG_TUNE, 'frog', {
     jump: { label: 'カエル：跳躍力', cat: '淡水の生き物', min: .4, max: 1.6, unit: '倍' },
     swimSpeed: { label: 'カエル：遊泳速度', cat: '淡水の生き物', min: .15, max: 1.5, unit: 'm/秒' },
