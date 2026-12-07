@@ -25,6 +25,7 @@ import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import type { AirSave, EquipSave } from './AquaEquip';
 import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
 import { CRAY_REMAINS_MAX } from './AquaCrayfish';
+import { BOTTOM_STATES, type BottomSave } from './AquaBottomFish';
 import { CRAY_BONE_COUNT } from './crayfishModel';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
@@ -46,7 +47,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
  */
 // 版 11：フィールドの可動物を props に追加。wet は吸水率で、積み木・旧データでは省略。
 // 版 12：ザリガニの欠損・脱皮・死亡・再出現と、残った部位・殻・遺体を tanks[id].crayfish に追加。
-export const SAVE_VERSION = 13;
+// 版 14：自然配置の底魚の位置・向き・行動を引き継ぐ。
+export const SAVE_VERSION = 14;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -106,6 +108,7 @@ export interface TankSave {
   /** 版 4 から */
   props: PropSave[];
   crayfish: CraySave | null;
+  bottomFish: BottomSave[];
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -329,7 +332,25 @@ export function migrate(raw: unknown): unknown {
     d = { ...d, version: 12, tanks: isObj(d.tanks) ? tanks : d.tanks };
   }
   if (d.version === 12) d = { ...d, version: 13 };
+  if (d.version === 13) d = { ...d, version: 14 };
   return d;
+}
+
+function readBottomFish(v: unknown, ctx: SaveContext): BottomSave[] {
+  const rows: BottomSave[] = [];
+  if (!Array.isArray(v)) return rows;
+  for (const f of v) {
+    if (!isObj(f) || typeof f.id !== 'string' || f.id.length > 100 ||
+        (f.kind !== 'loach' && f.kind !== 'catfish') || typeof f.state !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(BOTTOM_STATES, f.state) || (f.kind === 'catfish' && f.state === 'burrow')) continue;
+    const numbers = [f.x, f.y, f.z, f.heading, f.timer, f.phase, f.tx, f.tz];
+    if (!numbers.every(a => typeof a === 'number' && Number.isFinite(a))) continue;
+    const [x, y, z, heading, timer, phase, tx, tz] = numbers as number[];
+    if (!inBox(x, y, z, ctx.tankBox) || Math.abs(tx) > 100 || Math.abs(tz) > 100) continue;
+    rows.push({ id: f.id, kind: f.kind, state: f.state as BottomSave['state'], x, y, z, heading,
+      timer: Math.max(0, Math.min(60, timer)), phase, tx, tz });
+  }
+  return rows;
 }
 
 /** 設備の検証（版 9。形が違う所は初期状態へ戻す：設備の状態で読み込みを失敗させない） */
@@ -675,7 +696,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         continue;
       }
       if (!isObj(t) || !isObj(t.dig)) fail(`水槽 ${id} の情報の形が違います`);
-      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx) };
+      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx) };
     }
 
     const buddies: BuddySave[] = [];

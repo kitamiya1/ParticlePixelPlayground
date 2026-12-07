@@ -17,6 +17,8 @@ import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
+import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
+import { buildBottomFish } from './bottomFishModel';
 import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
 import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
@@ -253,6 +255,7 @@ async function boot() {
   for (const f of finds) world.dig.protectPoint(f.pos[0], f.pos[1], f.pos[2], 0.45 + 0.25 * f.scale);
   const tracker = new DiscoveryTracker(spots);
   const life = new AquaLife(world);
+  const bottomLife = new BottomFishLife(world, (x, y, z) => built.light.sample(x, y, z));
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
@@ -312,6 +315,8 @@ async function boot() {
     for (const k of Object.keys(propMeshes) as (keyof typeof propMeshes)[]) lodInst.set(propMeshes[k], keepCoarse(propMeshes[k], [p2[k], p4[k]]));
   });
   const freshMeshes = { case: withLod(buildCaddisCaseMesh), caddis: withLod(buildCaddisLarvaMesh), mayfly: withLod(buildMayflyMesh), snail: withLod(buildSnailMesh), planaria: withLod(buildPlanariaMesh) };
+  const bottomMeshes = { loach: buildBottomFish('loach'), catfish: buildBottomFish('catfish') };
+  for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
   const fishMesh = withLod(buildFishMesh), shrimpMesh = withLod(buildShrimpMesh);
   for (const index of plants.owners.keys()) plants.anchors.fill(NaN, index * 3, index * 3 + 3);
   const view = new AquariumRenderer(canvas, world, built.meshes, crabMesh, plants.set, rig, {
@@ -320,7 +325,7 @@ async function boot() {
     glowMesh: buildGlowMesh(finds),
     fishMesh,
     shrimpMesh,
-    life,
+    life, bottomLife, bottomMeshes,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
     props: { sys: props, meshes: propMeshes },
     worms,
@@ -1071,6 +1076,7 @@ async function boot() {
     limbs.restoreSave(d.player.limbs, eat.nutrition.total);
     enemy.applyLimbs();
     setGrowthScale(growth.size);
+    if (tank && !FIELD.test) bottomLife.restore(tank.bottomFish);
     if (tank) life.restoreEaten(tank.food.critters);
     if (tank?.crayfish) enemy.restoreCray(tank.crayfish);
     // 積み木の検証エリア（版 4）：置いた・組み立てた位置と向き
@@ -1170,7 +1176,7 @@ async function boot() {
     saveId: '',
     player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
-    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.craySave() } },
+    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.craySave(), bottomFish: bottomLife.snapshot() } },
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
@@ -2692,7 +2698,7 @@ async function boot() {
         },
       }, o, onLine);
     },
-    world, props, life, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
+    world, props, life, bottomLife, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
     addCreature: (cr) => {
       grab.creatures.push(cr);
       grabL.creatures.push(cr);
@@ -3638,7 +3644,9 @@ async function boot() {
         if (q) popWord.style.transform = `translate(${q.x}px, ${q.y}px)`;
         if (popT <= 0) popWord.classList.remove('show');
       }
-      if (life.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed })) saver.markMoved();
+      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed };
+      if (life.update(dt, threat)) saver.markMoved();
+      if (bottomLife.update(dt, threat, equip.lightOn, equip.pellets)) saver.markMoved();
       freshGrabR.crab.x = freshGrabL.crab.x = crab.x;
       freshGrabR.crab.z = freshGrabL.crab.z = crab.z;
       fresh.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, tips: [rig.pinch, rig.pinchL] });
@@ -3930,7 +3938,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る
