@@ -22,7 +22,12 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
   }
   gripPoint() { return this.p; }
   aim() {}
-  onGrab() { this.animal.held = true; this.velocity.fill(0); }
+  onGrab() {
+    this.animal.held = true;
+    this.animal.contact.planted = false;
+    this.animal.contact.fallSpeed = 0;
+    this.velocity.fill(0);
+  }
   onRelease() {
     const f = this.animal;
     f.held = false; this.release(f);
@@ -30,20 +35,26 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
     const f = this.animal, v = this.velocity, mass = .11 * f.size ** 3, force: V3 = [0,0,0];
     const steps = Math.max(1,Math.ceil(dt*120)), t = dt/steps;
+    this.life.motion.separate(f);
     let over = 0, stretch = 0;
     for (let i=1; i<=steps; i++) {
       const e = this.p.map((p,j) => a0[j]+(a1[j]-a0[j])*i/steps-p);
       const rv = v.map((u,j) => (a1[j]-a0[j])/Math.max(.001,dt)-u);
       over = Math.max(over,clawSpring(e[0],e[1],e[2],rv[0],rv[1],rv[2],mass,this.grip,force)/this.grip);
       stretch = Math.hypot(...e);
-      f.phase = (f.phase + t*17) % (2 * Math.PI); f.activity = 1.25;
-      const kick = Math.sin(f.phase) * .85 * this.struggle() * f.size ** 2;
+      const phase = (f.phase + t*17) % (2 * Math.PI);
+      const kick = Math.sin(phase) * .85 * this.struggle() * f.size ** 2;
       v[0] += (force[0]+kick*Math.cos(f.heading))*t/mass;
       v[1] += (force[1]-.12*f.size**3)*t/mass;
       v[2] += (force[2]-kick*Math.sin(f.heading))*t/mass;
       const x=f.x+v[0]*t, y=f.y+v[1]*t, z=f.z+v[2]*t;
+      const previousPhase=f.phase, previousActivity=f.activity;
+      f.phase=phase; f.activity=1.25;
       if (this.life.motion.fits(f,x,y,z,f.heading,f.pitch)) { f.x=x; f.y=y; f.z=z; }
-      else v.fill(0);
+      else {
+        if (!this.life.motion.fits(f,f.x,f.y,f.z,f.heading,f.pitch)) { f.phase=previousPhase; f.activity=previousActivity; }
+        v.fill(0);
+      }
     }
     return {force,over,tugOver: over*Math.abs(Math.sin(f.phase)),stretch,done:false};
   }
