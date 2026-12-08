@@ -738,6 +738,12 @@ export class AquariumWorld {
     return this.dyn ? Math.min(d, this.dyn.dist(x, y, z, false, d)) : d;
   }
 
+  /** 潜砂中の魚もガラス・設備・可動物とは接触する。 */
+  contactWithoutSubstrate(x: number, y: number, z: number): number {
+    const d = this.staticContactSolid(x, y, z, 'live', undefined, Infinity);
+    return this.dyn ? Math.min(d, this.dyn.dist(x, y, z, false, d)) : d;
+  }
+
   /**
    * 動く固体（積み木の検証エリアの箱。AquaGrab の PropSystem）：contactSolid に足す（カニ・小石・生き物が箱に乗る・ぶつかる）。
    * 岩・流木の距離は fieldDist で掘削・登攀・カメラにも使う
@@ -749,10 +755,12 @@ export class AquariumWorld {
     const S = this.stand;
     let d = Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
     if (this.insideTank(x, z) && y > DECK.top - 0.5) {
-      let sand = this.substrateDistance(x, y, z, view, loose);
       d = Math.min(d, this.fixedHardSolid(x, y, z));
-      if (bodyReach > 0 && sand < d) sand = this.refineBodySand(sand, x, y, z, bodyReach);
-      d = Math.min(d, sand + bedAllowance);
+      if (bedAllowance !== Infinity) {
+        let sand = this.substrateDistance(x, y, z, view, loose);
+        if (bodyReach > 0 && sand < d) sand = this.refineBodySand(sand, x, y, z, bodyReach);
+        d = Math.min(d, sand + bedAllowance);
+      }
     }
     return d;
   }

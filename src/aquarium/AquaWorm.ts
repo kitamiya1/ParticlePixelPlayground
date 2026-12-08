@@ -35,6 +35,7 @@
 import { clamp, lerp, mulberry32, smoothstep, type Rng } from '../core/math';
 import { SPRING_K, type GrabCreature, type V3 } from './AquaGrab';
 import { CREATURE_SIZE } from './AquaCreatureSize';
+import { MovementRecovery } from './CreatureMotion';
 import type { BuddySave } from './AquaSave';
 import type { TugStage, TugStageSpec } from './AquaTug';
 import { TANK, type AquariumWorld } from './AquariumWorld';
@@ -353,7 +354,8 @@ export class Worm implements GrabCreature {
   /** 住みか（最初の巣穴の口。保存する。戻れないときの戻り先） */
   readonly home: V3;
   private goal: [number, number] | null = null;
-  private stuckT = 0;
+  readonly recovery = new MovementRecovery();
+  private readonly headPos = { x: 0, y: 0, z: 0 };
   private lookA = 0;
   private alertK = 0;
   private sleep = false;
@@ -1776,6 +1778,7 @@ export class Worm implements GrabCreature {
   private life_(dt: number, s: WormSense) {
     this.lifeT -= dt;
     const m = this.nb > 0 ? this.mouth : this.head();
+    if (this.life !== 'free' && this.life !== 'seek') this.recovery.watch(this.headPos,dt,false,0);
     const dx = s.x - m[0], dz = s.z - m[2];
     const dist = Math.hypot(dx, dz);
     const near = s.inTank && Math.abs(s.y - m[1]) < 1.6;
@@ -1892,10 +1895,11 @@ export class Worm implements GrabCreature {
   }
 
   private watchStuck(dt: number) {
-    const sp = Math.hypot(this.v[0], this.v[2]);
-    this.stuckT = sp < 0.03 ? this.stuckT + dt : Math.max(0, this.stuckT - dt);
-    if (this.stuckT > 3.5) {
-      this.stuckT = 0;
+    const p = this.headPos;
+    p.x = this.x[0]; p.y = this.x[1]; p.z = this.x[2];
+    if (this.sleep) { this.recovery.watch(p,dt,false,0); return; }
+    if (this.touch[0] || this.touch[1]) this.recovery.contact(p.x,p.y,p.z);
+    if (this.recovery.watch(p,dt,true,.085*this.size,false,3.5)) {
       this.goal = this.life === 'seek' ? this.pickCrevice(true) : this.pickWander(0.6, 1.6);
     }
   }

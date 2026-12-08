@@ -22,6 +22,7 @@
 import { clamp, mulberry32, type Rng } from '../core/math';
 import { BurrowTug, scaleTug, SUNAMOGURI_TUG, type TugEvent } from './AquaTug';
 import { CREATURE_SIZE } from './AquaCreatureSize';
+import { easeOut, MovementRecovery } from './CreatureMotion';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { BuddyMode, BuddySave } from './AquaSave';
@@ -114,6 +115,7 @@ export class BuddySystem {
   private tx = 0;
   private tz = 0;
   private stuckT = 0;
+  readonly recovery = new MovementRecovery();
   /** 回り込む側（1 / -1。前に回り込めた側） */
   private side = 1;
   private readonly rng: Rng = mulberry32(4242);
@@ -180,6 +182,7 @@ export class BuddySystem {
       this.timer = 0.6;
     } else this.state = 'follow';
     this.stuckT = 0;
+    this.recovery.watch(this,0,false,0);
     this.events.push({ kind: 'mode', mode: this.mode });
     return this.mode;
   }
@@ -411,7 +414,8 @@ export class BuddySystem {
     const d = Math.hypot(dx, dz);
     if (d < 1e-3) return true;
     const step = Math.min(speed * this.size * dt, d);
-    const base = Math.atan2(dx, dz);
+    this.recovery.tickDetour(this,dt,.15*this.size);
+    const base = this.recovery.detourFor > 0 ? this.recovery.detourHeading : Math.atan2(dx, dz);
     // まっすぐ → 左右へずらす。前に回り込めた側を先に試す（縦の管・岩の柱のような丸い物を同じ側から回り込み、左右に迷わない）
     const s = this.side;
     for (const off of [0, s * 0.6, -s * 0.6, s * 1.2, -s * 1.2, s * 1.8, -s * 1.8]) {
@@ -420,6 +424,7 @@ export class BuddySystem {
       const fy = this.canStep(nx, nz, allowDrop, step);
       if (fy === null) {
         this.stats.blockedSteps++;
+        if (off===0) this.recovery.contact(nx,this.y+this.radius,nz);
         continue;
       }
       if (off !== 0) {
@@ -458,8 +463,13 @@ export class BuddySystem {
       this.vy = 0;
       this.y += (fy - this.y) * (1 - Math.exp(-dt * 20));
     }
-    // 万一、固体の中に入った（足元の砂を掘られた等で床が上がった）ら上へ出す
-    if (this.world.contactSolid(this.x, this.y + this.radius, this.z) < 0) this.y = this.world.surfaceBelow(this.x, this.y + 1.2, this.z);
+    const y = this.y+this.radius, gap = this.world.contactSolid(this.x,y,this.z);
+    this.recovery.separating = gap<0;
+    if (gap<0) {
+      this.recovery.contact(this.x,y,this.z);
+      easeOut(this,gap,dt*1.25,this.world.contactNormal(this.x,y,this.z),
+        (x,py,z) => this.world.contactSolid(x,py+this.radius,z));
+    }
   }
 
   private updateFree(dt: number, crab: CrabController) {
@@ -470,12 +480,17 @@ export class BuddySystem {
     if (this.state === 'walk') {
       const moved = this.walkToward(this.tx, this.tz, BUDDY_TUNE.walk, dt, 0.35);
       if (!moved) this.stuckT += dt;
-      if (Math.hypot(this.tx - this.x, this.tz - this.z) < 0.08 || this.timer <= 0 || this.stuckT > 0.8) {
+      else this.stuckT = Math.max(0,this.stuckT-dt);
+      if (this.recovery.watch(this,dt,true,.055*this.size,false,.55)) {
+        this.recovery.detour(this,Math.atan2(this.tx-this.x,this.tz-this.z),1.1);
+      }
+      if (Math.hypot(this.tx - this.x, this.tz - this.z) < 0.08 || this.timer <= 0 || this.stuckT > 2.4) {
         this.state = r() < 0.3 ? 'rest' : 'idle';
         this.timer = this.state === 'rest' ? 5 + r() * 5 : 0.8 + r() * 2.2;
         this.stuckT = 0;
       }
     } else {
+      this.recovery.watch(this,dt,false,0);
       // 止まっている：カニが近くにいれば向く（休んでいるときは向かない）
       if (this.state === 'idle' && cd < 1.6 && crab.region === 'tank') this.face(cdx, cdz, dt, 3);
       this.pitch *= Math.exp(-dt * 4);
@@ -510,6 +525,7 @@ export class BuddySystem {
       this.state = 'wait';
       this.face(crab.x - this.x, crab.z - this.z, dt, 3);
       this.stuckT = 0;
+      this.recovery.watch(this,dt,false,0);
       this.settle(dt);
       return;
     }
@@ -528,12 +544,17 @@ export class BuddySystem {
       const along = ((this.x - ox) * dx + (this.z - oz) * dz) / d;
       if (!moved || along < speed * dt * 0.25) this.stuckT += dt;
       else this.stuckT = Math.max(0, this.stuckT - dt * 0.5);
-      if (this.stuckT > STUCK_T && cd > 2.2) this.warpNear(crab, crabFloor);
+      this.recovery.watch(this,dt,true,.06*this.size);
+      if (this.stuckT > STUCK_T && !this.recovery.detourFor) {
+        this.recovery.detour(this,Math.atan2(dx,dz),1.6);
+        this.stuckT = 0;
+      }
     } else {
       this.state = 'idle';
       this.face(crab.x - this.x, crab.z - this.z, dt, 4);
       this.pitch *= Math.exp(-dt * 4);
       this.stuckT = 0;
+      this.recovery.watch(this,dt,false,0);
     }
     this.settle(dt);
   }

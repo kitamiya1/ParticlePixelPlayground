@@ -4,6 +4,7 @@ import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
 import { livesHere } from './AquaFresh';
 import type { Threat } from './AquaLife';
+import { easeOut, MovementRecovery } from './CreatureMotion';
 import { SimClock, simTier } from './AquaScale';
 import { stir } from './AquaStir';
 import { TANK, type AquariumWorld } from './AquariumWorld';
@@ -22,6 +23,7 @@ export interface BottomSave {
 }
 export interface BottomFish extends BottomSave {
   debug: boolean; size: number; pitch: number; activity: number; clock: SimClock;
+  recovery: MovementRecovery; foodRetry: number;
 }
 interface Home { fid: string; kind: BottomKind; x: number; z: number; heading: number; state: Mode; size?: number }
 
@@ -31,6 +33,9 @@ export class BottomFishLife {
   private readonly flow = [0, 0, 0];
   private frame = 0;
   private saveTime = 0;
+  private hitX = 0;
+  private hitY = 0;
+  private hitZ = 0;
 
   constructor(private readonly world: AquariumWorld, private readonly sunlight: (x: number, y: number, z: number) => number) {
     const homes: Home[] = [
@@ -63,21 +68,39 @@ export class BottomFishLife {
   }
 
   /** 頭・胴・尾を確認する。砂に潜る間だけ底床を除外し、岩・流木は常に避ける。 */
-  fits(f: BottomFish, x: number, y: number, z: number, heading: number, buried = false) {
+  fits(f: BottomFish, x: number, y: number, z: number, heading: number, buried = false, pitch = f.pitch) {
+    return this.clearance(f, x, y, z, heading, buried, pitch, false) >= 0;
+  }
+
+  private clearance(f: BottomFish, x: number, y: number, z: number, heading: number, buried: boolean, pitch: number, deepest: boolean) {
     const b = BOTTOM_BODY[f.kind], r = b.height * f.size, half = b.half * f.size;
-    if (!this.inside(x, z, half) || y - r < TANK.floorY || y + r >= TANK.waterY) return false;
-    const sx = Math.sin(heading) * half, sz = Math.cos(heading) * half;
+    const sx = Math.sin(heading), sz = Math.cos(heading), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const loach = f.kind === 'loach';
+    let gap = Infinity;
     for (const a of [-.92, -.52, 0, .48, .88]) {
-      const px = x + sx * a, pz = z + sz * a;
-      // 胴は上下が薄い。横幅は別に見ることで、底近くでも岩や小屋の壁を横切らない。
+      const tail = Math.max(0, -a);
+      const bend = Math.sin(f.phase + a * (loach ? 4.8 : 2.9)) *
+        (loach ? (.07 + .93 * tail) * .22 : (.015 + tail * tail) * .15) * half * f.activity;
+      const px = x + sx * half * a * cp + sz * bend, pz = z + sz * half * a * cp - sx * bend;
+      const py = y + half * a * sp;
       const height = r * (Math.abs(a) > .8 ? .38 : .78);
-      const solid = buried ? this.world.hardSolid(px, y, pz) : this.world.contactSolid(px, y, pz);
-      if (solid < height) return false;
+      const solid = buried ? this.world.contactWithoutSubstrate(px, py, pz) : this.world.contactSolid(px, py, pz, height);
+      let d = Math.min(solid - height, py - TANK.floorY - height, TANK.waterY - py - height,
+        px - TANK.minX, TANK.maxX - px, pz - TANK.minZ, TANK.maxZ - pz);
+      let hx = px, hz = pz;
       const width = b.width * f.size * (a < -.5 ? .34 : a > .8 ? .75 : 1);
-      if (solid < width && (this.world.hardSolid(px + sz / half * width, y, pz - sx / half * width) < 0 ||
-        this.world.hardSolid(px - sz / half * width, y, pz + sx / half * width) < 0)) return false;
+      // 横幅は薄い楕円断面の端で測る。底との距離だけで横幅を球に膨らませない。
+      if (solid < width) {
+        for (const side of [-width, width]) {
+          const bx = px + sz * side, bz = pz - sx * side;
+          const edge = buried ? this.world.contactWithoutSubstrate(bx, py, bz) : this.world.contactSolid(bx, py, bz);
+          if (edge < d) { d = edge; hx = bx; hz = bz; }
+        }
+      }
+      if (d < gap) { gap = d; this.hitX = hx; this.hitY = py; this.hitZ = hz; }
+      if (gap < 0 && !deepest) break;
     }
-    return true;
+    return gap;
   }
 
   place(f: BottomFish, x: number, z: number) {
@@ -86,7 +109,7 @@ export class BottomFishLife {
     const bottom = this.world.surfaceBelow(x, TANK.topY, z);
     // 出現時は 180° 向き直せる場所を選ぶ。小屋の内部や狭い溝に入れない。
     let y = bottom + r + .05;
-    while (![0, 1, 2, 3].every(i => this.fits(f, x, y, z, f.heading + i * Math.PI / 4))) {
+    while (![0, 1, 2, 3, 4, 5, 6, 7].every(i => this.fits(f, x, y, z, f.heading + i * Math.PI / 4, false, 0))) {
       y += .12;
       if (y > bottom + r + .42 || y + r >= TANK.waterY) return false;
     }
@@ -95,6 +118,8 @@ export class BottomFishLife {
     f.tz = z + Math.cos(f.heading) * 0.5;
     f.pitch = 0;
     f.timer = 2;
+    f.recovery = new MovementRecovery();
+    f.foodRetry = 0;
     return true;
   }
 
@@ -121,7 +146,8 @@ export class BottomFishLife {
   spawn(kind: BottomKind, x: number, z: number, size: number, id: string, heading: number, state: Mode = 'forage', debug = true) {
     const f: BottomFish = {
       id, kind, get size() { return size * CREATURE_SIZE[kind]; }, debug, heading, state, x, y: 0, z, tx: x, tz: z, timer: 0,
-      phase: this.rng() * 6.28, pitch: 0, activity: 0, clock: new SimClock()
+      phase: this.rng() * 6.28, pitch: 0, activity: 0, clock: new SimClock(),
+      recovery: new MovementRecovery(), foodRetry: 0,
     };
     if (!(debug ? this.place(f, x, z) : this.recover(f, x, z))) return null;
     this.fish.push(f);
@@ -142,11 +168,12 @@ export class BottomFishLife {
     const byId = new Map(rows.map(row => [row.id, row]));
     for (const f of this.fish) {
       const saved = byId.get(f.id);
-      if (saved && saved.kind === f.kind &&
-          this.fits(f, saved.x, saved.y, saved.z, saved.heading, saved.state === 'burrow')) {
-        Object.assign(f, saved);
+      if (saved && saved.kind === f.kind && this.inside(saved.x, saved.z, 0) &&
+          saved.y >= TANK.floorY && saved.y < TANK.waterY &&
+          this.clearance(f,saved.x,saved.y,saved.z,saved.heading,saved.state==='burrow',0,true) > -.035*f.size) {
+        Object.assign(f, saved, { pitch: 0, activity: 0, recovery: new MovementRecovery(), foodRetry: 0 });
       } else {
-        this.recover(f, f.x, f.z);
+        if (!saved || !this.inside(saved.x,saved.z,0) || !this.recover(f,saved.x,saved.z)) this.recover(f, f.x, f.z);
       }
     }
   }
@@ -157,11 +184,11 @@ export class BottomFishLife {
       const x = f.x + Math.sin(f.heading) * half * a, z = f.z + Math.cos(f.heading) * half * a;
       if (this.world.surfaceMaterial(x, floor - .02, z) !== 'sand') return false;
     }
-    return this.fits(f, f.x, floor - BOTTOM_BODY[f.kind].height * f.size * .65, f.z, f.heading, true);
+    return this.fits(f, f.x, floor - BOTTOM_BODY[f.kind].height * f.size * .65, f.z, f.heading, true, 0);
   }
 
   // 周囲の候補を比較する。暗さは既存の日照格子、岩・流木の近さは現在の地形から読む。
-  private target(f: BottomFish, cover: boolean) {
+  private target(f: BottomFish, cover: boolean, avoid?: number) {
     const b = BOTTOM_BODY[f.kind], r = b.height * f.size, start = this.rng() * 6.28;
     let best = -Infinity;
     f.tx = f.x; f.tz = f.z;
@@ -171,10 +198,11 @@ export class BottomFishLife {
       if (!this.inside(x, z, b.half * f.size)) continue;
       const y = this.world.surfaceBelow(x, f.y + r + .3, z) + r + .06;
       const hard = this.world.hardSolid(x, y, z);
-      if (Math.abs(y - f.y) > .65 || !this.fits(f, x, y, z, a)) continue;
+      if (Math.abs(y - f.y) > .9 || !this.fits(f, x, y, z, a, false, 0)) continue;
       // 砂の上を選ぶドジョウ。岩の平らな面と砂底を高さだけで取り違えない。
       const onSand = f.kind === 'loach' && Math.abs(this.world.sandSolid(x, y - r, z)) < 0.04 && hard > r + 0.08;
-      const score = (onSand ? 0.5 : 0) + this.rng() * 0.3 - (cover ? 1.5 : 0.28) * this.sunlight(x, y, z) - (cover ? Math.min(hard, 2) : 0);
+      const score = (onSand ? 0.5 : 0) + this.rng() * 0.3 - (cover ? 1.5 : 0.28) * this.sunlight(x, y, z) -
+        (cover ? Math.min(hard, 2) : 0) - (avoid === undefined ? 0 : Math.max(0, Math.cos(a - avoid)) * 2);
       if (score > best) { best = score; f.tx = x; f.tz = z; }
     }
   }
@@ -182,7 +210,7 @@ export class BottomFishLife {
   private choose(f: BottomFish, floor: number, lamp: boolean, pellets: readonly { p: readonly number[] }[]) {
     const cat = f.kind === 'catfish', previous = f.state;
     let nearest = (cat ? 3.2 : 1.4) * Math.sqrt(f.size), food: readonly number[] | undefined;
-    for (const { p } of pellets) {
+    for (const { p } of f.foodRetry ? [] : pellets) {
       const d = Math.hypot(p[0] - f.x, p[2] - f.z);
       if (d < nearest && Math.abs(p[1] - floor) < 0.55) { nearest = d; food = p; }
     }
@@ -197,6 +225,68 @@ export class BottomFishLife {
     if (f.state === 'rest') f.timer *= lamp && cat ? 2 : 0.65;
     if (f.state === 'seek') f.timer *= 2;
     if (f.state === 'seek' || f.state === 'forage' || f.state === 'glide') this.target(f, f.state === 'seek');
+  }
+
+  private swim(f: BottomFish, dt: number, floor: number, speed: number) {
+    const b = BOTTOM_BODY[f.kind], r = b.height * f.size, pace = Math.sqrt(f.size);
+    const cat = f.kind === 'catfish', buried = f.state === 'burrow', recovery = f.recovery;
+    const emerging = !buried && f.y < floor + r * .55;
+    const dx = f.tx - f.x, dz = f.tz - f.z, distance = Math.hypot(dx, dz);
+    const steer = speed > 0 && distance > .04 && !emerging;
+    const aim = Math.atan2(dx, dz);
+    recovery.tickDetour(f,dt,.15*f.size);
+    const detour = steer && recovery.detourFor > 0;
+    const wanted = detour ? recovery.detourHeading : aim;
+    const turn = Math.atan2(Math.sin(wanted-f.heading), Math.cos(wanted-f.heading));
+    const limit = dt * (cat ? 3.2 : 6) / pace;
+    const heading = steer ? f.heading + clamp(turn,-limit,limit) : f.heading;
+    const swim = (f.state === 'glide' ? (cat ? .35 : .14) : f.state === 'flee' ? .14 : 0) * pace;
+    const flow = currentAt(f.x,f.y,f.z,this.flow), drift = steer ? (swim ? .16 : .045) : 0;
+    const step = steer ? Math.min(speed*dt,distance) * (detour && Math.abs(turn) > 1.05 ? -.65 : Math.max(0,Math.cos(turn))) : 0;
+    const nx = f.x + Math.sin(heading)*step + flow[0]*dt*drift;
+    const nz = f.z + Math.cos(heading)*step + flow[2]*dt*drift;
+    const nextFloor = nx === f.x && nz === f.z ? floor
+      : this.world.surfaceBelow(nx,Math.max(f.y+r+.16,floor+.22),nz);
+    const nextY = Math.min(TANK.waterY-r-.006, nextFloor + (buried ? -r*.65 : r+.065) + swim +
+      clamp(flow[1]*drift,-swim,.12));
+    const y = f.y + clamp((nextY-f.y)*Math.min(1,dt*8),-dt*1.4,dt*1.4);
+    const pitch = f.pitch + (clamp((nextY-f.y)*1.5,-.28,.28)-f.pitch)*Math.min(1,dt*6);
+    const phase = f.phase;
+    f.phase = (phase + dt * (speed === 0 ? 1.6 : cat ? 4+speed*5 : 7+speed*8)) % (Math.PI*2);
+    const ignoreSand = buried || emerging;
+    if (this.fits(f,nx,y,nz,heading,ignoreSand,emerging || buried ? 0 : pitch)) {
+      f.x=nx; f.y=y; f.z=nz; f.heading=heading; f.pitch=emerging || buried ? 0 : pitch;
+      recovery.separating=false;
+      return;
+    }
+    if (steer && !detour) {
+      recovery.contact(this.hitX,this.hitY,this.hitZ);
+      recovery.detour(f,aim,Math.max(1.4,pace*.55 / Math.max(speed,.2)));
+    }
+    // くねり・傾き・旋回で引っ掛かったら、今の姿勢のまま後退または浮上できるか試す。
+    f.phase=phase;
+    const back = Math.max(b.speed*pace,speed)*dt*.75;
+    if (steer && this.fits(f,f.x-Math.sin(f.heading)*back,f.y,f.z-Math.cos(f.heading)*back,f.heading)) {
+      f.x-=Math.sin(f.heading)*back; f.z-=Math.cos(f.heading)*back;
+      return;
+    }
+    const rise = f.y + dt*(cat ? .9 : .65);
+    // 頭と尾が別々の面に近い場合、水平に戻すだけでも尾が岩と交差する。
+    // まず現在の姿勢を保って少し浮き、旋回できる空間を作る。
+    if (!buried && this.fits(f,f.x,rise,f.z,f.heading,ignoreSand)) {
+      f.y=rise;
+      return;
+    }
+    if (steer && this.fits(f,f.x,f.y,f.z,heading)) {
+      f.heading=heading;
+      return;
+    }
+    const gap = this.clearance(f,f.x,f.y,f.z,f.heading,ignoreSand,f.pitch,true);
+    recovery.separating=gap<0;
+    if (gap>=0 && (!steer || recovery.blockedFor<.45)) return;
+    recovery.contact(this.hitX,this.hitY,this.hitZ);
+    const n = this.world.contactNormal(this.hitX,this.hitY,this.hitZ);
+    easeOut(f,gap,dt*1.5,n,(x,y,z) => this.clearance(f,x,y,z,f.heading,ignoreSand,f.pitch,true));
   }
 
   update(dt: number, threat: Threat, lamp: boolean, pellets: readonly { p: readonly number[] }[]) {
@@ -220,39 +310,23 @@ export class BottomFishLife {
       const still = f.state === 'rest' || f.state === 'burrow';
       const speed = still ? 0 : b.speed * pace * (f.state === 'flee' ? 5 : f.state === 'glide' ? 1.7 : 1);
       f.activity = still ? 0.10 : f.state === 'flee' ? 1 : 0.52;
-      f.phase = (f.phase + t * (still ? 1.6 : cat ? 4 + speed * 5 : 7 + speed * 8)) % (Math.PI * 2);
-      const dx = f.tx - f.x, dz = f.tz - f.z;
-      const wanted = Math.atan2(dx, dz) + (f.state === 'forage' ? Math.sin(f.phase * 0.55) * 0.25 : 0);
-      const turn = Math.atan2(Math.sin(wanted - f.heading), Math.cos(wanted - f.heading));
-      const limit = t * (cat ? 3.2 : 6) / pace;
-      const steer = !still && Math.hypot(dx, dz) > .04 ? clamp(turn, -limit, limit) : 0;
-      const heading = (f.heading + steer) % (Math.PI * 2);
-      const swim = (f.state === 'glide' ? (cat ? .35 : .14) : f.state === 'flee' ? .14 : 0) * pace;
-      const buried = f.state === 'burrow';
-      const depth = buried ? -r * .65 : r + .035;
-      const lift = depth + swim + (f.state === 'forage' ? .012 * Math.sin(f.phase) : 0);
-      const flow = currentAt(f.x, f.y, f.z, this.flow), drift = still ? 0 : (swim ? 0.16 : 0.045);
-      const step = Math.min(speed * t, Math.hypot(dx, dz)) * Math.max(.15, Math.cos(turn));
-      const x = f.x + Math.sin(heading) * step + flow[0] * t * drift;
-      const z = f.z + Math.cos(heading) * step + flow[2] * t * drift;
-      const nextFloor = this.world.surfaceBelow(x, Math.max(f.y + r + .16, floor + .22), z);
-      const nextY = nextFloor + lift + clamp(flow[1] * drift, -swim, .12);
-      const y = f.y + (nextY - f.y) * Math.min(1, t * 8);
-      const emerging = !buried && f.y < floor;
-      if (Math.abs(nextFloor - floor) < .22 && this.fits(f, x, y, z, heading, buried || emerging)) {
-        f.x = x; f.y = y; f.z = z; f.heading = heading;
-      } else {
-        // 鼻先が斜面についたら上にかわす。旋回だけできる場合は現在地で向きを変える。
-        const rise = f.y + t * .75;
-        if (this.fits(f, f.x, rise, f.z, heading, buried || emerging)) {
-          f.y = rise; f.heading = heading;
-        } else if (steer && this.fits(f, f.x, f.y, f.z, heading, buried)) {
-          f.heading = heading;
-        }
-        if (!still) f.timer = Math.min(f.timer, .65);
+      const recovery = f.recovery;
+      f.foodRetry = Math.max(0, f.foodRetry - t);
+      const previousDistance = Math.hypot(f.tx-f.x,f.tz-f.z);
+      const steps = Math.max(1, Math.ceil(Math.max(t * 45, speed * t / (.04 * f.size))));
+      for (let j = 0; j < steps; j++) {
+        const bottom = j === 0 ? floor : this.world.surfaceBelow(f.x, f.y + r + .16, f.z);
+        this.swim(f, t / steps, bottom, speed);
       }
-      f.pitch += (clamp((nextY - f.y) * 1.8, -0.35, 0.35) + (f.state === 'forage' ? -0.12 : 0) - f.pitch) * Math.min(1, t * 6);
-      if (f.state === 'seek' && Math.hypot(dx, dz) < 0.16) f.timer = 0;
+      const distance = Math.hypot(f.tx-f.x, f.tz-f.z);
+      if (f.state === 'seek' && previousDistance > 0 && distance < .16 && recovery.detourFor === 0) f.timer = 0;
+      else if (!still && previousDistance >= .08 && distance < .08 && recovery.detourFor === 0) this.target(f, f.state === 'seek');
+      if (recovery.watch(f,t,!still,.035*f.size)) {
+        f.foodRetry = 4;
+        this.target(f, f.state === 'seek', Math.atan2(f.tx-f.x,f.tz-f.z));
+        if (f.state === 'forage' && recovery.blockedFor > 2.5) f.state = 'glide';
+        f.timer = Math.max(f.timer, 2.5);
+      }
     }
     this.saveTime += dt;
     if (this.saveTime < 8) return false;

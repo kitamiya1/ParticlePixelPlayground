@@ -29,6 +29,7 @@ import { clawSpring, GRIP_FORCE, stepPreySpring, type GrabCreature, type Prop, t
 import type { Eaten } from './AquaLife';
 import { BurrowTug, scaleTug, type TugSpec } from './AquaTug';
 import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
+import { MovementRecovery } from './CreatureMotion';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 
@@ -94,6 +95,7 @@ export type FreshKind = 'caddis' | 'mayfly' | 'snail' | 'planaria';
 export type FreshState = 'case' | 'hidden' | 'forage' | 'flee' | 'seek' | 'crawl' | 'hide' | 'held' | 'fall';
 
 export interface Critter {
+  recovery?: MovementRecovery;
   /** 遠くで間引いている間に溜めた時間（AquaScale.SimClock。更新の細かさ） */
   clk?: SimClock;
   kind: FreshKind;
@@ -665,11 +667,14 @@ export class FreshLife {
     v *= size;
     const nx = clamp(c.x + c.f[0] * v * dt, TANK.minX + 0.25, TANK.maxX - 0.25);
     const nz = clamp(c.z + c.f[2] * v * dt, TANK.minZ + 0.25, TANK.maxZ - 0.25);
-    let ok = W.solid(nx, c.y + 0.06 * size, nz) > 0.025 * size && W.pipeClear(nx, nz) > 0.08 * size;
+    const recovery = c.recovery ??= new MovementRecovery();
+    let ok = W.contactSolid(nx, c.y + 0.06 * size, nz) > 0.025 * size && W.pipeClear(nx, nz) > 0.08 * size;
     const floor = ok ? W.surfaceBelow(nx, c.y + 0.25, nz) : c.y;
     if (ok && floor > TANK.waterY - 0.3) ok = false;
     if (!ok) {
-      rotate(c.f, c.n, (this.rng() < 0.5 ? 1 : -1) * (1 + this.rng()));
+      recovery.contact(nx, c.y + .06*size, nz);
+      const stalled = recovery.watch(c,dt,true,v*.25);
+      rotate(c.f, c.n, stalled ? Math.PI : (this.rng() < 0.5 ? 1 : -1) * (1 + this.rng()));
       return false;
     }
     c.x = nx;
@@ -677,6 +682,7 @@ export class FreshLife {
     c.y += (floor + 0.004 * size - c.y) * (1 - Math.exp(-dt * 20));
     c.n[0] = 0; c.n[1] = 1; c.n[2] = 0;
     tangent(c.f, c.n);
+    recovery.watch(c,dt,true,v*.25);
     return true;
   }
 
@@ -708,6 +714,7 @@ export class FreshLife {
     c.x += c.f[0] * v * dt;
     c.y += c.f[1] * v * dt;
     c.z += c.f[2] * v * dt;
+    if ((c.recovery ??= new MovementRecovery()).watch(c,dt,v>0,v*.25,true) && !c.veer) c.veer = Math.PI;
     if (!snap) return;
     this.stats.crawlSnaps++;
     const d = W.contactSolid(c.x, c.y, c.z);

@@ -14,10 +14,10 @@ import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from '.
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
-import { ARM_REACH, CLAW_TUNE, PROP_KIND, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
+import { ARM_REACH, CLAW_TUNE, PROP_KIND, propSd, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
 import { LIFE_TUNE, type AquaLife, type Fish, type Shrimp } from './AquaLife';
 import { WORM_TUNE, type Worm, type WormSystem } from './AquaWorm';
-import { FRESH_CAP, FRESH_TUNE, SPECIES, type FreshKind, type FreshLife } from './AquaFresh';
+import { FRESH_CAP, FRESH_TUNE, SPECIES, type FreshKind, type FreshLife, type SpeciesId } from './AquaFresh';
 import type { GrabCreature } from './AquaGrab';
 import { TANK } from './aquaConst';
 import { DIG, FILL } from './AquariumDig';
@@ -28,6 +28,9 @@ import type { AquariumWorld } from './AquariumWorld';
 import { CRAB_STATE_LABEL, STUCK_DIAG, type CrabController, type StuckRecord } from './CrabController';
 import { loadCases, loadPlan, loadStop, type LoadOptions } from './AquaLoadCompare';
 import type { CrabRig } from './CrabRig';
+import type { MovementRecovery } from './CreatureMotion';
+import { CRAY_STATE_LABEL, type Crayfish } from './AquaCrayfish';
+import { NPC_MODE_LABEL, type Lineage } from './AquaLineage';
 
 /** デバッグ表示の入 / 切（標準はすべて切 = 描かない） */
 export const DEBUG_VIEW = { colliders: false, claw: false, dig: false, sand: false, ik: false, crabInfo: false, life: false, enemy: false };
@@ -68,6 +71,8 @@ export interface DebugCtx {
   worms: WormSystem;
   buddy: BuddySystem;
   crab: CrabController;
+  cray: Crayfish;
+  lineage: Lineage;
   rig: CrabRig;
   grabs: readonly GrabSystem[];
   /** 生成した物の描画（AquariumRenderer.debugProps） */
@@ -421,6 +426,11 @@ export class DebugTools {
       <p class="db-note">移動の入力があるのに ${STUCK_DIAG.t} 秒進めないと自動で記録する（最大 ${STUCK_DIAG.max} 件）。引っ掛かった所でボードを開いて「いまの状態を記録」でも残せる。
       記録は「入出力」の不具合報告の JSON（state.stuck）に入る：位置・向き・体の大きさ・歩き方・入力・接地 / 壁登り・当たり判定の部品ごとの距離と面の向き（体の中心と進む向きの少し先）・
       前の段の高さ・押し戻し / 段の乗り越え / 吸着の回数・水の流れ・鋏の把持。推定（likely）：wall = 登れない壁・step = 越えられない段・climb = 壁登り中・air = 空中・unknown = 障害物が見当たらない（疑わしい）</p>
+      <details class="dbg-motion">
+        <summary>生き物の移動診断</summary>
+        <label>種類 <select class="dbg-motion-kind">${Object.entries(SPECIES).map(([kind,s]) => `<option value="${kind}">${s.name}</option>`).join('')}</select></label>
+        <pre class="dbg-motion-rows db-note" style="white-space:pre-wrap"></pre>
+      </details>
       <h4 class="dbg-h">負荷の比較</h4>
       <div class="dbg-lcases">${loadCaseHtml()}</div>
       <div class="db-bar"><label>慣らし <select class="dbg-lwarm"><option value="2">2 秒</option><option value="3" selected>3 秒</option><option value="5">5 秒</option></select></label>
@@ -551,6 +561,78 @@ export class DebugTools {
     const st = `進めなかった回数 ${cr.blockCount}・記録 ${L.length} 件${cr.blockedFor > 0 ? `・いま進めない ${cr.blockedFor.toFixed(1)} 秒` : ''}${last && pos ? `・最新：${STUCK_LABEL[last.likely]}（${pos[0]}, ${pos[2]}・${last.why === 'auto' ? '自動' : '手動'}）` : ''}`;
     const se = el.querySelector('.dbg-stuck')!;
     if (se.textContent !== st) se.textContent = st;
+    if (el.querySelector<HTMLDetailsElement>('.dbg-motion')?.open) {
+      const kind = el.querySelector<HTMLSelectElement>('.dbg-motion-kind')!.value as SpeciesId;
+      const rows = el.querySelector('.dbg-motion-rows')!;
+      const content = this.motionRows(kind).join('\n') || 'この水槽に表示中の個体はいません';
+      if (rows.textContent !== content) rows.textContent = content;
+    }
+  }
+
+  private obstacle(hit: [number,number,number]) {
+    const C = this.c, parts = C.world.contactParts(...hit);
+    let best = .6, label = '移動先・段差';
+    const labels: Record<string,string> = { sand: '底床', glass: 'ガラス', acrylic: 'アクリル', pipe: '配管', opaque: '設備・壁', deck: '底板', box: '可動物' };
+    for (const [name,d] of Object.entries(parts)) {
+      if (name === 'contact' || name === 'sandBase' || name === 'sandLatest' || d >= best) continue;
+      best = d; label = labels[name] ?? name;
+    }
+    if (label === '可動物') {
+      for (const p of C.props.props) {
+        if (Math.hypot(p.p[0]-hit[0],p.p[1]-hit[1],p.p[2]-hit[2]) > p.rb*1.75+.6) continue;
+        const d = propSd(p,...C.props.toLocal(p,hit));
+        if (Math.abs(d-best) <= .002) { label=p.name; break; }
+      }
+    }
+    return label;
+  }
+
+  private motionRows(kind: SpeciesId) {
+    const C = this.c, rows: string[] = [];
+    const line = (id: string | number, state: string, r?: MovementRecovery, idle = false) => {
+      const action = r?.separating ? '重なり解消中' : idle ? '待機中' : r?.detourFor ? '迂回中'
+        : r?.blockedFor && r.blockedFor >= 1.25 ? '移動先を確認中' : '通常';
+      const target = r?.hit && (!idle || r.separating) ? this.obstacle(r.hit) : '—';
+      rows.push(`${id} | ${state} | 停止 ${(idle ? 0 : r?.blockedFor ?? 0).toFixed(1)} 秒 | 接触 ${target} | ${action}${r?.replans ? `・再試行 ${r.replans} 回・復帰 ${r.recovered} 回` : ''}`);
+    };
+    if (kind === 'frog') for (const f of C.frogs.animals) if (C.frogs.active(f)) {
+      line(f.id,f.held ? '把持' : FROG_STATES[f.state],f.contact.recovery,f.held || ['rest','call','breathe','bite'].includes(f.state));
+    }
+    if (kind === 'newt') for (const f of C.newts.animals) if (C.newts.active(f)) {
+      line(f.id,f.held ? '把持' : NEWT_STATES[f.state],f.contact.recovery,f.held || f.state==='rest' || f.state==='breathe');
+    }
+    if (kind === 'loach' || kind === 'catfish') for (const f of C.bottomLife.fish) if (f.kind===kind && C.bottomLife.active(f)) {
+      line(f.id,BOTTOM_STATES[f.state],f.recovery,f.state==='rest' || f.state==='burrow');
+    }
+    if (kind === 'crayfish' && C.cray.present) line(1,CRAY_STATE_LABEL[C.cray.state],C.cray.recovery,C.cray.state==='rest');
+    if (kind === 'fish') C.life.fish.forEach((f,i) => {
+      if (C.life.fishOn || f.debug) line(i+1,f.eat ? '食べられた' : C.life.caught.has(f) ? '把持' : f.fear>.15 ? '退避' : '群泳',f.recovery,!!f.eat || C.life.caught.has(f));
+    });
+    if (kind === 'shrimp') C.life.shrimp.forEach((s,i) => {
+      if (C.life.shrimpOn || s.debug) line(i+1,s.eat ? '食べられた' : C.life.caught.has(s) ? '把持'
+        : { idle: '休息', walk: '歩行', dart: '退避' }[s.state],s.recovery,!!s.eat || C.life.caught.has(s) || s.state==='idle');
+    });
+    if (kind === 'gokai') for (const w of C.worms.worms) if (!w.absent) line(w.id,w.life,w.recovery,w.life!=='free' && w.life!=='seek');
+    if (kind === 'sunamogri' && !C.buddy.absent) line(1,C.buddy.state,C.buddy.recovery,C.buddy.state!=='walk' && C.buddy.state!=='follow');
+    if (kind === 'sawagani') {
+      const crab = (name: string, c: CrabController, action: string, rescues: number) => {
+        const last = c.stuckLog.at(-1);
+        rows.push(`${name} | ${action} | 停止 ${c.blockedFor.toFixed(1)} 秒 | 接触 ${last ? STUCK_LABEL[last.likely] : '—'} | 復帰 ${rescues} 回`);
+      };
+      crab('操作中',C.crab,CRAB_STATE_LABEL[C.crab.state],0);
+      for (const [id,n] of C.lineage.npcs) crab(id,n.ctrl,NPC_MODE_LABEL[n.mode],n.rescues);
+      if (C.lineage.mate) crab('繁殖相手',C.lineage.mate.ctrl,NPC_MODE_LABEL[C.lineage.mate.mode],C.lineage.mate.rescues);
+    }
+    const fresh = kind==='caddis' ? C.fresh.larvae : kind==='mayfly' ? C.fresh.mayflies
+      : kind==='snail' ? C.fresh.snails : kind==='planaria' ? C.fresh.planaria : [];
+    fresh.forEach((f,i) => {
+      if (!C.fresh.active(f)) return;
+      const held = C.fresh.caught.has(f);
+      const state = { case: '巣にいる', hidden: '隠れている', forage: '探餌', flee: '退避', seek: '物陰へ移動',
+        crawl: '這う', hide: '引っ込む', held: '把持', fall: '落下' }[f.state];
+      line(i+1,held ? '把持' : state,f.recovery,held || !!f.eat || f.state==='case' || f.state==='hidden' || f.state==='hide');
+    });
+    return rows;
   }
 }
 

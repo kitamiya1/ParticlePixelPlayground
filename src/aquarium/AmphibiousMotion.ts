@@ -1,5 +1,6 @@
 import { clamp } from '../core/math';
 import { currentAt } from './AquaCurrent';
+import { easeOut, MovementRecovery } from './CreatureMotion';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 
 /** +Z が頭。寸法と接地点はモデル原寸で定義する。 */
@@ -15,6 +16,7 @@ interface BodyShape {
   clearance: number;
   spheres: readonly BodySphere[];
   feet: readonly [fore: Foot, hind: Foot];
+  bendReach?: number;
   bend?: (f: AmphibiousBody, z: number) => number;
   stride?: (f: AmphibiousBody, side: number, fore: boolean) => number;
 }
@@ -24,11 +26,7 @@ export class AmphibiousContact {
   readonly feet = [0, 0, 0, 0] as [number, number, number, number];
   planted = false;
   fallSpeed = 0;
-  escapeTime = 0;
-  escapeHeading = 0;
-  escapeSide = 1;
-  escapeX = 0;
-  escapeZ = 0;
+  readonly recovery = new MovementRecovery();
 }
 
 export const gripRoll = (f: AmphibiousBody) => f.held ? Math.sin(f.phase) * .48 : 0;
@@ -45,12 +43,25 @@ export class AmphibiousMotion {
   private hitX = 0;
   private hitY = 0;
   private hitZ = 0;
-  constructor(readonly world: AquariumWorld, private readonly shape: BodyShape) {}
+  private readonly bodyReach: number;
+  constructor(readonly world: AquariumWorld, private readonly shape: BodyShape) {
+    this.bodyReach = Math.max(...shape.spheres.map(([x,y,z,r]) => Math.hypot(x,y,z) + r)) + (shape.bendReach ?? 0);
+  }
 
   top(x: number, z: number) { return this.world.surfaceBelow(x, TANK.topY, z); }
 
   fits(f: AmphibiousBody, x: number, y: number, z: number, heading: number, pitch: number) {
+    // 空いた水柱では体を包む球で候補を除外し、岸・障害物の近くでは従来の部位ごとの球を使う。
+    const reach = (this.bodyReach + .06) * f.size;
+    if (!f.contact.planted && Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z,
+      y - TANK.floorY, TANK.topY - y) > reach && this.world.contactSolid(x,y,z,reach) > reach) return true;
     return this.clearance(f, x, y, z, heading, pitch, false) >= 0;
+  }
+
+  canRestore(f: AmphibiousBody, pose: Pick<AmphibiousBody, 'x'|'y'|'z'|'heading'|'pitch'>) {
+    const {x,y,z,heading,pitch} = pose;
+    return this.world.insideTank(x,z) && y >= TANK.floorY && y < TANK.topY &&
+      this.clearance(f,x,y,z,heading,pitch,true) > -.22*f.size;
   }
 
   private clearance(f: AmphibiousBody, x: number, y: number, z: number, heading: number, pitch: number, deepest: boolean) {
@@ -65,8 +76,8 @@ export class AmphibiousMotion {
       const px = x + size * (side * sz + axial * sx), py = y + size * (up * cp + lz * sp);
       const pz = z + size * (axial * sz - side * sx), r = radius * size;
       const wall = Math.min(px - TANK.minX, TANK.maxX - px, pz - TANK.minZ, TANK.maxZ - pz);
-      const d = Math.min(wall, py - TANK.floorY - r, TANK.topY - py - r,
-        this.world.contactSolid(px, py, pz, r) - r);
+      const limit = Math.min(wall, py - TANK.floorY - r, TANK.topY - py - r);
+      const d = !deepest && limit < 0 ? limit : Math.min(limit, this.world.contactSolid(px, py, pz, r) - r);
       if (d < gap) { gap = d; this.hitX = px; this.hitY = py; this.hitZ = pz; }
       if (!deepest && gap < 0) break;
     }
@@ -74,28 +85,16 @@ export class AmphibiousMotion {
   }
 
   /** 可動物が割り込んだときだけ、現在の面の法線へ押し出す。 */
-  separate(f: AmphibiousBody) {
-    let gap = this.clearance(f, f.x, f.y, f.z, f.heading, f.pitch, false);
+  separate(f: AmphibiousBody, dt = 1 / 60) {
+    const recovery = f.contact.recovery;
+    const gap = this.clearance(f, f.x, f.y, f.z, f.heading, f.pitch, true);
+    recovery.separating = gap < 0;
     if (gap >= 0) return true;
-    for (let i = 0; i < 3; i++) {
-      gap = this.clearance(f, f.x, f.y, f.z, f.heading, f.pitch, true);
-      if (gap >= 0) return true;
-      const n = this.world.contactNormal(this.hitX, this.hitY, this.hitZ);
-      const push = Math.min(-gap + .008 * f.size, .13 * f.size);
-      const x = f.x + n[0] * push, y = f.y + n[1] * push, z = f.z + n[2] * push;
-      if (this.clearance(f, x, y, z, f.heading, f.pitch, true) <= gap) break;
-      f.x = x; f.y = y; f.z = z;
-    }
-    // 法線が物の内側で安定しない場合だけ、近傍の空いた姿勢を探す。
-    for (const r of [.12, .26, .48]) {
-      for (let i = 0; i < 9; i++) {
-        const a = f.heading + i * Math.PI / 4;
-        const d = r * f.size, x = f.x + (i < 8 ? Math.sin(a) * d : 0);
-        const y = f.y + (i === 8 ? d : 0), z = f.z + (i < 8 ? Math.cos(a) * d : 0);
-        if (this.fits(f, x, y, z, f.heading, f.pitch)) { f.x = x; f.y = y; f.z = z; return true; }
-      }
-    }
-    return false;
+    recovery.contact(this.hitX, this.hitY, this.hitZ);
+    const n = this.world.contactNormal(this.hitX, this.hitY, this.hitZ, .05 * f.size);
+    const step = Math.min(.045 * f.size, 1.8 * dt);
+    easeOut(f, gap, step, n, (x, y, z) => this.clearance(f, x, y, z, f.heading, f.pitch, true));
+    return this.fits(f, f.x, f.y, f.z, f.heading, f.pitch);
   }
 
   placement(f: AmphibiousBody, x: number, z: number) {
@@ -187,7 +186,9 @@ export class AmphibiousMotion {
 
   private advance(f: AmphibiousBody, dt: number, x: number, z: number, heading: number, swimY?: number, swimPitch?: number) {
     const size = f.size, r = this.shape.clearance * size;
-    const floor = this.supportAt(x, z, f.y - r + .105 * size, f.y - r - .115 * size);
+    // 探索帯の上端より十分高い遊泳目標なら、支持面の有無で結果は変わらない。
+    const floor = swimY !== undefined && swimY > f.y + .15 * size ? undefined
+      : this.supportAt(x, z, f.y - r + .105 * size, f.y - r - .115 * size);
     let height = floor === undefined ? -Infinity : floor + r;
     const swimming = swimY !== undefined && swimY > height + .045 * size;
     const fall = Math.max(f.contact.fallSpeed - 8 * dt, -4.2);
@@ -220,52 +221,48 @@ export class AmphibiousMotion {
 
   move(f: AmphibiousBody, dt: number, tx: number, tz: number, speed: number, swimY?: number, swimPitch?: number) {
     const contact = f.contact;
+    const recovery = contact.recovery;
     // LOD でまとめられた更新も、小さな並進・回転に分ける。
     const steps = Math.max(1, Math.ceil(dt * 45)), t = dt / steps;
-    let moved = false;
     for (let i = 0; i < steps; i++) {
       const dx = tx - f.x, dz = tz - f.z, distance = Math.hypot(dx, dz);
       const steer = speed > 0 && distance > .025;
-      const wasEscaping = contact.escapeTime > 0;
-      contact.escapeTime = Math.max(0, contact.escapeTime - t);
-      if (wasEscaping && contact.escapeTime === 0 &&
-          Math.hypot(f.x - contact.escapeX, f.z - contact.escapeZ) < .2 * f.size) contact.escapeSide *= -1;
-      const escaping = steer && contact.escapeTime > 0;
-      const aim = escaping ? contact.escapeHeading : Math.atan2(dx, dz);
+      recovery.tickDetour(f, t, .2 * f.size);
+      const escaping = steer && recovery.detourFor > 0;
+      const aim = escaping ? recovery.detourHeading : Math.atan2(dx, dz);
       const turn = steer ? Math.atan2(Math.sin(aim - f.heading), Math.cos(aim - f.heading)) : 0;
       const limit = t * (escaping ? 8 : 5) / Math.sqrt(f.size);
       const heading = f.heading + clamp(turn, -limit, limit);
       const step = Math.min(speed * Math.sqrt(f.size) * t, distance);
-      const drift = f.y < TANK.waterY ? (swimY === undefined ? .015 : .18) * t : 0;
+      const drift = f.y < TANK.waterY && speed > 0 ? (swimY === undefined ? .015 : .18) * t : 0;
       const flow = drift ? currentAt(f.x, f.y, f.z, this.flow) : this.flow;
       const stride = step * (escaping ? (Math.abs(turn) > 1.0 ? -.65 : .95) : Math.max(0, Math.cos(turn)));
       const x = f.x + Math.sin(heading) * stride + flow[0] * drift;
       const z = f.z + Math.cos(heading) * stride + flow[2] * drift;
-      if (this.advance(f, t, x, z, heading, swimY, swimPitch)) { moved = true; continue; }
+      if (this.advance(f, t, x, z, heading, swimY, swimPitch)) { recovery.separating = false; continue; }
       if (steer && !escaping) {
-        contact.escapeHeading = Math.atan2(dx, dz) + contact.escapeSide * Math.PI / 2;
-        contact.escapeTime = clamp(.35 + .38 * Math.sqrt(f.size) / speed, 1, 2.8);
-        contact.escapeX = f.x; contact.escapeZ = f.z;
+        recovery.contact(this.hitX, this.hitY, this.hitZ);
+        recovery.detour(f, Math.atan2(dx, dz), clamp(.35 + .38 * Math.sqrt(f.size) / speed, 1, 2.8));
       }
       // 進行先の障害物を足場として使わず、その場での旋回・浮上・落下は続ける。
       if ((steer || drift) && this.advance(f, t, f.x, f.z, heading, swimY, swimPitch)) continue;
       if (escaping && Math.abs(turn) > .9 && this.advance(f, t,
           f.x - Math.sin(f.heading) * step * .65, f.z - Math.cos(f.heading) * step * .65, f.heading, swimY, swimPitch)) continue;
       if (swimY !== undefined && (x !== f.x || z !== f.z) && this.fits(f, x, f.y, z, heading, f.pitch)) {
-        f.x = x; f.z = z; f.heading = heading; contact.planted = false; moved = true; continue;
+        f.x = x; f.z = z; f.heading = heading; contact.planted = false; continue;
       }
       if (escaping) {
         // 岩の張り出しでは向きを変える余裕がない。今の姿勢のまま後方・横へずれて旋回の余地を作る。
-        for (const a of [f.heading + Math.PI, contact.escapeHeading, contact.escapeHeading + Math.PI]) {
+        for (const a of [f.heading + Math.PI, recovery.detourHeading, recovery.detourHeading + Math.PI]) {
           const px = f.x + Math.sin(a) * step * .65, pz = f.z + Math.cos(a) * step * .65;
-          if (this.fits(f, px, f.y, pz, f.heading, f.pitch)) { f.x = px; f.z = pz; moved = true; break; }
+          if (this.fits(f, px, f.y, pz, f.heading, f.pitch)) { f.x = px; f.z = pz; break; }
         }
       }
       if (heading !== f.heading && this.fits(f, f.x, f.y, f.z, heading, f.pitch)) f.heading = heading;
       if (steer && this.advance(f, t, f.x, f.z, f.heading, swimY, swimPitch)) continue;
-      contact.planted &&= this.ground(f).supported;
+      if (!this.separate(f, t)) contact.planted = false;
+      else contact.planted &&= this.ground(f).supported;
     }
     this.feet(f, contact.planted);
-    return moved || contact.escapeTime > 0;
   }
 }

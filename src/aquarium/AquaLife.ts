@@ -11,6 +11,7 @@ import { clamp, lerp, mulberry32, type Rng } from '../core/math';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { anyCurrent, currentAt } from './AquaCurrent';
 import { SimClock, simTier } from './AquaScale';
+import { MovementRecovery } from './CreatureMotion';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
 import { CREATURE_SIZE } from './AquaCreatureSize';
@@ -19,6 +20,7 @@ const DRIFT = { fish: 0.55, shrimp: 0.6 };
 const curTmp = [0, 0, 0];
 
 export interface Fish {
+  recovery?: MovementRecovery;
   /** 遠くで間引いている間に溜めた時間（AquaScale.SimClock。更新の細かさ） */
   clk?: SimClock;
   x: number; y: number; z: number;
@@ -63,6 +65,7 @@ interface School {
 export type ShrimpState = 'idle' | 'walk' | 'dart';
 
 export interface Shrimp {
+  recovery?: MovementRecovery;
   clk?: SimClock;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
@@ -352,7 +355,14 @@ export class AquaLife {
       f.fear += (fear - f.fear) * (1 - Math.exp(-dtF * 6));
       const maxV = lerp(1.5, 4.2, f.fear) * size;
       const dl = Math.hypot(dx, dy, dz);
-      if (dl > maxV) {
+      const recovery = f.recovery ??= new MovementRecovery();
+      recovery.tickDetour(f, dtF, .1 * size);
+      if (recovery.detourFor > 0) {
+        dx = Math.sin(recovery.detourHeading) * maxV;
+        dz = Math.cos(recovery.detourHeading) * maxV;
+        dy = Math.max(0, dy);
+      }
+      else if (dl > maxV) {
         dx *= maxV / dl;
         dy *= maxV / dl;
         dz *= maxV / dl;
@@ -374,6 +384,7 @@ export class AquaLife {
       // 岩・流木・底床・透明な管から押し戻す
       const d = w.contactSolid(f.x, f.y, f.z);
       if (d < clearance) {
+        recovery.contact(f.x,f.y,f.z);
         const n = w.contactNormal(f.x, f.y, f.z);
         const push = clearance - d;
         f.x += n[0] * push;
@@ -389,6 +400,9 @@ export class AquaLife {
       f.x = clamp(f.x, TANK.minX + margin, TANK.maxX - margin);
       f.z = clamp(f.z, TANK.minZ + margin, TANK.maxZ - margin);
       f.y = clamp(f.y, w.groundAt(f.x, f.z) + 0.2 * size, TANK.waterY - 0.25 * size);
+      if (recovery.watch(f,dtF,dl>.12,.06*size,true) && recovery.detourFor===0) {
+        recovery.detour(f,Math.atan2(dx,dz),.8);
+      }
       // 向き：進む向きへなめらかに
       const sp = Math.hypot(f.vx, f.vz);
       if (sp > 0.05) {
@@ -481,12 +495,29 @@ export class AquaLife {
       nx = clamp(nx, TANK.minX + margin, TANK.maxX - margin);
       nz = clamp(nz, TANK.minZ + margin, TANK.maxZ - margin);
       // 壁（岩・流木の側面）には入らない
-      if (w.solid(nx, s.y + lift, nz) > 0.03 * size && w.pipeClear(nx, nz) > lift) {
+      const recovery = s.recovery ??= new MovementRecovery();
+      recovery.tickDetour(s,dt,.08*size);
+      if (w.contactSolid(nx, s.y + lift, nz) > 0.03 * size && w.pipeClear(nx, nz) > lift) {
         s.x = nx;
         s.z = nz;
       } else {
         s.vx = s.vz = 0;
-        if (s.state === 'walk') s.timer = 0;
+        if (s.state !== 'idle') recovery.contact(nx,s.y+lift,nz);
+        if (s.state === 'walk') {
+          // 段や岩に当たっても休息へ直行せず、向きを変える。
+          if (!recovery.detourFor) recovery.detour(s,s.heading,1);
+          const a = recovery.detourHeading;
+          s.tx = s.x + Math.sin(a)*.45*size; s.tz = s.z + Math.cos(a)*.45*size;
+          const backX = s.x-Math.sin(s.heading)*dt*.14*size;
+          const backZ = s.z-Math.cos(s.heading)*dt*.14*size;
+          if (w.insideTank(backX,backZ,margin) && w.contactSolid(backX,s.y+lift,backZ) > .03*size) {
+            s.x=backX; s.z=backZ;
+          }
+        }
+      }
+      if (recovery.watch(s,dt,s.state!=='idle',.035*size)) {
+        const a = recovery.detourHeading + Math.PI;
+        s.tx = s.x + Math.sin(a)*.55*size; s.tz = s.z + Math.cos(a)*.55*size;
       }
       const floor = this.floorAt(s.x, s.z, s.y + 0.3 * size);
       if (s.airborne) {

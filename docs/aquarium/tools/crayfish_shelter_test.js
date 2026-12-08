@@ -38,6 +38,8 @@ export async function testCrayShelter() {
   const point = [targetX, targetY + 0.21, z];
   const sense = { x: targetX, y: targetY, z, cy: point[1], r: 0.24, speed: 1, inTank: true, size: 1, soft: 0,
     parts: [{ id: 'body', p: point, r: 0.24 }], pull: 7, mass: 0.85, grippingCray: false };
+  // 現行の住処では岩が刺激を遮る。追跡試験は通路の東側から西向きに開始する。
+  Object.assign(cray,{x:-5.2,z,y:world.surfaceBelow(-5.2,8,z),heading:-Math.PI/2,homeYaw:-Math.PI/2});
   cray.hunger = 1;
   const states = new Set();
   let tug = 0;
