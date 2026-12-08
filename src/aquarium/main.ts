@@ -80,6 +80,7 @@ import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
+import { planPoint } from './ApartmentPlan';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import * as AquaSandMod from './AquaSand';
@@ -1041,7 +1042,8 @@ async function boot() {
     maxR: DIG.rMax,
     sandCap: SAND.maxStore,
     tankBox: { min: [TANK.minX - M, TANK.floorY - M, TANK.minZ - M], max: [TANK.maxX + M, TANK.topY + M, TANK.maxZ + M] },
-    worldBox: { min: [ROOM.minX, ROOM.floorY - 1, ROOM.minZ], max: [ROOM.maxX, ROOM.ceilY, ROOM.maxZ] },
+    // 旧単室の端で保存したデータも検証を通し、復元時に足場を調べる。
+    worldBox: { min: [Math.min(-80, ROOM.minX), ROOM.minY - 1, Math.min(-42, ROOM.minZ)], max: [Math.max(80, ROOM.maxX), Math.max(48, ROOM.ceilY), Math.max(80, ROOM.maxZ)] },
   };
   loading.textContent = '保存データを読み込んでいます…';
   const store = await storeP;
@@ -1120,7 +1122,8 @@ async function boot() {
       const S = world.stand.lid;
       if (P.x > S.min[0] - 0.3 && P.x < S.max[0] + 0.3 && P.z > S.min[2] - 0.3 && P.z < S.max[2] + 0.3 && P.y > S.min[1] - crab.radius && P.y < S.max[1] + 0.02) P.y = S.max[1] + 0.02;
     }
-    if (world.contactSolid(P.x, P.y + crab.radius, P.z) > crab.radius * 0.5) {
+    const inHome = P.x >= ROOM.minX && P.x <= ROOM.maxX && P.z >= ROOM.minZ && P.z <= ROOM.maxZ && P.y <= ROOM.ceilY;
+    if (inHome && world.contactSolid(P.x, P.y + crab.radius, P.z) > crab.radius * 0.5) {
       crab.teleport(P.x, P.z, P.y);
       crab.heading = P.heading;
     } else {
@@ -2958,6 +2961,10 @@ async function boot() {
     btn(qt, 'エアストーンの前へ', equipTest(() => tp(air.stone.p[0] + 0.4, air.stone.p[2] + 1.6, TANK.waterY)));
     btn(qt, '袋の前へ', equipTest(() => tp(equip.bag.px - BAG.W / 2, equip.bag.pz + BAG.D / 2 + 0.6, CABINET.floorTop + 0.5)));
     btn(qt, '開いた扉の前へ', equipTest(() => tp(world.stand.doorway.x1 - 2, CABINET.maxZ + 3.2, ROOM.floorY + 0.5)));
+    btn(qt, '住戸の廊下へ', equipTest(() => {
+      const [x,y,z] = planPoint(4.15, .2, 4);
+      tp(x, z, y);
+    }));
     for (const n of [0, 2, 3, 5]) btn(qt, `脱皮 ${n} 回の大きさ`, equipTest(() => setMolts(n)));
   };
   const equipTabTick = () => {

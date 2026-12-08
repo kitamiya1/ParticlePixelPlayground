@@ -262,7 +262,7 @@ export const PIPE_BASE: Record<string, { pts: V3[]; inner: number; label: string
  * 物の見た目の三角形の範囲（AquariumBuild・AquariumStandBuild が組み立て時に書く）。
  * mesh = どのメッシュか、i0 / n = 頂点番号の配列の開始位置と数。エディターがこの範囲を隠し・移した影を描く
  */
-export type FieldMeshKind = 'rocks' | 'woods' | 'stand' | 'outer' | `body:${string}`;
+export type FieldMeshKind = 'rocks' | 'woods' | 'stand' | 'outer' | 'room' | `body:${string}`;
 export const FIELD_RANGES = new Map<string, { mesh: FieldMeshKind; i0: number; n: number }[]>();
 
 export function recordRange(id: string | undefined, mesh: FieldMeshKind, i0: number, i1: number) {

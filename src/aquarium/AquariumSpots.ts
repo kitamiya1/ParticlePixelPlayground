@@ -107,7 +107,7 @@ export function buildSpots(world: AquariumWorld): { spots: Spot[]; finds: Find[]
     { id: 'pumpRoom', parent: 'sump', name: 'ポンプ室', kind: 'area', desc: '水位がいちばん低い部屋。ポンプが水を水槽へ送り返している', ...chBox('pump'), shape: 'box' },
     { id: 'standInside', name: '水槽台の内側', kind: 'area', desc: '水槽を支える台の中。濾過槽と配管が収まっている', c: [0, (C.floorTop + C.maxY) / 2, 0], r: [C.maxX - C.wall, (C.maxY - C.floorTop) / 2, C.maxZ - C.wall], shape: 'box' },
     { id: 'outside', name: '水槽の外', kind: 'area', desc: '水槽台の扉の前。見上げると巨大な水槽がそびえている', c: [0, ROOM.floorY + 2.5, C.maxZ + 4.6], r: [C.maxX + 2, 2.6, 4.6], shape: 'box' },
-    { id: 'roomFloor', name: '部屋の床', kind: 'area', desc: 'カニにとっては果てしなく広い床。家具が山のように見える', c: [0, ROOM.floorY + 3.5, (ROOM.minZ + ROOM.maxZ) / 2], r: [(ROOM.maxX - ROOM.minX) / 2, 3.6, (ROOM.maxZ - ROOM.minZ) / 2], shape: 'box' },
+    { id: 'roomFloor', name: '部屋の床', kind: 'area', desc: 'カニにとっては果てしなく広い床。家具が山のように見える', c: [(ROOM.minX + ROOM.maxX) / 2, ROOM.floorY + 3.5, (ROOM.minZ + ROOM.maxZ) / 2], r: [(ROOM.maxX - ROOM.minX) / 2, 3.6, (ROOM.maxZ - ROOM.minZ) / 2], shape: 'box' },
     // 見晴らし：ろ材かごの上（濾過槽の部屋を見渡す）・扉の前の床から水槽を見上げる
     { id: 'basketTop', parent: 'sump', name: 'ろ材かごの上', kind: 'area', desc: '水面から顔を出したかごの上。濾過槽の部屋がずらりと見渡せる', c: [(b4.min[0] + b4.max[0]) / 2, b4.max[1] + 0.35, (b4.min[2] + b4.max[2]) / 2], r: [(b4.max[0] - b4.min[0]) / 2 + 0.1, 0.45, (b4.max[2] - b4.min[2]) / 2 + 0.1], shape: 'box', vista: { yaw: Math.PI / 2 - 0.25, pitch: 0.42, zoom: 5.4 } },
     { id: 'lookUp', name: '水槽を見上げる床', kind: 'area', desc: '床から見上げると、水槽はまるで空に浮かぶ湖', c: [-3, ROOM.floorY + 0.6, C.maxZ + 27], r: [7, 1.2, 4], shape: 'box', vista: { yaw: 0.12, pitch: 0.06, zoom: 2.6, aim: [-3, 6, 4], fov: 70 } },

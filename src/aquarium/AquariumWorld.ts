@@ -781,7 +781,7 @@ export class AquariumWorld {
   }
 
   sandSurfaceBelow(x: number, y: number, z: number): number {
-    return Math.max(ROOM.floorY, this.sandTop(x, y, z, ROOM.floorY));
+    return Math.max(ROOM.minY, this.sandTop(x, y, z, ROOM.minY));
   }
 
   contactNormal(x: number, y: number, z: number, bodyReach = 0): [number, number, number] {
@@ -976,7 +976,7 @@ export class AquariumWorld {
       const d = this.contactSolid(x, py, z);
       if (d < 0.01) return py;
       py -= Math.max(d * 0.9, 0.015);
-      if (py < ROOM.floorY) return ROOM.floorY;
+      if (py < ROOM.minY) return ROOM.minY;
     }
     return py;
   }

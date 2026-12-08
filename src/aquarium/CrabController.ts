@@ -1524,7 +1524,7 @@ export class CrabController {
     // 部屋の外へは出ない（ガラス・水槽台・濾過槽の壁は contactSolid の当たり判定で止まる）
     px = clamp(px, ROOM.minX + this.radius, ROOM.maxX - this.radius);
     pz = clamp(pz, ROOM.minZ + this.radius, ROOM.maxZ - this.radius);
-    py = clamp(py, ROOM.floorY + this.radius, ROOM.ceilY - this.radius);
+    py = clamp(py, ROOM.minY + this.radius, ROOM.ceilY - this.radius);
     this.region = w.regionAt(px, py, pz);
     // 移動の診断：入力の向きへ進むはずの量と進んだ量（STUCK_DIAG。update が進めない状態の続きを数える）
     if (want > 0) {

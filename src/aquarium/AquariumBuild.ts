@@ -16,11 +16,12 @@ import type { SplatPointSet } from '../render/shared/PointSet';
 import { sampleSdfSurface, sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual/sdf/sdf';
 import type { Find } from './AquariumSpots';
 import { LAMP_DIR, TANK, type AquariumWorld } from './AquariumWorld';
-import { buildStandMeshes, SLEEVE_PAD } from './AquariumStandBuild';
+import { rampPlane } from './ApartmentField';
+import { flatBox, buildStandMeshes, SLEEVE_PAD } from './AquariumStandBuild';
 import { DIG, type DigView } from './AquariumDig';
 import { crabParts } from './crabModel';
 import { PROP_KIND, type PropKind } from './AquaGrab';
-import { recordRange } from './AquaField';
+import { mapPoint, recordRange } from './AquaField';
 import { meanEdge } from './AquaScale';
 
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
@@ -106,6 +107,9 @@ export interface AquariumMeshes {
   fieldBodies: Map<string, TriMesh>;
   frame: TriMesh;
   room: TriMesh;
+  roomFar: TriMesh;
+  roomGroups: MeshGroups;
+  roomFarGroups: MeshGroups;
   /** 水槽台・濾過槽の中身・底板と天板・部屋の家具（AquariumStandBuild） */
   stand: TriMesh;
   /** 水槽台の外側の面（箱庭カメラで透かす） */
@@ -637,15 +641,47 @@ function buildFrame(): TriMesh {
   return mb.finish();
 }
 
-/** 部屋（内向きの箱）：床・壁・天井。水槽の外の背景で、ガラス越しの奥行きの基準になる */
-function buildRoom(): TriMesh {
-  const mb = new MeshBuilder();
-  // 薄暗い部屋（照明の当たる水槽が浮き立つよう、パレットにある暗い色そのまま）
-  const floor = hex('#452e22'), wall = hex('#5c4f47'), wallBack = hex('#3a3230'), ceil = hex('#5c4f47');
-  addBox(mb, -80, -12, -42, 80, 48, 80, (f) => (f === 'bottom' ? floor : f === 'top' ? ceil : f === 'back' ? wallBack : wall), 0.7, false);
-  // 床の板目（細い帯）
-  for (let i = -8; i <= 8; i++) addBox(mb, i * 10 - 0.08, -11.99, -42, i * 10 + 0.08, -11.97, 80, () => hex('#2a1d17'), 0.7);
-  return mb.finish();
+/** 実寸の部品を編集後の座標へ配置する。遠景でも壁・開口・家具の足元の形状は残す。 */
+function buildRoom(world: AquariumWorld, far: boolean) {
+  const mb = new MeshBuilder(), groups: MeshGroups = [];
+  for (const s of world.stand.apartment.shapes) {
+    const local = new MeshBuilder(), first = mb.indexCount;
+    for (const p of s.pieces) {
+      if (far && p.detail) continue;
+      const color = hex(p.color);
+      const plane = rampPlane(p);
+      if (!plane) {
+        flatBox(local, p.box, () => color, 0.75);
+        continue;
+      }
+      const part = new MeshBuilder();
+      flatBox(part, p.box, () => color, 0.75);
+      const wedge = part.finish(), offset = local.vertexCount;
+      const { min, max } = p.box, { axis, slope } = plane;
+      for (let k = 0; k < wedge.pos.length; k += 3) {
+        const x = wedge.pos[k], z = wedge.pos[k + 2];
+        const y = wedge.pos[k + 1] > (min[1]+max[1])/2 ? min[1]+slope*((axis === 0 ? x : z) - plane.base) : min[1];
+        const top = wedge.nrm[k + 1] > 0;
+        local.vertex(x, y, z, top && axis===0 ? -slope : wedge.nrm[k], wedge.nrm[k + 1], top && axis===2 ? -slope : wedge.nrm[k + 2],
+          wedge.col[k], wedge.col[k + 1], wedge.col[k + 2], 0.75, 0.15);
+      }
+      for (let k = 0; k < wedge.index.length; k += 3) local.triByNormals(offset+wedge.index[k], offset+wedge.index[k + 1], offset+wedge.index[k + 2]);
+    }
+    const tri = local.finish(), base = mb.vertexCount, m = s.matrix;
+    const norm2 = (i: number) => m[i]**2 + m[i+4]**2 + m[i+8]**2 || 1;
+    const sx2 = norm2(0), sy2 = norm2(1), sz2 = norm2(2);
+    for (let k = 0; k < tri.pos.length; k += 3) {
+      const v = mapPoint(m, tri.pos[k], tri.pos[k + 1], tri.pos[k + 2]);
+      // 法線を逆転置で変換し、vertex で正規化する。
+      const x = tri.nrm[k]/sx2, y = tri.nrm[k + 1]/sy2, z = tri.nrm[k + 2]/sz2;
+      mb.vertex(...v, m[0]*x+m[1]*y+m[2]*z, m[4]*x+m[5]*y+m[6]*z, m[8]*x+m[9]*y+m[10]*z,
+        tri.col[k], tri.col[k + 1], tri.col[k + 2], 0.75, 0.15);
+    }
+    for (let k = 0; k < tri.index.length; k += 3) mb.triByNormals(base+tri.index[k], base+tri.index[k + 1], base+tri.index[k + 2]);
+    groups.push({ i0: first, n: mb.indexCount-first });
+    if (!far) recordRange(s.fid, 'room', first, mb.indexCount);
+  }
+  return { mesh: mb.finish(), groups };
 }
 
 export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMeshes; light: LightGrid; ms: Record<string, number> } {
@@ -678,10 +714,10 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   // （粗い段は起動の後に作る：buildMeshLods）
   const lods = { rocks: [{ mesh: rocks, groups: rockG, detail: meanEdge(rocks) }], woods: [{ mesh: woods, groups: woodG, detail: meanEdge(woods) }] };
   const frame = buildFrame();
-  const room = buildRoom();
+  const room = buildRoom(world, false), roomFar = buildRoom(world, true);
   const st = buildStandMeshes(world);
   lap('frame');
-  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, fieldBodies, frame, room, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
+  return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, fieldBodies, frame, room: room.mesh, roomFar: roomFar.mesh, roomGroups: room.groups, roomFarGroups: roomFar.groups, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
 }
 
 /** カニ：部位の SDF をボーンごとに三角形にする（頂点はボーンのローカル座標） */
