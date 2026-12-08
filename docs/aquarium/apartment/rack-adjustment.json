@@ -1,0 +1,22 @@
+{
+  "format": "aqua-field",
+  "version": 1,
+  "objects": {
+    "home:fishRack": {
+      "t": [
+        2.32,
+        0,
+        0
+      ],
+      "s": [
+        1.05,
+        1,
+        1
+      ]
+    }
+  },
+  "clones": [],
+  "pipes": {},
+  "equip": {},
+  "note": "小型水槽ラックを右へ100 mm移動し、幅を5%広げる例"
+}

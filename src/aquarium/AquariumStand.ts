@@ -10,7 +10,9 @@
 // 見た目は AquariumStandBuild（三角形）と AquariumPlumbingFx（透明な管・水面・水流）が、この定義から作る。
 
 import { clamp } from '../core/math';
-import { TANK } from './aquaConst';
+import { ApartmentField, HOME_BOUNDS } from './ApartmentField';
+export { sdBox } from './aquaConst';
+import { TANK, sdBox } from './aquaConst';
 import { applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
 import { buildFieldProps, type FieldPropInst } from './AquaFieldProps';
 
@@ -54,8 +56,8 @@ export const CABINET = {
   railY: -1.4,
 } as const;
 
-/** 部屋（内向きの箱。床の高さ = 水槽台の下端） */
-export const ROOM = { minX: -80, maxX: 80, minZ: -42, maxZ: 80, floorY: -12, ceilY: 48 } as const;
+/** 住戸・ベランダの探索範囲。LDKの床は既存の水槽台下端に合わせる。 */
+export const ROOM = HOME_BOUNDS;
 
 export interface Chamber {
   id: 'drop' | 'sponge' | 'media' | 'pump';
@@ -202,15 +204,6 @@ function standCat(name: string, look: PartLook): string {
 
 export function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box {
   return { min: [x0, y0, z0], max: [x1, y1, z1] };
-}
-
-/** 箱までの符号付き距離 */
-export function sdBox(x: number, y: number, z: number, b: Box): number {
-  const qx = Math.abs(x - (b.min[0] + b.max[0]) * 0.5) - (b.max[0] - b.min[0]) * 0.5;
-  const qy = Math.abs(y - (b.min[1] + b.max[1]) * 0.5) - (b.max[1] - b.min[1]) * 0.5;
-  const qz = Math.abs(z - (b.min[2] + b.max[2]) * 0.5) - (b.max[2] - b.min[2]) * 0.5;
-  const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
-  return Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, qy, qz), 0);
 }
 
 function sdCyl(x: number, y: number, z: number, c: CylPart): number {
@@ -438,6 +431,7 @@ export class AquaStand {
   /** 給水管の吐き出し口と向き */
   readonly outlet: Vec3;
   readonly outletDir: Vec3;
+  readonly apartment = new ApartmentField();
   /** 不透明な箱（水槽台・濾過槽の中のろ材・ポンプ・段・家具） */
   readonly opaque: BoxPart[] = [];
   readonly cyls: CylPart[] = [];
@@ -811,8 +805,7 @@ export class AquaStand {
 
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
   opaqueSolid(x: number, y: number, z: number): number {
-    let d = y - ROOM.floorY;
-    d = Math.min(d, x - ROOM.minX, ROOM.maxX - x, z - ROOM.minZ, ROOM.maxZ - z, ROOM.ceilY - y);
+    let d = Infinity;
     for (const b of this.opaque) {
       let e = sdBox(x, y, z, b);
       if (e < 0.8 && b.name === 'pump') e = Math.max(e, -this.ret.interior(x, y, z));
@@ -832,7 +825,7 @@ export class AquaStand {
       const e = boxOutside(m.box, x, y, z);
       d = Math.min(d, e > 0.3 ? e : m.sd(x, y, z));
     }
-    return d;
+    return this.apartment.distance(x, y, z, d);
   }
 
   // ---------------- 区画・水・流れ ----------------

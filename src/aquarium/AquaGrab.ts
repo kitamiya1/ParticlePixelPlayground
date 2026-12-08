@@ -930,7 +930,7 @@ export class PropSystem {
       const d = f(py);
       if (d < 0.006) return py;
       py -= Math.max(d * 0.9, 0.01);
-      if (py < ROOM.floorY) return ROOM.floorY;
+      if (py < ROOM.minY) return ROOM.minY;
     }
     return py;
   }
@@ -1458,7 +1458,7 @@ export class PropSystem {
     }
     // 部屋の外へは出ない（水槽の外へ持ち出せないので念のため）
     p[0] = clamp(p[0], ROOM.minX + pr.rb, ROOM.maxX - pr.rb);
-    p[1] = clamp(p[1], ROOM.floorY + pr.rb, Math.min(ROOM.ceilY, TANK.topY + 2) - pr.rb);
+    p[1] = clamp(p[1], ROOM.minY + pr.rb, Math.min(ROOM.ceilY, TANK.topY + 2) - pr.rb);
     p[2] = clamp(p[2], ROOM.minZ + pr.rb, ROOM.maxZ - pr.rb);
   }
 
@@ -1990,13 +1990,13 @@ export class PropSystem {
     if (contactAny) pr.cn.splice(0, 3, 0, 1, 0);
     if (pr.field) {
       p[0] = clamp(p[0], ROOM.minX + 0.02, ROOM.maxX - 0.02);
-      p[1] = clamp(p[1], ROOM.floorY + 0.02, ROOM.ceilY - 0.02);
+      p[1] = clamp(p[1], ROOM.minY + 0.02, ROOM.ceilY - 0.02);
       p[2] = clamp(p[2], ROOM.minZ + 0.02, ROOM.maxZ - 0.02);
       return;
     }
     if (this.dist(p[0], p[1], p[2]) < -pr.rm) this.stats.deep++;
     p[0] = clamp(p[0], ROOM.minX + pr.rb, ROOM.maxX - pr.rb);
-    p[1] = clamp(p[1], ROOM.floorY + pr.rb, Math.min(ROOM.ceilY, TANK.topY + 2) - pr.rb);
+    p[1] = clamp(p[1], ROOM.minY + pr.rb, Math.min(ROOM.ceilY, TANK.topY + 2) - pr.rb);
     p[2] = clamp(p[2], ROOM.minZ + pr.rb, ROOM.maxZ - pr.rb);
   }
 

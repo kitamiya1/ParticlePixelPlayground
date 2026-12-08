@@ -734,7 +734,7 @@ export class AquariumRenderer {
   private readonly fieldBodyMeshes = new Map<string, THREE.Mesh>();
 
   fieldMesh(kind: FieldMeshKind): THREE.Mesh {
-    if (kind === 'rocks' || kind === 'woods' || kind === 'stand' || kind === 'outer') return this.fieldMeshes[kind];
+    if (kind === 'rocks' || kind === 'woods' || kind === 'stand' || kind === 'outer' || kind === 'room') return this.fieldMeshes[kind];
     return this.fieldBodyMeshes.get(kind.slice(5))!;
   }
 
@@ -1085,10 +1085,15 @@ export class AquariumRenderer {
     this.baseGeos = { rocks: geos.get(meshes.rocks)!, woods: geos.get(meshes.woods)! };
     this.baseLods = meshes.lods;
     this.cellSets.push(new MeshCells(this.fieldMeshes.stand, [{ geo: geos.get(meshes.stand)!, detail: 1 }], 12, 12, 'stand'));
+    const roomCells = new MeshCells(this.fieldMeshes.room, [
+      { geo: geos.get(meshes.room)!, groups: meshes.roomGroups, detail: 0 },
+      { geo: triGeometry(meshes.roomFar), groups: meshes.roomFarGroups, detail: 0.42 },
+    ], 32, 64, 'room', 0);
+    for (const mesh of roomCells.group.children) mesh.userData.compareCommon = true;
+    this.cellSets.push(roomCells);
     for (const cs of this.cellSets) this.meshScene.add(cs.group);
-    // 閉じた部屋（buildRoom の内向きの箱。窓・扉の開口は無い）：カメラが中なら外の物は見えない
+    // 開いた建具とベランダを通して見えるので、閉じた箱の遮蔽は登録しない。
     ZONES.length = 0;
-    ZONES.push(new THREE.Box3(new THREE.Vector3(-80, -12, -42), new THREE.Vector3(80, 48, 80)));
     this.crabTri = crab;
     this.crabMesh = new THREE.Mesh(this.acquireGeo(crab), this.meshMaterial(true));
     this.crabMesh.frustumCulled = false;

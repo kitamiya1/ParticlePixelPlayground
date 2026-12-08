@@ -1012,7 +1012,7 @@ export class AquaCamera {
     // 区画の範囲（部屋の壁の内側。濾過槽を追うときは水槽台の中の高さ。水槽を追うときは水槽の縁より少し上まで）
     px = clamp(px, ROOM.minX + 0.5, ROOM.maxX - 0.5);
     pz = clamp(pz, ROOM.minZ + 0.5, ROOM.maxZ - 0.5);
-    py = clamp(py, ROOM.floorY + CAM_HARD, region === 'sump' ? DECK.y0 - 0.3 : region === 'tank' ? TANK.topY + 4 : ROOM.ceilY - 1);
+    py = clamp(py, ROOM.minY + CAM_HARD, region === 'sump' ? DECK.y0 - 0.3 : region === 'tank' ? TANK.topY + 4 : ROOM.ceilY - 1);
 
     // 4. めり込みの安全網：床（上向きの面）なら上へ押し出す。壁なら注視点の側へ戻し、それでも中なら外へ押し出す
     for (let i = 0; i < 4 && !inPassed; i++) {
