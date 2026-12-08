@@ -2752,7 +2752,7 @@ async function boot() {
         },
       }, o, onLine);
     },
-    world, props, life, bottomLife, newts, frogs, worms, buddy, crab, rig, grabs: [grab, grabL], fresh,
+    world, props, life, bottomLife, newts, frogs, worms, buddy, crab, cray: enemy.cf, lineage, rig, grabs: [grab, grabL], fresh,
     addCreature: (cr) => {
       grab.creatures.push(cr);
       grabL.creatures.push(cr);

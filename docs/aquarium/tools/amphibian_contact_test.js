@@ -70,7 +70,14 @@ export async function testAmphibianContact(a = window.__aqua) {
     check(Math.abs(drop.y-y) < .02 && drop.contact.planted, `${species} が下の足場に着地`, drop);
     const moving = animal();
     obstacles = [{ x: .20, y, z: 0, half: [.22,.18,.65] }];
-    check(!fits(moving) && motion.separate(moving) && fits(moving), `${species} が移動してきた物から押し出される`, moving);
+    check(!fits(moving), `${species} の位置に可動物を重ねる`);
+    for (let i = 0; i < 30 && !fits(moving); i++) {
+      const start = [moving.x,moving.y,moving.z];
+      motion.separate(moving,dt);
+      check(Math.hypot(moving.x-start[0],moving.y-start[1],moving.z-start[2]) <= 1.8*dt+1e-6,
+        `${species} の押し出しが一刻みの上限を越えた`);
+    }
+    check(fits(moving), `${species} が移動してきた物から押し出される`, moving);
     runs[species] = { scale: size, slopePitch: onSlope.pitch, detourZ: detour.z, fallDistance: start - drop.y };
   }
   const frozen = a.freeze;

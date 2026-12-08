@@ -33,6 +33,7 @@ function stride(f: AmphibiousBody, side: number, fore: boolean) {
 }
 export const NEWT_CONTACT = {
   clearance: NEWT_BODY.clearance, spheres: newtSpheres, bend, stride,
+  bendReach: NEWT_GAIT.swim + NEWT_GAIT.tailSwim,
   feet: [[.117,-.064,.206],[.136,-.064,-.060]],
 } as const;
 export const NEWT_STATES = { walk: '四足歩行', swim: '遊泳', rise: '呼吸へ浮上', breathe: '水面で呼吸', dive: '潜水', shore: '上陸', enter: '入水', hide: '物陰へ移動', rest: '休息', hunt: '探餌', bite: '食いつき', flee: '逃走' };
@@ -42,6 +43,7 @@ export interface NewtSave {
   state: Mode; timer: number; air: number; tx: number; tz: number; satiated: number;
 }
 export interface Newt extends NewtSave {
+  foodRetry: number;
   contact: AmphibiousContact;
   debug: boolean; size: number; activity: number; marking: number; held: boolean; clock: SimClock;
 }
@@ -86,7 +88,8 @@ export class NewtLife {
     let hash = 2166136261;
     for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
     const f: Newt = { id, debug, get size() { return size * CREATURE_SIZE.newt; }, state, x, y: 0, z, heading, pitch: 0, phase: this.rng() * angle, contact: new AmphibiousContact(),
-      activity: 0, tx: x, tz: z, timer: 4, air: NEWT_TUNE.airTime * (.22 + this.rng() * .56), satiated: 0, marking: mulberry32(hash)(), held: false, clock: new SimClock() };
+      activity: 0, tx: x, tz: z, timer: 4, air: NEWT_TUNE.airTime * (.22 + this.rng() * .56), satiated: 0,
+      foodRetry: 0, marking: mulberry32(hash)(), held: false, clock: new SimClock() };
     if (!(debug ? this.place(f, x, z) : this.motion.recover(f, (px, pz) => this.place(f, px, pz)))) return null;
     if (state === 'shore' || state === 'enter') this.target(f, state);
     this.animals.push(f);
@@ -101,7 +104,9 @@ export class NewtLife {
     const saved = new Map(rows.map(s => [s.id,s]));
     for (const f of this.animals) {
       const s = saved.get(f.id);
-      if (s && this.motion.fits(f, s.x, s.y, s.z, s.heading, s.pitch)) Object.assign(f,s,{contact:new AmphibiousContact()});
+      if (s && this.motion.canRestore(f,s)) {
+        Object.assign(f,s,{activity:0,foodRetry:0,contact:new AmphibiousContact()});
+      }
       else this.motion.recover(f, (x, z) => this.place(f, x, z));
     }
   }
@@ -112,17 +117,18 @@ export class NewtLife {
     }
   }
 
-  private target(f: Newt, state: Mode, plants?: PlantField) {
+  private target(f: Newt, state: Mode, plants?: PlantField, avoid?: number) {
     let best = -Infinity;
     const start = this.rng() * angle;
     const cover = state === 'hide' ? plants?.nearestStem([f.x,f.y,f.z], 1.8) : null;
     if (cover) { f.tx = cover.p[0]; f.tz = cover.p[2]; return; }
+    f.tx = f.x; f.tz = f.z;
     for (let i = 0; i < 8; i++) {
       const a = start + i * angle / 8, d = 1 + this.rng() * .9;
       const x = f.x + Math.sin(a)*d, z = f.z + Math.cos(a)*d;
       if (!this.world.insideTank(x,z,NEWT_BODY.half * f.size)) continue;
       const floor = this.motion.top(x,z);
-      let score = this.rng() * .25;
+      let score = this.rng() * .25 - (avoid === undefined ? 0 : Math.max(0, Math.cos(a-avoid))*2);
       if (state === 'shore' || state === 'enter' || state === 'rise') score += this.motion.routeScore(state, floor, f.y);
       else if (state === 'hide') score -= this.light(x,floor+.08,z) + .3 * Math.min(1, this.world.hardSolid(x,floor+.08,z));
       else score -= .22 * Math.abs(floor - f.y);
@@ -142,6 +148,7 @@ export class NewtLife {
       f.air = wet ? f.air - t : NEWT_TUNE.airTime * .8;
       f.timer -= t;
       f.satiated = Math.max(0, f.satiated - t);
+      f.foodRetry = Math.max(0, f.foodRetry - t);
       const breathing = nextBreathingPhase(f.state, f.y, f.air, f.timer);
       if ((threat.speed ?? 0) > .24 && dist < .92 && f.state !== 'flee') {
         f.state = 'flee'; f.timer = 1;
@@ -163,7 +170,7 @@ export class NewtLife {
       }
       // Food is selected from the live lists so two newts cannot take the same bite.
       let prey: Critter | undefined, pellet: Prop | undefined;
-      if (f.satiated === 0 && wet && ['walk','swim','hide','rest','hunt','bite'].includes(f.state)) {
+      if (f.satiated === 0 && !f.foodRetry && wet && ['walk','swim','hide','rest','hunt','bite'].includes(f.state)) {
         let nearest = 1.15 * f.size;
         const consider = (x: number,y: number,z: number) => {
           const d = Math.hypot(f.x-x,f.y-y,f.z-z);
@@ -189,8 +196,7 @@ export class NewtLife {
         : state === 'rise' || state === 'dive' ? .27 : state === 'swim' || state === 'hunt' ? NEWT_TUNE.swimSpeed : NEWT_TUNE.walkSpeed * (lamp ? 1 : 1.55);
       f.activity = state === 'rest' || state === 'breathe' ? .035 : swimY !== undefined && (!grounded || state !== 'hunt') ? .95 : -.76;
       f.phase = (f.phase + t * (speed ? 3.2 + speed*7 : .9)) % angle;
-      this.motion.separate(f);
-      const moved = this.motion.move(f,t,f.tx,f.tz,speed,swimY,state === 'breathe' ? .32 : undefined);
+      this.motion.move(f,t,f.tx,f.tz,speed,swimY,state === 'breathe' ? .32 : undefined);
       if (state === 'bite' && (pellet || prey)) {
         const jaw = NEWT_BODY.half * f.size * .84;
         const mx = f.x + Math.sin(f.heading)*jaw*Math.cos(f.pitch), mz = f.z + Math.cos(f.heading)*jaw*Math.cos(f.pitch);
@@ -202,10 +208,17 @@ export class NewtLife {
         }
       } else if ((state === 'shore' && f.y > TANK.waterY + .07) || (state === 'enter' && f.y < TANK.waterY - .12) || (state === 'dive' && grounded) || (state === 'swim' && !wet)) {
         f.state = 'walk'; f.timer = 2;
-      } else if ((!moved || Math.hypot(f.tx-f.x,f.tz-f.z) < .08) && speed && f.timer > .6 && state !== 'rise' && state !== 'dive') {
+      } else if (Math.hypot(f.tx-f.x,f.tz-f.z) < .08 && speed && f.timer > .6 && state !== 'rise' && state !== 'dive') {
         f.timer = .55;
-      } else if (state === 'rise' && (f.timer <= 0 || (!moved && f.timer > 2))) {
+      } else if (state === 'rise' && f.timer <= 0) {
         this.target(f,'rise'); f.timer = 1.8;
+      }
+      const moving = f.state !== 'rest' && f.state !== 'breathe';
+      if (f.contact.recovery.watch(f,t,moving,.045*f.size,state === 'rise' || state === 'dive')) {
+        const avoid = Math.atan2(f.tx-f.x,f.tz-f.z);
+        if (state === 'hunt' || state === 'bite') { f.foodRetry = 4; f.state = wet ? 'swim' : 'walk'; }
+        this.target(f,f.state,undefined,avoid);
+        f.timer = Math.max(f.timer,2);
       }
     }
     this.saveTime += dt;

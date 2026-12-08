@@ -33,6 +33,7 @@ import { stir } from './AquaStir';
 import { TANK } from './aquaConst';
 import { CRAY_ABD, CRAY_LEGS, crayLegRest } from './crayfishModel';
 import { baseCreatureSize } from './AquaCreatureSize';
+import { easeOut, MovementRecovery } from './CreatureMotion';
 import { LEG_IDS, LIMB_LABEL, LIMB_TUNE, Limbs, legOf, type LimbId } from './AquaLimbs';
 
 // ---------------- 調整値 ----------------
@@ -210,7 +211,8 @@ export class Crayfish {
   private strokeHeading = 0;
   private testSwim = false;
   private readonly flow: Flow = { vx: 0, vy: 0, vz: 0, k: 0, ride: false };
-  private stuckT = 0;
+  readonly recovery = new MovementRecovery();
+  private walked = false;
   private side = 1;
   /** 引っ張られた・押された外からの力（N。カニのハサミ・体の押し合い。毎フレーム 0 へ） */
   readonly extF: V3 = [0, 0, 0];
@@ -512,8 +514,12 @@ export class Crayfish {
     if (d < 1e-3) return true;
     const step = Math.min(speed * this.limbs.mul.speed * dt, d);
     const base = Math.atan2(dx, dz);
+    const recovery = this.recovery;
+    this.walked = true;
+    recovery.tickDetour(this,dt,.18*this.s);
+    const aim = recovery.detourFor > 0 && !back ? recovery.detourHeading : base;
     for (const off of [0, this.side * 0.5, -this.side * 0.5, this.side * 1.0, -this.side * 1.0, this.side * 1.5, -this.side * 1.5]) {
-      const a = base + off;
+      const a = aim + off;
       const nx = this.x + Math.sin(a) * step, nz = this.z + Math.cos(a) * step;
       const fy = this.canStep(nx, nz, step, land);
       if (fy === null) continue;
@@ -525,8 +531,11 @@ export class Crayfish {
       if (!back) this.face(Math.sin(a), Math.cos(a), dt);
       this.speed = step / Math.max(1e-4, dt);
       this.phase += (step / (0.18 * this.s)) * (back ? -1 : 1);
+      recovery.watch(this,dt,true,.06*this.s);
       return true;
     }
+    recovery.contact(this.x+Math.sin(aim)*step,this.y+this.clearR,this.z+Math.cos(aim)*step);
+    if (recovery.watch(this,dt,true,.06*this.s,false,.55) && !back && recovery.detourFor===0) recovery.detour(this,base,1.1);
     this.speed = 0;
     return false;
   }
@@ -562,7 +571,13 @@ export class Crayfish {
       this.vy = 0;
       this.y += (fy - this.y) * (1 - Math.exp(-dt * 18));
     }
-    if (w.contactSolid(this.x, this.y + this.clearR, this.z) < this.clearR * 0.5) this.y = surface.call(w, this.x, this.y + 1.5 * s, this.z);
+    const cy = this.y+this.clearR, gap = w.contactSolid(this.x,cy,this.z)-this.clearR*.5;
+    this.recovery.separating = gap<0;
+    if (gap<0) {
+      this.recovery.contact(this.x,cy,this.z);
+      easeOut(this,gap,dt*1.4,w.contactNormal(this.x,cy,this.z),
+        (x,y,z) => w.contactSolid(x,y+this.clearR,z)-this.clearR*.5);
+    }
     // 坂：頭と尾の下の床の高さから
     const ch = Math.sin(this.heading), cz = Math.cos(this.heading), L = 0.3 * s;
     const fa = surface.call(w, this.x + ch * L, this.y + 0.4 * s, this.z + cz * L), fb = surface.call(w, this.x - ch * L, this.y + 0.4 * s, this.z - cz * L);
@@ -792,6 +807,7 @@ export class Crayfish {
     this.holdSum = Math.max(0, this.holdSum - dt * 0.15);
     this.pain = Math.max(0, this.pain - dt * 0.6);
     this.speed = 0;
+    this.walked = false;
     // 知覚（0.12 秒ごと）
     this.senseT -= dt;
     if (this.senseT <= 0) {
@@ -840,11 +856,10 @@ export class Crayfish {
         const forage = st === 'forage';
         // 餌探し：歩いては止まり、ハサミで底をつまんで口へ運ぶ
         const pause = forage && Math.sin(this.stateT * 1.3) > 0.35;
-        const moved = pause ? true : this.walk(this.tx, this.tz, T.walk * s * (forage ? 0.6 : 1), dt);
+        if (!pause) this.walk(this.tx, this.tz, T.walk * s * (forage ? 0.6 : 1), dt);
         if (forage) this.hunger = Math.max(0, this.hunger - dt * (pause ? 0.012 : 0.003));
-        if (!moved) this.stuckT += dt;
-        if (Math.hypot(this.tx - this.x, this.tz - this.z) < 0.15 || this.stuckT > 1.2) {
-          this.stuckT = 0;
+        if (Math.hypot(this.tx - this.x, this.tz - this.z) < 0.15 || this.recovery.blockedFor > 1.4) {
+          this.recovery.watch(this,dt,false,0);
           if (this.stateT > (forage ? 22 : 14)) this.setState('home');
           else this.pickRoam(T.territory * (forage ? 0.8 : 0.95));
         }
@@ -852,10 +867,9 @@ export class Crayfish {
       }
       case 'home': {
         if (this.sees && this.cooldown <= 0 && this.reacts(c, dist, inTerr, afraid)) break;
-        const moved = this.walk(this.home[0], this.home[2], T.walk * s, dt, false, this.y > this.swimCeiling);
-        if (!moved) this.stuckT += dt;
-        if (meHome < 0.2 || this.stuckT > 3) {
-          this.stuckT = 0;
+        this.walk(this.home[0], this.home[2], T.walk * s, dt, false, this.y > this.swimCeiling);
+        if (meHome < 0.2 || this.recovery.blockedFor > 3) {
+          this.recovery.watch(this,dt,false,0);
           this.setState(this.claws.some((k) => k.carry) ? 'eat' : 'rest');
         }
         break;
@@ -924,12 +938,10 @@ export class Crayfish {
           break;
         }
         if (!near) {
-          const moved = this.walk(tx, tz, (st === 'approach' ? T.walk * 1.4 : T.chase) * s, dt);
-          if (!moved) this.stuckT += dt;
-          else this.stuckT = Math.max(0, this.stuckT - dt);
+          this.walk(tx, tz, (st === 'approach' ? T.walk * 1.4 : T.chase) * s, dt);
           // 狭い所へ入られた：追えない
-          if (this.stuckT > 1.5) {
-            this.stuckT = 0;
+          if (this.recovery.blockedFor > 1.5) {
+            this.recovery.watch(this,dt,false,0);
             this.stats.lost++;
             this.setState('lost');
             break;
@@ -1018,6 +1030,7 @@ export class Crayfish {
       this.settle(dt, land);
     }
     if (!this.swimming) this.curl *= Math.exp(-dt * 14);
+    if (!this.walked) this.recovery.watch(this,dt,false,0);
     this.updateClaws(dt, c);
   }
 
@@ -1052,12 +1065,10 @@ export class Crayfish {
       return true;
     }
     if (st !== 'home' && st !== 'patrol' && st !== 'forage') this.setState('forage');
-    const moved = this.walk(m[0], m[1], CRAY_TUNE.walk * this.s, dt);
-    if (!moved) this.stuckT += dt;
-    else this.stuckT = Math.max(0, this.stuckT - dt);
+    this.walk(m[0], m[1], CRAY_TUNE.walk * this.s, dt);
     // 行けない（岩・段の向こう）：あきらめる
-    if (this.stuckT > 3) {
-      this.stuckT = 0;
+    if (this.recovery.blockedFor > 3) {
+      this.recovery.watch(this,dt,false,0);
       this.meal = null;
     }
     return true;
