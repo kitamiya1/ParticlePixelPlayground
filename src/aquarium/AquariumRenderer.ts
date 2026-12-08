@@ -32,9 +32,10 @@ import { STROKE_TUNE } from './FrogStroke';
 import { SWIM_WAVE_SLOTS, type SwimmerSurfaceEvent } from './SwimmerSurface';
 import { frogSkin } from './frogModel';
 import { FROG_BODY, type Frog, type FrogLife } from './AquaFrog';
+import { gripRoll } from './AmphibiousMotion';
 import type { Newt } from './AquaNewt';
 import { newtSkin } from './newtModel';
-import { NEWT_BODY, type NewtLife } from './AquaNewt';
+import { NEWT_BODY, NEWT_GAIT, type NewtLife } from './AquaNewt';
 import { bottomSkin } from './bottomFishModel';
 import type { AquaLife } from './AquaLife';
 import type { BuddySystem } from './AquaBuddy';
@@ -358,6 +359,10 @@ attribute vec2 aMisc;
 attribute vec2 iAnim;
 #if defined(NEWT) || defined(FROG)
 attribute float iMarking;
+attribute vec4 iFootY;
+float footY(float side, bool fore) {
+  return fore ? (side < 0.0 ? iFootY.x : iFootY.y) : (side < 0.0 ? iFootY.z : iFootY.w);
+}
 #endif
 #ifdef BOTTOM_FISH
 uniform vec3 uBody;
@@ -419,6 +424,9 @@ void frogLimb(inout vec3 p,inout vec3 n,float group,float weight) {
 void main() {
   vec3 p = position, n = normal;
   float tail = aMisc.y;
+#if defined(NEWT) || defined(FROG)
+  float footOffset = 0.0;
+#endif
 #ifdef BUDDY
   // 節の間の伸び：頭・胸（z > 0.10）は伸びの分だけ前へ。腹の 6 節は節ごとに固いまま、継ぎ目（各節の後ろ 30%）だけが伸びる
   // （体の一部だけが引き伸ばされない。節が離れて見える）
@@ -437,6 +445,13 @@ void main() {
   vAxis = normalize(mat3(modelMatrix)*mat3(instanceMatrix)*vec3(0.,0.,1.));
   if(abs(aMisc.x-.65)<.02 || abs(aMisc.x-.55)<.02 || abs(aMisc.x-.35)<.02) {
     frogLimb(p,n,aMisc.x,aMisc.y);
+    bool fore = aMisc.x < .5;
+    float side = sign(position.x);
+    footOffset = aMisc.y * footY(side, fore);
+    if (iAnim.y < -.5 && iAnim.y > -1.5) {
+      float gait = iAnim.x * 2.0 + (side * (fore ? 1.0 : -1.0) > 0.0 ? 0.0 : 3.14159);
+      footOffset += aMisc.y * max(0.0, cos(gait)) * .034;
+    }
   } else if(abs(aMisc.x-.8)<.02) {
     float vocal = iAnim.y < -1.5 && iAnim.y > -2.5 ? sin(.5*iAnim.x)*(.90+.10*cos(5.*iAnim.x)) : 0.;
     float throat = .0035*(1.+sin(iAnim.x)) + .047*max(0.,vocal);
@@ -455,18 +470,19 @@ void main() {
   vSkin = aMisc.x > 0.9 ? 1.0 : (limb ? 0.65 : 0.0);
   vFin = vec3(0.0);
   float swim = max(iAnim.y, 0.0), walk = max(-iAnim.y, 0.0);
-  float weight = clamp((0.76 - vBody.z) / 1.76, 0.0, 1.0);
-  float wave = iAnim.x + vBody.z * 4.0;
-  float amp = weight * (0.018 * walk + (0.018 + 0.093 * weight) * swim);
+  float weight = clamp((${NEWT_GAIT.tailStart} - vBody.z) / ${NEWT_GAIT.tailSpan}, 0.0, 1.0);
+  float wave = iAnim.x + vBody.z * ${NEWT_GAIT.wave.toFixed(1)};
+  float amp = weight * (${NEWT_GAIT.walk} * walk + (${NEWT_GAIT.swim} + ${NEWT_GAIT.tailSwim} * weight) * swim);
   p.x += amp * sin(wave);
   float bend = amp * cos(wave) * 4.0 / uBody.z;
   n.z -= bend * n.x;
   vAxis = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(bend,0.0,1.0));
   if (limb) {
     float gait = iAnim.x + (sign(position.x) * (aMisc.x < 0.5 ? 1.0 : -1.0) > 0.0 ? 0.0 : 3.14159);
-    p.z += aMisc.y * (0.055 * sin(gait) * walk - 0.073 * swim);
+    p.z += aMisc.y * (${NEWT_GAIT.stride} * sin(gait) * walk - 0.073 * swim);
     p.y += aMisc.y * (max(0.0,cos(gait)) * 0.035 * walk + 0.029 * swim);
     p.x -= sign(position.x) * aMisc.y * 0.040 * swim;
+    footOffset = aMisc.y * footY(sign(position.x), aMisc.x < .5);
   }
 #elif defined(BOTTOM_FISH)
   vBody = position / uBody;
@@ -542,6 +558,9 @@ void main() {
   }
 #endif
   vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+#if defined(NEWT) || defined(FROG)
+  wp.y += footOffset * length(instanceMatrix[1].xyz);
+#endif
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   vColor = aColor;
@@ -1314,6 +1333,8 @@ export class AquariumRenderer {
     const capacity = natural + DEBUG_EXTRA;
     const mesh = this.creatureMesh(base, capacity, false, { BOTTOM_FISH: '', [species]: '' });
     mesh.geometry.setAttribute('iMarking', new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1));
+    mesh.geometry.setAttribute('iFootY',
+      new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage));
     if(species==='FROG') mesh.geometry.setAttribute('iFrogPose',
       new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage));
     const mat = mesh.material as THREE.ShaderMaterial;
@@ -1443,24 +1464,27 @@ export class AquariumRenderer {
     return count;
   }
 
-  private updateAmphibians<T extends Pick<Newt,'x'|'y'|'z'|'pitch'|'heading'|'held'|'phase'|'size'|'activity'|'marking'>>(
+  private updateAmphibians<T extends Pick<Newt,'x'|'y'|'z'|'pitch'|'heading'|'held'|'phase'|'size'|'activity'|'marking'|'contact'>>(
     life: { animals: T[]; active(f:T): boolean }, mesh: THREE.InstancedMesh,
     pose?: (f:T,index:number)=>void) {
     const markings = mesh.geometry.getAttribute('iMarking') as THREE.InstancedBufferAttribute;
     const gait = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
+    const feet = mesh.geometry.getAttribute('iFootY') as THREE.InstancedBufferAttribute;
     let drawn = 0;
     for (const f of life.animals) {
       if (!life.active(f)) continue;
       if(pose) pose(f,drawn);
       else {
-        this.e4.set(-f.pitch, f.heading, f.held ? Math.sin(f.phase) * .48 : 0, 'YXZ');
+        this.e4.set(-f.pitch, f.heading, gripRoll(f), 'YXZ');
         this.m4.compose(this.v4.set(f.x,f.y,f.z), this.q4.setFromEuler(this.e4), this.s4.setScalar(f.size));
       }
       mesh.setMatrixAt(drawn,this.m4);
+      if (f.contact.planted && !f.held) feet.setXYZW(drawn, ...f.contact.feet);
+      else feet.setXYZW(drawn, 0, 0, 0, 0);
       markings.setX(drawn,f.marking); gait.setXY(drawn++,f.phase,f.activity);
     }
     mesh.count = drawn;
-    mesh.instanceMatrix.needsUpdate = markings.needsUpdate = gait.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = markings.needsUpdate = gait.needsUpdate = feet.needsUpdate = true;
   }
 
   private updateFrogs(dt:number,time:number) {
@@ -1473,23 +1497,23 @@ export class AquariumRenderer {
           reach:f.reach,trail:f.trail,afloat:f.afloat};
         this.frogDraw.set(f,d);
       }
-      const position=f.held?1:follow;
+      const planted=f.contact.planted && !f.held, position=f.held || planted?1:follow;
       d.x+=(f.x-d.x)*position; d.y+=(f.y-d.y)*position; d.z+=(f.z-d.z)*position;
-      d.heading+=Math.atan2(Math.sin(f.heading-d.heading),Math.cos(f.heading-d.heading))*follow;
-      const pitch=f.pitch*(1-f.afloat)+(.18*STROKE_TUNE.floatPose)*f.afloat;
-      d.pitch+=(pitch-.24*f.plunge-d.pitch)*follow;
+      d.heading+=Math.atan2(Math.sin(f.heading-d.heading),Math.cos(f.heading-d.heading))*position;
+      d.pitch+=(f.pitch-d.pitch)*position;
       d.relax+=((f.held?.3:f.relax*STROKE_TUNE.floatPose)-d.relax)*joint;
       d.extend+=((f.held?.48+.45*Math.sin(f.phase):f.extend)-d.extend)*joint;
       d.reach+=(f.reach-d.reach)*joint; d.trail+=(f.trail-d.trail)*joint;
       d.afloat+=((f.held?0:f.afloat)-d.afloat)*joint;
       // Same two long waves as waterDetail.waveGrad. The body follows the swell while the nostrils stay clear.
       const w1=(.9*d.x+.4*d.z)*1.3+time*1.1, w2=(-.5*d.x+.8*d.z)*2.1+time*1.6;
-      const wave=d.afloat*STROKE_TUNE.bob*Math.min(1.5,this.uniforms.uWaveAmp.value);
+      const wave=planted || f.held ? 0 : d.afloat*STROKE_TUNE.bob*Math.min(1.5,this.uniforms.uWaveAmp.value);
       const heave=wave*f.size*(.009*Math.sin(w1)+.005*Math.sin(w2));
-      const roll=f.held?.48*Math.sin(f.phase):wave*.048*Math.cos(w2);
+      const roll=f.held?gripRoll(f):wave*.048*Math.cos(w2);
       this.e4.set(-d.pitch-wave*.035*Math.cos(w1),d.heading,roll,'YXZ');
       this.m4.compose(this.v4.set(d.x,d.y+heave,d.z),this.q4.setFromEuler(this.e4),this.s4.setScalar(f.size));
-      pose.setXYZW(i,d.relax,d.extend,d.reach,d.trail);
+      if(planted) pose.setXYZW(i,0,0,0,0);
+      else pose.setXYZW(i,d.relax,d.extend,d.reach,d.trail);
     });
     pose.needsUpdate=true;
   }

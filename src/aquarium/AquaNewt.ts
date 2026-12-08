@@ -1,5 +1,5 @@
 import { clamp, mulberry32 } from '../core/math';
-import { AmphibiousMotion, nextBreathingPhase } from './AmphibiousMotion';
+import { AmphibiousContact, AmphibiousMotion, nextBreathingPhase, type AmphibiousBody, type BodySphere } from './AmphibiousMotion';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
 import { freshRadius, livesHere, type Critter, type FreshLife } from './AquaFresh';
@@ -13,6 +13,28 @@ import { TANK, type AquariumWorld } from './AquariumWorld';
 
 export const NEWT_TUNE = { walkSpeed: .18, swimSpeed: .48, airTime: 36, struggle: 1 };
 export const NEWT_BODY = { half: .33, width: .057, height: .045, clearance: .066 };
+// newtModel の頭・胴・先細りの尾。各点は描画と同じ位相で横に曲がる。
+const newtSpheres: readonly BodySphere[] = [
+  [0,0,.101,.052], [0,0,.025,.048], [0,.002,.166,.042],
+  [0,.007,.252,.054], [-.042,.021,.251,.021], [.042,.021,.251,.021], [0,.003,.301,.030],
+  [0,0,-.039,.035], [0,.006,-.103,.029], [0,.008,-.158,.026],
+  [0,.008,-.205,.024], [0,.006,-.249,.020], [0,.005,-.288,.016], [0,.004,-.32,.010],
+];
+export const NEWT_GAIT = { tailStart: .76, tailSpan: 1.76, wave: 4, walk: .018, swim: .018, tailSwim: .093, stride: .055 };
+function bend(f: AmphibiousBody, z: number) {
+  const axis = z / NEWT_BODY.half, g = NEWT_GAIT;
+  const weight = clamp((g.tailStart - axis) / g.tailSpan, 0, 1);
+  const amp = weight * (g.walk * Math.max(-f.activity,0) + (g.swim + g.tailSwim * weight) * Math.max(f.activity,0));
+  return amp * Math.sin(f.phase + axis * g.wave);
+}
+function stride(f: AmphibiousBody, side: number, fore: boolean) {
+  const phase = f.phase + (side * (fore ? 1 : -1) > 0 ? 0 : Math.PI);
+  return NEWT_GAIT.stride * Math.sin(phase) * Math.max(-f.activity,0);
+}
+export const NEWT_CONTACT = {
+  clearance: NEWT_BODY.clearance, spheres: newtSpheres, bend, stride,
+  feet: [[.117,-.064,.206],[.136,-.064,-.060]],
+} as const;
 export const NEWT_STATES = { walk: '四足歩行', swim: '遊泳', rise: '呼吸へ浮上', breathe: '水面で呼吸', dive: '潜水', shore: '上陸', enter: '入水', hide: '物陰へ移動', rest: '休息', hunt: '探餌', bite: '食いつき', flee: '逃走' };
 type Mode = keyof typeof NEWT_STATES;
 export interface NewtSave {
@@ -20,6 +42,7 @@ export interface NewtSave {
   state: Mode; timer: number; air: number; tx: number; tz: number; satiated: number;
 }
 export interface Newt extends NewtSave {
+  contact: AmphibiousContact;
   debug: boolean; size: number; activity: number; marking: number; held: boolean; clock: SimClock;
 }
 const starts = ['walk', 'swim', 'rise', 'shore', 'enter', 'rest'] as const;
@@ -33,7 +56,7 @@ export class NewtLife {
   private frame = 0;
   private saveTime = 0;
   constructor(readonly world: AquariumWorld, private readonly light: (x: number, y: number, z: number) => number) {
-    this.motion = new AmphibiousMotion(world, NEWT_BODY.half, NEWT_BODY.clearance);
+    this.motion = new AmphibiousMotion(world, NEWT_CONTACT);
     const homes: Home[] = [
       { fid: 'newt:adult1', x: -3.8, z: -1.7, heading: .8, state: 'walk', size: 1 },
       { fid: 'newt:adult2', x: 3, z: 1.85, heading: -.8, state: 'shore', size: 1 },
@@ -56,13 +79,13 @@ export class NewtLife {
     if (f.held) return false;
     const y = this.motion.placement(f, x, z);
     if (y === undefined) return false;
-    Object.assign(f, { x, y, z, pitch: 0, tx: x + Math.sin(f.heading), tz: z + Math.cos(f.heading) });
+    Object.assign(f, { x, y, z, pitch: 0, contact: new AmphibiousContact(), tx: x + Math.sin(f.heading), tz: z + Math.cos(f.heading) });
     return true;
   }
   spawn(x: number, z: number, size: number, id: string, heading: number, state: Mode = 'walk', debug = true) {
     let hash = 2166136261;
     for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
-    const f: Newt = { id, debug, get size() { return size * CREATURE_SIZE.newt; }, state, x, y: 0, z, heading, pitch: 0, phase: this.rng() * angle,
+    const f: Newt = { id, debug, get size() { return size * CREATURE_SIZE.newt; }, state, x, y: 0, z, heading, pitch: 0, phase: this.rng() * angle, contact: new AmphibiousContact(),
       activity: 0, tx: x, tz: z, timer: 4, air: NEWT_TUNE.airTime * (.22 + this.rng() * .56), satiated: 0, marking: mulberry32(hash)(), held: false, clock: new SimClock() };
     if (!(debug ? this.place(f, x, z) : this.motion.recover(f, (px, pz) => this.place(f, px, pz)))) return null;
     if (state === 'shore' || state === 'enter') this.target(f, state);
@@ -78,7 +101,7 @@ export class NewtLife {
     const saved = new Map(rows.map(s => [s.id,s]));
     for (const f of this.animals) {
       const s = saved.get(f.id);
-      if (s && this.motion.fits(f, s.x, s.y, s.z, s.heading, s.pitch)) Object.assign(f,s);
+      if (s && this.motion.fits(f, s.x, s.y, s.z, s.heading, s.pitch)) Object.assign(f,s,{contact:new AmphibiousContact()});
       else this.motion.recover(f, (x, z) => this.place(f, x, z));
     }
   }
@@ -115,8 +138,7 @@ export class NewtLife {
       const t = f.clock.step(dt, simTier(dist), i, this.frame);
       if (!t) continue;
       const r = NEWT_BODY.clearance * f.size, wet = f.y < TANK.waterY - .01;
-      const floor = this.world.surfaceBelow(f.x, f.y + r, f.z);
-      const grounded = f.y < floor + r + .075;
+      const { floor, supported: grounded } = this.motion.ground(f);
       f.air = wet ? f.air - t : NEWT_TUNE.airTime * .8;
       f.timer -= t;
       f.satiated = Math.max(0, f.satiated - t);
@@ -167,8 +189,8 @@ export class NewtLife {
         : state === 'rise' || state === 'dive' ? .27 : state === 'swim' || state === 'hunt' ? NEWT_TUNE.swimSpeed : NEWT_TUNE.walkSpeed * (lamp ? 1 : 1.55);
       f.activity = state === 'rest' || state === 'breathe' ? .035 : swimY !== undefined && (!grounded || state !== 'hunt') ? .95 : -.76;
       f.phase = (f.phase + t * (speed ? 3.2 + speed*7 : .9)) % angle;
-      const moved = this.motion.move(f,t,f.tx,f.tz,speed,swimY);
-      if (state === 'breathe') f.pitch += (.32 - f.pitch) * Math.min(1, t * 12);
+      this.motion.separate(f);
+      const moved = this.motion.move(f,t,f.tx,f.tz,speed,swimY,state === 'breathe' ? .32 : undefined);
       if (state === 'bite' && (pellet || prey)) {
         const jaw = NEWT_BODY.half * f.size * .84;
         const mx = f.x + Math.sin(f.heading)*jaw*Math.cos(f.pitch), mz = f.z + Math.cos(f.heading)*jaw*Math.cos(f.pitch);
