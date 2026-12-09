@@ -1,7 +1,7 @@
 // 水槽ゲームの水・光の筋・泡・落ちる水のシェーダー（AquariumRenderer と AquariumPlumbingFx が共有する）。
 // 水面は水中から見たとき・水槽の外の濾過槽の水面にも同じ式を使う（uWaterY を水面ごとに変える）。
 
-import { BAYER, LIGHTING_CHUNK } from '../render/shaders';
+import { BAYER, HOME_LIGHT_CHUNK, LIGHTING_CHUNK } from '../render/shaders';
 
 /**
  * 水面：揺らぐ法線・フレネル反射・照明の映り込み・波紋。水中から見ると全反射で明るい鏡になる。
@@ -20,6 +20,8 @@ void main() {
 export const waterFragment = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSurfaceLamp;
 uniform float uWaterY;
 uniform vec3 uWaterFog;
 uniform vec4 uRipple;   // x, z, 開始時刻, 強さ
@@ -31,6 +33,7 @@ uniform vec3 uCharPos;
 uniform vec3 uDrain;    // 排水口の x, z, 水面の穴の半径（0 なら無し）
 uniform float uDrainRim; // 管の口の高さ（漏斗の暗さ）
 varying vec3 vWorld;
+${HOME_LIGHT_CHUNK}
 ${waterDetail()}
 void main() {
   vec2 dq = vWorld.xz - uDrain.xy;
@@ -50,25 +53,28 @@ void main() {
   vec3 n = detail.normal;
   float shimmer = detail.shimmer;
   float foam = detail.foam;
+  vec4 local = pppLocalLight(vWorld);
+  vec3 light = uSunColor * local.a * pppTankFalloff(vWorld) * uSurfaceLamp;
+  float environment = clamp(0.18 + dot(local.rgb + light, vec3(0.21,0.72,0.07))*1.6, 0.18, 1.0);
   vec3 col;
   float a;
   if (!below) {
     float cosV = max(dot(n, V), 0.0);
     float fres = 0.04 + 0.96 * pow(1.0 - cosV, 5.0);
     vec3 refl = mix(vec3(0.62, 0.66, 0.64), vec3(0.92, 0.92, 0.86), smoothstep(0.2, 0.9, reflect(-V, n).y));
-    col = mix(uWaterFog * 1.5 + vec3(0.02, 0.06, 0.05), refl, clamp(fres * 1.4, 0.0, 1.0));
+    col = mix(uWaterFog * 1.5 + vec3(0.02, 0.06, 0.05), refl * environment, clamp(fres * 1.4, 0.0, 1.0));
     a = 0.1 + fres * 0.7;
     float spec = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 90.0);
-    col += vec3(1.0, 0.98, 0.9) * spec * 2.0;
-    a = clamp(a + spec, 0.0, 0.95);
+    col += light * spec * 2.0;
+    a = clamp(a + spec * max(max(light.r,light.g),light.b), 0.0, 0.95);
     col *= 0.92 + 0.16 * shimmer;
   } else {
     float up = -V.y;
     float window = smoothstep(0.62, 0.72, up);
-    col = mix(uWaterFog * 1.7 + vec3(0.05, 0.1, 0.08) * shimmer, vec3(0.85, 0.96, 0.95), window);
+    col = mix(uWaterFog * 1.7 + vec3(0.05, 0.1, 0.08) * shimmer, vec3(0.85, 0.96, 0.95) * environment, window);
     a = mix(0.82, 0.32, window);
     float sp = pow(max(dot(refract(-V, -n, 1.33), uSunDir), 0.0), 40.0);
-    col += vec3(0.9, 1.0, 0.95) * sp * 0.8 * window;
+    col += light * sp * 0.8 * window;
   }
   col = mix(col, vec3(0.95, 0.98, 0.98), foam * 0.85);
   a = max(a, foam * 0.9);
@@ -189,77 +195,41 @@ float drainStreak(vec2 dq, float dr, float radius) {
 /** 水面から差し込む光の筋（円柱状に回り込む細長い板、加算合成） */
 export const shaftVertex = /* glsl */ `
 attribute vec3 iStart;
-attribute vec4 iParam; // 幅, 長さ, 位相（負なら揺らさない）, 強さ
-uniform vec3 uShaftDir;
-uniform float uTime;
+attribute vec3 iDirection;
+attribute vec4 iParam; // width, length, phase (negative for narrow apertures), gain
 varying vec2 vUv;
 varying float vStrength;
 varying float vPhase;
 varying float vAlign;
-#ifdef GROUND_CLIP
-varying vec3 vWorld;
-#endif
 void main() {
-  vec3 axis = normalize(uShaftDir);
-  // 水面の揺らぎにつれて、光の筋の差し込む位置がゆっくり動く
-  float ph = abs(iParam.z);
-  vec3 st = iStart + step(0.0, iParam.z) * vec3(sin(uTime * 0.23 + ph) * 0.6, 0.0, cos(uTime * 0.19 + ph * 1.3) * 0.45);
-  vec3 p0 = st + axis * iParam.y * position.y;
+  vec3 p0 = iStart + iDirection * iParam.y * position.y;
   vec3 vd = normalize(cameraPosition - p0);
-  vec3 side = normalize(cross(axis, vd) + vec3(1e-4));
+  vec3 side = normalize(cross(iDirection, vd) + vec3(1e-4));
   vec3 p = p0 + side * position.x * iParam.x;
-  // 光の筋の向きに沿って見る（真上から覗く・真下から見上げる）と板が線になるので薄める
-  vAlign = abs(dot(axis, vd));
+  vAlign = abs(dot(iDirection, vd));
   vUv = position.xy;
   vStrength = iParam.w;
   vPhase = iParam.z;
-#ifdef GROUND_CLIP
-  vWorld = p;
-#endif
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
 `;
 
+
 export const shaftFragment = /* glsl */ `
 uniform float uTime;
-#ifndef BEAM
-uniform float uShaftGain; // 水槽の光の筋の強さ（見た目の調整。1 = これまで）
-#endif
-#ifdef BEAM
-uniform float uBeamFade;
-uniform float uBeamIn;  // 始まりを薄く立ち上げる長さの割合（節穴の光は穴の外側の短い部分）
-#endif
+uniform vec3 uShaftColor;
 varying vec2 vUv;
 varying float vStrength;
 varying float vPhase;
 varying float vAlign;
-#ifdef GROUND_CLIP
-// 元の底床の高さ（0..1 = 0..uGroundMax）。光の筋は砂の中には届かない（掘ったトンネルの中に光の板が見えないように）
-uniform sampler2D uGround;
-uniform vec4 uGroundRect; // minX, minZ, 幅, 奥行き
-uniform float uGroundMax;
-varying vec3 vWorld;
-#endif
 void main() {
-#ifdef GROUND_CLIP
-  vec2 gq = (vWorld.xz - uGroundRect.xy) / uGroundRect.zw;
-  if (gq.x > 0.0 && gq.x < 1.0 && gq.y > 0.0 && gq.y < 1.0 && vWorld.y < texture2D(uGround, gq).r * uGroundMax - 0.12) discard;
-#endif
-  float u = vUv.x, v = vUv.y;
-#ifdef BEAM
-  // 節穴（の少し上から倒木の中まで）・管の口から差す細い光：芯がはっきりした筋（加算で明るく、端は柔らかく）。
-  // uBeamFade = 0 なら先まで明るさを保つ（倒木の中の床まで届く）、1 なら先ほど薄れる（管の奥）
-  float core = pow(max(1.0 - u * u, 0.0), 5.0);
-  float along = mix(1.0 - smoothstep(0.9, 1.0, v), pow(1.0 - v, 1.1), uBeamFade);
-  float k = (core * 0.8 + pow(max(1.0 - u * u, 0.0), 1.5) * 0.35) * smoothstep(0.0, uBeamIn, v) * along;
-  k *= 0.82 + 0.18 * sin(uTime * 1.1 + abs(vPhase) * 3.0 + v * 6.0);
-  k *= 1.0 - smoothstep(0.9, 0.99, vAlign) * 0.85;
-  gl_FragColor = vec4(vec3(1.0, 0.95, 0.78) * k * vStrength * 0.27, 1.0);
-#else
-  float k = pow(1.0 - u * u, 2.0) * smoothstep(0.0, 0.12, v) * pow(1.0 - v, 1.6);
-  k *= 0.55 + 0.45 * sin(uTime * 0.6 + abs(vPhase) + v * 2.5);
-  gl_FragColor = vec4(vec3(0.7, 0.95, 0.88) * k * vStrength * 0.16 * uShaftGain, 1.0);
-#endif
+  float v = vUv.y;
+  float profile = max(0.0, 1.0 - vUv.x*vUv.x);
+  float k = pow(profile, vPhase < 0.0 ? 4.0 : 2.0)
+    * smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.65, 1.0, v));
+  k *= (0.78 + 0.22*sin(uTime*0.8 + abs(vPhase) + v*4.0))
+    * (1.0 - smoothstep(0.9, 0.99, vAlign)*0.85);
+  gl_FragColor = vec4(uShaftColor * k * vStrength * (vPhase < 0.0 ? 0.38 : 0.17), 1.0);
 }
 `;
 

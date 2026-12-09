@@ -55,6 +55,7 @@ export class Input {
   panDY = 0;
   wheel = 0;
   private actions = new Map<string, () => void>();
+  actionAllowed?: (code: string) => boolean;
   /** 画面上の仮想スティック（x: 右, y: 前、長さ 0〜1） */
   touchMove = { x: 0, y: 0 };
   /** 画面上の走るボタン */
@@ -137,7 +138,7 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
       this.keys.add(e.code);
-      if (!e.repeat) this.actions.get(e.code)?.();
+      if (!e.repeat && this.actionAllowed?.(e.code) !== false) this.actions.get(e.code)?.();
       // F を押したときのマウスの位置を、照準の基準にする
       if (e.code === 'KeyF' && !this.fOrigin) this.fOrigin = { ...this.mouse };
       if (e.code === 'KeyE' && !this.eOrigin) this.eOrigin = { ...this.mouse };

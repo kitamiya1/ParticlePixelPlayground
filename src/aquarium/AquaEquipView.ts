@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { hex, mixRGB } from '../core/math';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
-import { BAG, EQUIP_TUNE, type Equip } from './AquaEquip';
+import { LIGHT_EMIT_INSET, LIGHT_EMIT_Z, BAG, EQUIP_TUNE, type Equip } from './AquaEquip';
 import { TANK } from './aquaConst';
 import { CABINET, DECK, POWER_STRIP, ROOM } from './AquariumStand';
 import { flatBox, foodBag, frameBox, smoothTube } from './AquariumStandBuild';
@@ -115,7 +115,7 @@ export class EquipView {
     const gb = new MeshBuilder();
     const c = T.lightColor;
     const rgb: [number, number, number] = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
-    flatBox(gb, { min: [b.min[0] + 0.12, b.min[1] - 0.004, TANK.minZ + 0.2], max: [b.max[0] - 0.12, b.min[1] + 0.001, TANK.maxZ - 0.2] }, () => rgb, 1, (f) => f === 'bottom');
+    flatBox(gb, { min: [b.min[0] + LIGHT_EMIT_INSET, b.min[1] - 0.004, LIGHT_EMIT_Z.z0], max: [b.max[0] - LIGHT_EMIT_INSET, b.min[1] + 0.001, LIGHT_EMIT_Z.z1] }, () => rgb, 1, (f) => f === 'bottom');
     flatBox(gb, { min: [T.lightX - 0.1, b.max[1] - 0.12, b.max[2] + 0.001], max: [T.lightX + 0.1, b.max[1] - 0.06, b.max[2] + 0.004] }, () => hex('#5ab4ff'), 1, (f) => f === 'front');
     this.lampMesh = this.add(gb, H.glow);
   }

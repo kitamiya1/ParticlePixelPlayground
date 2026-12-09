@@ -148,6 +148,29 @@ vec3 pppWaterTint(vec3 c, vec3 p) {
  * 同じ式・同じユニフォームを使うことで、描く図形以外の条件を揃える。
  * pppWorldLit: objPos は風の揺れの位相用（オブジェクト座標）、wp は風で動かすワールド座標。
  */
+export const HOME_LIGHT_CHUNK = /* glsl */ `
+uniform highp sampler3D uHomeLight;
+uniform vec3 uHomeGridMin;
+uniform vec3 uHomeGridInvSize;
+uniform float uHomeCell;
+uniform float uHomeAmbient;
+uniform vec3 uHomeAmbientColor;
+uniform vec4 uHomeAmbientExtent;
+uniform float uTankBounce;
+uniform vec4 uTankLamp; // strip x, y, range, half width
+uniform vec2 uTankSpan;
+
+float pppTankFalloff(vec3 p) {
+  vec3 d = vec3(max(0.0, abs(p.x-uTankLamp.x)-uTankLamp.w), p.y-uTankLamp.y, max(0.0, max(uTankSpan.x-p.z,p.z-uTankSpan.y)));
+  float f = max(0.0, 1.0 - dot(d,d) / (uTankLamp.z*uTankLamp.z));
+  return f*f * step(p.y,uTankLamp.y+0.05);
+}
+
+vec4 pppLocalLight(vec3 p) {
+  return texture(uHomeLight, (p + vec3(0.5) * uHomeCell - uHomeGridMin) * uHomeGridInvSize);
+}
+`;
+
 export const LIGHTING_CHUNK = /* glsl */ `
 uniform float uTime;
 uniform float uWind;
@@ -175,18 +198,7 @@ float hash13(vec3 p) {
 ${WATER_CHUNK}
 
 #ifdef PPP_HOME
-uniform highp sampler3D uHomeLight;
-uniform vec3 uHomeGridMin;
-uniform vec3 uHomeGridInvSize;
-uniform float uHomeCell;
-uniform float uHomeAmbient;
-uniform vec4 uTankLamp; // strip x, y, range, half length
-
-float pppTankFalloff(vec3 p) {
-  vec3 d = vec3(p.x - uTankLamp.x, p.y - uTankLamp.y, max(0.0, abs(p.z) - uTankLamp.w));
-  float f = max(0.0, 1.0 - dot(d,d) / (uTankLamp.z*uTankLamp.z));
-  return f*f;
-}
+${HOME_LIGHT_CHUNK}
 
 float pppTankInterior(vec3 p) {
   return pppInTank(p) * step(p.y, uTankMax.y + 0.5);
@@ -244,13 +256,20 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
 #ifdef PPP_HOME
   // One texture fetch for all room and window lights. Offset walls toward the visible room.
   float tank = pppTankInterior(wp.xyz);
-  vec4 local = texture(uHomeLight, (wp.xyz + (vec3(0.5) + wn * 0.28 * (1.0-tank)) * uHomeCell - uHomeGridMin) * uHomeGridInvSize);
+  vec4 local = pppLocalLight(wp.xyz + wn * 0.28 * (1.0-tank) * uHomeCell);
   float falloff = pppTankFalloff(wp.xyz);
-  float lamp = falloff * mix(local.a * 0.32, 1.0, tank);
+  float lamp = falloff * local.a * mix(0.32, 1.0, tank);
   vec3 room = local.rgb * (0.62 + 0.38 * max(wn.y, 0.0));
-  vec3 sky = hemi * (uHomeAmbient + 0.18 * tank * lamp * sh * max(max(uSunColor.r,uSunColor.g),uSunColor.b));
+  float ambient = uHomeAmbient;
+  if (uHomeAmbientExtent.w > 0.0) {
+    vec3 offset = wp.xyz-uHomeAmbientExtent.xyz;
+    ambient *= 1.0-smoothstep(0.64,1.0,dot(offset,offset)*uHomeAmbientExtent.w);
+  }
+  vec3 sky = hemi * (ambient * uHomeAmbientColor + uSunColor * uTankBounce * tank * lamp * pppCaustic(wp.xyz, wn));
   vec3 c = baseColor * ((sky + room) * (1.0 - blob * 0.3) + uSunColor * lamp * mix(direct * 0.6 + 0.4, direct, tank));
-  c += baseColor * uSunColor * pppCausticGlow(wp.xyz, wn) * sh * lamp * tank;
+  if (tank > 0.0 && local.a > 0.1) {
+    c += baseColor * uSunColor * pppCausticGlow(wp.xyz, wn) * smoothstep(0.08, 0.65, min(sunVis, local.a)) * lamp;
+  }
   c = pppLandTint(c, wp.xyz, wn, sh);
   c = pppWaterTint(c, wp.xyz);
 #else

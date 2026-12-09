@@ -709,3 +709,6 @@ body.aq-field [id^="touch"], body.aq-field [class*="touch-"], body.aq-field .pad
 #dev-board :is(button,select):focus-visible { outline: 2px solid #66b3a6; outline-offset: 2px; }
 #aqua-compare-label { position: fixed; z-index: 12; left: 50%; bottom: max(8px,env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 6px 10px; background: #0e161a; color: #dfeae6; font: 12px/1.4 system-ui,sans-serif; text-align: center; pointer-events: none; }
 @media (pointer:coarse) { #dev-board .ac-controls select, #dev-board [data-ac] { min-height: 44px; } }
+/* 既存のスティック・上下操作・視点ボタンを飛行用に使う。 */
+body.aqua.aq-creative #touch-ui :is(.dig, .meal, .grab, .act, .tool) { display: none; }
+body.aqua.aq-creative #touch-ui .tb:is(.jump, .run, .cam)::after { display: block; }

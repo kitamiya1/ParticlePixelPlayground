@@ -8,13 +8,12 @@
 
 import * as THREE from 'three';
 import { BAYER } from '../render/shaders';
-import { bubbleFragment, bubbleVertex, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
-import { LAMP_DIR, TANK } from './aquaConst';
+import { bubbleFragment, bubbleVertex, waterFragment, waterVertex } from './aquaShaders';
+import { TANK } from './aquaConst';
 import { SUMP, SUMP_IN, type Pipe, type Vec3 } from './AquariumStand';
 import type { AquariumWorld } from './AquariumWorld';
 
 /** 節穴の光の筋を、節穴の外側どれだけ手前から描くか（光が穴へ入っていく所が分かる程度の短さ） */
-const KNOT_LEAD = 0.35;
 
 export const pipeVertex = /* glsl */ `
 attribute float aAlong;
@@ -37,6 +36,7 @@ void main() {
 export const pipeFragment = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDir;
+uniform vec3 uSunColor;
 uniform vec3 uTint;
 uniform float uFill;
 uniform float uTopY;
@@ -60,8 +60,8 @@ void main() {
   // 映り込みの帯（縁の少し内側に細い明るい縦の帯）と照明のハイライト
   float band = smoothstep(0.16, 0.26, ndv) * (1.0 - smoothstep(0.26, 0.38, ndv));
   float spec = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 26.0);
-  col += vec3(1.0) * (band * 0.4 + spec * 0.9);
-  a += band * 0.2 + spec * 0.5;
+  col += vec3(1.0) * band * 0.2 + uSunColor * spec * 0.9;
+  a += band * 0.2 + spec * 0.5 * max(max(uSunColor.r,uSunColor.g),uSunColor.b);
   // 薄い曇り（細かな粒のむら）
   float fr = fract(sin(dot(floor(vWorld * 36.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   a += (fr - 0.5) * 0.04 + 0.02;
@@ -73,8 +73,8 @@ void main() {
   col = mix(col, vec3(0.3, 0.6, 0.58), inTank * 0.45);
   // 上から差す光：管の口に近い内壁ほど明るい
   float lit = exp(-max(uTopY - vWorld.y, 0.0) * 0.3) * uTopLight * step(0.5, vLayer) * step(vLayer, 1.5);
-  col += vec3(0.85, 1.0, 0.95) * lit * 0.35;
-  a += lit * 0.1;
+  col += uSunColor * lit * 0.35;
+  a += lit * 0.1 * max(max(uSunColor.r,uSunColor.g),uSunColor.b);
   // 上から覗き込むと、口から深いほど暗い（細い縦穴の奥へは光が届かない）。横から見たときは暗くしない
   float down = smoothstep(0.5, 0.9, V.y) * uTopLight;
   float deep = smoothstep(0.2, 2.6, uTopY - vWorld.y) * step(vWorld.y, uTopY + 0.05);
@@ -202,8 +202,6 @@ export class AquariumPlumbingFx {
   private readonly free: FreeParticle[] = [];
   private readonly geo = new THREE.BufferGeometry();
   private readonly maxPts = 900;
-  private readonly beamMotes: { beam: number; t: number; a: number; r: number; sp: number; ph: number }[] = [];
-  private readonly beams: { start: Vec3; dir: Vec3; len: number; r: number }[] = [];
   private freeT = 0;
   /** 箱庭カメラのとき管を目立たせる（AquariumRenderer が毎フレーム決める） */
   readonly boost = { value: 0 };
@@ -211,10 +209,9 @@ export class AquariumPlumbingFx {
 
   constructor(
     private readonly world: AquariumWorld,
-    uniforms: Record<string, THREE.IUniform>,
-    scenes: { fx: THREE.Scene; alpha: THREE.Scene },
     /** 水面（AquariumRenderer と同じ作り）のユニフォーム：時間・照明・霞の色・カニの位置は共有 */
-    shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform; uWaveAmp?: THREE.IUniform },
+    shared: Record<string, THREE.IUniform>,
+    scenes: { fx: THREE.Scene; alpha: THREE.Scene },
   ) {
     const S = world.stand;
     const tankU = { uWaterY: { value: TANK.waterY }, uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) }, uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) } };
@@ -226,7 +223,7 @@ export class AquariumPlumbingFx {
         new THREE.ShaderMaterial({
           vertexShader: pipeVertex,
           fragmentShader: pipeFragment,
-          uniforms: { uTime: shared.uTime, uSunDir: shared.uSunDir, uTint: { value: tint }, uFill: { value: fill }, uTopY: { value: topY }, uTopLight: { value: topLight }, uBoost: this.boost, ...tankU },
+          uniforms: { uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uTint: { value: tint }, uFill: { value: fill }, uTopY: { value: topY }, uTopLight: { value: topLight }, uBoost: this.boost, ...tankU },
           transparent: true,
           depthWrite: false,
         }),
@@ -328,7 +325,7 @@ export class AquariumPlumbingFx {
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxPts * 3), 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(this.maxPts), 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(this.maxPts), 1).setUsage(THREE.DynamicDrawUsage));
-    const pts = new THREE.Points(this.geo, new THREE.ShaderMaterial({ vertexShader: bubbleVertex, fragmentShader: bubbleFragment, uniforms: { ...uniforms, uMaxPx: { value: 4 } }, defines: { PPP_WATER: '' } }));
+    const pts = new THREE.Points(this.geo, new THREE.ShaderMaterial({ vertexShader: bubbleVertex, fragmentShader: bubbleFragment, uniforms: { ...shared, uMaxPx: { value: 4 } }, defines: { PPP_WATER: '' } }));
     pts.frustumCulled = false;
     scenes.fx.add(pts);
     let seed = 4242;
@@ -339,51 +336,6 @@ export class AquariumPlumbingFx {
     for (let i = 0; i < 110; i++) this.particles.push({ pipe: 1, s: rnd() * S.ret.length, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * 0.36, speed: 4.5 + rnd() * 2.5, kind: 0, size: 0.04 + rnd() * 0.05, ph: rnd() * 6.28 });
     for (let i = 0; i < 120; i++) this.particles.push({ pipe: 2, s: rnd() * S.fall.length, ang: rnd() * 6.28, rad: Math.sqrt(rnd()) * S.fall.inner * 0.85, speed: 4.2 + rnd() * 2.4, kind: 0, size: 0.035 + rnd() * 0.045, ph: rnd() * 6.28 });
 
-    // ---- 流木のトンネルの節穴から差す光 ----
-    // 流木専用の光なので、節穴のすぐ上（KNOT_LEAD）から倒木の内側の床までだけにする。節穴より上の水中は
-    // 水槽全体の光の筋（AquariumRenderer.buildShafts）の受け持ちで、ここで強い芯の筋を描くと流木の外に光の柱が立って見える
-    for (const k of world.landmarks.knots) {
-      const dir: Vec3 = [-LAMP_DIR[0], -LAMP_DIR[1], -LAMP_DIR[2]];
-      const start: Vec3 = [k.c[0] - dir[0] * KNOT_LEAD, k.c[1] - dir[1] * KNOT_LEAD, k.c[2] - dir[2] * KNOT_LEAD];
-      // 節穴を抜けたあと、倒木の内側の床に当たるまで
-      let t = 0.45;
-      for (let i = 0; i < 60 && t < 3; i++) {
-        const d = world.solid(k.c[0] + dir[0] * t, k.c[1] + dir[1] * t, k.c[2] + dir[2] * t);
-        if (d < 0.01) break;
-        t += Math.max(d * 0.8, 0.02);
-      }
-      this.beams.push({ start, dir, len: KNOT_LEAD + t, r: k.r * 1.05 });
-    }
-    const beamGeo = shaftGeometry(this.beams.map((b, i) => ({ start: b.start, width: b.r * 1.15, len: b.len + 0.15, phase: -(1 + i), strength: i === 0 ? 2.2 : 1.8 })));
-    // uBeamIn：筋の始まり（節穴の外側の短い部分）を薄く立ち上げる長さの割合
-    const beamMat = new THREE.ShaderMaterial({ vertexShader: shaftVertex, fragmentShader: shaftFragment, defines: { BEAM: '' }, uniforms: { uTime: shared.uTime, uBeamFade: { value: 0 }, uBeamIn: { value: 0.22 }, uShaftDir: { value: new THREE.Vector3(-LAMP_DIR[0], -LAMP_DIR[1], -LAMP_DIR[2]) } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-    beamMesh.frustumCulled = false;
-    beamMesh.renderOrder = 1;
-    scenes.alpha.add(beamMesh);
-    this.beams.forEach((b, i) => {
-      for (let j = 0; j < 55; j++) this.beamMotes.push({ beam: i, t: rnd(), a: rnd() * 6.28, r: Math.sqrt(rnd()) * b.r * 0.85, sp: 0.03 + rnd() * 0.05, ph: rnd() * 6.28 });
-    });
-    // 排水管の口から真下へ差し込む光（管の中から上を見上げる・上から覗き込むと見える）
-    const dShafts = shaftGeometry([
-      { start: [ax, TANK.waterY + 0.1, az], width: 0.36, len: 9, phase: -0.3, strength: 1.4 },
-      { start: [ax + 0.22, TANK.waterY + 0.1, az - 0.12], width: 0.18, len: 6.5, phase: -1.7, strength: 1.2 },
-      { start: [ax - 0.18, TANK.waterY + 0.1, az + 0.2], width: 0.14, len: 5, phase: -2.9, strength: 1.0 },
-    ]);
-    const dMat = beamMat.clone();
-    dMat.uniforms.uTime = shared.uTime;
-    dMat.uniforms.uShaftDir = { value: new THREE.Vector3(0, -1, 0) };
-    dMat.uniforms.uBeamFade = { value: 1 };
-    dMat.uniforms.uBeamIn = { value: 0.06 };
-    const dMesh = new THREE.Mesh(dShafts, dMat);
-    dMesh.frustumCulled = false;
-    dMesh.renderOrder = 1;
-    scenes.alpha.add(dMesh);
-  }
-
-  /** 光の筋（節穴）の位置。床・内壁・カニに落ちる光だまりの計算に使う（AquariumRenderer の uBeam*） */
-  get beamList(): readonly { start: Vec3; dir: Vec3; len: number; r: number }[] {
-    return this.beams;
   }
 
   private sheetMaterial(cols: number, speed: number, cover: number, fade: number): THREE.ShaderMaterial {
@@ -397,13 +349,13 @@ export class AquariumPlumbingFx {
     return m;
   }
 
-  private waterMaterial(shared: { uTime: THREE.IUniform; uSunDir: THREE.IUniform; uWaterFog: THREE.IUniform; uCharPos: THREE.IUniform; uWaveAmp?: THREE.IUniform }, level: number, drain: [number, number, number], fall: [number, number, number], funnel: boolean, rim: number): THREE.ShaderMaterial {
+  private waterMaterial(shared: Record<string, THREE.IUniform>, level: number, drain: [number, number, number], fall: [number, number, number], funnel: boolean, rim: number): THREE.ShaderMaterial {
     const m = new THREE.ShaderMaterial({
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
       defines: funnel ? { FUNNEL: '' } : {},
       uniforms: {
-        uTime: shared.uTime, uSunDir: shared.uSunDir, uWaterFog: shared.uWaterFog, uCharPos: shared.uCharPos, uWaveAmp: shared.uWaveAmp ?? { value: 1 },
+        ...shared, uSurfaceLamp: { value: funnel ? 1 : .32 },
         uWaterY: { value: level },
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
         uFall: { value: new THREE.Vector3(...fall) },
@@ -492,29 +444,10 @@ export class AquariumPlumbingFx {
     }
     this.free.length = w;
     for (const f of this.free) {
-      if (n >= this.maxPts - this.beamMotes.length) break;
+      if (n >= this.maxPts) break;
       pos.setXYZ(n, f.x, f.y, f.z);
       size.setX(n, f.size * 2);
       kind.setX(n, f.kind);
-      n++;
-    }
-    // 光の中を漂う粒（光の筋に沿ってゆっくり沈み、少し揺れる）
-    for (const m of this.beamMotes) {
-      const b = this.beams[m.beam];
-      m.t = (m.t + m.sp * dt / Math.max(1, b.len * 0.25)) % 1;
-      m.ph += dt * 0.7;
-      const t = 0.35 + m.t * (b.len - 0.35);
-      const d = b.dir;
-      // 光の向きに直交する 2 軸
-      const ex = -d[2], ez = d[0];
-      const el = Math.hypot(ex, ez) || 1;
-      const ux = ex / el, uz = ez / el;
-      const vx = d[1] * uz, vy = d[2] * ux - d[0] * uz, vz = -d[1] * ux;
-      const ca = Math.cos(m.a + Math.sin(m.ph) * 0.5) * m.r, sa = Math.sin(m.a + Math.sin(m.ph) * 0.5) * m.r;
-      pos.setXYZ(n, b.start[0] + d[0] * t + ux * ca + vx * sa, b.start[1] + d[1] * t + vy * sa, b.start[2] + d[2] * t + uz * ca + vz * sa);
-      // きらめき：ときどき大きく
-      size.setX(n, 0.035 + Math.pow(Math.max(0, Math.sin(m.ph * 3 + m.a * 7)), 12) * 0.05);
-      kind.setX(n, 1);
       n++;
     }
     for (let i = n; i < this.maxPts; i++) size.setX(i, 0);
@@ -683,22 +616,3 @@ function boxesGeometry(boxes: { min: Vec3; max: Vec3 }[]): THREE.BufferGeometry 
 }
 
 /** 光の筋（AquariumRenderer の buildShafts と同じ作りのインスタンス） */
-function shaftGeometry(list: { start: Vec3; width: number; len: number; phase: number; strength: number }[]): THREE.InstancedBufferGeometry {
-  const g = new THREE.InstancedBufferGeometry();
-  const rows = 12;
-  const pos: number[] = [], idx: number[] = [];
-  for (let r = 0; r <= rows; r++) pos.push(-1, r / rows, 0, 1, r / rows, 0);
-  for (let r = 0; r < rows; r++) idx.push(r * 2, r * 2 + 1, r * 2 + 3, r * 2, r * 2 + 3, r * 2 + 2);
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const start = new Float32Array(list.length * 3), param = new Float32Array(list.length * 4);
-  list.forEach((s, i) => {
-    start.set(s.start, i * 3);
-    param.set([s.width, s.len, s.phase, s.strength], i * 4);
-  });
-  g.setAttribute('iStart', new THREE.InstancedBufferAttribute(start, 3));
-  g.setAttribute('iParam', new THREE.InstancedBufferAttribute(param, 4));
-  g.instanceCount = list.length;
-  return g;
-}
-

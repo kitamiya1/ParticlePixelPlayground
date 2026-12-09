@@ -17,8 +17,9 @@ import type { FractureStrain } from './AquaFracture';
 // 穴掘り（AquariumDigFx）：掘った区画は底床と同じマテリアルの別メッシュに差し替え、砂粒・照準を fxScene に描く。
 
 import * as THREE from 'three';
+import { AquaShafts } from './AquaShafts';
 import { clamp } from '../core/math';
-import { LIGHT_CELL, LIGHT_TUNE, TANK_HALF_LENGTH, type AquaLighting } from './AquaLighting';
+import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE, type AquaLighting } from './AquaLighting';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
@@ -55,11 +56,11 @@ import { CREATURE_SIZE } from './AquaCreatureSize';
 import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
-import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, shaftFragment, shaftVertex, waterFragment, waterVertex } from './aquaShaders';
+import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, waterFragment, waterVertex } from './aquaShaders';
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import { AquaWaterPass } from './AquaWaterPass';
 import { FALL_TUNE } from './AquaFall';
-import { EQUIP_TUNE } from './AquaEquip';
+import { LIGHT_EMIT_INSET, LIGHT_EMIT_Z, EQUIP_TUNE } from './AquaEquip';
 import { AquaRenderCompare, COMPARE } from './AquaRenderCompare';
 import { STIR_TUNE } from './AquaStir';
 import { AquaSiltFx } from './AquaSiltFx';
@@ -175,23 +176,6 @@ uniform vec4 uFracturePlane;
 uniform vec4 uFracturePoint;
 uniform vec2 uFractureGrain;
 varying vec3 vFracturePosition;
-#endif
-#ifdef USE_BEAMS
-// 流木のトンネルの節穴から差す光：光の円柱の中にある面（内壁・床・カニ）を明るくする
-uniform vec4 uBeamP[3]; // 始点（節穴の少し外側。流木の外の水中は照らさない）, 半径
-uniform vec4 uBeamD[3]; // 向き, 長さ
-float pppBeamLight(vec3 p) {
-  float k = 0.0;
-  for (int i = 0; i < 3; i++) {
-    vec3 d = p - uBeamP[i].xyz;
-    float t = dot(d, uBeamD[i].xyz);
-    if (t > 0.0 && t < uBeamD[i].w) {
-      float r = length(d - uBeamD[i].xyz * t);
-      k += 1.0 - smoothstep(uBeamP[i].w * 0.45, uBeamP[i].w * 1.05, r);
-    }
-  }
-  return k;
-}
 #endif
 #if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED) || defined(BOTTOM_FISH)
 ${BAYER}
@@ -329,12 +313,9 @@ void main() {
   wet *= mix(1.0, 0.48, smoothstep(uWaterY - 0.04, uWaterY + 0.15, vWorld.y));
 #endif
   float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
-  vec3 specularLamp = uSunColor * pppTankFalloff(vWorld) * pppTankInterior(vWorld);
+  vec3 specularLamp = uSunColor * pppTankFalloff(vWorld) * pppTankInterior(vWorld) * pppLocalLight(vWorld).a * vMisc.x;
   c += specularLamp * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
   c += vFin.z * base * specularLamp * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
-#endif
-#ifdef USE_BEAMS
-  c += base * vec3(1.0, 0.94, 0.78) * pppBeamLight(vWorld) * 0.95 * max(dot(n, -uBeamD[0].xyz), 0.3);
 #endif
 #ifdef WORM
   // ゴカイ：柔らかさと半透明（縁を体の色で明るく = 光が薄い体を透ける。全体も少しだけ自ら明るい）
@@ -750,6 +731,10 @@ export class AquariumRenderer {
     uHomeCell: { value: LIGHT_CELL },
     uHomeAmbient: { value: LIGHT_TUNE.ambient },
     uTankLamp: { value: new THREE.Vector4() },
+    uTankSpan: { value: new THREE.Vector2() },
+    uTankBounce: { value: LIGHT_TUNE.tankBounce },
+    uHomeAmbientColor: { value: new THREE.Color() },
+    uHomeAmbientExtent: { value: new THREE.Vector4(...AMBIENT_CENTRE, 0) },
     uWaterY: { value: TANK.waterY },
     uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) },
     uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) },
@@ -773,11 +758,6 @@ export class AquariumRenderer {
     uSumpMax: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x1, c.level, SUMP_IN.maxZ)) },
   });
   private lightRevision = -1;
-  /** 節穴から差す光の円柱（AquariumPlumbingFx が決める） */
-  private readonly beamU = {
-    uBeamP: { value: [new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(0, -99, 0, 0)] },
-    uBeamD: { value: [new THREE.Vector4(0, -1, 0, 0), new THREE.Vector4(0, -1, 0, 0), new THREE.Vector4(0, -1, 0, 0)] },
-  };
   private readonly cutU = { uCutaway: { value: 0 }, uCutTo: { value: new THREE.Vector3() }, uCutRange: { value: new THREE.Vector4() }, uCap: { value: 0 } };
   /** 砂（底床・掘った区画・小石・巣穴）を抜く範囲（自由追従・腕の最短で抜いている間だけ w > 0） */
   private readonly cutSandU = { value: new THREE.Vector4() };
@@ -801,7 +781,7 @@ export class AquariumRenderer {
   private readonly waterMat: THREE.ShaderMaterial;
   private readonly waterPass: AquaWaterPass;
   private readonly fallMat: THREE.ShaderMaterial;
-  private readonly shaftMat: THREE.ShaderMaterial;
+  private readonly shafts: AquaShafts;
   private readonly bubbles: Bubble[] = [];
   private readonly bubbleGeo: THREE.BufferGeometry;
   private readonly maxBubbles = 720;
@@ -898,7 +878,7 @@ export class AquariumRenderer {
   hideBody = false;
   /** 一人称の視点の近い切り取り面（鋏が目の前に来ても消えない） */
   near = 0.05;
-  private readonly fxObjs: { motes?: THREE.Object3D; pollen?: THREE.Object3D; shafts?: THREE.Object3D; halos?: THREE.Object3D } = {};
+  private readonly fxObjs: { motes?: THREE.Object3D; pollen?: THREE.Object3D; halos?: THREE.Object3D } = {};
   /** 胴体・脚を描かないときのボーン（鋏のボーンだけ写す。ほかは 0 = 1 点に縮めて見えない） */
   private readonly bodyHidden: THREE.Matrix4[] = [];
   private readonly bonesU: { value: THREE.Matrix4[] };
@@ -1252,25 +1232,13 @@ export class AquariumRenderer {
     this.fxScene.add(bubblePts);
 
     // 半透明：光の筋 → 水面 → ガラス
-    this.shaftMat = new THREE.ShaderMaterial({
-      vertexShader: shaftVertex,
-      fragmentShader: shaftFragment,
-      defines: { GROUND_CLIP: '' },
-      uniforms: { uTime: u.uTime, uShaftDir: { value: new THREE.Vector3(-LAMP_DIR[0], -LAMP_DIR[1], -LAMP_DIR[2]) }, uShaftGain: { value: 1 }, ...this.groundTexture() },
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const shafts = this.buildShafts();
-    shafts.renderOrder = 1;
-    this.alphaScene.add(shafts);
+    this.shafts = new AquaShafts(world, u.uTime);
+    this.alphaScene.add(this.shafts.mesh);
     const halos = this.buildHalos(explore.finds);
     halos.renderOrder = 1;
     this.alphaScene.add(halos);
     this.fxObjs.pollen = this.buildPollen();
     this.fxScene.add(this.fxObjs.pollen);
-    this.fxObjs.shafts = shafts;
     this.fxObjs.halos = halos;
     const wf = world.waterfall;
     this.waterMat = new THREE.ShaderMaterial({
@@ -1278,7 +1246,7 @@ export class AquariumRenderer {
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
       uniforms: {
-        uTime: u.uTime, uSunDir: u.uSunDir, uWaterY: u.uWaterY, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp,
+        ...u, uSurfaceLamp: { value: 1 },
         uSwimWave: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector4(0,0,-10,0)) },
         uSwimShape: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector3()) },
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
@@ -1311,37 +1279,19 @@ export class AquariumRenderer {
       this.alphaScene.add(m);
     }
 
-    // 配管・濾過槽・節穴の光
-    this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene }, { uTime: u.uTime, uSunDir: u.uSunDir, uWaterFog: u.uWaterFog, uCharPos: u.uCharPos, uWaveAmp: u.uWaveAmp });
+    // 配管・濾過槽
+    this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene });
     this.waterPass = new AquaWaterPass(this.pipeline, [
       { min: u.uTankMin.value, max: new THREE.Vector3(TANK.maxX, TANK.waterY, TANK.maxZ), surface: water },
       ...this.plumbing.waterSurfaces.map((surface, i) => ({ min: u.uSumpMin.value[i], max: u.uSumpMax.value[i], surface })),
     ], u);
-    this.plumbing.beamList.forEach((b, i) => {
-      if (i > 2) return;
-      this.beamU.uBeamP.value[i].set(b.start[0], b.start[1], b.start[2], b.r);
-      this.beamU.uBeamD.value[i].set(b.dir[0], b.dir[1], b.dir[2], b.len);
-    });
-  }
-
-  /** 元の底床の高さの小さなテクスチャ（光の筋を砂の中で消す。0.2 間隔 = 高さ場と同じ） */
-  private groundTexture(): Record<string, THREE.IUniform> {
-    const nx = Math.round((TANK.maxX - TANK.minX) / 0.2) + 1, nz = Math.round((TANK.maxZ - TANK.minZ) / 0.2) + 1;
-    const MAX = 10;
-    const data = new Uint8Array(nx * nz);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) data[j * nx + i] = Math.round(clamp(this.world.groundAt(TANK.minX + i * 0.2, TANK.minZ + j * 0.2) / MAX, 0, 1) * 255);
-    const tex = new THREE.DataTexture(data, nx, nz, THREE.RedFormat, THREE.UnsignedByteType);
-    tex.magFilter = tex.minFilter = THREE.LinearFilter;
-    tex.unpackAlignment = 1; // 1 行が 4 の倍数のバイト数でない
-    tex.needsUpdate = true;
-    return { uGround: { value: tex }, uGroundRect: { value: new THREE.Vector4(TANK.minX, TANK.minZ, TANK.maxX - TANK.minX, TANK.maxZ - TANK.minZ) }, uGroundMax: { value: MAX } };
   }
 
   private meshMaterial(bones: boolean, extra: Record<string, string> = {}): THREE.ShaderMaterial {
     // 共有ユニフォームは同じオブジェクトを参照させる（方式 A〜F のマテリアルと同じ作り）
-    const uniforms: Record<string, THREE.IUniform> = { ...this.uniforms, ...this.lift, ...this.beamU, ...this.cutU, uReceiveBlob: { value: bones ? 0 : 1 } };
+    const uniforms: Record<string, THREE.IUniform> = { ...this.uniforms, ...this.lift, ...this.cutU, uReceiveBlob: { value: bones ? 0 : 1 } };
     // BLOB_UP：カニの接地影は上向きの面だけ（ガラス際の断面・壁に縦の帯を落とさない）
-    const defines: Record<string, string> = { PPP_WATER: '', PPP_HOME: '', USE_BEAMS: '', BLOB_UP: '', ...extra };
+    const defines: Record<string, string> = { PPP_WATER: '', PPP_HOME: '', BLOB_UP: '', ...extra };
     if (bones) {
       uniforms.uBones = this.bonesU;
       uniforms.uCrabFade = this.crabFadeU;
@@ -1795,35 +1745,6 @@ export class AquariumRenderer {
     return m;
   }
 
-  private buildShafts(): THREE.Mesh {
-    const g = new THREE.InstancedBufferGeometry();
-    const rows = 8;
-    const pos: number[] = [], idx: number[] = [];
-    for (let r = 0; r <= rows; r++) pos.push(-1, r / rows, 0, 1, r / rows, 0);
-    for (let r = 0; r < rows; r++) idx.push(r * 2, r * 2 + 1, r * 2 + 3, r * 2, r * 2 + 3, r * 2 + 2);
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    const shafts = [
-      [-15, -4, 1.4, 6.5, 0.0, 1.0], [-11.5, 1.5, 1.0, 6.0, 1.3, 0.8], [-8, -5.5, 1.8, 7.0, 2.1, 1.0], [-5, 3, 1.1, 6.0, 3.7, 0.9],
-      [-2, -2, 1.5, 5.5, 4.4, 0.8], [-13, 6, 1.2, 6.0, 5.2, 0.7], [-6.5, 7.5, 0.9, 5.5, 0.7, 0.7], [0.5, 5.5, 1.0, 4.5, 2.9, 0.6],
-      [-17, 0, 0.9, 6.0, 3.3, 0.6], [-9.5, -8.5, 1.2, 6.0, 1.9, 0.8],
-      // 水草の森・柱のてっぺん
-      [-12.5, -6.8, 1.3, 5.5, 0.4, 0.9], [-6.8, -7.6, 1.0, 5.0, 2.6, 0.8], [-3.0, -6.2, 1.0, 2.6, 1.1, 1.0],
-    ];
-    // 倒木の節穴へ差し込む光は AquariumPlumbingFx（芯のはっきりした筋 + 床の光だまり + 光の中の粒）
-    const start = new Float32Array(shafts.length * 3), param = new Float32Array(shafts.length * 4);
-    shafts.forEach(([x, z, w, l, ph, st], i) => {
-      start.set([x, TANK.waterY - 0.05, z], i * 3);
-      param.set([w, l, ph, st], i * 4);
-    });
-    g.setAttribute('iStart', new THREE.InstancedBufferAttribute(start, 3));
-    g.setAttribute('iParam', new THREE.InstancedBufferAttribute(param, 4));
-    g.instanceCount = shafts.length;
-    const m = new THREE.Mesh(g, this.shaftMat);
-    m.frustumCulled = false;
-    return m;
-  }
-
   /** 操作しているカニを描くか（死亡の演出の間は描かない） */
   setCrabVisible(on: boolean) {
     this.crabMesh.visible = on;
@@ -2229,7 +2150,6 @@ export class AquariumRenderer {
     const scale = Math.max(1, Math.round(s.pixelScale * dpr));
     // 水中の効果の段階・一人称で胴体を描かない
     const F = this.fxObjs;
-    if (F.shafts) F.shafts.visible = this.fx >= 2 && LOOK.shaftsOn;
     if (F.motes) F.motes.visible = this.fx >= 1;
     if (F.pollen) F.pollen.visible = this.fx >= 1;
     if (F.halos) F.halos.visible = this.fx >= 1;
@@ -2289,7 +2209,7 @@ export class AquariumRenderer {
     }
     const c = this.camera;
     // （開発・自動検証用：決めた位置から見る。null なら通常のカメラ）
-    const pose = this.debugPose ? { ...cam.pose, pos: this.debugPose.pos, target: this.debugPose.target } : cam.pose;
+    const pose = this.debugPose ? { ...cam.pose, pos: this.debugPose.pos, target: this.debugPose.target } : cam.creativePose ?? cam.pose;
     // 縦長の画面（スマホの縦持ち）では縦の画角を広げ、横に見える範囲が横長の画面と同じくらいになるようにする
     const aspect = p.canvasLowW / p.canvasLowH;
     const wide = 1.3;
@@ -2484,27 +2404,23 @@ export class AquariumRenderer {
   /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
   private applyLook() {
     const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
-    const E = EQUIP_TUNE, lk = this.world.stand.power.lampK;
+    const E = EQUIP_TUNE;
     if (this.lightRevision !== this.lighting.revision) {
       this.lightRevision = this.lighting.revision;
       u.uHomeLight.value!.needsUpdate = true;
     }
-    u.uHomeAmbient.value = LIGHT_TUNE.ambient;
-    u.uTankLamp.value.set(E.lightX, E.lightY, E.lightRange, TANK_HALF_LENGTH);
-    const lamp = lk * E.lightPower;
-    const sc = lookRGB(L.sunColor, D.sunColor, O.sun, L.sunPower * lamp);
-    const lc = E.lightColor;
-    const tint = (ch: number) => ((lc >> ch) & 255) / 255;
-    u.uSunColor.value.setRGB(sc[0] * tint(16), sc[1] * tint(8), sc[2] * tint(0));
+    u.uHomeAmbient.value = LIGHT_TUNE.ambient * this.lighting.ambientScale;
+    u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
+    const ambientColor = LIGHT_TUNE.ambientColor;
+    u.uHomeAmbientColor.value.setRGB((ambientColor >> 16 & 255)/255, (ambientColor >> 8 & 255)/255, (ambientColor & 255)/255);
+    u.uTankBounce.value = LIGHT_TUNE.tankBounce;
+    u.uTankLamp.value.set(E.lightX, E.lightY, E.lightRange, E.lightW*.5-LIGHT_EMIT_INSET);
+    u.uTankSpan.value.set(LIGHT_EMIT_Z.z0, LIGHT_EMIT_Z.z1);
+    u.uSunColor.value.setRGB(...this.lighting.tankTint).multiplyScalar(this.lighting.tankPower);
     u.uSkyColor.value.setRGB(...lookRGB(L.skyColor, D.skyColor, O.sky));
     u.uGroundColor.value.setRGB(...lookRGB(L.groundColor, D.groundColor, O.ground));
-    if (L.sunAz === D.sunAz && L.sunEl === D.sunEl) u.uSunDir.value.set(...LAMP_DIR);
-    else {
-      const az = (L.sunAz * Math.PI) / 180, el = (L.sunEl * Math.PI) / 180;
-      u.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-    }
-    (this.shaftMat.uniforms.uShaftDir.value as THREE.Vector3).copy(u.uSunDir.value).negate();
-    this.shaftMat.uniforms.uShaftGain.value = L.shafts * lk;
+    u.uSunDir.value.set(...this.lighting.tankDir);
+    this.shafts.update(this.lighting, L.shaftsOn ? L.shafts : 0, this.fx);
     const room = this.lighting.sample(0, TANK.waterY+.1, 0);
     u.uWaterFog.value.set(...lookRGB(L.waterColor, D.waterColor, O.waterFog, Math.min(1, .14 + room * 1.6)));
     u.uWaterAbsorb.value.set(...lookRGB(L.absorbColor, D.absorbColor, O.absorb));
@@ -2512,13 +2428,13 @@ export class AquariumRenderer {
     u.uWaterHaze.value = L.hazeOn ? L.haze : 0;
     u.uWaterScreen.value = L.waterScreen ? 1 : 0;
     u.uWaterFogMax.value = 1 - L.clarity;
-    u.uCaustic.value = L.causticOn ? L.caustic * lk : 0;
+    u.uCaustic.value = L.causticOn && this.lighting.tankPower * L.sunPower > .001 ? L.caustic : 0;
     u.uWaterAtten.value = L.atten;
     u.uWaveAmp.value = L.waveOn ? L.wave : 0;
     u.uCurrent.value = L.current;
     if (L.landOn) u.uLandTint.value.set(...lookRGB(L.landColor, D.landColor, O.land, L.landColor === D.landColor ? L.landBright / D.landBright : L.landBright));
     else u.uLandTint.value.set(1, 1, 1);
-    u.uDapple.value = L.landOn ? L.dapple * lk : 0;
+    u.uDapple.value = L.landOn ? L.dapple * Math.min(1, this.lighting.tankPower * L.sunPower) : 0;
     const pu = this.pipeline.post.uniforms;
     pu.uGradeOn.value = L.gradeOn ? 1 : 0;
     if (L.gradeOn) {

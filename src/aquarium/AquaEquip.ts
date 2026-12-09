@@ -39,10 +39,10 @@ import { boxCenter, FIELD_MIGRATE, registerField, type FieldLayout } from './Aqu
  *
  * 照射範囲は lightRange。旧 roomLight は室内全体に残す一律の光を表した履歴で、現在は AquaLighting で各位置の照度を求める。
  */
+export const EQUIP_LIGHT_ORIGIN: Readonly<{ lightX: number; lightW: number; lightY: number }> =
+  { lightX: 6.3, lightW: 3.4, lightY: 13.11 };
 export const EQUIP_TUNE = {
-  lightX: 6.3,
-  lightW: 3.4,
-  lightY: 13.11,
+  ...EQUIP_LIGHT_ORIGIN,
   lightH: 0.35,
   lightPower: 1,
   lightColor: 0xfff4e2,
@@ -70,6 +70,8 @@ export const EQUIP_TUNE = {
 
 /** 照明の前後の端（後ろは棚の天板の手前の縁まで、前はガラスの上縁の少し先） */
 export const LIGHT_Z = { z0: RACK.z1 + 0.06, z1: TANK.maxZ + TANK.glass + 0.18 } as const;
+export const LIGHT_EMIT_Z = { z0: TANK.minZ + .2, z1: TANK.maxZ - .2 } as const;
+export const LIGHT_EMIT_INSET = .12;
 
 /** 電源タップの口の機器の名前（スイッチの案内） */
 const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : i === POWER_STRIP.air ? 'エアポンプ' : '空き');
@@ -788,15 +790,11 @@ export class Equip {
   }
 
   update(dt: number, blockers: readonly { x: number; y: number; z: number; r: number }[]) {
-    const T = EQUIP_TUNE, P = this.stand.power;
+    const T = EQUIP_TUNE;
     this.light.refresh();
     this.switches.update(dt, this.events);
     for (const e of this.events) if (e.kind === 'switch') this.stats.clicks++;
-    // 電源：ポンプは pumpRamp 秒かけて、照明は lampFade 秒で変わる
-    const pt = this.pumpOn ? 1 : 0, lt = this.lightOn ? 1 : 0;
-    P.pumpK = approach(P.pumpK, pt, dt / Math.max(0.05, T.pumpRamp));
-    P.lampK = approach(P.lampK, lt, dt / Math.max(0.02, T.lampFade));
-    P.crawl = T.crawl;
+    this.updatePower(dt);
     this.bag.update(dt, blockers, this.events);
     // 粒の餌：食べられた・取り除かれた物を外し、開いた袋からこぼす
     for (let i = this.pellets.length - 1; i >= 0; i--) if (!this.props.props.includes(this.pellets[i])) this.pellets.splice(i, 1);
@@ -868,6 +866,13 @@ export class Equip {
 
   setPower(device: 'pump' | 'light' | 'air', on: boolean) {
     this.switches.set(device === 'pump' ? POWER_STRIP.plug : device === 'air' ? POWER_STRIP.air : POWER_STRIP.light, on);
+  }
+
+  updatePower(dt: number) {
+    const T = EQUIP_TUNE, P = this.stand.power;
+    P.pumpK = approach(P.pumpK, Number(this.pumpOn), dt / Math.max(0.05, T.pumpRamp));
+    P.lampK = approach(P.lampK, Number(this.lightOn), dt / Math.max(0.02, T.lampFade));
+    P.crawl = T.crawl;
   }
 
   toSave(fallSand: number, flowSand = 0): EquipSave {
