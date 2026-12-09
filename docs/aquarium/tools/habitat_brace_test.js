@@ -29,7 +29,7 @@
     shrimp.eat = { ...fish.eat };
     const save = validateSave(a.save.gather(), a.save.ctx);
     check(save.ok, 'セーブ検証に失敗');
-    const restored = new life.constructor(world);
+    const restored = new life.constructor(world, a.population);
     restored.restoreEaten(Object.values(save.data.tanks)[0].food.critters);
     check(restored.fish.at(-1).eat.goneT === 39, '再出現タイマーが復元されない');
     const waitAt = (x, z, seconds) => {
@@ -38,7 +38,7 @@
     waitAt(...shrimp.home, 65);
     check(!restored.fish.at(-1).eat && restored.status('shrimp', 0).distanceWait === 1, '帰還時間・距離待ち');
     waitAt(16, 8, 2);
-    check(!restored.shrimp[1].eat && restored.fish.length === 24 && restored.shrimp.length === 10, '帰還時の個体数');
+    check(!restored.shrimp[1].eat && restored.fish.length === 12 && restored.shrimp.length === 6, '帰還時の個体数');
     view.debugPose = null;
     rig.gait = 'cycle';
     a.freeze = false;

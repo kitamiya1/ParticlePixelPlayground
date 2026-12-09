@@ -3,7 +3,8 @@ import { AmphibianGrip } from './AmphibianGrip';
 import { AmphibiousContact, AmphibiousMotion, nextBreathingPhase, type BodySphere } from './AmphibiousMotion';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
-import { freshRadius, livesHere, type Critter, type FreshLife } from './AquaFresh';
+import { freshRadius, type Critter, type FreshLife } from './AquaFresh';
+import type { TankPopulation } from './AquaPopulation';
 import type { Prop } from './AquaGrab';
 import type { Threat } from './AquaLife';
 import { SimClock, simTier } from './AquaScale';
@@ -51,12 +52,12 @@ export class FrogLife {
   private frame = 0;
   private saveTime = 0;
   constructor(readonly world: AquariumWorld, readonly surface: SurfaceEmitter,
-    readonly voice: (f: Frog) => void) {
+    readonly voice: (f: Frog) => void, private readonly population: TankPopulation) {
     this.motion = new AmphibiousMotion(world,FROG_CONTACT);
     const homes = [
       {fid:'frog:adult1', x:2, z:2.3, heading:-1.4, male:true, size:1, start:0},
       {fid:'frog:adult2', x:4.4, z:-.5, heading:1.1, male:false, size:1.13, start:0},
-    ];
+    ].slice(0, population.count('frog'));
     applyLayoutTo(homes,h=>h.fid,(h,id)=>{
       const y=this.motion.top(h.x,h.z), size=h.size*CREATURE_SIZE.frog, half=FROG_BODY.half*size;
       return registerField({id,kind:'frog',cat:'生き物',label:'トウキョウダルマガエルの出現地点',adapter:'static',
@@ -69,7 +70,7 @@ export class FrogLife {
       size:clamp(attrOf(id,'size',h.size),.5,2),male:attrOf(id,'male',h.male),start:attrOf(id,'start',0)}));
     for(const h of homes) this.spawn(h.x,h.z,h.size,h.fid,h.heading,starts[h.start],false,h.male);
   }
-  active(f: Frog) { return f.debug || livesHere('frog'); }
+  active(f: Frog) { return f.debug || this.population.allows('frog'); }
   place(f: Frog,x: number,z: number) {
     if(f.held) return false;
     const y=this.motion.placement(f,x,z);

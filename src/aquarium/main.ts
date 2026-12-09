@@ -27,7 +27,8 @@ import { buildBottomFish } from './bottomFishModel';
 import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
 import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
-import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, livesHere, registerFreshTunables, SPECIES, type Critter } from './AquaFresh';
+import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, registerFreshTunables, type Critter } from './AquaFresh';
+import { createTankPopulation, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
@@ -101,8 +102,6 @@ import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_DESC, KIND_LABEL, KIND_TUNE, ki
 import { Corpses, DEATH_TUNE, SandReturn } from './AquaDeath';
 import { LineagePanel, mixColor, type PanelRow } from './AquaLineageUi';
 
-/** いまの水槽の id（保存データの tanks の鍵。将来の隣の水槽は別の id） */
-const HOME_TANK = 'home';
 /** 積み木・物理パズルの検証エリアの中心（x, z）：砂の広場の西、ガラス際の手前のほぼ平らな砂（傾き 15 cm / 2 m。石の床を置く） */
 const BLOCKS_XZ: [number, number] = [-11.75, 2.75];
 /**
@@ -260,20 +259,21 @@ async function boot() {
   // 発見物（貝殻・光る石・泡の湧く所）のまわりは掘らない（掘ると宙に浮くので）
   for (const f of finds) world.dig.protectPoint(f.pos[0], f.pos[1], f.pos[2], 0.45 + 0.25 * f.scale);
   const tracker = new DiscoveryTracker(spots);
-  const life = new AquaLife(world);
+  const population = createTankPopulation(HOME_TANK);
+  const life = new AquaLife(world, population);
   const frogs = new FrogLife(world, event => view.swimmerSurface(event), f => {
     const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
     audio.frogCall(FROG_TUNE.voice / (1 + .3*distance), f.marking);
-  });
-  const newts = new NewtLife(world, (x, y, z) => built.light.sample(x, y, z));
-  const bottomLife = new BottomFishLife(world, (x, y, z) => built.light.sample(x, y, z));
+  }, population);
+  const newts = new NewtLife(world, (x, y, z) => built.light.sample(x, y, z), population);
+  const bottomLife = new BottomFishLife(world, (x, y, z) => built.light.sample(x, y, z), population);
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
   // ゴカイ：岩・流木が砂に接する根元の石の隙間に 3 匹（スタート地点の近くに 1 匹。スナモグリの巣穴・発見物・挟める物からは離す）。
   // まわりの砂は掘れるが、隙間の巣は壊れない。手応えの設定は表示の設定（uiPrefs）が決まってから入れる
   const worms = new WormSystem(world, {
-    count: 3,
+    count: population.count('gokai'),
     near: world.spawn,
     feel: 'std',
     avoid: [
@@ -296,7 +296,7 @@ async function boot() {
   props.checkFieldSupports();
   // 淡水の小さな生き物（AquaFresh）：トビケラの巣（岩・流木）・隠れ石の下のカゲロウ・カワニナ・プラナリア。
   // スナモグリの巣穴・発見物・挟める物・検証エリアからは離す（隠れ石は挟める物として足す）
-  const fresh = new FreshLife(world, props, {
+  const fresh = new FreshLife(world, props, population, {
     near: world.spawn,
     avoid: [
       { x: BURROW_XZ[0], z: BURROW_XZ[1], r: 2.2 },
@@ -550,7 +550,7 @@ async function boot() {
     { x: BURROW_XZ[0], z: BURROW_XZ[1], r: 2.5 },
     { x: BLOCKS_XZ[0], z: BLOCKS_XZ[1], r: 2.5 },
     ...finds.map((f) => ({ x: f.pos[0], z: f.pos[2], r: 0.9 })),
-  ]);
+  ], population);
   const limbs = enemy.limbs;
   // ---------------- 繁殖・複数の個体（AquaLineage） ----------------
   // 操作していない個体は、正式採用の従来モデルを体の大きさに縮めて描く（大きさごとに 1 つの形）
@@ -640,7 +640,7 @@ async function boot() {
   const holdingLife = (b: Fish | Shrimp) => [lifeGrabR, lifeGrabL].find((g) => g.held?.c === b);
   const critterFood = (kind: 'fish' | 'shrimp', b: Fish | Shrimp): Food =>
     cachedFood(b, () => ({
-      id: `${kind}${kind === 'fish' ? life.fish.indexOf(b as Fish) : life.shrimp.indexOf(b as Shrimp)}`,
+      id: b.slot === undefined ? `${kind}-test${(life[kind] as (Fish | Shrimp)[]).indexOf(b)}` : `${kind}${b.slot}`,
       kind,
       name: FOOD_KIND[kind].name,
       get size() { return CREATURE_SIZE[kind] ** 2; },
@@ -1103,7 +1103,11 @@ async function boot() {
     setGrowthScale(growth.size);
     if (tank && !FIELD.test) { bottomLife.restore(tank.bottomFish); newts.restore(tank.newts); frogs.restore(tank.frogs); }
     if (tank) life.restoreEaten(tank.food.critters);
-    if (tank?.crayfish) enemy.restoreCray(tank.crayfish);
+    // 旧セーブの自然個体は、現在の水槽にその種を配置する場合だけ引き継ぐ。
+    if (tank?.crayfish) {
+      if (population.count('crayfish')) enemy.restoreCray(tank.crayfish);
+      else enemy.remains.restore(tank.crayfish.remains);
+    }
     // 積み木の検証エリア（版 4）：置いた・組み立てた位置と向き
     if (tank) restoreInfo.blocks = restoreBlocks(props, blocks, tank.props);
     // 設備（版 9）：スイッチ・袋・床の粒。滝の侵食で削ってまだ返していない砂は、地形へ返す続きにする（手持ちに足さない）
@@ -1142,7 +1146,7 @@ async function boot() {
     if (d.lineage.sandBack) sandBack.give(d.lineage.sandBack.x, d.lineage.sandBack.z, d.lineage.sandBack.v);
   } else {
     lineage.initFirst();
-    lineage.placeMate();
+    if (population.count('sawagani') >= 2) lineage.placeMate();
   }
   diag(`save loaded store=${store.kind} status=${loaded.status} prims=${restoreInfo.prims} sand=${crab.sandHeld.toFixed(2)} flush=${restoreInfo.flushMs.toFixed(0)}ms at ${(performance.now() - t0).toFixed(0)}ms`);
   showTool();
@@ -1202,7 +1206,7 @@ async function boot() {
     saveId: '',
     player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
-    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.craySave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot() } },
+    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.tankSave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot() } },
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
@@ -2586,12 +2590,8 @@ async function boot() {
   /** テストで出したスナモグリ（開発用設定ボード）：環境に関係なく出す */
   let buddyTestOn = false;
   const applyEnv = () => {
-    buddy.absent = !livesHere('sunamogri') && !buddyTestOn;
-    worms.setPresent(livesHere('gokai'));
-    life.fishOn = livesHere('fish');
-    life.shrimpOn = livesHere('shrimp');
-    fresh.on = livesHere('caddis');
-    enemy.envOn = livesHere('crayfish');
+    buddy.absent = !population.allows('sunamogri') && !buddyTestOn;
+    worms.setPresent(population.allows('gokai'));
     for (const G of [grab, grabL]) {
       const c = G.holdingCreature;
       const prey = c === lifeGrabR ? lifeGrabR.held : c === lifeGrabL ? lifeGrabL.held : null;
@@ -2607,7 +2607,7 @@ async function boot() {
     const s = lifeInfo(kind);
     return `${s.enabled ? '生息可' : '環境で無効'}・登録 ${s.registered}・生存 ${s.alive}・食べかけ ${s.partial}・描画 ${s.drawn}・捕獲 ${s.caught}・再出現待ち ${s.waiting}（距離待ち ${s.distanceWait}）・異常値 ${s.invalid}・水槽外 ${s.outside}・地形内 ${s.buried}`;
   };
-  registerFreshTunables(dev, applyEnv, AquaLife.RESPAWN);
+  registerFreshTunables(dev, applyEnv, population);
   dev.bind(STROKE_TUNE, 'frogStroke', {
     kick: { label: 'カエル：蹴り出しの強さ', cat: '淡水の生き物', min: .35, max: 2, unit: '倍' },
     interval: { label: 'カエル：蹴りの間隔', cat: '淡水の生き物', min: .5, max: 2.8, unit: '秒' },
@@ -2773,7 +2773,7 @@ async function boot() {
       } else if (!on && buddyTestOn) {
         for (const G of [grab, grabL]) if (G.holdingCreature === buddy.tug) G.release();
         buddyTestOn = false;
-        buddy.absent = !livesHere('sunamogri');
+        buddy.absent = !population.allows('sunamogri');
       }
       showBuddyBtn();
       return !buddy.absent;
@@ -3148,7 +3148,7 @@ async function boot() {
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
-  Object.assign(debug, { fractures, fractureView });
+  Object.assign(debug, { fractures, fractureView, population });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({

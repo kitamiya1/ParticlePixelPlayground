@@ -2,6 +2,7 @@
 // await (await import('/docs/aquarium/tools/creature_movement_test.js')).testCreatureMovement()
 export async function testCreatureMovement(a = window.__aqua) {
   const { BottomFishLife, BOTTOM_BODY } = await import('/src/aquarium/AquaBottomFish.ts');
+  const { TankPopulation } = await import('/src/aquarium/AquaPopulation.ts');
   const { FIELD_REG } = await import('/src/aquarium/AquaField.ts');
   const { boxSd } = await import('/src/aquarium/AquaGrab.ts');
   const check = (ok, label) => { if (!ok) throw new Error(label); };
@@ -20,7 +21,12 @@ export async function testCreatureMovement(a = window.__aqua) {
   };
   const entries = new Map(FIELD_REG);
   let life;
-  try { life = new BottomFishLife(world, () => 1); }
+  const population = new TankPopulation({
+    habitat: 'fresh', counts: { loach: 1, catfish: 1 },
+    preySlots: { fish: [], shrimp: [] }, preyRespawn: a.population.preyRespawn,
+    freshRespawn: a.population.fresh, planMax: a.population.fresh.planMax, distance: a.population.distance,
+  });
+  try { life = new BottomFishLife(world, () => 1, population); }
   finally {
     FIELD_REG.clear();
     for (const [id, entry] of entries) FIELD_REG.set(id,entry);
