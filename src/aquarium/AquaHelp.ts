@@ -31,7 +31,9 @@ export class HelpPanel {
       <div class="help-head"><b>操作</b><button type="button" class="help-close" aria-label="説明を閉じる" title="閉じる">×</button></div>
       <div class="help-body">
         <div class="help-brief">${opts.brief}<div class="help-btns"><button type="button" class="help-more">詳しい説明を見る</button></div></div>
-        <div class="help-full">${opts.full}</div>
+        <div class="help-full">${opts.full}
+          <p>照明は、木の枠を登って壁スイッチをハサミで挟み、倒すと切り替えられます。寝室ではベッド脇のリモコンのボタンを正面から押します。水槽灯のスイッチは水槽台の中の電源タップにあります。</p>
+        </div>
       </div>`;
     document.body.appendChild(el);
     this.root = el;

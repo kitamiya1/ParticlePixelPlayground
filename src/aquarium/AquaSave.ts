@@ -410,6 +410,9 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
       air = { dial: Math.min(1, Math.max(0, A.dial)), stone: { p: [p[0], p[1], p[2]], q: [q[0], q[1], q[2], q[3]] } };
     } else warnings.push('エアレーションの状態が違うので初期状態にしました');
   }
+  const rooms = isObj(v.rooms) ? Object.fromEntries(
+    Object.entries(v.rooms).slice(0, 32).filter(([id, value]) => value === true && /^[a-z][a-z0-9-]{0,23}$/.test(id))
+  ) as NonNullable<EquipSave['rooms']> : undefined;
   return {
     sw,
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
@@ -417,6 +420,7 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     fallSand,
     ...(flowSand !== 0 ? { flowSand } : {}),
     ...(air ? { air } : {}),
+    ...(rooms ? { rooms } : {}),
   };
 }
 

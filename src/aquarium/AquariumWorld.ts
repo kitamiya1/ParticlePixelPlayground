@@ -841,7 +841,7 @@ export class AquariumWorld {
   }
 
   equipmentClimbDistance(x: number, y: number, z: number): number {
-    const d = ceilingDistance(x, y, z);
+    const d = Math.min(ceilingDistance(x, y, z), this.stand.apartment.climbDistance(x, y, z));
     // 登録の選択形状だけでは支持できない。実際の固体形状とも接していること。
     return d < 1 ? Math.max(d, this.contactSolid(x, y, z)) : Infinity;
   }
@@ -879,11 +879,13 @@ export class AquariumWorld {
    */
   surfaceMaterial(x: number, y: number, z: number): SurfaceMaterial {
     const S = this.stand;
+    const homeWood = S.apartment.climbDistance(x, y, z);
     const parts: [SurfaceMaterial, number][] = [
       ['glass', S.glassSolid(x, y, z)],
       ['acrylic', S.acrylicSolid(x, y, z)],
       ['pipe', S.pipeWalls(x, y, z)],
       ['deck', S.deck(x, y, z)],
+      ['wood', homeWood < 1 ? homeWood : Infinity],
       ['opaque', S.opaqueSolid(x, y, z)],
     ];
     let rock = this.dyn?.fieldDist?.(x, y, z, 'rock') ?? Infinity;

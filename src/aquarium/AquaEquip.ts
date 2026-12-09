@@ -2,7 +2,7 @@
 //
 // - 水槽の照明（EquipLight）：水槽の上に載せた LED 照明。前後のガラスの上縁に脚で載り、後ろの端は裏の棚の天板まで届く。
 //   上に乗れる足場（登れない面）。電源タップの 3 口目のスイッチで点く / 消える（消すと水槽の照明の光・光の網・光の筋が消え、
-//   部屋の明かり（roomLight）は残る。AquariumRenderer が AquaStand.power.lampK を読む）。
+//   室内灯と窓明かりは独立。AquariumRenderer が AquaStand.power.lampK を読む）。
 // - 電源タップのスイッチ（SwitchBank / SwitchRocker）：口ごとのシーソー（手前の側面）。ハサミで挟んで引く・押すと、
 //   挟んだ点に掛かる力のトルクで板が傾き、真ん中を越えるとカチッと反対側へ倒れる（抵抗 → 越えた瞬間に切り替わる）。
 //   切り替えた後は、鋏を離して 1.8 秒経つまでもう切り替わらない（触れているだけ・滑って挟み直しただけで行き来しない）。どの操作（通常・集中・4 本指・パッド）も
@@ -21,12 +21,12 @@ import { CLAW_TUNE, clawSpring, GRIP_FORCE, Prop, type GrabCreature, type PropSy
 import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
+import type { RoomLightsSave } from './AquaLighting';
 import { boxCenter, FIELD_MIGRATE, registerField, type FieldLayout } from './AquaField';
 
 /**
  * 設備・エサの袋の調整（開発用設定ボード「設備・エサの袋」）
- * - lightX / lightW / lightY / lightH：照明の中心の x・幅・下面の高さ・厚み（上面 = lightY + lightH = 13.46。頂上の尖った岩の上の体の下端（13.25）から 0.21：
- *   ブラウザの実測で脱皮 2 回は上れず、3 回から上れる。差がわずかなので、段の上り方・成長の倍率を変えたら測り直す）
+ * - lightX / lightW / lightY / lightH：照明の中心・幅・下面・厚み。岩頂と裏棚へ渡れる高さは共通の当たり判定で決まる。
  * - lightPower / lightColor：点いているときの照明の強さ・色（光の色に掛ける）・roomLight：照明を消したときに残る部屋の明かり（割合）
  * - lampFade：点く / 消えるまでの時間（秒）
  * - swAngle：スイッチの板の傾き（rad。入 / 切の位置）・swResist：板を倒すのに要るトルク（大きいほど固い）・swSnap：板が動く速さ
@@ -36,6 +36,8 @@ import { boxCenter, FIELD_MIGRATE, registerField, type FieldLayout } from './Aqu
  * - bagX / bagZ：袋を置く所（袋の −x の面の x・−z の端の z。「袋を戻す」で使う）
  * - pellets：袋の中の粒の数・pelletSize：粒の大きさ（倍率）・pelletNutri：粒 1 個の栄養・pelletMax：床に出ている粒の上限
  * - spill：こぼれる速さの倍率・burst：破れた瞬間にこぼれる数
+ *
+ * 照射範囲は lightRange。旧 roomLight は室内全体に残す一律の光を表した履歴で、現在は AquaLighting で各位置の照度を求める。
  */
 export const EQUIP_TUNE = {
   lightX: 6.3,
@@ -44,7 +46,7 @@ export const EQUIP_TUNE = {
   lightH: 0.35,
   lightPower: 1,
   lightColor: 0xfff4e2,
-  roomLight: 0.38,
+  lightRange: 30,
   lampFade: 0.18,
   swAngle: 0.3,
   swResist: 2.2,
@@ -123,14 +125,14 @@ function set(b: Box, x0: number, y0: number, z0: number, x1: number, y1: number,
 }
 
 /** 鋏の力の上限（成長の握る力・腕の力） */
-function clawGrip(): number {
+export function clawGrip(): number {
   return GRIP_FORCE * GROWTH_MUL.grip * CLAW_TUNE.arm;
 }
 
 // ---------------- スイッチ ----------------
 
 /** シーソーの板の半分の大きさ（x = 横、y = 縦、z = 厚み。手前の面から外へ） */
-const ROCKER = { hx: 0.24, hy: 0.22, z0: -0.03, z1: 0.09 } as const;
+export const ROCKER = { hx: 0.24, hy: 0.22, z0: -0.03, z1: 0.09 } as const;
 
 /**
  * 電源タップの口ごとのシーソー（ハサミで挟んで倒す）。板は手前の側面の口の下にあり、横の軸（x）まわりに回る。
@@ -145,6 +147,10 @@ export class SwitchRocker implements GrabCreature {
   readonly slipReach = 0.09;
   /** 回る軸の点（手前の面の上、板の真ん中） */
   readonly pivot: V3;
+  readonly yaw: number;
+  readonly size: number;
+  private readonly cy: number;
+  private readonly sy: number;
   /** 角度（rad）・倒れている側（+1 = 入, −1 = 切）・挟まれている・切り替えた後（離すまで切り替えない） */
   ang: number;
   side: 1 | -1;
@@ -158,19 +164,21 @@ export class SwitchRocker implements GrabCreature {
   private readonly local: V3 = [0, 0, 0];
   private readonly tmp: V3 = [0, 0, 0];
 
-  constructor(readonly i: number, on: boolean) {
+  constructor(readonly i: number, on: boolean, private readonly wall?: { pivot: V3; yaw: number; label: string }) {
     const P = POWER_STRIP;
     const cx = P.x0 + P.pitch * (i + 0.5) - 0.12;
-    this.pivot = [cx, P.y0 + 0.07 + ROCKER.hy + 0.02, P.z1];
+    this.pivot = wall?.pivot ?? [cx, P.y0 + 0.07 + ROCKER.hy + 0.02, P.z1];
+    this.yaw = wall?.yaw ?? 0;
+    this.cy = Math.cos(this.yaw);
+    this.sy = Math.sin(this.yaw);
+    this.size = wall ? 1.7 : 1;
     this.side = on ? 1 : -1;
     this.ang = this.side * EQUIP_TUNE.swAngle;
-    this.p[0] = this.pivot[0];
-    this.p[1] = this.pivot[1];
-    this.p[2] = this.pivot[2] + 0.05;
+    this.toWorld([0, 0, .05], this.p);
   }
 
   get name(): string {
-    return `スイッチ（${OUTLET_NAME(this.i)}）`;
+    return `スイッチ（${this.wall?.label ?? OUTLET_NAME(this.i)}）`;
   }
 
   get grip(): number {
@@ -182,25 +190,32 @@ export class SwitchRocker implements GrabCreature {
   }
 
   thick(): number {
-    return 0.08;
+    return 0.08 * this.size;
+  }
+
+  set(on: boolean) {
+    this.side = on ? 1 : -1;
+    this.ang = this.side * EQUIP_TUNE.swAngle;
   }
 
   /** 板の座標 → 世界 */
   toWorld(l: readonly number[], out: V3): V3 {
     const c = Math.cos(this.ang), s = Math.sin(this.ang);
-    out[0] = this.pivot[0] + l[0];
-    out[1] = this.pivot[1] + l[1] * c - l[2] * s;
-    out[2] = this.pivot[2] + l[1] * s + l[2] * c;
+    const z = l[1] * s + l[2] * c;
+    out[0] = this.pivot[0] + this.size * (this.cy * l[0] + this.sy * z);
+    out[1] = this.pivot[1] + this.size * (l[1] * c - l[2] * s);
+    out[2] = this.pivot[2] + this.size * (-this.sy * l[0] + this.cy * z);
     return out;
   }
 
   /** 世界 → 板の座標 */
   toLocal(x: number, y: number, z: number, out: V3): V3 {
     const c = Math.cos(this.ang), s = Math.sin(this.ang);
-    const dy = y - this.pivot[1], dz = z - this.pivot[2];
-    out[0] = x - this.pivot[0];
-    out[1] = dy * c + dz * s;
-    out[2] = -dy * s + dz * c;
+    const dx = x - this.pivot[0], dy = y - this.pivot[1], dz = z - this.pivot[2];
+    const localZ = dx * this.sy + dz * this.cy;
+    out[0] = (dx * this.cy - dz * this.sy) / this.size;
+    out[1] = (dy * c + localZ * s) / this.size;
+    out[2] = (-dy * s + localZ * c) / this.size;
     return out;
   }
 
@@ -211,7 +226,7 @@ export class SwitchRocker implements GrabCreature {
   nearest(from: readonly number[]): { p: V3; d: number } | null {
     const l = this.toLocal(from[0], from[1], from[2], this.tmp);
     const qx = clamp(l[0], -ROCKER.hx, ROCKER.hx), qy = clamp(l[1], -ROCKER.hy, ROCKER.hy), qz = clamp(l[2], ROCKER.z0, ROCKER.z1);
-    const d = Math.hypot(l[0] - qx, l[1] - qy, l[2] - qz);
+    const d = Math.hypot(l[0] - qx, l[1] - qy, l[2] - qz) * this.size;
     if (d > 0.6) return null;
     return { p: this.toWorld([qx, qy, qz], [0, 0, 0]), d };
   }
@@ -248,9 +263,24 @@ export class SwitchRocker implements GrabCreature {
     const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k, (a1[2] - a0[2]) * k, 2.0, this.grip, out);
     // x 軸まわりのトルク：板の面に垂直な力（押し込む・引き出す）× 軸からの高さ（板の座標）。
     // （面に沿って持ち上げる・押し下げる力は数えない：鋏の高さは板の真ん中に近く、上下の力が押し込む力を打ち消していた）
-    const fn = -out[1] * Math.sin(this.ang) + out[2] * Math.cos(this.ang);
+    const fn = -out[1] * Math.sin(this.ang) + (out[0] * this.sy + out[2] * this.cy) * Math.cos(this.ang);
     this.tau += this.local[1] * fn;
     return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
+  }
+
+  update(dt: number): boolean {
+    const T = EQUIP_TUNE, A = T.swAngle;
+    // 切り替え後、鋏が同じ場所で滑っても離すまでは行き来しない。
+    if (this.latched && !this.held && (this.unlatchT -= dt) <= 0) this.latched = false;
+    const push = this.held && !this.latched ? clamp(this.tau / Math.max(0.05, T.swResist), -2.4 * A, 2.4 * A) : 0;
+    const target = clamp(this.side * A + push, -A * 1.05, A * 1.05);
+    this.ang += (target - this.ang) * (1 - Math.exp(-dt * T.swSnap));
+    this.tau = 0;
+    if (!this.held || this.latched || this.ang * this.side >= -0.12 * A) return false;
+    this.set(!this.on);
+    this.ang *= 0.7;
+    this.latched = true;
+    return true;
   }
 }
 
@@ -267,30 +297,15 @@ export class SwitchBank {
   }
 
   set(i: number, on: boolean) {
-    const r = this.rockers[i];
-    if (!r) return;
-    r.side = on ? 1 : -1;
-    r.ang = r.side * EQUIP_TUNE.swAngle;
+    this.rockers[i]?.set(on);
   }
 
   update(dt: number, out: EquipEvent[]) {
-    const T = EQUIP_TUNE, A = T.swAngle;
     for (const r of this.rockers) {
-      // 切り替えた後の止め：鋏を離して少し経つまで外さない（押したままの自動の挟み直しでは外れない）
-      if (r.latched && !r.held && (r.unlatchT -= dt) <= 0) r.latched = false;
-      // 板が向かう角度：倒れている側 + 鋏のトルク / 固さ（挟んでいる間。切り替えた後は離すまで受けない）
-      const push = r.held && !r.latched ? clamp(r.tau / Math.max(0.05, T.swResist), -2.4 * A, 2.4 * A) : 0;
-      const target = clamp(r.side * A + push, -A * 1.05, A * 1.05);
-      r.ang += (target - r.ang) * (1 - Math.exp(-dt * T.swSnap));
-      if (r.held && !r.latched && r.ang * r.side < -0.12 * A) {
-        // 真ん中を越えた：反対側へ倒れる（カチッ）
-        r.side = r.side > 0 ? -1 : 1;
-        r.ang = r.side * A * 0.7;
-        r.latched = true;
+      if (r.update(dt)) {
         const at = r.toWorld([0, 0, ROCKER.z1], [0, 0, 0]);
         out.push({ kind: 'switch', i: r.i, on: r.on, device: OUTLET_DEVICE(r.i), at });
       }
-      r.tau = 0;
     }
   }
 }
@@ -667,6 +682,8 @@ export interface EquipSave {
   flowSand?: number;
   /** エアレーション（AquaAir。2026-12-04。無い = 初期配置・初期設定）：風量のダイヤルの位置（0..1）・エアストーンの位置と向き */
   air?: AirSave;
+  /** 省略時は全室消灯。水槽灯は sw のまま。 */
+  rooms?: RoomLightsSave;
 }
 
 export interface AirSave {
@@ -734,7 +751,7 @@ export class Equip {
         T.lightW = std.w * x.s[0];
         L.refresh();
       },
-      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }, { key: 'power', param: 'equip.lightPower', apply: 'live' }, { key: 'color', param: 'equip.lightColor', apply: 'live' }],
+      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }, { key: 'power', param: 'equip.lightPower', apply: 'live' }, { key: 'color', param: 'equip.lightColor', apply: 'live' }, { key: 'range', param: 'equip.lightRange', apply: 'live' }],
       note: '移動 x = 中心の x・移動 y = 下面の高さ・倍率 x = 幅（設備の調整値 lightX / lightY / lightW に写す。すぐ反映）',
     });
     registerField({

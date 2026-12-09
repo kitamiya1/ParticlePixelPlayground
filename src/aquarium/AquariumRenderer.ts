@@ -18,6 +18,7 @@ import type { FractureStrain } from './AquaFracture';
 
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import { LIGHT_CELL, LIGHT_TUNE, TANK_HALF_LENGTH, type AquaLighting } from './AquaLighting';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
@@ -234,7 +235,8 @@ void main() {
   // 地形の中から見た裏面（掘っていない砂・岩・流木の中）：中身の無い穴を見せず、暗い断面の色で塗る（明るさは少しだけ揺らす）
   if (uCap > 0.5 && !gl_FrontFacing) {
     float g = hash13(floor(vWorld * 14.0) + 0.5);
-    gl_FragColor = vec4(vColor * (0.24 + 0.08 * g), 1.0);
+    vec4 wp = vec4(vWorld, 1.0);
+    gl_FragColor = vec4(pppWorldLit(vec3(0.0), wp, -normalize(vNormal), vColor * (0.32 + 0.08 * g), 0.0, 0.1), 1.0);
     return;
   }
 #endif
@@ -327,8 +329,9 @@ void main() {
   wet *= mix(1.0, 0.48, smoothstep(uWaterY - 0.04, uWaterY + 0.15, vWorld.y));
 #endif
   float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
-  c += uSunColor * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
-  c += vFin.z * base * uSunColor * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
+  vec3 specularLamp = uSunColor * pppTankFalloff(vWorld) * pppTankInterior(vWorld);
+  c += specularLamp * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
+  c += vFin.z * base * specularLamp * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
 #endif
 #ifdef USE_BEAMS
   c += base * vec3(1.0, 0.94, 0.78) * pppBeamLight(vWorld) * 0.95 * max(dot(n, -uBeamD[0].xyz), 0.3);
@@ -337,13 +340,13 @@ void main() {
   // ゴカイ：柔らかさと半透明（縁を体の色で明るく = 光が薄い体を透ける。全体も少しだけ自ら明るい）
   vec3 vdw = normalize(cameraPosition - vWorld);
   float rimw = pow(1.0 - clamp(abs(dot(n, vdw)), 0.0, 1.0), 1.5);
-  c += base * (0.1 + rimw * 0.5) * vec3(1.0, 0.78, 0.72);
+  c *= 1.1 + rimw * 0.5;
 #endif
 #if defined(USE_BONES) || defined(USE_LIFT)
   // 方式 F v2 のキャラクターの持ち上げと同じ（背景の岩・砂から浮かせる。小さな生き物にも弱めに使う）
   vec3 vd = normalize(cameraPosition - vWorld);
   float rim = pow(1.0 - clamp(dot(n, vd), 0.0, 1.0), 2.0);
-  c = c * (1.0 + uCharLift) + uCharLift * 0.04 + rim * uCharLift * 2.0 * vec3(1.0, 0.92, 0.8);
+  c *= 1.0 + uCharLift * (1.0 + rim * 1.5);
 #endif
   gl_FragColor = vec4(c, 1.0);
 }
@@ -741,6 +744,12 @@ export class AquariumRenderer {
   fieldMeshes!: Record<'terrain' | 'pebbles' | 'rocks' | 'woods' | 'frame' | 'room' | 'stand' | 'outer' | 'led', THREE.Mesh>;
   /** 共有ユニフォーム（方式 A〜F と同じもの）+ 水中表現 */
   readonly uniforms = Object.assign(createSharedUniforms(), {
+    uHomeLight: { value: null as THREE.Data3DTexture | null },
+    uHomeGridMin: { value: new THREE.Vector3() },
+    uHomeGridInvSize: { value: new THREE.Vector3() },
+    uHomeCell: { value: LIGHT_CELL },
+    uHomeAmbient: { value: LIGHT_TUNE.ambient },
+    uTankLamp: { value: new THREE.Vector4() },
     uWaterY: { value: TANK.waterY },
     uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) },
     uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) },
@@ -763,6 +772,7 @@ export class AquariumRenderer {
     uSumpMin: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x0, SUMP.floorTop, SUMP_IN.minZ)) },
     uSumpMax: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x1, c.level, SUMP_IN.maxZ)) },
   });
+  private lightRevision = -1;
   /** 節穴から差す光の円柱（AquariumPlumbingFx が決める） */
   private readonly beamU = {
     uBeamP: { value: [new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(0, -99, 0, 0)] },
@@ -1018,11 +1028,18 @@ export class AquariumRenderer {
     private readonly rig: CrabRig,
     explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
+    private readonly lighting: AquaLighting,
   ) {
     this.bonesU = { value: rig.bones };
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
     this.renderer.autoClear = false;
     const u = this.uniforms;
+    const texture = new THREE.Data3DTexture(lighting.data, ...lighting.size);
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    u.uHomeLight.value = texture;
+    u.uHomeGridMin.value.set(...lighting.min);
+    u.uHomeGridInvSize.value.set(...lighting.size.map(s => 1/(s*LIGHT_CELL)) as [number, number, number]);
     u.uSunDir.value.set(...LAMP_DIR);
     u.uSunColor.value.setRGB(0.95, 0.9, 0.78);
     u.uSkyColor.value.setRGB(0.72, 0.8, 0.86);
@@ -1191,6 +1208,7 @@ export class AquariumRenderer {
       const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
       if (m?.defines) {
         m.defines.PPP_WATER = '';
+        m.defines.PPP_HOME = '';
         // 流木・岩に付いた苔も、メッシュと同じ範囲で抜く（抜かないと、抜いた流木の跡に苔だけが残ってカニを隠す）
         m.defines.OCCLUDER_CUT = '';
         m.uniforms.uCutTo = this.cutU.uCutTo;
@@ -1323,7 +1341,7 @@ export class AquariumRenderer {
     // 共有ユニフォームは同じオブジェクトを参照させる（方式 A〜F のマテリアルと同じ作り）
     const uniforms: Record<string, THREE.IUniform> = { ...this.uniforms, ...this.lift, ...this.beamU, ...this.cutU, uReceiveBlob: { value: bones ? 0 : 1 } };
     // BLOB_UP：カニの接地影は上向きの面だけ（ガラス際の断面・壁に縦の帯を落とさない）
-    const defines: Record<string, string> = { PPP_WATER: '', USE_BEAMS: '', BLOB_UP: '', ...extra };
+    const defines: Record<string, string> = { PPP_WATER: '', PPP_HOME: '', USE_BEAMS: '', BLOB_UP: '', ...extra };
     if (bones) {
       uniforms.uBones = this.bonesU;
       uniforms.uCrabFade = this.crabFadeU;
@@ -1354,7 +1372,7 @@ export class AquariumRenderer {
     g.setAttribute('iAnim', new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 } },
-      defines: { ...(fish ? { PPP_WATER: '', USE_LIFT: '', FISH: '' } : { PPP_WATER: '', USE_LIFT: '' }), ...extra },
+      defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', ...(fish ? { FISH: '' } : {}), ...extra },
       vertexShader: creatureVertex,
       fragmentShader: meshFragment,
     });
@@ -2466,13 +2484,17 @@ export class AquariumRenderer {
   /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
   private applyLook() {
     const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
-    // 水槽の照明（AquaEquip。2026-12-03）：点いていれば照明の強さ・色、消すと部屋の明かり（roomLight）だけが残る。
-    // 光の網・光の筋・木漏れ日も照明の光なので一緒に消える
     const E = EQUIP_TUNE, lk = this.world.stand.power.lampK;
-    const lamp = E.roomLight + (1 - E.roomLight) * lk * E.lightPower;
+    if (this.lightRevision !== this.lighting.revision) {
+      this.lightRevision = this.lighting.revision;
+      u.uHomeLight.value!.needsUpdate = true;
+    }
+    u.uHomeAmbient.value = LIGHT_TUNE.ambient;
+    u.uTankLamp.value.set(E.lightX, E.lightY, E.lightRange, TANK_HALF_LENGTH);
+    const lamp = lk * E.lightPower;
     const sc = lookRGB(L.sunColor, D.sunColor, O.sun, L.sunPower * lamp);
     const lc = E.lightColor;
-    const tint = (ch: number) => 1 + (((lc >> ch) & 255) / 255 - 1) * lk;
+    const tint = (ch: number) => ((lc >> ch) & 255) / 255;
     u.uSunColor.value.setRGB(sc[0] * tint(16), sc[1] * tint(8), sc[2] * tint(0));
     u.uSkyColor.value.setRGB(...lookRGB(L.skyColor, D.skyColor, O.sky));
     u.uGroundColor.value.setRGB(...lookRGB(L.groundColor, D.groundColor, O.ground));
@@ -2483,7 +2505,8 @@ export class AquariumRenderer {
     }
     (this.shaftMat.uniforms.uShaftDir.value as THREE.Vector3).copy(u.uSunDir.value).negate();
     this.shaftMat.uniforms.uShaftGain.value = L.shafts * lk;
-    u.uWaterFog.value.set(...lookRGB(L.waterColor, D.waterColor, O.waterFog));
+    const room = this.lighting.sample(0, TANK.waterY+.1, 0);
+    u.uWaterFog.value.set(...lookRGB(L.waterColor, D.waterColor, O.waterFog, Math.min(1, .14 + room * 1.6)));
     u.uWaterAbsorb.value.set(...lookRGB(L.absorbColor, D.absorbColor, O.absorb));
     u.uWaterDensity.value = L.density;
     u.uWaterHaze.value = L.hazeOn ? L.haze : 0;

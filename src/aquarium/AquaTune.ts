@@ -24,6 +24,7 @@ import { CLING_TUNE, CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabCo
 import { GROWTH_TUNE } from './AquaGrowth';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
+import { LIGHT_TUNE } from './AquaLighting';
 import { AIR_TUNE } from './AquaAir';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, CYCLE_FIT, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
@@ -138,6 +139,18 @@ export interface TuneHooks {
 }
 
 export function registerAquaTunables(P: DevParams, h: TuneHooks) {
+  const light = '照明';
+  P.bind(LIGHT_TUNE, 'lighting', {
+    ambient: { label: '暗所の環境光', cat: light, min: .005, max: .4, step: .005 },
+    roomPower: { label: '室内灯の明るさ', cat: light, group: '室内灯', min: 0, max: 1.6, step: .02 },
+    roomColor: { label: '室内灯の色', cat: light, group: '室内灯', kind: 'color', min: 0, max: 0xffffff },
+    roomRange: { label: '室内灯の照射範囲', cat: light, group: '室内灯', min: 2, max: 6, step: .1, unit: 'm' },
+    windowPower: { label: '窓明かりの明るさ', cat: light, group: '窓', min: 0, max: .7, step: .02 },
+    windowColor: { label: '窓明かりの色', cat: light, group: '窓', kind: 'color', min: 0, max: 0xffffff },
+    windowRange: { label: '窓明かりが届く範囲', cat: light, group: '窓', min: 1, max: 4, step: .1, unit: 'm' },
+    response: { label: '生き物の明暗反応の強さ', cat: light, group: '生き物', min: 0, max: 1, step: .05 },
+    threshold: { label: '明るさの基準', cat: light, group: '生き物', min: .05, max: .85, step: .01, desc: '水槽照明・窓・物陰を反映した個体位置の照度で判断' },
+  });
   // ---------------- カニの移動 ----------------
   const MV = 'カニの移動';
   P.bind(CRAB_TUNE, 'crab', {
@@ -227,7 +240,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     lightH: { label: '照明の厚み', cat: EQ, group: '照明', min: 0.15, max: 0.8, step: 0.01, unit: 'm' },
     lightPower: { label: '点いているときの明るさ', cat: EQ, group: '照明', min: 0.3, max: 1.6, step: 0.01 },
     lightColor: { label: '照明の色', cat: EQ, group: '照明', kind: 'color', min: 0, max: 0xffffff },
-    roomLight: { label: '消したときに残る部屋の明かり', cat: EQ, group: '照明', min: 0, max: 1, step: 0.01, desc: '照明の光に対する割合' },
+    lightRange: { label: '水槽照明の照射範囲', cat: EQ, group: '照明', min: 10, max: 52, step: .5, unit: 'wu' },
     lampFade: { label: '点く・消えるまでの時間', cat: EQ, group: '照明', min: 0.02, max: 2, step: 0.01, unit: '秒' },
     swAngle: { label: 'スイッチの板の傾き', cat: EQ, group: 'スイッチ', min: 0.12, max: 0.5, step: 0.01, unit: 'rad' },
     swResist: { label: 'スイッチの固さ（倒すのに要るトルク）', cat: EQ, group: 'スイッチ', min: 0.3, max: 8, step: 0.1, desc: '大きいほど強く押す・引く必要がある' },

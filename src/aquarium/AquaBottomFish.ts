@@ -1,4 +1,5 @@
 import { clamp, mulberry32 } from '../core/math';
+import { brightResponse } from './AquaLighting';
 import { currentAt } from './AquaCurrent';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
@@ -208,7 +209,7 @@ export class BottomFishLife {
     }
   }
 
-  private choose(f: BottomFish, floor: number, lamp: boolean, pellets: readonly { p: readonly number[] }[]) {
+  private choose(f: BottomFish, floor: number, bright: number, pellets: readonly { p: readonly number[] }[]) {
     const cat = f.kind === 'catfish', previous = f.state;
     let nearest = (cat ? 3.2 : 1.4) * Math.sqrt(f.size), food: readonly number[] | undefined;
     for (const { p } of f.foodRetry ? [] : pellets) {
@@ -219,11 +220,12 @@ export class BottomFishLife {
     if (previous === 'flee' && !cat && this.soft(f, floor)) f.state = 'burrow';
     else if (food) { f.state = 'forage'; f.tx = food[0]; f.tz = food[2]; return; }
     else if (previous === 'seek') f.state = 'rest';
-    else if (cat && (previous === 'flee' || (lamp && previous !== 'rest' && this.rng() < 0.8))) f.state = 'seek';
-    else if (!cat && previous === 'forage' && this.soft(f, floor) && this.rng() < 0.34) f.state = 'burrow';
-    else f.state = this.rng() < (cat && !lamp ? 0.7 : 0.2) ? 'glide' : 'forage';
+    else if (cat && (previous === 'flee' || (previous !== 'rest' && bright > 0 && this.rng() < .8*bright))) f.state = 'seek';
+    else if (!cat && previous === 'forage' && this.soft(f, floor) && this.rng() < .15+.45*bright) f.state = 'burrow';
+    else f.state = this.rng() < (cat ? .7-.5*bright : .2) ? 'glide' : 'forage';
     if (f.state === 'burrow') stir('loachBurrow', f.x, floor, f.z, 0.5);
-    if (f.state === 'rest') f.timer *= lamp && cat ? 2 : 0.65;
+    if (f.state === 'rest') f.timer *= cat ? .65+1.35*bright : .65;
+    if (f.state === 'burrow') f.timer *= .55+1.3*bright;
     if (f.state === 'seek') f.timer *= 2;
     if (f.state === 'seek' || f.state === 'forage' || f.state === 'glide') this.target(f, f.state === 'seek');
   }
@@ -290,7 +292,7 @@ export class BottomFishLife {
     easeOut(f,gap,dt*1.5,n,(x,y,z) => this.clearance(f,x,y,z,f.heading,ignoreSand,f.pitch,true));
   }
 
-  update(dt: number, threat: Threat, lamp: boolean, pellets: readonly { p: readonly number[] }[]) {
+  update(dt: number, threat: Threat, lamp: boolean | undefined, pellets: readonly { p: readonly number[] }[]) {
     this.frame++;
     for (let i = 0; i < this.fish.length; i++) {
       const f = this.fish[i];
@@ -307,7 +309,10 @@ export class BottomFishLife {
         const a = Math.atan2(f.x - threat.x, f.z - threat.z);
         f.tx = f.x + Math.sin(a) * 2 * pace; f.tz = f.z + Math.cos(a) * 2 * pace;
         if (cat && Math.abs(f.y - floor) < r + 0.16) stir('catfishThrash', f.x, floor, f.z, 0.55);
-      } else if (f.timer <= 0 || (f.state === 'burrow' && !this.soft(f, floor))) this.choose(f, floor, lamp, pellets);
+      } else if (f.timer <= 0 || (f.state === 'burrow' && !this.soft(f, floor))) {
+        const bright = lamp === undefined ? brightResponse(this.sunlight(f.x, f.y, f.z)) : Number(lamp);
+        this.choose(f, floor, bright, pellets);
+      }
       const still = f.state === 'rest' || f.state === 'burrow';
       const speed = still ? 0 : b.speed * pace * (f.state === 'flee' ? 5 : f.state === 'glide' ? 1.7 : 1);
       f.activity = still ? 0.10 : f.state === 'flee' ? 1 : 0.52;

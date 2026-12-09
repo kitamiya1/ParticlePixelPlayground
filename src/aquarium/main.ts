@@ -73,6 +73,8 @@ import { PerfMonitor } from '../dev/PerfMonitor';
 import { LOOK_CATS, registerLookTunables } from './AquaLook';
 import { DebugOverlay, DebugTools, registerDebugViews, type DebugCtx } from './AquaDebug';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
+import { AquaLighting, LIGHT_TUNE } from './AquaLighting';
+import { AquaLightingView } from './AquaLightingView';
 import { HudLayout } from './AquaHudLayout';
 import { FOCUS_TUNE } from './AquaClawFocus';
 import { KNOCK_TUNE, WallKnock } from './AquaKnock';
@@ -249,6 +251,7 @@ async function boot() {
   });
   addFieldBodies(world, props);
   const built = buildAquariumMeshes(world);
+  const lighting = new AquaLighting(world, built.light);
   const plants = buildAquariumSurfels(world, built.light);
   diag(`build meshes+plants done ${(performance.now() - t0).toFixed(0)}ms`);
   const crabMesh = meshForModel();
@@ -265,8 +268,8 @@ async function boot() {
     const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
     audio.frogCall(FROG_TUNE.voice / (1 + .3*distance), f.marking);
   }, population);
-  const newts = new NewtLife(world, (x, y, z) => built.light.sample(x, y, z), population);
-  const bottomLife = new BottomFishLife(world, (x, y, z) => built.light.sample(x, y, z), population);
+  const newts = new NewtLife(world, lighting.sample, population);
+  const bottomLife = new BottomFishLife(world, lighting.sample, population);
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
@@ -345,7 +348,7 @@ async function boot() {
     props: { sys: props, meshes: propMeshes },
     worms,
     fresh: { sys: fresh, meshes: freshMeshes, cap: FRESH_CAP },
-  }, { light: built.light, plantAnchors: plants.anchors, plantOwners: plants.owners });
+  }, { light: built.light, plantAnchors: plants.anchors, plantOwners: plants.owners }, lighting);
   const fractureView = new FractureView(view, built.light);
   for (const piece of packing) fractureView.add(piece, true);
   view.crabMeshScale = effScale();
@@ -446,6 +449,11 @@ async function boot() {
   const equip = new Equip(world.stand, props);
   for (const g of equip.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const equipView = new EquipView(view.equipHost(), equip);
+  const roomLightsView = new AquaLightingView(view.equipHost(), lighting);
+  for (const control of [...lighting.rockers.values(), ...lighting.remotes.values()]) {
+    grab.creatures.push(control);
+    grabL.creatures.push(control);
+  }
   // エアレーション（AquaAir・AquaAirView。2026-12-04）：裏の棚のエアポンプ（電源タップの 1 口目・ダイヤルは鋏で回す）・チューブ・吸盤・
   // エアストーン。泡の上昇流は共通の水流（AquaCurrent）：カニ・生き物・物・砂・砂煙りが同じ流れを読む
   const air = new AirSystem(world.stand, props, airStone, {
@@ -558,7 +566,7 @@ async function boot() {
   const npcLods = new Map<string, TriMesh[]>();
   let legacyLods: TriMesh[] | null = null;
   const lineage = new Lineage({
-    world, view,
+    world, view, light: lighting.sample,
     shapeFor: (size) => scaledLegacyShape(model.legacyScale * size),
     triFor: (size) => {
       const k = (model.legacyScale * size).toFixed(3);
@@ -1118,6 +1126,7 @@ async function boot() {
     }
     // エアレーション（版 10 のまま追加）：無い（古い保存）= ダイヤル 0.6・エアストーンは置き場所
     air.restore(d.equip?.air ?? null);
+    lighting.restore(d.equip?.rooms);
     airDialSaved = air.pump.dial;
     // プレイヤー：保存した位置が固体の中なら（あり得ないが）スタート地点へ
     const P = d.player;
@@ -1210,7 +1219,7 @@ async function boot() {
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
-    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave() },
+    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), rooms: lighting.snapshot() },
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
@@ -2940,7 +2949,10 @@ async function boot() {
     };
     const qb = el.querySelector('.db-qbtns')!, qt = el.querySelector('.db-qtp')!;
     btn(qb, 'ポンプ：入 / 切', equipTest(() => equip.setPower('pump', !equip.pumpOn)));
-    btn(qb, '照明：入 / 切', equipTest(() => equip.setPower('light', !equip.lightOn)));
+    btn(qb, '水槽照明：入 / 切', equipTest(() => equip.setPower('light', !equip.lightOn)));
+    for (const lamp of lighting.lamps) {
+      btn(qb, lamp.name + '：点灯 / 消灯', equipTest(() => lighting.set(lamp.id, !lighting.isOn(lamp.id))));
+    }
     btn(qb, '袋を戻す（中身も満タン）', equipTest(() => equip.resetBag()));
     btn(qb, 'エアポンプ：入 / 切', equipTest(() => equip.setPower('air', !equip.airOn)));
     btn(qb, 'ダイヤル：最小', equipTest(() => (air.pump.dial = 0)));
@@ -2970,7 +2982,11 @@ async function boot() {
   const equipTabTick = () => {
     if (!equipInfo) return;
     const B = equip.bag, S = world.stand.power, st = equip.stats;
-    equipInfo.textContent = `ポンプ ${equip.pumpOn ? '入' : '切'}（流れ ${(S.pumpK * 100).toFixed(0)}%）・照明 ${equip.lightOn ? '入' : '切'}（${(S.lampK * 100).toFixed(0)}%）・スイッチを切り替えた回数 ${st.clicks}
+    const lit = lighting.lamps.filter(l => lighting.isOn(l.id)).map(l => l.name);
+    const lux = lighting.sample(crab.x, crab.y + crab.radius, crab.z);
+    equipInfo.textContent = `室内灯：${lit.join('、') || '全室消灯'}／カニの位置の明るさ ${lux.toFixed(2)}／照明更新 ${lighting.bakeMs.toFixed(1)} ms
+`
+      + `ポンプ ${equip.pumpOn ? '入' : '切'}（流れ ${(S.pumpK * 100).toFixed(0)}%）・水槽照明 ${equip.lightOn ? '入' : '切'}（${(S.lampK * 100).toFixed(0)}%）・タップの切り替え ${st.clicks} 回
 `
       + `袋：${B.open ? '開いている' : '閉じている'}・${B.lying ? '倒れている' : B.phi > 0.01 ? `傾き ${(B.phi * 57.3).toFixed(0)}°` : '立っている'}・残り ${B.left} 粒・封の張力 ${B.tension.toFixed(1)} / ${EQUIP_TUNE.bagTear}（破れ ${(B.tear * 100).toFixed(0)}%）
 `
@@ -3148,7 +3164,7 @@ async function boot() {
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
-  Object.assign(debug, { fractures, fractureView, population });
+  Object.assign(debug, { fractures, fractureView, population, lighting, LIGHT_TUNE });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({
@@ -3608,6 +3624,13 @@ async function boot() {
           guideToast('エサの袋の封が破れた。傾けると粒の餌がこぼれる');
         } else if (e.kind === 'spill') audio.clawTouch('stone', pan, 0.25);
       }
+      lighting.stepSwitches(dt, (id, control) => {
+        const on = lighting.isOn(id);
+        audio.click(on);
+        saver.markImportant();
+        guideToast(`${control.name}で${on ? '点灯した' : '消灯した'}`);
+        lighting.refresh();
+      });
       equipView.update(dt);
       // エアレーション：電源・ダイヤル → 風量 → 共通の水流・エアストーンのチューブの長さ・底の砂。見た目（泡・チューブ）と音
       air.update(dt);
@@ -3705,8 +3728,8 @@ async function boot() {
       const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed };
       if (life.update(dt, threat)) saver.markMoved();
       if (frogs.update(dt, threat, fresh, equip.pellets, eatPellet)) saver.markMoved();
-      if (newts.update(dt, threat, equip.lightOn, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
-      if (bottomLife.update(dt, threat, equip.lightOn, equip.pellets)) saver.markMoved();
+      if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
+      if (bottomLife.update(dt, threat, undefined, equip.pellets)) saver.markMoved();
       freshGrabR.crab.x = freshGrabL.crab.x = crab.x;
       freshGrabR.crab.z = freshGrabL.crab.z = crab.z;
       fresh.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, tips: [rig.pinch, rig.pinchL] });
@@ -3755,6 +3778,8 @@ async function boot() {
     R.info.reset();
     perf.gpuTimer?.begin();
     fractureView.update(fractures);
+    lighting.refresh();
+    roomLightsView.update();
     view.render(settings, camera, crab, time, renderDt);
     perf.gpuTimer?.end();
     drawStats.calls = R.info.render.calls;

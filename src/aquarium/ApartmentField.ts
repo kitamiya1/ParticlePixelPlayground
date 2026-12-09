@@ -1,5 +1,6 @@
 import { applyLayoutTo, boxCenter, IDENT, registerField, xfBox, xfMatrix, xfSdf, type FieldLayout, type V3 } from './AquaField';
 import { apartmentPlan, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
+import { apartmentLightingFixtures } from './ApartmentLightingPlan';
 import { sdBox } from './aquaConst';
 import type { Box } from './AquariumStand';
 
@@ -56,10 +57,10 @@ function fixtureShape(f: Fixture) {
   return { ...f, fid: f.id, pieces, box, sd: pieceDistance(pieces), matrix: xfMatrix(IDENT, boxCenter(box)) };
 }
 type Shape = ReturnType<typeof fixtureShape>;
-interface Branch { box: Box; left?: Branch; right?: Branch; shapes?: Shape[] }
+interface Branch<T> { box: Box; left?: Branch<T>; right?: Branch<T>; shapes?: T[] }
 
 // 符号付きの箱距離の下界で枝を飛ばす。変換・複製を適用した実際の外接箱で一度だけ構築。
-function tree(shapes: Shape[]): Branch {
+function tree<T extends { box: Box }>(shapes: T[]): Branch<T> {
   const box = union(shapes.map(s => s.box));
   if (shapes.length <= 3) return { box, shapes };
   const axis = [0, 1, 2].sort((a, b) => (box.max[b]-box.min[b])-(box.max[a]-box.min[a]))[0];
@@ -70,7 +71,7 @@ function tree(shapes: Shape[]): Branch {
 function bound(b: Box, x: number, y: number, z: number) {
   return Math.max(b.min[0]-x, x-b.max[0], b.min[1]-y, y-b.max[1], b.min[2]-z, z-b.max[2]);
 }
-function nearest(n: Branch, x: number, y: number, z: number, d: number): number {
+function nearest(n: Branch<Shape>, x: number, y: number, z: number, d: number): number {
   if (bound(n.box, x, y, z) >= d) return d;
   if (n.shapes) {
     for (const s of n.shapes) if (bound(s.box, x, y, z) < d) d = Math.min(d, s.sd(x, y, z));
@@ -81,13 +82,39 @@ function nearest(n: Branch, x: number, y: number, z: number, d: number): number 
   d = nearest(leftFirst ? l : r, x, y, z, d);
   return nearest(leftFirst ? r : l, x, y, z, d);
 }
+
+interface Segment {
+  x: number; y: number; z: number;
+  ix: number; iy: number; iz: number;
+  end: number;
+}
+
+function intersects(b: Box, s: Segment): boolean {
+  const x0 = (b.min[0]-s.x)*s.ix, x1 = (b.max[0]-s.x)*s.ix;
+  const y0 = (b.min[1]-s.y)*s.iy, y1 = (b.max[1]-s.y)*s.iy;
+  const z0 = (b.min[2]-s.z)*s.iz, z1 = (b.max[2]-s.z)*s.iz;
+  const enter = Math.max(Math.min(x0,x1), Math.min(y0,y1), Math.min(z0,z1), .12);
+  return enter < Math.min(Math.max(x0,x1), Math.max(y0,y1), Math.max(z0,z1), s.end);
+}
+
+function blocked(n: Branch<{ box: Box }>, s: Segment): boolean {
+  if (!intersects(n.box, s)) return false;
+  if (n.shapes) return n.shapes.some(p => intersects(p.box, s));
+  return blocked(n.left!, s) || blocked(n.right!, s);
+}
+
 export class ApartmentField {
-  readonly shapes = apartmentPlan().map(fixtureShape);
-  private readonly root: Branch;
+  readonly shapes: Shape[];
+  private readonly root: Branch<Shape>;
+  private readonly climbRoot: Branch<Shape>;
+  private readonly lightObstacles: Branch<{ box: Box }>;
   constructor(layout?: FieldLayout) {
+    const plan = apartmentPlan();
+    this.shapes = [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
     applyLayoutTo(this.shapes, s => s.id, (s, id) => registerField({
       id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static', box: s.box, sd: s.sd,
-      ops: { rot: [false, true, false], scale: [true, true, true], dup: true, del: true },
+      parent: s.parent,
+      ops: { rot: [false, true, false], scale: s.lighting ? [false, false, false] : [true, true, true], dup: !s.lighting, del: true },
     }), (s, xf) => {
       const pivot = boxCenter(s.box), matrix = xfMatrix(xf, pivot);
       // 箱に各軸の倍率を焼いてから剛体変換する。薄い壁・机の脚まで接触距離が実寸になる。
@@ -97,8 +124,22 @@ export class ApartmentField {
       return { ...s, matrix, box: xfBox(s.box, matrix), sd: xfSdf(sd, { ...xf, s: [1, 1, 1] }, pivot) };
     }, layout);
     this.root = tree([...this.shapes]);
+    this.climbRoot = tree(this.shapes.filter(s => s.climb));
+    this.lightObstacles = tree(this.shapes.flatMap(s => s.pieces
+      .filter(p => !p.rise && p.color !== PAINT.glass)
+      .map(p => ({ box: xfBox(p.box, s.matrix) }))));
   }
   distance(x: number, y: number, z: number, limit: number) {
     return nearest(this.root, x, y, z, limit);
+  }
+
+  climbDistance(x: number, y: number, z: number) {
+    return nearest(this.climbRoot, x, y, z, 1);
+  }
+
+  /** 照度格子を焼く時だけ使用。戸と家具の箱で遮り、ガラス面は光を通す。 */
+  blocksLight([x,y,z]: V3, dx: number, dy: number, dz: number, end: number) {
+    const inv = (d: number) => 1/(Math.abs(d) < 1e-8 ? 1e-8 : d);
+    return blocked(this.lightObstacles, { x,y,z, ix: inv(dx), iy: inv(dy), iz: inv(dz), end });
   }
 }

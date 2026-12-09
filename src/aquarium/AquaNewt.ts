@@ -1,4 +1,5 @@
 import { clamp, mulberry32 } from '../core/math';
+import { brightResponse } from './AquaLighting';
 import { AmphibiousContact, AmphibiousMotion, nextBreathingPhase, type AmphibiousBody, type BodySphere } from './AmphibiousMotion';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
@@ -138,13 +139,14 @@ export class NewtLife {
     }
   }
 
-  update(dt: number, threat: Threat, lamp: boolean, plants: PlantField, fresh: FreshLife, pellets: readonly Prop[], eatPellet: (p: Prop) => void) {
+  update(dt: number, threat: Threat, lamp: boolean | undefined, plants: PlantField, fresh: FreshLife, pellets: readonly Prop[], eatPellet: (p: Prop) => void) {
     this.frame++;
     for (const [i,f] of this.animals.entries()) {
       if (!this.active(f) || f.held) continue;
       const dist = Math.hypot(f.x-threat.x, f.y-threat.y, f.z-threat.z);
       const t = f.clock.step(dt, simTier(dist), i, this.frame);
       if (!t) continue;
+      const bright = lamp === undefined ? brightResponse(this.light(f.x, f.y, f.z)) : Number(lamp);
       const r = NEWT_BODY.clearance * f.size, wet = f.y < TANK.waterY - .01;
       const { floor, supported: grounded } = this.motion.ground(f);
       f.air = wet ? f.air - t : NEWT_TUNE.airTime * .8;
@@ -166,14 +168,14 @@ export class NewtLife {
       } else if (f.state !== 'rise' && f.state !== 'breathe' && f.timer <= 0) {
         const last = f.state, p = this.rng();
         f.state = last === 'hide' ? 'rest' : !wet ? (p < .72 ? 'enter' : 'walk')
-          : p < .24 ? 'shore' : p < (lamp ? .64 : .32) ? 'hide' : p < .78 ? 'swim' : 'walk';
-        f.timer = (f.state === 'rest' ? (lamp ? 6 : 1.5) : 3) + this.rng()*3;
+          : p < .24 ? 'shore' : p < .32 + .32*bright ? 'hide' : p < .78 ? 'swim' : 'walk';
+        f.timer = (f.state === 'rest' ? 1.5 + 4.5*bright : 3) + this.rng()*3;
         this.target(f, f.state, plants);
       }
       // Food is selected from the live lists so two newts cannot take the same bite.
       let prey: Critter | undefined, pellet: Prop | undefined;
       if (f.satiated === 0 && !f.foodRetry && wet && ['walk','swim','hide','rest','hunt','bite'].includes(f.state)) {
-        let nearest = 1.15 * f.size;
+        let nearest = (1.15 - .45*bright) * f.size;
         const consider = (x: number,y: number,z: number) => {
           const d = Math.hypot(f.x-x,f.y-y,f.z-z);
           if (d >= nearest) return false;
@@ -195,7 +197,7 @@ export class NewtLife {
       if (state === 'swim' || (wet && state === 'flee')) swimY = Math.min(TANK.waterY - .09, floor + r + .32);
       if (prey || pellet) swimY = prey ? prey.y + .02 : pellet!.p[1];
       const speed = state === 'rest' || state === 'breathe' ? 0 : state === 'bite' || state === 'flee' ? 1.25
-        : state === 'rise' || state === 'dive' ? .27 : state === 'swim' || state === 'hunt' ? NEWT_TUNE.swimSpeed : NEWT_TUNE.walkSpeed * (lamp ? 1 : 1.55);
+        : state === 'rise' || state === 'dive' ? .27 : state === 'swim' || state === 'hunt' ? NEWT_TUNE.swimSpeed : NEWT_TUNE.walkSpeed * (1.55 - .55*bright);
       f.activity = state === 'rest' || state === 'breathe' ? .035 : swimY !== undefined && (!grounded || state !== 'hunt') ? .95 : -.76;
       f.phase = (f.phase + t * (speed ? 3.2 + speed*7 : .9)) % angle;
       this.motion.move(f,t,f.tx,f.tz,speed,swimY,state === 'breathe' ? .32 : undefined);

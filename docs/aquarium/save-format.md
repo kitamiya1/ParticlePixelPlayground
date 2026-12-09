@@ -261,6 +261,7 @@ interface SaveData {
 - **2026-12-04（版は 10 のまま）**：`equip.flowSand`（任意の数。0 以上・`sandCap` まで）＝ 落ちている途中・返す途中の通常の砂の体積（`SandFlow.owed`。[sand-flow-stir/report.md](sand-flow-stir/report.md)）。
   0 のときは書かない。読み込むと積もる続きにする（`SandFlow.restoreOwed`）。無いデータ（それ以前の版 10・版 9 以前の移行）は 0。手持ちには数えない（`sandElsewhere` に入る）。
 - **2026-12-04（版は 10 のまま）**：`equip.air = { dial, stone: { p: [x, y, z], q: [x, y, z, w] } }`（任意。エアレーション。[aeration/report.md](aeration/report.md)）。
+- **2026-12-09（版14の任意項目）**：`equip.rooms = { [回路ID]: true }`。点灯中の回路を保存する。未記録の部屋は消灯。水槽灯は従来どおり `equip.sw` の該当口に保存する。
   `dial` = ダイヤルの位置 0..1（範囲の外は収める）、`stone` = エアストーンの位置・向き。位置が水槽の範囲の外・形が違うときは初期状態にして警告する（全体は拒否しない）。
   無いデータ（それ以前）は初期状態（ダイヤル 0.6・エアストーンは置き場所）。エアポンプの電源は `sw` の口 0（以前の空き）。泡・砂煙り・水流は保存しない。
 
