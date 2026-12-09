@@ -189,6 +189,7 @@ export class AquaCamera {
   private dist = 3.6;
   /** 直前の姿勢（描画側が読む） */
   readonly pose: CameraPose = { pos: [0, 10, 40], target: [0, 5, 0], fov: 50 };
+  creativePose: CameraPose | null = null;
   /** 遮蔽で寄っているか（表示用） */
   occluded = false;
   autoRotate = false;

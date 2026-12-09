@@ -15,6 +15,7 @@ import { Input } from '../game/Input';
 import { DEFAULT_SETTINGS, type RenderSettings } from '../settings';
 import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
+import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
@@ -83,7 +84,7 @@ import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
-import { planPoint } from './ApartmentPlan';
+import { APARTMENT, planPoint } from './ApartmentPlan';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import * as AquaSandMod from './AquaSand';
@@ -239,6 +240,10 @@ async function boot() {
   // 接地 IK（第 4 段階）：8 本の脚が地形の上に足場を探す
   rig.attachFeet(world);
   const camera = new AquaCamera(world);
+  const creative = devOn ? new AquaCreative(world, crab) : null;
+  let toggleCreativeCamera = () => {};
+  let toggleCreative = () => {};
+  let toggleCreativeCollision = () => {};
   camera.placeBehind(crab);
   const input = new Input(canvas);
   // マウスの右ボタン：押したままずらして掘る（照準）
@@ -871,6 +876,7 @@ async function boot() {
   const picker = new ViewPicker(() => camera.view, (v) => setView(v), touch);
   /** 短く押した：次の視点（一覧が開いていれば閉じるだけ） */
   const cycleView = (dir = 1) => {
+    if (creative?.mode) return toggleCreativeCamera();
     if (picker.isOpen) return picker.close();
     setView(nextView(camera.view, dir));
   };
@@ -884,7 +890,7 @@ async function boot() {
   for (let k = 1; k <= 6; k++) input.onPress(`Digit${k}`, () => picker.chooseIndex(k - 1));
   input.onPress('Escape', () => picker.close());
   // 肩越し ↔ 三人称（C キー・ゲームパッドの L3 短押し。ガラス越し・箱庭からは肩越しへ）
-  const toggleClose = () => setView(camera.view === 'close' ? camera.style : 'close');
+  const toggleClose = () => creative?.mode ? toggleCreativeCamera() : setView(camera.view === 'close' ? camera.style : 'close');
   input.onPress('KeyC', toggleClose);
   input.onPress('KeyH', () => help?.toggle());
   // 自切（外敵に挟まれた脚・ハサミを切り離す）
@@ -946,8 +952,8 @@ async function boot() {
     touchUi = new TouchControls(input, {
       runLabel: 'ダッシュ', jump: true, dig: true, eat: true, grab: true, grabL: true, icons: true,
       onCamera: () => cycleView(1),
-      onCameraHold: () => picker.open(),
-      onCameraDrag: (x, y, end) => picker.drag(x, y, end),
+      onCameraHold: () => creative?.mode ? toggleCreativeCamera() : picker.open(),
+      onCameraDrag: (x, y, end) => { if (!creative?.mode) picker.drag(x, y, end); },
     });
     touchUi.setButton('cam', VIEW_ICON[camera.view]);
     document.body.classList.add('touch');
@@ -997,7 +1003,7 @@ async function boot() {
     });
     toolBtn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-  input.onPress('KeyG', () => toggleTool());
+  input.onPress('KeyG', () => creative?.mode ? toggleCreativeCollision() : toggleTool());
   // 盛った砂で仲間を埋めない（仲間の体のまわりには盛らない）
   // 挟める物も埋めない（盛った砂の中に閉じ込めない）
   crab.fillBlockers = () => [
@@ -1682,7 +1688,8 @@ async function boot() {
   });
   // ゲームパッド（つないだら使える。割り当ては AquaGamepad.ts の先頭）
   const pad = new AquaGamepad(input, {
-    toggleTool,
+    toggleTool: () => creative?.mode ? toggleCreativeCollision() : toggleTool(),
+    toggleCreative: devOn ? () => toggleCreative() : undefined,
     cycleView: (d) => cycleView(d),
     cameraBehind: () => {
       camera.placeBehind(crab);
@@ -3165,6 +3172,91 @@ async function boot() {
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
   Object.assign(debug, { fractures, fractureView, population, lighting, LIGHT_TUNE });
+  const syncCreativeUi = () => {
+    const active = !!creative?.mode;
+    camera.creativePose = active ? creative!.pose : null;
+    document.body.classList.toggle('aq-creative', active);
+    touchUi?.setButton('jump', null, active ? '上昇' : 'ジャンプ');
+    touchUi?.setButton('run', null, active ? '下降' : 'ダッシュ');
+    touchUi?.setButton('cam', active ? 'camFree' : VIEW_ICON[camera.view], active ? '飛行する対象を切替' : '視点');
+  };
+  const startCreative = (mode: CreativeMode) => {
+    if (!creative || molt.t >= 0 || death.t >= 0) return false;
+    if (fieldEd?.active) fieldEd.setActive(false);
+    if (!creative.mode) {
+      saver.protectSession();
+      dbgCtx.stopSave('クリエイティブモード');
+      crabPanel.close();
+      picker.close();
+      vDown = -1;
+      setFocus(false);
+      eat.reset();
+      grab.release();
+      grabL.release();
+      touchUi?.setGrabLatched(false);
+      touchUi?.setGrabLatched(false, 'L');
+      input.releaseAll();
+      camera.setView(camera.style, crab);
+      camera.placeBehind(crab);
+      dbgCtx.setPaused(false);
+      toast('クリエイティブモード。セーブを保護中');
+    }
+    creative.start(mode, camera.creativePose ?? camera.pose);
+    syncCreativeUi();
+    creativeBoard?.tick();
+    board?.setState('min');
+    return true;
+  };
+  const stopCreative = () => {
+    if (!creative?.mode) return;
+    if (!creative.stop()) return toast('空いている場所へ移動してから通常プレイに戻ってください');
+    camera.placeBehind(crab);
+    rig.update(0, crab);
+    input.releaseAll();
+    pad.clear();
+    pad.map.swallow(pad.raw);
+    syncCreativeUi();
+    creativeBoard?.tick();
+    toast('通常プレイに戻りました。このページではセーブを保護中');
+  };
+  toggleCreativeCamera = () => { if (creative?.mode) startCreative(creative.mode === 'crab' ? 'camera' : 'crab'); };
+  toggleCreativeCollision = () => {
+    if (!creative?.mode) return;
+    creative.setCollision(!creative.collision);
+    toast(creative.collision ? 'カニの衝突を有効にしました' : 'カニの衝突を無効にしました');
+  };
+  toggleCreative = () => {
+    if (fieldEd?.active || crabPanel.isOpen) return;
+    if (creative?.mode) stopCreative();
+    else startCreative('crab');
+  };
+  if (creative) {
+    input.onPress('KeyK', toggleCreative);
+    input.actionAllowed = code => !creative.mode || ['KeyK', 'KeyC', 'KeyG', 'KeyH', 'KeyI'].includes(code);
+  }
+  const destinations: Destination[] = [];
+  if (creative) {
+    for (const l of lighting.lamps) destinations.push({ label: l.name, point: [l.p[0], ROOM.floorY + 3, l.p[2]] });
+    destinations.push({ label: 'バルコニー', point: planPoint(APARTMENT.width * .5, .3, -APARTMENT.balcony * .5) });
+    const control = (label: string, target: Destination['point'], x: number, z: number) =>
+      destinations.push({ label, point: [target[0] + x * 1.7, target[1], target[2] + z * 1.7], target });
+    for (const r of lighting.rockers.values()) control(r.name, r.pivot, Math.sin(r.yaw), Math.cos(r.yaw));
+    for (const r of lighting.remotes.values()) control(r.name, r.origin, r.normal[0], r.normal[2]);
+    const r = equip.switches.rockers[POWER_STRIP.light];
+    control('水槽照明のスイッチ', r.pivot, 0, 1);
+  }
+  const creativeBoard = creative ? new CreativeBoard(creative, {
+    start: startCreative, stop: stopCreative, destinations,
+    go: (point, target) => {
+      if ((!creative.mode && !startCreative('crab')) || !creative.go(point, target)) {
+        toast('座標と移動先の空きスペースを確認してください');
+        return;
+      }
+      board?.setState('min');
+    },
+    showLights: visible => roomLightsView.showSources(visible),
+  }) : null;
+  if (creative) Object.assign(debug, { creative });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({
@@ -3173,7 +3265,10 @@ async function boot() {
         crabRadius: () => ({ now: crab.radius, base: crab.radius / Math.max(1e-3, growth.size) }),
         molts: () => growth.molts,
         soft: () => growth.soft,
-        gamePose: () => camera.pose,
+        gamePose: () => camera.creativePose ?? camera.pose,
+        visitObject: (box, dir) => {
+          if (startCreative(creative?.mode ?? 'camera') && !creative!.goToObject(box, dir)) toast('選んだ物の前に空きスペースがありません');
+        },
         setPaused: (on) => dbgCtx.setPaused(on),
         paused: () => dbgCtx.paused(),
         reloadNoSave: () => dbgCtx.reloadNoSave(),
@@ -3257,7 +3352,7 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [{ id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
+        extraTabs: [{ id: 'creative', label: 'クリエイティブ', mount: el => creativeBoard!.mount(el), tick: () => creativeBoard!.tick() }, { id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
@@ -3317,14 +3412,21 @@ async function boot() {
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
     const slow = hitStop > 0 ? 0.25 : 1;
     if (hitStop > 0) hitStop -= Math.min(dtRaw, 0.05);
-    const dt = debug.freeze ? 0 : Math.min(dtRaw, 0.05) * slow;
+    if (!debug.freeze && !creative?.mode) crabPanel.pollPad();
+    if (!fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
+    if (creative?.mode && !fieldEd?.active) {
+      equip.light.refresh();
+      creative.step(Math.min(dtRaw, 0.05), input);
+      equip.updatePower(dtRaw);
+      if (creative.mode === 'crab') rig.update(0, crab);
+    }
+    lighting.ambientScale = settings.ambient / DEFAULT_SETTINGS.ambient;
+    const dt = debug.freeze || creative?.mode ? 0 : Math.min(dtRaw, 0.05) * slow;
     time += dt;
     renderDt += dt;
-    if (!debug.freeze) {
+    if (!debug.freeze && !creative?.mode) {
       // ゲームパッド：左スティック・ボタン・トリガー・右スティックを Input と左右の鋏へ
       // （カニの一覧・繁殖の選択を開いている間と、閉じたボタンが離されるまでは、パッドの通常の割り当てを止める）
-      crabPanel.pollPad();
-      if (!crabPanel.isOpen && !crabPanel.padHold) pad.poll(dtRaw);
       // 挟む：PC は E（押している間）、スマホは「挟む」スイッチ（たたくと閉じ、もう一度で開く）、ゲームパッドは右トリガー。
       // 小石・貝殻・重い石も、景色の小石・貝殻も、巣穴から見えている触角も、岩・流木も同じ操作。左の鋏は左トリガー
       // 左のハサミ：Q（押している間）・スマホの左の「挟む」スイッチ・左トリガー（2026-11-28：PC・スマホでも使える）
@@ -3771,13 +3873,14 @@ async function boot() {
     input.consume();
     if (!draw) return;
     // 一人称：自分の胴体・脚を描かない・近い切り取り面を小さく
-    view.hideBody = camera.fpW > 0.5;
+    view.hideBody = !creative?.mode && camera.fpW > 0.5;
     // （幼体はカメラが近いので、近い切り取り面も体に合わせて近く：fitCamera の camScale）
     view.near = camera.fpW > 0.5 ? FP_TUNE.near : 0.05 * Math.max(0.3, camScale);
     const R = view.renderer;
     R.info.reset();
     perf.gpuTimer?.begin();
     fractureView.update(fractures);
+    if (creative?.mode || dbgPaused) equipView.update(0);
     lighting.refresh();
     roomLightsView.update();
     view.render(settings, camera, crab, time, renderDt);

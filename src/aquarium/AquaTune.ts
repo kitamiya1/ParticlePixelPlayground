@@ -141,8 +141,11 @@ export interface TuneHooks {
 export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   const light = '照明';
   P.bind(LIGHT_TUNE, 'lighting', {
-    ambient: { label: '暗所の環境光', cat: light, min: .005, max: .4, step: .005 },
-    roomPower: { label: '室内灯の明るさ', cat: light, group: '室内灯', min: 0, max: 1.6, step: .02 },
+    ambient: { label: '環境光の強さ', cat: light, group: '環境光', min: 0, max: .4, step: .005 },
+    ambientColor: { label: '環境光の色', cat: light, group: '環境光', kind: 'color' },
+    ambientRange: { label: '環境光が届く距離', cat: light, group: '環境光', min: .5, max: 10, step: .1, unit: 'm', desc: '住戸の中央から周辺に向けて弱まる。最大は全域。' },
+    tankBounce: { label: '水槽灯の拡散光', cat: light, group: '水槽灯', min: 0, max: 1.5, step: .01 },
+    roomPower: { label: '室内灯の明るさ', cat: light, group: '室内灯', min: 0, max: 2, step: .02 },
     roomColor: { label: '室内灯の色', cat: light, group: '室内灯', kind: 'color', min: 0, max: 0xffffff },
     roomRange: { label: '室内灯の照射範囲', cat: light, group: '室内灯', min: 2, max: 6, step: .1, unit: 'm' },
     windowPower: { label: '窓明かりの明るさ', cat: light, group: '窓', min: 0, max: .7, step: .02 },
@@ -238,7 +241,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     lightW: { label: '照明の幅', cat: EQ, group: '照明', min: 1.5, max: 8, step: 0.1, unit: 'm' },
     lightY: { label: '照明の下面の高さ', cat: EQ, group: '照明', min: 13.05, max: 14, step: 0.01, unit: 'm', desc: '上面 = 下面 + 厚み。頂上の尖った岩の上面（13.26）との差が登れる体の大きさを決める' },
     lightH: { label: '照明の厚み', cat: EQ, group: '照明', min: 0.15, max: 0.8, step: 0.01, unit: 'm' },
-    lightPower: { label: '点いているときの明るさ', cat: EQ, group: '照明', min: 0.3, max: 1.6, step: 0.01 },
+    lightPower: { label: '点いているときの明るさ', cat: EQ, group: '照明', min: 0, max: 2, step: 0.01 },
     lightColor: { label: '照明の色', cat: EQ, group: '照明', kind: 'color', min: 0, max: 0xffffff },
     lightRange: { label: '水槽照明の照射範囲', cat: EQ, group: '照明', min: 10, max: 52, step: .5, unit: 'wu' },
     lampFade: { label: '点く・消えるまでの時間', cat: EQ, group: '照明', min: 0.02, max: 2, step: 0.01, unit: '秒' },

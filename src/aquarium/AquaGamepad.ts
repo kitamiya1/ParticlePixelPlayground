@@ -8,11 +8,14 @@
 import type { Input } from '../game/Input';
 import { PAD_TUNE, PadResolver, radialDead, SRC_LS, SRC_RS, type PadFrame, type PadRaw } from './AquaPadMap';
 
+const CREATIVE_ACTIONS = new Set(['move', 'look', 'jump', 'run', 'zoomIn', 'zoomOut', 'camClose', 'creative', 'toolToggle']);
+
 export interface PadActions {
   toggleTool: () => void;
   /** カメラの方式を次 / 前へ */
   cycleView: (dir: number) => void;
   cameraBehind: () => void;
+  toggleCreative?: () => void;
   /** 肩越し・一人称 ↔ 三人称 */
   toggleClose?: () => void;
   toggleBuddy: () => void;
@@ -132,7 +135,7 @@ export class AquaGamepad {
   }
 
   /** 毎フレーム：いちばん最近操作したパッドを読む */
-  poll(dt: number) {
+  poll(dt: number, creative = false) {
     const list = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let pad: Gamepad | null = null;
     let best = -1;
@@ -196,7 +199,9 @@ export class AquaGamepad {
     this.raw = raw;
     const focus = this.focus;
     const style = T.clawStyle;
-    const f = this.frame = this.map.resolve(raw, focus ? 'focus' : 'normal', dt, (id) => id === 'clawAim' && style !== 0);
+    const f = this.frame = this.map.resolve(raw, focus ? 'focus' : 'normal', dt, (id) =>
+      (id === 'creative' && !this.act.toggleCreative) || (id === 'clawAim' && style !== 0) ||
+      (creative && !CREATIVE_ACTIONS.has(id)));
     const vec = (id: string) => {
       const v = f.vec.get(id);
       if (!v) return ZERO();
@@ -221,6 +226,18 @@ export class AquaGamepad {
     }
     if (on('zoomIn')) I.wheel -= 4 * dt;
     if (on('zoomOut')) I.wheel += 4 * dt;
+    if (fired('creative')) {
+      this.act.toggleCreative?.();
+      return;
+    }
+    if (creative) {
+      I.padMove = vec('move');
+      I.padJump = on('jump');
+      I.padRun = on('run');
+      if (fired('camClose')) this.act.toggleClose?.();
+      if (fired('toolToggle')) this.act.toggleTool();
+      return;
+    }
     if (fired('camReset')) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
     if (fired('autotomy')) this.act.autotomy?.();

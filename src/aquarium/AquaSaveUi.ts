@@ -35,7 +35,15 @@ export class AutoSaver {
   private busy = false;
   private pending: Promise<boolean> | null = null;
   /** 保存したくない間（読み込み直す直前・初期状態に戻した後・競合） */
-  suspended = false;
+  private paused = false;
+  private protectedSession = false;
+  get suspended() { return this.paused || this.protectedSession; }
+  set suspended(value: boolean) { this.paused = value; }
+  get sessionProtected() { return this.protectedSession; }
+  protectSession() {
+    this.protectedSession = true;
+    this.setState('off');
+  }
   lastSavedAt = 0;
   lastOk = true;
   /** 失敗が続いた回数（知らせは 1 回目だけ） */
@@ -73,6 +81,7 @@ export class AutoSaver {
   }
 
   private setState(s: SaveState) {
+    if (this.protectedSession && s !== 'conflict') s = 'off';
     if (this.store.kind === 'memory') s = 'off';
     if (this.store.conflict) s = 'conflict';
     if (s === this.stateNow) return;
@@ -252,6 +261,7 @@ export class SaveMenu {
     this.button.addEventListener('click', () => this.toggle());
     p.querySelector('.close')!.addEventListener('click', () => this.toggle(false));
     q('now').addEventListener('click', async () => {
+      if (s.sessionProtected) return d.toast('このページではセーブを保護中です');
       if (s.store.conflict) return d.toast('別のタブと競合しているため、このタブからは保存しません');
       const ok = await s.flush();
       d.toast(ok ? '保存しました' : s.store.conflict ? '別のタブで新しい進捗が保存されていたため、保存しませんでした' : `保存できませんでした（${s.store.stats.lastError}）`);
@@ -298,6 +308,7 @@ export class SaveMenu {
     });
     const file = q<HTMLInputElement>('file');
     q('import').addEventListener('click', () => {
+      if (s.sessionProtected) return d.toast('読み込むにはページを開き直してください');
       if (!IS_APP) return file.click();
       // アプリ版：OS の「開く」ダイアログで選んで読む（AquaPlatform）
       openTextFile(IMPORT_MAX).then(
@@ -311,11 +322,13 @@ export class SaveMenu {
       if (f) void this.importFile(f);
     });
     q('reset').addEventListener('click', () => {
+      if (s.sessionProtected) return d.toast('初期化するにはページを開き直してください');
       q('confirm').classList.add('show');
       this.confirmT = performance.now();
     });
     q('no').addEventListener('click', () => q('confirm').classList.remove('show'));
     q('yes').addEventListener('click', async () => {
+      if (s.sessionProtected) return;
       // 押し間違い（確認を出した直後の同じ指のタップ）を避ける
       if (performance.now() - this.confirmT < 350) return;
       s.suspended = true;
@@ -396,6 +409,7 @@ export class SaveMenu {
   }
 
   private async importText(text: string) {
+    if (this.d.saver.sessionProtected) return;
     const r = validateSave(decodeSaveFile(text), this.d.ctx);
     if (!r.ok) {
       // 読めないファイルでは今の保存データに触れない

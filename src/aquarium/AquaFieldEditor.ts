@@ -113,6 +113,7 @@ export interface FieldCtx {
   molts(): number;
   soft(): number;
   gamePose(): { pos: readonly number[]; target: readonly number[] };
+  visitObject(box: BoxLike, direction: V3): void;
   setPaused(on: boolean): void;
   paused(): boolean;
   reloadNoSave(): void;
@@ -1276,7 +1277,7 @@ export class FieldEditor {
     h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">未反映の変更 ${pend} 件</span></div>`;
     if (on) {
       const c = this.cam;
-      h += `<div class="db-bar"><span>視点</span>${b('v:free', '自由')}${b('v:top', '上')}${b('v:front', '正面')}${b('v:back', '背面')}${b('v:left', '左')}${b('v:right', '右')}${b('ortho', c.ortho ? '正投影 ✓' : '透視投影 ✓')}${b('tocrab', 'カニへ')}${o ? b('focus', '選んだ物へ（F）') : ''}</div>`;
+      h += `<div class="db-bar"><span>視点</span>${b('v:free', '自由')}${b('v:top', '上')}${b('v:front', '正面')}${b('v:back', '背面')}${b('v:left', '左')}${b('v:right', '右')}${b('ortho', c.ortho ? '正投影 ✓' : '透視投影 ✓')}${b('tocrab', 'カニへ')}${o ? b('focus', '選んだ物へ（F）') + b('visit', 'クリエイティブで物体の前へ') : ''}</div>`;
       h += `<div class="db-bar"><span>断面（手前を切る距離）</span><input type="range" data-a="cut" min="0" max="80" step="0.5" value="${c.cut}"><span>${c.cut ? c.cut.toFixed(1) : '切らない'}</span></div>`;
       h += `<div class="db-bar fe-vis"><span>表示</span>${chk('terrain', '砂・小石')}${chk('rocks', '岩')}${chk('woods', '流木')}${chk('plants', '水草・苔')}${chk('water', '水・ガラス・配管')}${chk('fx', '泡・粒')}${chk('frame', '水槽の枠')}${chk('stand', '台の中・家具')}${chk('outer', '台の外側')}${chk('room', '部屋')}</div>`;
       h += `<div class="db-bar"><span>補助</span>${b('grid', this.grid.visible ? '格子 ✓（G）' : '格子（G）')}${b('coll', this.collOn ? '当たり判定の形 ✓' : '当たり判定の形')}${b('boxes', this.allBoxes ? '全部の外接箱 ✓' : '全部の外接箱')}${b('measure', this.measure.mode === 'measure' ? '距離を測る（クリック）✓' : '距離を測る')}</div>`;
@@ -1448,6 +1449,22 @@ export class FieldEditor {
       case 'focus':
         if (o) this.focusOn(this.curBox(o));
         break;
+      case 'visit':
+        if (o) {
+          if (o.rangeId !== o.id || this.deleted(o)) {
+            this.C.toast('「反映してプレイ」で配置した物へ移動できます');
+            return;
+          }
+          const id = o.id.slice(5);
+          const pipe = FIELD.layout.pipes[id];
+          const box = this.ad(o) === 'pipe'
+            ? this.ptsBox(pipe?.pts ?? PIPE_BASE[id].pts, (pipe?.inner ?? PIPE_BASE[id].inner) + .08)
+            : o.applied ? xfBox(o.baseBox, xfMatrix(o.applied, o.pivot)) : this.curBox(o);
+          const direction: V3 = [Math.sin(this.cam.yaw), 0, Math.cos(this.cam.yaw)];
+          this.setActive(false);
+          this.C.visitObject(box, direction);
+        }
+        return;
       case 'grid':
         return this.toggleGrid();
       case 'coll':

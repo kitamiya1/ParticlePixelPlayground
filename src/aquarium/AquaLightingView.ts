@@ -5,12 +5,15 @@ import { ROCKER } from './AquaEquip';
 import { LIGHT_TUNE, type AquaLighting, type LightRemote } from './AquaLighting';
 import { triGeometry, type AquariumRenderer } from './AquariumRenderer';
 import { frameBox } from './AquariumStandBuild';
+import { EQUIP_TUNE, LIGHT_EMIT_INSET, LIGHT_EMIT_Z } from './AquaEquip';
 
 export class AquaLightingView {
   private readonly switches: { id: string; lever: THREE.Group; locator: THREE.Mesh }[] = [];
   private readonly remotes: { remote: LightRemote; button: THREE.Mesh }[] = [];
   private readonly emitter: THREE.Mesh;
   private glowRevision = -1;
+  private readonly guides: THREE.LineSegments;
+  private guideKey = '';
 
   constructor(host: ReturnType<AquariumRenderer['equipHost']>, private readonly lighting: AquaLighting) {
     const rocker = new MeshBuilder(), dot = new MeshBuilder();
@@ -43,10 +46,58 @@ export class AquaLightingView {
     this.emitter = new THREE.Mesh(new THREE.BufferGeometry(), host.glow);
     this.emitter.visible = false;
     host.scene.add(this.emitter);
+    this.guides = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false }));
+    this.guides.visible = false;
+    this.guides.renderOrder = 20;
+    host.scene.add(this.guides);
+  }
+
+  showSources(visible: boolean) { this.guides.visible = visible; }
+
+  private updateGuides() {
+    const L = this.lighting;
+    const key = `${L.revision}:${L.tankPower > .001}`;
+    if (!this.guides.visible || key === this.guideKey) return;
+    this.guideKey = key;
+    const points: number[] = [], colors: number[] = [];
+    for (const [, source] of L.sources()) {
+      const p = new THREE.Vector3(...source.p), n = new THREE.Vector3(...source.normal);
+      const axis = new THREE.Vector3(Math.abs(n.y) > .9 ? 1 : 0, Math.abs(n.y) > .9 ? 0 : 1, 0);
+      const u = axis.cross(n).normalize(), v = n.clone().cross(u);
+      const color = new THREE.Color(source.power > .001 ? source.color : 0x69727e);
+      const line = (a: THREE.Vector3, b: THREE.Vector3) => {
+        points.push(a.x,a.y,a.z,b.x,b.y,b.z);
+        colors.push(color.r,color.g,color.b,color.r,color.g,color.b);
+      };
+      const tip = p.clone().addScaledVector(n, source.radius);
+      line(p, tip);
+      const ring = Array.from({ length: 20 }, (_, i) => {
+        const a = i*Math.PI/10;
+        return p.clone().addScaledVector(n, source.radius*.5)
+          .addScaledVector(u, Math.cos(a)*source.radius*Math.sqrt(.75))
+          .addScaledVector(v, Math.sin(a)*source.radius*Math.sqrt(.75));
+      });
+      for (let i = 0; i < ring.length; i++) {
+        line(ring[i], ring[(i+1)%ring.length]);
+        if (i%5 === 0) line(p, ring[i]);
+      }
+      if (source.kind === 'tank') {
+        const { lightX:x, lightY:y, lightW } = EQUIP_TUNE;
+        const w = lightW - LIGHT_EMIT_INSET*2;
+        const ends = [LIGHT_EMIT_Z.z0, LIGHT_EMIT_Z.z1];
+        for (const s of [-1, 1]) line(new THREE.Vector3(x+s*w/2,y,ends[0]), new THREE.Vector3(x+s*w/2,y,ends[1]));
+        for (const z of ends) line(new THREE.Vector3(x-w/2,y,z), new THREE.Vector3(x+w/2,y,z));
+      }
+    }
+    this.guides.geometry.dispose();
+    this.guides.geometry = new THREE.BufferGeometry();
+    this.guides.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    this.guides.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   }
 
   update() {
     const L = this.lighting;
+    this.updateGuides();
     for (const { id, lever, locator } of this.switches) {
       lever.rotation.x = L.rockers.get(id)!.ang;
       locator.visible = !L.isOn(id);

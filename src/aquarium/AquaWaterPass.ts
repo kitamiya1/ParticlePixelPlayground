@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { postVertex } from '../render/shaders';
+import { HOME_LIGHT_CHUNK, postVertex } from '../render/shaders';
 import type { PixelPipeline } from '../render/PixelPipeline';
 import { SWIM_WAVE_SLOTS } from './SwimmerSurface';
 import { waterDetail } from './aquaShaders';
@@ -57,6 +57,8 @@ export class AquaWaterPass {
         uSkyTop: post.uSkyTop, uSkyHorizon: post.uSkyHorizon,
         uTime: shared.uTime, uCharPos: shared.uCharPos, uWaveAmp: shared.uWaveAmp,
         uSunDir: shared.uSunDir, uSunColor: shared.uSunColor,
+        uHomeLight: shared.uHomeLight, uHomeGridMin: shared.uHomeGridMin, uHomeGridInvSize: shared.uHomeGridInvSize,
+        uHomeCell: shared.uHomeCell, uTankLamp: shared.uTankLamp, uTankSpan: shared.uTankSpan,
         uWaterFog: shared.uWaterFog, uWaterAbsorb: shared.uWaterAbsorb,
         uWaterDensity: shared.uWaterDensity, uWaterHaze: shared.uWaterHaze,
         uWaterFogMax: shared.uWaterFogMax, uWaterAtten: shared.uWaterAtten,
@@ -145,6 +147,7 @@ uniform float uWaterDensity;
 uniform float uWaterHaze;
 uniform float uWaterFogMax;
 uniform float uWaterAtten;
+${HOME_LIGHT_CHUNK}
 ${waterDetail()}
 
 struct Ray { vec3 origin; vec3 dir; float viewCos; };
@@ -264,8 +267,11 @@ void main() {
     }
     vec3 reflected = reflect(ray.dir, n);
     vec3 env = exiting ? uWaterFog * 1.65 : mix(vec3(0.37, 0.43, 0.42), vec3(0.76, 0.78, 0.72), smoothstep(0.05, 0.9, reflected.y));
-    env *= 0.87 + 0.23 * detail.shimmer;
-    vec3 glint = uSunColor * pow(max(dot(reflected, uSunDir), 0.0), 80.0) * uOptics.x;
+    vec4 local = pppLocalLight(p);
+    vec3 light = uSunColor * pppTankFalloff(p) * local.a * (i == 0 ? 1.0 : 0.32);
+    float environment = clamp(0.18 + dot(local.rgb + light, vec3(0.21,0.72,0.07))*1.6, 0.18, 1.0);
+    env *= (0.87 + 0.23 * detail.shimmer) * environment;
+    vec3 glint = light * pow(max(dot(reflected, uSunDir), 0.0), 80.0) * uOptics.x;
     vec2 drainOffset = p.xz - uDrain[i].xy;
     float streak = uDrain[i].z > 0.0 ? drainStreak(drainOffset, length(drainOffset), uDrain[i].z) : 0.0;
     float foam = max(detail.foam, streak * 0.65);

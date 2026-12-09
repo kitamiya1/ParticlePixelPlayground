@@ -1,16 +1,18 @@
-import { clamp, lerp } from '../core/math';
+import { clamp, lerp, smoothstep } from '../core/math';
 import { HOME_BOUNDS } from './ApartmentField';
 import { METRE, PAINT } from './ApartmentPlan';
-import { clawGrip, EQUIP_TUNE, SwitchRocker } from './AquaEquip';
+import { clawGrip, EQUIP_LIGHT_ORIGIN, EQUIP_TUNE, LIGHT_EMIT_INSET, LIGHT_EMIT_Z, SwitchRocker } from './AquaEquip';
 import { clawSpring, type GrabCreature } from './AquaGrab';
 import { boxCenter, mapPoint, type V3 } from './AquaField';
 import type { LightGrid } from './AquariumBuild';
+import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import type { AquariumWorld } from './AquariumWorld';
-import { TANK } from './aquaConst';
+import { LAMP_DIR, TANK } from './aquaConst';
 
 export const LIGHT_TUNE = {
-  ambient: .035,
-  roomPower: .95, roomColor: 0xfff2e1, roomRange: 4.2,
+  ambient: .045, ambientColor: 0xe8f1ff, ambientRange: 10,
+  tankBounce: 1.16,
+  roomPower: 1.22, roomColor: 0xfff2e1, roomRange: 4.2,
   windowPower: .28, windowColor: 0x91b7ed, windowRange: 2.5,
   response: 1, threshold: .30,
 };
@@ -23,14 +25,29 @@ export function brightResponse(light: number): number {
   return clamp((light - threshold) * 3 + .5, 0, 1) * response;
 }
 
-type RoomSource = { id: string; name: string; p: V3; normal: V3; face: V3[] };
-type LightSource = { p: V3; radius: number; power: number; color: number; kind: 'room' | 'window' | 'tank' };
+type RoomSource = { id: string; name: string; p: V3; normal: V3; face: V3[]; extent: number };
+export type LightSource = { p: V3; normal: V3; radius: number; power: number; color: number; kind: 'room' | 'window' | 'tank' };
+export type LitShaft = { dir: V3; length: number; gain: number };
 type Influence = { indices: Uint32Array; strengths: Float32Array };
 const CELL = METRE * .20;
-export const TANK_HALF_LENGTH = (TANK.maxZ - TANK.minZ) / 2;
+export const AMBIENT_CENTRE: V3 = [
+  (HOME_BOUNDS.minX + HOME_BOUNDS.maxX)*.5,
+  (HOME_BOUNDS.floorY + HOME_BOUNDS.ceilY)*.5,
+  (HOME_BOUNDS.minZ + HOME_BOUNDS.maxZ)*.5,
+];
+
+export function ambientInvRadiusSq() {
+  return LIGHT_TUNE.ambientRange >= 10 ? 0 : 1/(LIGHT_TUNE.ambientRange*METRE)**2;
+}
 
 function rgb(c: number): V3 {
   return [(c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255];
+}
+const luma = ([r,g,b]: V3) => .2126*r + .7152*g + .0722*b;
+
+function unit(x: number, y: number, z: number): V3 {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x/l, y/l, z/l];
 }
 
 /** ベッド脇のホルダーに差した赤外線リモコン。鋏で正面から押し込むと入力が入る。 */
@@ -84,7 +101,12 @@ export class AquaLighting {
   readonly rockers = new Map<string, SwitchRocker>();
   readonly remotes = new Map<string, LightRemote>();
   readonly lamps: RoomSource[] = [];
-  readonly windows: V3[] = [];
+  readonly windows: { p: V3; normal: V3 }[] = [];
+  tankDir: V3 = [...LAMP_DIR];
+  tankTint: V3 = [1,1,1];
+  ambientScale = 1;
+  private tankLuma = 1;
+  private ambientLuma = 1;
   private readonly on = new Set<string>();
   private readonly occlusion = new Map<string, Influence>();
   private readonly mix: Float32Array;
@@ -115,14 +137,19 @@ export class AquaLighting {
         const { min, max } = shape.pieces[0].box;
         const face = [[min[0], min[2]], [max[0], min[2]], [max[0], max[2]], [min[0], max[2]]]
           .map(([x, z]) => mapPoint(matrix, x, min[1] - .015, z));
-        const p = mapPoint(matrix, (min[0]+max[0])/2, min[1]-.20, (min[2]+max[2])/2);
-        this.lamps.push({ id: lighting.room, name: lighting.name, p, normal: [0, -1, 0], face });
+        const c = mapPoint(matrix, (min[0]+max[0])/2, min[1], (min[2]+max[2])/2);
+        const d = mapPoint(matrix, (min[0]+max[0])/2, min[1]-1, (min[2]+max[2])/2);
+        const normal = unit(d[0]-c[0], d[1]-c[1], d[2]-c[2]);
+        const p = c.map((v, i) => v + normal[i] * .20) as V3;
+        const extent = Math.hypot(face[0][0]-face[2][0], face[0][1]-face[2][1], face[0][2]-face[2][2]) * .5;
+        this.lamps.push({ id: lighting.room, name: lighting.name, p, normal, face, extent });
       } else if (/(Sash|Window)$/.test(shape.id)) {
         for (const pane of shape.pieces.filter(p => p.color === PAINT.glass)) {
           const [x, y, z] = boxCenter(pane.box);
           const inside = z < (HOME_BOUNDS.minZ + HOME_BOUNDS.maxZ) * .5;
           const offset = (inside ? 1 : -1) * METRE * .11;
-          this.windows.push(mapPoint(matrix, x, y, z + offset));
+          const p = mapPoint(matrix, x, y, z + offset), c = mapPoint(matrix, x, y, z);
+          this.windows.push({ p, normal: unit(p[0]-c[0], p[1]-c[1], p[2]-c[2]) });
         }
       }
     }
@@ -182,11 +209,14 @@ export class AquaLighting {
     for (let k = z0; k <= z1; k++) for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const x = mx + i*CELL, y = my + j*CELL, z = mz + k*CELL;
       const d = Math.hypot(x-sx, y-sy, z-sz);
-      if (d >= r || (s.kind === 'room' && y > sy + CELL)) continue;
-      const visibility = d < .01 ? 1 : this.visible(s.p, x, y, z, d);
+      const front = (x-sx)*s.normal[0] + (y-sy)*s.normal[1] + (z-sz)*s.normal[2];
+      if (d >= r || (s.kind !== 'tank' && front < -CELL * .35)) continue;
+      const visibility = s.kind === 'tank' && this.insideTank(x,y,z) ? this.tankVisibility(x,y,z)
+        : d < .01 ? 1 : this.visible(s.p, x, y, z, d);
       const falloff = (1 - (d/r)**2)**2;
       // A は水槽の直射の遮蔽だけ。距離・色・電源は毎フレーム既存の LED と同期する。
-      const kLight = s.kind === 'tank' ? visibility : visibility * falloff;
+      const directional = .48 + .52 * clamp(front / Math.max(.01, d), 0, 1);
+      const kLight = s.kind === 'tank' ? visibility : visibility * falloff * directional;
       indices.push((k*ny+j)*nx+i);
       strengths.push(kLight);
     }
@@ -196,19 +226,26 @@ export class AquaLighting {
   /** 照明の状態や調整が変わった時にだけ RGB を合成する。遮蔽は位置と範囲が変わるまで再使用。 */
   refresh() {
     const T = LIGHT_TUNE, E = EQUIP_TUNE;
-    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,E.lightX,E.lightY,E.lightRange,...this.on].join(',');
+    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,T.ambientColor,
+      E.lightX,E.lightY,E.lightW,E.lightRange,E.lightColor,LOOK.sunAz,LOOK.sunEl,LOOK.sunColor,LOOK.sunPower,...this.on].join(',');
     if (key === this.key) return;
     this.key = key;
+    const az = LOOK.sunAz * Math.PI / 180, el = LOOK.sunEl * Math.PI / 180;
+    this.tankDir = LOOK.sunAz === LOOK_DEF.sunAz && LOOK.sunEl === LOOK_DEF.sunEl ? [...LAMP_DIR]
+      : [Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)];
+    const tint = rgb(E.lightColor);
+    this.tankTint = lookRGB(LOOK.sunColor, LOOK_DEF.sunColor, LOOK_ORIG.sun, LOOK.sunPower).map((v, i) => v*tint[i]) as V3;
+    this.tankLuma = luma(this.tankTint);
+    this.ambientLuma = luma(rgb(T.ambientColor));
     const t = performance.now();
     this.mix.fill(0);
-    const sources: [string, LightSource][] = [
-      ...this.lamps.filter(l => this.isOn(l.id)).map((l): [string, LightSource] => [l.id, { p: l.p, radius: T.roomRange*METRE, power: T.roomPower, color: T.roomColor, kind: 'room' }]),
-      ...this.windows.map((p, i): [string, LightSource] => ['window'+i, { p, radius: T.windowRange*METRE, power: T.windowPower, color: T.windowColor, kind: 'window' }]),
-      ['tank', { p: [E.lightX, E.lightY, 0], radius: E.lightRange + TANK_HALF_LENGTH + CELL, power: 1, color: 0, kind: 'tank' }],
-    ];
+    const sources = this.sources();
+    const tank = sources.at(-1)![1];
+    // Outside the glass, the grid encodes visibility. Power and attenuation are shared with the shader.
+    sources[sources.length - 1][1] = { ...tank, power: 1, radius: tank.radius + (LIGHT_EMIT_Z.z1-LIGHT_EMIT_Z.z0)*.5 + CELL };
     for (const [id, s] of sources) {
       if (s.power <= 0 || s.radius <= 0) continue;
-      const cacheKey = [id, ...s.p, s.radius].join(':');
+      const cacheKey = [id, ...s.p, ...s.normal, s.radius, s.kind === 'tank' ? E.lightW : 0].join(':');
       let b = this.occlusion.get(cacheKey);
       if (!b) {
         for (const old of this.occlusion.keys()) if (old.startsWith(id + ':')) this.occlusion.delete(old);
@@ -231,6 +268,85 @@ export class AquaLighting {
     this.bakeMs = performance.now() - t;
   }
 
+  sources(): [string, LightSource][] {
+    const T = LIGHT_TUNE, E = EQUIP_TUNE;
+    return [
+      ...this.lamps.map((l): [string, LightSource] => [l.id, {
+        p: l.p, normal: l.normal, radius: T.roomRange*METRE + l.extent,
+        power: this.isOn(l.id) ? T.roomPower : 0, color: T.roomColor, kind: 'room',
+      }]),
+      ...this.windows.map((w, i): [string, LightSource] => ['window'+i, {
+        ...w, radius: T.windowRange*METRE, power: T.windowPower, color: T.windowColor, kind: 'window',
+      }]),
+      ['tank', { p: [E.lightX, E.lightY, (LIGHT_EMIT_Z.z0 + LIGHT_EMIT_Z.z1)*.5], normal: this.tankDir.map(v => -v) as V3,
+        radius: E.lightRange, power: this.tankPower, color: E.lightColor, kind: 'tank' }],
+    ];
+  }
+
+  get tankPower() { return this.world.stand.power.lampK * EQUIP_TUNE.lightPower; }
+
+  private tankFalloff(x: number, y: number, z: number) {
+    const E = EQUIP_TUNE;
+    const dx = Math.max(0, Math.abs(x-E.lightX)-(E.lightW*.5-LIGHT_EMIT_INSET));
+    const dz = Math.max(0, LIGHT_EMIT_Z.z0-z, z-LIGHT_EMIT_Z.z1);
+    return y <= E.lightY + .05 ? Math.max(0, 1-(dx*dx+(y-E.lightY)**2+dz*dz)/E.lightRange**2)**2 : 0;
+  }
+
+  private insideTank(x: number,y: number,z: number) {
+    return this.world.insideTank(x,z) && y >= TANK.floorY-.05 && y <= TANK.topY+.5;
+  }
+
+  private tankRay(x: number,y: number,z: number) {
+    const E = EQUIP_TUNE, up = this.tankDir;
+    const dy = E.lightY-y;
+    if (dy <= 0 || up[1] <= .05) return null;
+    const sx = clamp(x+dy*up[0]/up[1], E.lightX-E.lightW*.5+LIGHT_EMIT_INSET, E.lightX+E.lightW*.5-LIGHT_EMIT_INSET);
+    const sz = clamp(z+dy*up[2]/up[1], LIGHT_EMIT_Z.z0, LIGHT_EMIT_Z.z1);
+    const dir = unit(sx-x, dy, sz-z);
+    const weight = clamp(dir[0]*up[0] + dir[1]*up[1] + dir[2]*up[2], 0, 1)**3;
+    return { dir, weight, distance: Math.hypot(sx-x, dy, sz-z) };
+  }
+
+  private march(x: number, y: number, z: number, dir: V3, end: number, contact = false) {
+    let s = .06;
+    for (let i = 0; i < 100 && s < end; i++) {
+      const px = x+dir[0]*s, py = y+dir[1]*s, pz = z+dir[2]*s;
+      const d = contact ? this.world.contactSolid(px,py,pz) : this.world.solid(px,py,pz);
+      if (d < .025) break;
+      s += clamp(d*.8, .045, 1.5);
+    }
+    return Math.min(end, s);
+  }
+
+  private tankVisibility(x: number,y: number,z: number) {
+    const E = EQUIP_TUNE, origin = EQUIP_LIGHT_ORIGIN;
+    // The default fixture uses the existing fine shade grid. A new pose re-bakes
+    // the tank cells of the shared volume from the moved strip.
+    if (E.lightX === origin.lightX && E.lightY === origin.lightY && E.lightW === origin.lightW &&
+        LOOK.sunAz === LOOK_DEF.sunAz && LOOK.sunEl === LOOK_DEF.sunEl) return this.shade.sample(x,y,z);
+    const d = this.world.solid(x,y,z);
+    if (d < .15) {
+      const n = this.world.solidNormal(x,y,z);
+      x += n[0]*(.15-d); y += n[1]*(.15-d); z += n[2]*(.15-d);
+    }
+    const ray = this.tankRay(x,y,z);
+    if (!ray) return 0;
+    const end = ray.distance-.12;
+    return this.march(x,y,z,ray.dir,end) < end-.01 ? ray.weight*.08 : ray.weight;
+  }
+
+  /** Actual emitter-to-aperture path for the few visible beams. No tracing per pixel. */
+  shaft(at: V3, maxLength: number, pipe = false): LitShaft | null {
+    const [x,y,z] = at, ray = this.tankRay(x,y,z);
+    if (!ray) return null;
+    const gain = this.tankFalloff(x,y,z) * ray.weight;
+    const end = ray.distance - .12;
+    if (gain < .015 || this.march(x,y,z,ray.dir,end) < end-.01) return null;
+    const dir = ray.dir.map(v => -v) as V3;
+    const length = this.march(x,y,z,dir,maxLength,pipe);
+    return length > .27 ? { dir, length, gain } : null;
+  }
+
   private texel(i: number): number {
     return (.2126*this.data[i] + .7152*this.data[i+1] + .0722*this.data[i+2]) / 255;
   }
@@ -243,18 +359,17 @@ export class AquaLighting {
     const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz);
     const u = fx-ix, v = fy-iy, w = fz-iz;
     const i = 4*((iz*ny+iy)*nx+ix), row = 4*nx, slice = row*ny;
-    const E = EQUIP_TUNE, [r,g,b] = rgb(E.lightColor);
-    const inside = this.world.insideTank(x, z) && y >= TANK.floorY-.05 && y <= TANK.topY+.5;
-    const visibility = inside ? .14+.86*this.shade.sample(x,y,z) :
-      lerp(lerp(lerp(this.data[i+3],this.data[i+7],u),lerp(this.data[i+row+3],this.data[i+row+7],u),v),
+    const inside = this.insideTank(x,y,z);
+    const visibility = lerp(lerp(lerp(this.data[i+3],this.data[i+7],u),lerp(this.data[i+row+3],this.data[i+row+7],u),v),
         lerp(lerp(this.data[i+slice+3],this.data[i+slice+7],u),lerp(this.data[i+slice+row+3],this.data[i+slice+row+7],u),v),w)/255;
-    const d = Math.hypot(x-E.lightX, y-E.lightY, Math.max(0, Math.abs(z)-TANK_HALF_LENGTH));
-    const falloff = Math.max(0, 1-(d/E.lightRange)**2)**2;
-    const water = inside ? Math.exp(-Math.max(0, TANK.waterY-y)*.05) : 1;
-    const tank = falloff * visibility * water * E.lightPower * this.world.stand.power.lampK * (.2126*r+.7152*g+.0722*b) * (inside ? 1 : .32);
+    const falloff = this.tankFalloff(x,y,z);
+    const water = inside ? Math.exp(-Math.max(0, TANK.waterY-y)*LOOK.atten) : 1;
+    const tank = falloff * visibility * water * this.tankPower * this.tankLuma * (inside ? 1 + LIGHT_TUNE.tankBounce : .32);
     const room = lerp(lerp(lerp(this.texel(i),this.texel(i+4),u),lerp(this.texel(i+row),this.texel(i+row+4),u),v),
       lerp(lerp(this.texel(i+slice),this.texel(i+slice+4),u),lerp(this.texel(i+slice+row),this.texel(i+slice+row+4),u),v),w);
-    return clamp(LIGHT_TUNE.ambient + room + tank, 0, 1);
+    const [ax,ay,az] = AMBIENT_CENTRE;
+    const coverage = 1 - smoothstep(.64, 1, ((x-ax)**2 + (y-ay)**2 + (z-az)**2)*ambientInvRadiusSq());
+    return clamp(LIGHT_TUNE.ambient*this.ambientScale*this.ambientLuma*coverage + room + tank, 0, 1);
   };
 }
 
