@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { sdSphere } from '../visual/sdf/sdf';
 import { noise3 } from '../core/math';
+import { brightResponse, type LightSampler } from './AquaLighting';
 import { CrabController } from './CrabController';
 import { CrabRig } from './CrabRig';
 import type { CrabShape } from './crabModel';
@@ -183,6 +184,7 @@ export function buildEggMesh(): TriMesh {
 export interface LineageDeps {
   world: AquariumWorld;
   view: AquariumRenderer;
+  light?: LightSampler;
   /** 体の大きさ（初期のカニに対する倍率）の形・メッシュ（正式採用の従来モデルを縮める） */
   shapeFor: (size: number) => CrabShape;
   triFor: (size: number) => TriMesh;
@@ -313,11 +315,27 @@ export class NpcCrab {
     if (this.t <= 0) {
       // 次の行動：休息・待機・散歩を順に
       const r = Math.random();
+      const sense = this.d.light;
+      const light = sense?.(c.x, c.y+c.radius, c.z) ?? .3;
+      const bright = brightResponse(light);
       if (this.mode === 'walk' || this.mode === 'shy' || this.mode === 'home') this.pick('idle', c.x, c.z, 1.5 + Math.random() * 2.5);
-      else if (r < NPC_TUNE.rest && this.mode === 'idle') this.pick('rest', c.x, c.z, 6 + Math.random() * 10);
+      else if (r < NPC_TUNE.rest * (.45 + 1.05*bright) && this.mode === 'idle') {
+        this.pick('rest', c.x, c.z, (6 + Math.random() * 10) * (.65 + .7*bright));
+      }
       else {
         const a = Math.random() * Math.PI * 2, rr = R * Math.sqrt(Math.random());
-        this.pick('walk', this.home[0] + Math.cos(a) * rr, this.home[1] + Math.sin(a) * rr, 8);
+        let x = this.home[0] + Math.cos(a)*rr, z = this.home[1] + Math.sin(a)*rr;
+        if (bright > .4 && sense) {
+          let best = sense(x, c.y+c.radius, z);
+          for (let i = 1; i <= 4; i++) {
+            const q = a + i * 1.57, px = c.x+Math.cos(q)*rr, pz = c.z+Math.sin(q)*rr;
+            if (!this.d.world.insideTank(px, pz, c.radius)) continue;
+            const y = this.d.world.surfaceBelow(px, c.y+c.radius*2, pz);
+            const next = sense(px, y+c.radius, pz);
+            if (Math.abs(y-c.y) < .8 && next < best) { x = px; z = pz; best = next; }
+          }
+        }
+        this.pick('walk', x, z, 8);
       }
     }
     // 動かす量：休息中は動かさない。遠いほど間引く

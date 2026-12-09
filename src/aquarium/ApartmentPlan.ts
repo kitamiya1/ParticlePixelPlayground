@@ -14,7 +14,15 @@ export const PAINT = {
 type Finish = keyof typeof PAINT;
 // x, z は左奥、y は下面。遠景で省ける小部品だけ detail を立てる。
 export interface Piece { x: number; z: number; y: number; w: number; d: number; h: number; finish: Finish; detail?: boolean; rise?: 'x' | 'z' | '-z' }
-export interface Fixture { id: string; label: string; cat: string; pieces: Piece[] }
+export interface Fixture {
+  id: string;
+  label: string;
+  cat: string;
+  pieces: Piece[];
+  climb?: boolean;
+  parent?: string;
+  lighting?: { room: string; name: string; kind: 'lamp' | 'switch' | 'remote'; dir?: 1 | -1 };
+}
 function piece(x: number, z: number, y: number, w: number, d: number, h: number, finish: Finish, detail = false): Piece {
   return { x, z, y, w, d, h, finish, detail };
 }

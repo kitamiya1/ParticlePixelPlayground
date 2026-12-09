@@ -174,6 +174,25 @@ float hash13(vec3 p) {
 }
 ${WATER_CHUNK}
 
+#ifdef PPP_HOME
+uniform highp sampler3D uHomeLight;
+uniform vec3 uHomeGridMin;
+uniform vec3 uHomeGridInvSize;
+uniform float uHomeCell;
+uniform float uHomeAmbient;
+uniform vec4 uTankLamp; // strip x, y, range, half length
+
+float pppTankFalloff(vec3 p) {
+  vec3 d = vec3(p.x - uTankLamp.x, p.y - uTankLamp.y, max(0.0, abs(p.z) - uTankLamp.w));
+  float f = max(0.0, 1.0 - dot(d,d) / (uTankLamp.z*uTankLamp.z));
+  return f*f;
+}
+
+float pppTankInterior(vec3 p) {
+  return pppInTank(p) * step(p.y, uTankMax.y + 0.5);
+}
+#endif
+
 vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, float sunVis) {
   // 風：位置に沿って流れる突風 + 個別の揺れ
   if (w > 0.0 && uWind > 0.0) {
@@ -222,11 +241,25 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
 #endif
   if (uLightSteps > 0.5) direct = floor(direct * uLightSteps + 0.5) / uLightSteps;
   vec3 hemi = mix(uGroundColor, uSkyColor, wn.y * 0.5 + 0.5);
+#ifdef PPP_HOME
+  // One texture fetch for all room and window lights. Offset walls toward the visible room.
+  float tank = pppTankInterior(wp.xyz);
+  vec4 local = texture(uHomeLight, (wp.xyz + (vec3(0.5) + wn * 0.28 * (1.0-tank)) * uHomeCell - uHomeGridMin) * uHomeGridInvSize);
+  float falloff = pppTankFalloff(wp.xyz);
+  float lamp = falloff * mix(local.a * 0.32, 1.0, tank);
+  vec3 room = local.rgb * (0.62 + 0.38 * max(wn.y, 0.0));
+  vec3 sky = hemi * (uHomeAmbient + 0.18 * tank * lamp * sh * max(max(uSunColor.r,uSunColor.g),uSunColor.b));
+  vec3 c = baseColor * ((sky + room) * (1.0 - blob * 0.3) + uSunColor * lamp * mix(direct * 0.6 + 0.4, direct, tank));
+  c += baseColor * uSunColor * pppCausticGlow(wp.xyz, wn) * sh * lamp * tank;
+  c = pppLandTint(c, wp.xyz, wn, sh);
+  c = pppWaterTint(c, wp.xyz);
+#else
   vec3 c = baseColor * (hemi * uAmbient * (1.0 - blob * 0.3) + uSunColor * direct);
 #ifdef PPP_WATER
   c += baseColor * uSunColor * pppCausticGlow(wp.xyz, wn) * sh;
   c = pppLandTint(c, wp.xyz, wn, sh);
   c = pppWaterTint(c, wp.xyz);
+#endif
 #endif
 
   // 奥行き：視線方向の霞 + 島の下の靄
