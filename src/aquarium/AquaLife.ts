@@ -12,6 +12,7 @@ import { TANK, type AquariumWorld } from './AquariumWorld';
 import { anyCurrent, currentAt } from './AquaCurrent';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
+import type { TankPopulation } from './AquaPopulation';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
 import { CREATURE_SIZE } from './AquaCreatureSize';
@@ -39,6 +40,8 @@ export interface Fish {
   eat?: Eaten;
   /** 開発用設定ボードで生成した個体（保存しない） */
   debug?: boolean;
+  /** 標準配置の個体番号（捕食の保存用）。 */
+  slot?: number;
 }
 
 /** 食べられた生き物の状態（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
@@ -47,7 +50,7 @@ export interface Eaten {
   gone: boolean;
   /** 底へ沈む速さ（離された食べかけ） */
   vy: number;
-  /** 食べ終えて消えてからの時間（秒。AquaLife.RESPAWN で戻る） */
+  /** 食べ終えて消えてからの時間（秒）。 */
   goneT?: number;
 }
 
@@ -86,6 +89,8 @@ export interface Shrimp {
   eat?: Eaten;
   /** 開発用設定ボードで生成した個体（保存しない） */
   debug?: boolean;
+  /** 標準配置の個体番号（捕食の保存用）。 */
+  slot?: number;
 }
 
 /** カニの位置（体の中心） */
@@ -120,17 +125,11 @@ export class AquaLife {
   readonly caught = new Set<Fish | Shrimp>();
   private readonly schools: School[] = [];
   private readonly rng: Rng = mulberry32(77);
-  /** 水槽の環境にすむか（AquaFresh.livesHere。合わない間は通常の個体を止めて描かない・挟めない。テストの個体は動く） */
-  fishOn = true;
-  shrimpOn = true;
-  /**
-   * 食べ終えて消えた個体が戻るまでの時間（秒。開発用設定ボード「生き物の管理」）：群れ・住みかへ新しい個体として戻る
-   * （捕り尽くしても、いなくならない）
-   */
-  static readonly RESPAWN = { fish: 60, shrimp: 45 };
+  get fishOn() { return this.population.allows('fish'); }
+  get shrimpOn() { return this.population.allows('shrimp'); }
   private goneT = 0;
 
-  constructor(private readonly world: AquariumWorld) {
+  constructor(private readonly world: AquariumWorld, private readonly population: TankPopulation) {
     const rng = this.rng;
     // 群れ：砂の広場の上 / 洞窟と柱のあいだの開けた水 / 柱の奥（滝壺の手前）
     const defs: [number, number, number, number, number, number, number, number][] = [
@@ -138,11 +137,15 @@ export class AquaLife {
       [-3.4, 4.1, -0.6, 2.6, 2.0, 0.6, 1.1, 8],
       [-0.2, 3.9, -7.4, 2.2, 1.3, 0.4, 0.8, 7],
     ];
+    let slot = 0;
     defs.forEach(([cx, cy, cz, rx, rz, ry, speed, n], si) => {
       this.schools.push({ c: [cx, cy, cz], rx, rz, ry, speed, a: rng() * Math.PI * 2, dir: si % 2 ? -1 : 1 });
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < n; i++, slot++) {
         const off: [number, number, number] = [(rng() - 0.5) * 1.3, (rng() - 0.5) * 0.6, (rng() - 0.5) * 1.3];
-        this.fish.push({ x: cx + off[0] + rx, y: cy + off[1], z: cz + off[2], vx: 0, vy: 0, vz: 0, heading: 0, pitch: 0, phase: rng() * 6.28, school: si, off, fear: 0 });
+        const phase = rng() * 6.28;
+        if (population.preySlots.fish.includes(slot)) {
+          this.fish.push({ x: cx + off[0] + rx, y: cy + off[1], z: cz + off[2], vx: 0, vy: 0, vz: 0, heading: 0, pitch: 0, phase, school: si, off, fear: 0, slot });
+        }
       }
     });
     // エビの住みか（x, z, 歩き回る範囲）：広場・森・岩の柱の根元・浅瀬・流木の小屋の中・倒木の中・洞窟の中
@@ -155,9 +158,11 @@ export class AquaLife {
       [(L.logA[0] + L.logB[0]) / 2, (L.logA[2] + L.logB[2]) / 2, 1.0],
       [-12.6, -1.3, 0.8],
     ];
-    for (const [hx, hz, range] of homes) {
+    for (const [slot, [hx, hz, range]] of homes.entries()) {
+      const heading = rng() * 6.28, timer = rng() * 2, phase = rng() * 6.28;
+      if (!population.preySlots.shrimp.includes(slot)) continue;
       const y = this.homeFloor(hx, hz);
-      this.shrimp.push({ x: hx, y, z: hz, vx: 0, vy: 0, vz: 0, heading: rng() * 6.28, state: 'idle', timer: rng() * 2, home: [hx, hz], range, phase: rng() * 6.28, tx: hx, tz: hz, airborne: false });
+      this.shrimp.push({ x: hx, y, z: hz, vx: 0, vy: 0, vz: 0, heading, state: 'idle', timer, home: [hx, hz], range, phase, tx: hx, tz: hz, airborne: false, slot });
     }
   }
 
@@ -198,7 +203,7 @@ export class AquaLife {
       const elapsed = e.goneT ?? 0;
       e.goneT = Math.min(wait, elapsed + dt);
       if (!b.debug && elapsed !== e.goneT) changed = true;
-      if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < 4) return false;
+      if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < this.population.distance.prey) return false;
       if (!b.debug) changed = true;
       b.eat = undefined;
       b.vx = b.vy = b.vz = b.alertT = 0;
@@ -207,13 +212,16 @@ export class AquaLife {
       b.z = z;
       return true;
     };
+    const { preyRespawn } = this.population;
+    const fishOn = this.fishOn, shrimpOn = this.shrimpOn;
     for (const f of this.fish) {
+      if (!fishOn && !f.debug) continue;
       const s = this.schools[f.school];
-      if (s) back(f, AquaLife.RESPAWN.fish, s.c[0] + f.off[0], s.c[1] + f.off[1], s.c[2] + f.off[2]) && (f.fear = 0);
+      if (s) back(f, preyRespawn.fish, s.c[0] + f.off[0], s.c[1] + f.off[1], s.c[2] + f.off[2]) && (f.fear = 0);
     }
     for (const s of this.shrimp) {
-      if (!s.eat?.gone) continue;
-      if (back(s, AquaLife.RESPAWN.shrimp, s.home[0], this.homeFloor(s.home[0], s.home[1]), s.home[1])) {
+      if (!s.eat?.gone || (!shrimpOn && !s.debug)) continue;
+      if (back(s, preyRespawn.shrimp, s.home[0], this.homeFloor(s.home[0], s.home[1]), s.home[1])) {
         s.state = 'idle';
         s.airborne = false;
         s.timer = 1;
@@ -247,7 +255,7 @@ export class AquaLife {
       if (this.caught.has(b)) caught++;
       if (b.eat?.gone) {
         waiting++;
-        if (!this.caught.has(b) && (b.eat.goneT ?? 0) >= AquaLife.RESPAWN[kind]) distanceWait++;
+        if (!this.caught.has(b) && (b.eat.goneT ?? 0) >= this.population.preyRespawn[kind]) distanceWait++;
         continue;
       }
       if (b.eat) partial++;
@@ -261,8 +269,11 @@ export class AquaLife {
   /** 食べられた生き物の一覧（保存用） */
   eatenList(): AquaLifeEaten[] {
     const out: AquaLifeEaten[] = [];
-    this.fish.forEach((f, i) => f.eat && !f.debug && out.push({ kind: 'fish', i, left: f.eat.left, gone: f.eat.gone, goneT: f.eat.goneT, x: f.x, y: f.y, z: f.z }));
-    this.shrimp.forEach((s, i) => s.eat && !s.debug && out.push({ kind: 'shrimp', i, left: s.eat.left, gone: s.eat.gone, goneT: s.eat.goneT, x: s.x, y: s.y, z: s.z }));
+    for (const kind of ['fish', 'shrimp'] as const) {
+      for (const { eat, slot, x, y, z } of this[kind]) {
+        if (eat && slot !== undefined) out.push({ kind, i: slot, left: eat.left, gone: eat.gone, goneT: eat.goneT, x, y, z });
+      }
+    }
     return out;
   }
 
@@ -299,7 +310,7 @@ export class AquaLife {
   restoreEaten(list: readonly AquaLifeEaten[]): number {
     let n = 0;
     for (const e of list) {
-      const b = e.kind === 'fish' ? this.fish[e.i] : this.shrimp[e.i];
+      const b = this[e.kind].find((c) => c.slot === e.i);
       if (!b) continue;
       b.eat = { left: clamp(e.left, 0, 1), gone: e.gone || e.left <= 0, goneT: e.goneT ?? 0, vy: 0 };
       if (!b.eat.gone) {

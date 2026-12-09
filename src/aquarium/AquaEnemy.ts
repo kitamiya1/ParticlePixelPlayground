@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { CRAY_BODY, CRAY_LIMBS, CRAY_TUNE, CrayGrip, Crayfish, crayClawId, findShelter, type CrabPartId, type CrabSense, type CrayEvent } from './AquaCrayfish';
 import { CrayRemains, type CraySave } from './AquaCrayRemains';
+import type { TankPopulation } from './AquaPopulation';
 import { CrayView } from './AquaCrayView';
 import type { DebugDraw } from './AquaDebug';
 import { type GrabSystem, type Prop, type PropSystem, type Tow } from './AquaGrab';
@@ -70,8 +71,7 @@ export class EnemySystem {
   private checkInitialSpaceIn = .25;
   crayPrey = 0;
   private readonly crayLoads = new Set<LimbId>();
-  /** 生き物の環境（淡水）・開発用設定ボードで出しているか */
-  envOn = true;
+  /** 開発用設定ボードからの出現・非表示の上書き */
   testOn: boolean | null = null;
   /** ザリガニに持ち帰られている部位の物（ハサミの側 → 物） */
   private readonly carried = new Map<'L' | 'R', Prop>();
@@ -86,10 +86,11 @@ export class EnemySystem {
   private readonly v = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
 
-  constructor(private readonly d: EnemyDeps, private readonly avoid: { x: number; z: number; r: number }[]) {
+  constructor(private readonly d: EnemyDeps, private readonly avoid: { x: number; z: number; r: number }[], private readonly population: TankPopulation) {
     const w = d.world;
     // 住処：大きな岩（柱の岩）の根元の、開けた側。見つからなければ水槽の奥の左
     this.cf = new Crayfish(w, [-3.3, 0, -5.6]);
+    this.cf.present = this.present;
     this.placeCrayHome(true);
     this.view = new CrayView(d.view);
     this.view.sync();
@@ -105,7 +106,7 @@ export class EnemySystem {
 
   /** 出ているか（環境・テスト） */
   get present(): boolean {
-    return this.testOn ?? this.envOn;
+    return this.testOn ?? this.population.allows('crayfish');
   }
 
   /** 出す・消す（消すときは放して住処へ戻す） */
@@ -319,20 +320,22 @@ export class EnemySystem {
   stepCrayBody(dt: number) {
     if (dt <= 0) return;
     const cf = this.cf, T = CRAY_BODY;
-    if (this.remains.props.length || (this.deadT !== null && this.present && T.respawn) || (cf.present && cf.limbs.anyLost)) this.d.onCrayChange(false);
+    const respawn = this.testOn === true ? T : this.population.crayRespawn;
+    if (this.remains.props.length || (this.deadT !== null && this.present && respawn?.respawn) || (cf.present && cf.limbs.anyLost)) this.d.onCrayChange(false);
     this.remains.update(dt, CRAY_LIMBS.pieceLife);
     if (this.deadT !== null) {
-      if (!this.present || !T.respawn) return;
+      if (!this.present || !respawn?.respawn) return;
+      const { respawnTime, respawnDistance } = respawn;
       this.deadT = Math.min(3600, this.deadT + dt);
       let [x, , z] = cf.home;
-      if (this.deadT < T.respawnTime || Math.hypot(this.d.crab.x - x, this.d.crab.z - z) < T.respawnDistance) return;
+      if (this.deadT < respawnTime || Math.hypot(this.d.crab.x - x, this.d.crab.z - z) < respawnDistance) return;
       this.respawnCheckT -= dt;
       if (this.respawnCheckT > 0) return;
       this.respawnCheckT = 1;
       const w = this.d.world, y = w.surfaceBelow(x, 8, z);
       if (w.waterLevelAt(x, y, z) - y < 0.5 * cf.s || !cf.fits(x, y, z, cf.homeYaw)) {
         // 砂や岩で住処が塞がった場合は、近くの安全な床をときどき探す。
-        const sh = findShelter(w, x, z, 0.5, 2.5, cf.clearR, [...this.avoid, { x: this.d.crab.x, z: this.d.crab.z, r: T.respawnDistance }], cf.fits.bind(cf));
+        const sh = findShelter(w, x, z, 0.5, 2.5, cf.clearR, [...this.avoid, { x: this.d.crab.x, z: this.d.crab.z, r: respawnDistance }], cf.fits.bind(cf));
         if (!sh) return;
         ({ x, z } = sh);
         cf.homeYaw = sh.yaw;
@@ -450,6 +453,13 @@ export class EnemySystem {
   craySave(): CraySave {
     const cf = this.cf;
     return { at: [cf.x, cf.y, cf.z], heading: cf.heading, lost: cf.limbs.lost, regenT: this.regenT, moltT: this.moltT, deadT: this.deadT, remains: this.remains.toSave() };
+  }
+
+  tankSave(): CraySave | null {
+    if (this.population.count('crayfish')) return this.craySave();
+    if (!this.remains.props.length || this.testOn === true) return null;
+    // 旧セーブの拾える残骸を残し、自然個体の状態・再出現待ちはリセットする。
+    return { at: this.cf.home, heading: this.cf.homeYaw, lost: [], regenT: 0, moltT: 0, deadT: null, remains: this.remains.toSave() };
   }
 
   restoreCray(save: CraySave) {

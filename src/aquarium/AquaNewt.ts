@@ -2,7 +2,8 @@ import { clamp, mulberry32 } from '../core/math';
 import { AmphibiousContact, AmphibiousMotion, nextBreathingPhase, type AmphibiousBody, type BodySphere } from './AmphibiousMotion';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
-import { freshRadius, livesHere, type Critter, type FreshLife } from './AquaFresh';
+import { freshRadius, type Critter, type FreshLife } from './AquaFresh';
+import type { TankPopulation } from './AquaPopulation';
 import type { Prop } from './AquaGrab';
 import { AmphibianGrip } from './AmphibianGrip';
 import type { Threat } from './AquaLife';
@@ -57,12 +58,13 @@ export class NewtLife {
   private rng = mulberry32(5571);
   private frame = 0;
   private saveTime = 0;
-  constructor(readonly world: AquariumWorld, private readonly light: (x: number, y: number, z: number) => number) {
+  constructor(readonly world: AquariumWorld, private readonly light: (x: number, y: number, z: number) => number, private readonly population: TankPopulation) {
     this.motion = new AmphibiousMotion(world, NEWT_CONTACT);
     const homes: Home[] = [
       { fid: 'newt:adult1', x: -3.8, z: -1.7, heading: .8, state: 'walk', size: 1 },
       { fid: 'newt:adult2', x: 3, z: 1.85, heading: -.8, state: 'shore', size: 1 },
     ];
+    homes.length = Math.min(homes.length, population.count('newt'));
     applyLayoutTo(homes, h => h.fid, (h, id) => {
       const y = this.motion.top(h.x, h.z), size = h.size * CREATURE_SIZE.newt;
       return registerField({ id, kind: 'newt', label: 'アカハライモリの出現地点', cat: '生き物', adapter: 'static',
@@ -76,7 +78,7 @@ export class NewtLife {
     for (const h of homes) this.spawn(h.x, h.z, h.size, h.fid, h.heading, h.state, false);
   }
 
-  active(f: Newt) { return f.debug || livesHere('newt'); }
+  active(f: Newt) { return f.debug || this.population.allows('newt'); }
   place(f: Newt, x: number, z: number) {
     if (f.held) return false;
     const y = this.motion.placement(f, x, z);

@@ -2,7 +2,7 @@ import { clamp, mulberry32 } from '../core/math';
 import { currentAt } from './AquaCurrent';
 import { CREATURE_SIZE } from './AquaCreatureSize';
 import { applyLayoutTo, attrOf, registerField } from './AquaField';
-import { livesHere } from './AquaFresh';
+import type { TankPopulation } from './AquaPopulation';
 import type { Threat } from './AquaLife';
 import { easeOut, MovementRecovery } from './CreatureMotion';
 import { SimClock, simTier } from './AquaScale';
@@ -37,13 +37,14 @@ export class BottomFishLife {
   private hitY = 0;
   private hitZ = 0;
 
-  constructor(private readonly world: AquariumWorld, private readonly sunlight: (x: number, y: number, z: number) => number) {
+  constructor(private readonly world: AquariumWorld, private readonly sunlight: (x: number, y: number, z: number) => number, private readonly population: TankPopulation) {
     const homes: Home[] = [
       { fid: 'bottom:loach1', kind: 'loach', x: -3.2, z: 5.9, heading: 0, state: 'forage' },
       { fid: 'bottom:loach2', kind: 'loach', x: -5.5, z: 7.4, heading: 1.5, state: 'forage', size: 1.07 },
       { fid: 'bottom:catfish1', kind: 'catfish', x: -9, z: -7, heading: 0, state: 'rest' },
     ];
-    applyLayoutTo(homes, h => h.fid, (h, id) => {
+    const stock = BOTTOM_KINDS.flatMap(kind => homes.filter(h => h.kind === kind).slice(0, population.count(kind)));
+    applyLayoutTo(stock, h => h.fid, (h, id) => {
       const y = world.groundAt(h.x, h.z), b = BOTTOM_BODY[h.kind], size = CREATURE_SIZE[h.kind] * (h.size ?? 1);
       return registerField({
         id, kind: 'bottomFish', label: h.kind === 'loach' ? 'ドジョウの出現地点' : 'ナマズの出現地点',
@@ -58,10 +59,10 @@ export class BottomFishLife {
       size: clamp(attrOf(id, 'size', h.size ?? 1), .7, 1.25),
       state: (['forage', 'rest', 'glide'] as const)[attrOf<number>(id, 'start', h.state === 'rest' ? 1 : 0)] ?? 'forage'
     }));
-    for (const h of homes) this.spawn(h.kind, h.x, h.z, h.size ?? 1, h.fid, h.heading, h.state, false);
+    for (const h of stock) this.spawn(h.kind, h.x, h.z, h.size ?? 1, h.fid, h.heading, h.state, false);
   }
 
-  active(f: BottomFish) { return f.debug || livesHere(f.kind); }
+  active(f: BottomFish) { return f.debug || this.population.allows(f.kind); }
 
   private inside(x: number, z: number, margin: number) {
     return x >= TANK.minX + margin && x <= TANK.maxX - margin && z >= TANK.minZ + margin && z <= TANK.maxZ - margin;

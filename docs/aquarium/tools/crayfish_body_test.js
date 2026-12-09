@@ -7,15 +7,14 @@ export async function testCrayBody(a = window.__aqua, onSave = () => {}) {
   const { SPRING_K } = await import('/src/aquarium/AquaGrab.ts');
   const { decodeSaveFile, encodeSaveFile, SaveStore, validateSave } = await import('/src/aquarium/AquaSave.ts');
   const { GROWTH_MUL } = await import('/src/aquarium/AquaGrowth.ts');
-  const { TANK_ENV, livesHere } = await import('/src/aquarium/AquaFresh.ts');
   if (!a) throw new Error('水槽の起動を待ってください');
   const assert = (yes, label, details = '') => { if (!yes) throw new Error(`${label} ${JSON.stringify(details)}`); };
-  const { enemy, grab, grabL, crab, world, eat } = a, cf = enemy.cf;
+  const { enemy, grab, grabL, crab, world, eat, population } = a, cf = enemy.cf;
   const dt = 1 / 60, none = { force: [0, 0, 0], stretch: 0, slide: 0 };
   const anchor = [0, 0, 0];
   const claw = { anchor, pinch: anchor, shoulder: anchor, reachErr: 0 };
   const result = {};
-  const T = { ...CRAY_BODY }, L = { ...CRAY_LIMBS }, growth = a.growth.molts, env = TANK_ENV.env;
+  const T = { ...CRAY_BODY }, L = { ...CRAY_LIMBS }, growth = a.growth.molts, env = population.environment.env, testOn = enemy.testOn;
   a.freeze = true;
   a.save.saver.suspended = true;
   const place = () => {
@@ -45,11 +44,13 @@ export async function testCrayBody(a = window.__aqua, onSave = () => {}) {
   };
   try {
     assert(CRAY_TUNE.size === 1.2 && Object.values(CREATURE_SIZE).every((s) => s === 1.2), '既定のサイズ');
-    TANK_ENV.env = 0;
-    assert(livesHere('crayfish') && livesHere('fish') && !livesHere('gokai'), '淡水の生息種');
-    TANK_ENV.env = 1;
-    assert(!livesHere('crayfish') && livesHere('gokai') && livesHere('sunamogri') && livesHere('shrimp'), '汽水の生息種');
-    TANK_ENV.env = env;
+    population.environment.env = 0;
+    assert(!population.allows('crayfish') && population.allows('fish') && !population.allows('gokai'), 'メイン水槽の生息種');
+    population.environment.env = 1;
+    assert(!population.allows('crayfish') && population.allows('gokai') && population.allows('sunamogri') && population.allows('shrimp'), '汽水の生息種');
+    population.environment.env = env;
+    enemy.testOn = true;
+    enemy.setPresent(true);
     place();
     capture(grab, enemy.gripR, 'L2');
     const speed = cf.limbs.mul.speed, mul = cf.limbs.mul.pull;
@@ -129,7 +130,10 @@ export async function testCrayBody(a = window.__aqua, onSave = () => {}) {
     grabL.release();
     for (let i = 0; i < 175; i++) eat.update(dt, true, a.eatClaws());
     assert(corpse.left < 1 && corpse.left > 0, '遺体を食べかけにする');
-    const saved = validateSave(decodeSaveFile(encodeSaveFile(a.save.gather())), a.save.ctx);
+    const data = a.save.gather();
+    assert(data.tanks.home.crayfish === null, 'テストで出した個体は水槽のセーブに入らない');
+    data.tanks.home.crayfish = enemy.craySave();
+    const saved = validateSave(decodeSaveFile(encodeSaveFile(data)), a.save.ctx);
     assert(saved.ok && saved.data.tanks.home.crayfish.deadT === 0, '死亡と食べかけを保存');
     const from = saved.data.tanks.home.crayfish;
     const savedCorpse = from.remains.find((p) => p.part === 'body');
@@ -165,6 +169,7 @@ export async function testCrayBody(a = window.__aqua, onSave = () => {}) {
     Object.assign(CRAY_LIMBS, L);
     a.growth.molts = growth;
     a.growth.applyMul();
-    TANK_ENV.env = env;
+    population.environment.env = env;
+    enemy.testOn = testOn;
   }
 }

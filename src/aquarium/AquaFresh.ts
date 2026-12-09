@@ -1,10 +1,10 @@
 import { bodyMotion, bodyPose, poseChanged } from './AquaFieldBodies';
 // 淡水の水槽の小さな生き物（2026-12-02。ゲームロジック側。Three.js に依存しない）。見た目は AquariumRenderer がインスタンス描画する。
 //
-// 生息環境：生き物ごとに淡水・汽水・海水のどこにすむかを SPECIES に持つ。水槽の環境（TANK_ENV。標準 = 淡水）に合わない種類は
+// 生息環境：水槽の生息種・個体数・水質は AquaPopulation に持つ。水槽に配置されない種や水質に合わない種は
 // 通常の出現から外す（モデル・機能は残す。開発用設定ボードの「テスト」からは環境に関係なく出せる）。
 //
-// - トビケラの幼虫（caddis）：岩・流木の面に、砂粒・小石を綴った筒の巣がまとまって付いている（3 か所 × 5 個）。巣の口から頭と
+// - トビケラの幼虫（caddis）：岩・流木の面に、砂粒・小石を綴った筒の巣がまとまって付いている（標準は最大 3 か所 × 2 個）。巣の口から頭と
 //   胸が少し出ている。鋏で挟んで引くと、スナモグリと同じ引き抜きの仕組み（AquaTug.BurrowTug）を軽く短くした手応えで抜ける
 //   （スポッ）。抜けた幼虫は鋏に挟まれたまま（そのまま食べる・落とす）、巣は空のまま残る。空の巣には時間が経つと別の幼虫が入る。
 // - カゲロウの幼虫（mayfly）：隠れ石（重い石・平たい石）の下に隠れている（尾の先だけ見える）。石を持ち上げる・ずらすと見つかり、
@@ -18,7 +18,7 @@ import { bodyMotion, bodyPose, poseChanged } from './AquaFieldBodies';
 // - プラナリア（planaria）：底・岩の面を、体をくねらせて滑るように這う。挟んだまま「掘る」で体を 2 つに切れる。切れた 2 匹は
 //   切れ端（頭の側 = 尾が無い、尾の側 = 頭が無い）として残り、再生の時間（planRegen）をかけて失った側が少しずつ伸びて
 //   元の体に戻る（増える）。頭の無い切れ端は、頭が戻るまでゆっくりしか動かない。再生しきるまでは切れない。
-//   数の上限（FRESH_TUNE.planMax）を越えた切れ端は再生せずに溶けて消える。
+//   水槽の個体数上限を越えた切れ端は再生せずに溶けて消える。
 // - 管理：種類ごとの目標の数（FRESH_TUNE）を下回ると、再出現の時間ごとに 1 匹ずつ、カニから離れたすみかに出る（捕り尽くしても
 //   いなくならない）。食べかけ・落とした幼虫はしばらくすると消える。状態は保存しない（読み込むと初めの配置から）。
 // 挟む・暴れる・剥がす・引き抜く（FreshGrab）は既存の GrabSystem の窓口（GrabCreature）として左右の鋏に 1 つずつ入れる。
@@ -33,56 +33,24 @@ import { MovementRecovery } from './CreatureMotion';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 
-// ---------------- 生息環境 ----------------
-
-export type Habitat = 'fresh' | 'brackish' | 'marine';
-export const HABITATS: readonly Habitat[] = ['fresh', 'brackish', 'marine'];
-export const HABITAT_LABEL: Record<Habitat, string> = { fresh: '淡水', brackish: '汽水', marine: '海水' };
-
-/** 生き物の種類と、想定する実在の生き物・生息環境 */
-export const SPECIES = {
-  sawagani: { name: 'サワガニ', model: '渓流・沢', habitat: ['fresh'] },
-  frog: { name: 'トウキョウダルマガエル', model: 'トウキョウダルマガエル（Pelophylax porosus porosus）', habitat: ['fresh'] },
-  newt: { name: 'アカハライモリ', model: 'アカハライモリ（Cynops pyrrhogaster）', habitat: ['fresh'] },
-  loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'] },
-  catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'] },
-  fish: { name: '小魚', model: 'オイカワ・カワムツなど川の小魚', habitat: ['fresh'] },
-  shrimp: { name: 'エビ', model: 'ミナミヌマエビ・ヌマエビの仲間', habitat: ['fresh', 'brackish'] },
-  gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'] },
-  sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'] },
-  caddis: { name: 'トビケラの幼虫', model: '砂粒の筒巣を作るトビケラ（ニンギョウトビケラなど）', habitat: ['fresh'] },
-  mayfly: { name: 'カゲロウの幼虫', model: '石の下の平たいカゲロウ（ヒラタカゲロウなど）', habitat: ['fresh'] },
-  snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'] },
-  planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'] },
-  crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'] },
-} as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[] }>;
-export type SpeciesId = keyof typeof SPECIES;
-
-/** 水槽の環境（開発用設定ボード「生き物の管理」。0 = 淡水・1 = 汽水・2 = 海水） */
-export const TANK_ENV = { env: 0 };
-export const tankHabitat = (): Habitat => HABITATS[TANK_ENV.env] ?? 'fresh';
-/** その種類が今の水槽の環境にすむか（通常の出現の対象か） */
-export function livesHere(id: SpeciesId): boolean {
-  return (SPECIES[id].habitat as readonly Habitat[]).includes(tankHabitat());
-}
+import { HABITATS, HABITAT_LABEL, SPECIES, type Habitat, type TankPopulation } from './AquaPopulation';
 
 // ---------------- 調整値 ----------------
 
 /**
  * 淡水の小さな生き物の調整値（開発用設定ボード「淡水の生き物」）。
- * 数（mayflyN など）は目標の数：減ったら再出現の時間（…Respawn）ごとに 1 匹ずつ戻る（多い分は消さない）
  */
 export const FRESH_TUNE = {
-  caddisHold: 1, caddisPeek: 1, caddisRespawn: 25, caddisStray: 25, caddisKick: 3,
+  caddisHold: 1, caddisPeek: 1, caddisStray: 25, caddisKick: 3,
   // 引き抜き（2026-12-02）：抜けるまでに引き出す長さ・踏ん張りが抜ける所（引き出し量の割合）・抜けた瞬間の反動（幼虫が鋏の側へ
   // 飛ぶ速さ）・演出（砂粒・泡・カメラ）と効果音の強さ
   caddisPull: 0.12, caddisGive: 0.8, caddisRecoil: 1.3, caddisFx: 1, caddisSnd: 1,
-  mayflyN: 8, mayflySpeed: 1.5, mayflyFlee: 2.2, mayflyMove: 0.06, mayflyAlertR: 0.45, mayflyKick: 6, mayflyRespawn: 35,
+  mayflySpeed: 1.5, mayflyFlee: 2.2, mayflyMove: 0.06, mayflyAlertR: 0.45, mayflyKick: 6,
   // 餌探し（2026-12-02）：石の下から出てくる間隔（秒。個体ごとに間合いが違う）・出ている時間・歩く速さ・石から離れる距離
   mayflyOutEvery: 22, mayflyOutTime: 10, mayflyForageSpeed: 0.12, mayflyForageR: 0.9,
-  snailN: 12, snailSpeed: 0.05, snailAlertR: 0.7, snailHide: 4, snailHold: 3.8, snailRespawn: 50, shellMax: 6,
+  snailSpeed: 0.05, snailAlertR: 0.7, snailHide: 4, snailHold: 3.8, shellMax: 6,
   // （planRegen：切れ端が元の体に戻るまで。2026-12-02 に 30 → 150 秒：増えるのが早すぎた）
-  planN: 6, planMax: 16, planSpeed: 0.12, planRegen: 150, planCutMin: 0.55, planKick: 2.5, planRespawn: 40,
+  planSpeed: 0.12, planRegen: 150, planCutMin: 0.55, planKick: 2.5,
 };
 
 // ---------------- 個体 ----------------
@@ -296,8 +264,6 @@ export class FreshLife {
   /** 鋏に挟まれている個体（ふだんの動きを止める。位置は FreshGrab が決める） */
   readonly caught = new Set<Critter>();
   readonly events: FreshEvent[] = [];
-  /** 水槽の環境で出す（淡水）。false の間は通常の個体を止めて描かない（テストの個体は動く） */
-  on = true;
   readonly stats = { pops: 0, peels: 0, cuts: 0, reveals: 0, respawns: 0, crawlSnaps: 0 };
   private readonly rng: Rng = mulberry32(5150);
   private readonly rockSites: Site[] = [];
@@ -307,7 +273,7 @@ export class FreshLife {
   private manageT = 0;
   private frame = 0;
 
-  constructor(readonly world: AquariumWorld, private readonly props: PropSystem, opts: { near: { x: number; z: number }; avoid: FreshAvoid[] }) {
+  constructor(readonly world: AquariumWorld, private readonly props: PropSystem, private readonly population: TankPopulation, opts: { near: { x: number; z: number }; avoid: FreshAvoid[] }) {
     const avoid = opts.avoid;
     const far = (x: number, z: number, extra = 0) => !avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r + extra);
     this.findSites(opts.near, far);
@@ -340,21 +306,21 @@ export class FreshLife {
       const pr = props.add(`fresh-stone${i}`, kind, x, z, 6, kind === 'slab' ? 1.35 : 1.05 + this.rng() * 0.2, this.rng() * 6.28);
       this.stones.push(pr);
     });
-    // トビケラの巣：岩・流木の面に 3 か所 × 5 個
+    // トビケラの巣：離れた岩・流木の面に分けて置く
     this.placeCases(near, far);
     // カゲロウ：隠れ石 1 個に 1〜2 匹。カワニナ・プラナリア：すみかの候補から
-    for (let i = 0; i < FRESH_TUNE.mayflyN; i++) {
+    for (let i = 0; i < population.fresh.mayflyN; i++) {
       const pr = this.stones[i % Math.max(1, this.stones.length)];
       if (!pr) break;
       const c = this.make('mayfly', pr.p[0], pr.p[1], pr.p[2]);
       this.hideUnder(c, pr, this.rng() * 6.28);
       this.mayflies.push(c);
     }
-    for (let i = 0; i < FRESH_TUNE.snailN; i++) {
+    for (let i = 0; i < population.fresh.snailN; i++) {
       const s = this.snailSites[Math.floor(this.rng() * this.snailSites.length)];
       if (s) this.snails.push(this.placeOn(this.make('snail', 0, 0, 0), s));
     }
-    for (let i = 0; i < FRESH_TUNE.planN; i++) {
+    for (let i = 0; i < population.fresh.planN; i++) {
       const s = this.pickPlanSite(null);
       if (s) this.planaria.push(this.placeOn(this.make('planaria', 0, 0, 0), s));
     }
@@ -427,6 +393,8 @@ export class FreshLife {
   }
 
   private placeCases(near: { x: number; z: number }, far: (x: number, z: number, extra?: number) => boolean) {
+    const count = this.population.count('caddis');
+    if (!count) return;
     const cand = [...this.rockSites].filter((s) => s.n[1] > 0.25).sort((a, b) => Math.hypot(a.p[0] - near.x, a.p[2] - near.z) - Math.hypot(b.p[0] - near.x, b.p[2] - near.z));
     const centers: Site[] = [];
     for (const s of cand) {
@@ -435,9 +403,11 @@ export class FreshLife {
       if (centers.some((c) => Math.hypot(c.p[0] - s.p[0], c.p[2] - s.p[2]) < 4)) continue;
       centers.push(s);
     }
-    for (const c of centers) {
+    for (const [i, c] of centers.entries()) {
+      const target = Math.floor(count / centers.length) + Number(i < count % centers.length);
+      if (!target) break;
       const got: Site[] = [c];
-      for (let k = 0; k < 40 && got.length < 5; k++) {
+      for (let k = 0; k < 40 && got.length < target; k++) {
         const s = this.snap(c.p[0] + (this.rng() - 0.5) * 0.7 + c.n[0] * 0.1, c.p[1] + (this.rng() - 0.5) * 0.5 + c.n[1] * 0.1, c.p[2] + (this.rng() - 0.5) * 0.7 + c.n[2] * 0.1, ['rock', 'wood']);
         if (!s || s.n[1] < 0.1 || !this.okWater(s.p) || !far(s.p[0], s.p[2])) continue;
         if (got.some((g) => Math.hypot(g.p[0] - s.p[0], g.p[1] - s.p[1], g.p[2] - s.p[2]) < 0.13)) continue;
@@ -527,7 +497,7 @@ export class FreshLife {
     const list = [...this.floorSites, ...this.rockSites.filter((s) => s.n[1] > 0.6)];
     for (let k = 0; k < 12; k++) {
       const s = list[Math.floor(this.rng() * list.length)];
-      if (s && (!away || Math.hypot(s.p[0] - away.x, s.p[2] - away.z) > 4)) return s;
+      if (s && (!away || Math.hypot(s.p[0] - away.x, s.p[2] - away.z) > this.population.distance.planaria)) return s;
     }
     return null;
   }
@@ -598,11 +568,11 @@ export class FreshLife {
 
   /** 見えている・動く個体か（水槽の環境が合わないときはテストの個体だけ） */
   active(c: Critter): boolean {
-    return c.alive && (this.on || !!c.debug);
+    return c.alive && (!!c.debug || this.population.allows(c.kind));
   }
 
   caseActive(cs: CaddisCase): boolean {
-    return this.on || !!cs.debug;
+    return !!cs.debug || this.population.allows('caddis');
   }
 
   update(dt: number, t: FreshThreat) {
@@ -1034,17 +1004,18 @@ export class FreshLife {
         else if (c.eat && !this.caught.has(c) && (c.t += dt) > 40) c.alive = false;
       }
     }
-    if (!this.on) return;
-    const far = (x: number, z: number) => Math.hypot(x - t.x, z - t.z) > 3;
+    const { fresh, distance } = this.population;
+    const far = (x: number, z: number, min: number) => Math.hypot(x - t.x, z - t.z) > min;
     // 空の巣：時間が経つと別の幼虫が入る（カニがすぐそばにいる間は待つ）
     for (const cs of this.cases) {
-      if (cs.larva || cs.debug) continue;
+      if (cs.larva || cs.debug || !this.population.allows('caddis')) continue;
       cs.refillT -= dt;
-      if (cs.refillT <= 0 && Math.hypot(cs.c[0] - t.x, cs.c[2] - t.z) > 2) this.fillCase(cs, false), this.stats.respawns++;
+      if (cs.refillT <= 0 && far(cs.c[0], cs.c[2], distance.caddis)) this.fillCase(cs, false), this.stats.respawns++;
     }
     const R = this.respawnT;
-    if (this.natural(this.mayflies) < FRESH_TUNE.mayflyN && (R.mayfly += dt) >= FRESH_TUNE.mayflyRespawn) {
-      const pr = this.stones.filter((s) => this.props.props.includes(s) && !s.held && far(s.p[0], s.p[2]))[Math.floor(this.rng() * this.stones.length)];
+    if (this.population.allows('mayfly') && this.natural(this.mayflies) < fresh.mayflyN && (R.mayfly += dt) >= fresh.mayflyRespawn) {
+      const stones = this.stones.filter((s) => this.props.props.includes(s) && !s.held && far(s.p[0], s.p[2], distance.mayfly));
+      const pr = stones[Math.floor(this.rng() * stones.length)];
       if (pr) {
         const c = this.make('mayfly', pr.p[0], pr.p[1], pr.p[2]);
         this.hideUnder(c, pr, this.rng() * 6.28);
@@ -1053,16 +1024,16 @@ export class FreshLife {
         R.mayfly = 0;
       }
     }
-    if (this.natural(this.snails) < FRESH_TUNE.snailN && (R.snail += dt) >= FRESH_TUNE.snailRespawn) {
+    if (this.population.allows('snail') && this.natural(this.snails) < fresh.snailN && (R.snail += dt) >= fresh.snailRespawn) {
       const s = this.snailSites[Math.floor(this.rng() * this.snailSites.length)];
-      if (s && far(s.p[0], s.p[2]) && this.snails.length < FRESH_CAP.snail) {
+      if (s && far(s.p[0], s.p[2], distance.snail) && this.snails.length < FRESH_CAP.snail) {
         this.snails.push(this.placeOn(this.make('snail', 0, 0, 0), s));
         this.stats.respawns++;
         R.snail = 0;
       }
     }
-    if (this.natural(this.planaria) < FRESH_TUNE.planN && (R.planaria += dt) >= FRESH_TUNE.planRespawn) {
-      const s = this.pickPlanSite({ x: t.x, z: t.z });
+    if (this.population.allows('planaria') && this.natural(this.planaria) < fresh.planN && (R.planaria += dt) >= fresh.planRespawn) {
+      const s = this.pickPlanSite(t);
       if (s && this.planaria.length < FRESH_CAP.planaria) {
         this.planaria.push(this.placeOn(this.make('planaria', 0, 0, 0), s));
         this.stats.respawns++;
@@ -1078,7 +1049,7 @@ export class FreshLife {
     const cs = c.home;
     if (cs) {
       cs.larva = null;
-      cs.refillT = FRESH_TUNE.caddisRespawn * (0.8 + 0.4 * this.rng());
+      cs.refillT = this.population.fresh.caddisRespawn * (0.8 + 0.4 * this.rng());
       const m = this.mouth(cs);
       const d = dir ?? cs.axis;
       this.events.push({ kind: 'pop', c, at: m, dir: [d[0], d[1], d[2]] });
@@ -1137,7 +1108,7 @@ export class FreshLife {
     p.state = 'fall';
     p.debug = c.debug;
     const n = this.planaria.filter((q) => q.alive && q.fade === undefined).length;
-    const capped = n >= Math.min(FRESH_TUNE.planMax, FRESH_CAP.planaria) || this.planaria.length >= FRESH_CAP.planaria;
+    const capped = n >= Math.min(this.population.fresh.planMax, FRESH_CAP.planaria) || this.planaria.length >= FRESH_CAP.planaria;
     if (capped) {
       p.fade = 6;
       p.lost = undefined;
@@ -1153,7 +1124,7 @@ export class FreshLife {
     c.alive = false;
     if (c.home) {
       c.home.larva = null;
-      c.home.refillT = FRESH_TUNE.caddisRespawn;
+      c.home.refillT = this.population.fresh.caddisRespawn;
       c.home = null;
     }
   }
@@ -1213,7 +1184,7 @@ export class FreshLife {
       this.attached.delete(cs);
     } else if (cs && cs.larva === c) {
       cs.larva = null;
-      cs.refillT = FRESH_TUNE.caddisRespawn;
+      cs.refillT = this.population.fresh.caddisRespawn;
     }
   }
 
@@ -1538,17 +1509,27 @@ export class FreshGrab implements GrabCreature {
 // ---------------- 開発用設定ボード ----------------
 
 /** 「生き物の管理」（水槽の環境・小魚とエビの再出現）と「淡水の生き物」（種類ごとの速さ・警戒・捕獲の抵抗・数・再出現）を登録する */
-export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespawn: { fish: number; shrimp: number }) {
+export function registerFreshTunables(P: DevParams, onEnv: () => void, population: TankPopulation) {
   const MG = '生き物の管理';
   const envDesc = HABITATS.map((h) => `${HABITAT_LABEL[h]}：${Object.values(SPECIES).filter((s) => (s.habitat as readonly Habitat[]).includes(h)).map((s) => s.name).join('・')}`).join(' ／ ');
-  P.bind(TANK_ENV, 'env', {
-    env: { label: '水槽の環境', cat: MG, kind: 'enum', options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]] as const), desc: `合わない生き物は通常の出現から外す（テストの生成は環境に関係なく出せる）。${envDesc}`, apply: onEnv },
+  P.bind(population.environment, 'env', {
+    env: { label: '水槽の環境', cat: MG, kind: 'enum', options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]] as const), desc: `配置に登録された種のうち、水質に合う種が出現する。テスト生成は環境に関係なく使える。種ごとの水質適性　${envDesc}`, apply: onEnv },
   });
-  P.bind(lifeRespawn, 'life.respawn', {
+  P.bind(population.preyRespawn, 'life.respawn', {
     fish: { label: '小魚：食べた後に戻るまで', cat: MG, min: 5, max: 600, unit: '秒' },
     shrimp: { label: 'エビ：食べた後に戻るまで', cat: MG, min: 5, max: 600, unit: '秒' },
   });
   const FW = '淡水の生き物';
+  P.bind(population.fresh, 'fresh', {
+    caddisRespawn: { label: 'トビケラ：空の巣に次が入るまで', cat: FW, min: 2, max: 300, unit: '秒' },
+    mayflyN: { label: 'カゲロウ：数', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹', desc: '減ったら再出現の時間ごとに隠れ石の下へ戻る' },
+    mayflyRespawn: { label: 'カゲロウ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    snailN: { label: 'カワニナ：数', cat: FW, kind: 'int', min: 0, max: 40, unit: '匹' },
+    snailRespawn: { label: 'カワニナ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    planN: { label: 'プラナリア：数（初めと再出現の目標）', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹' },
+    planRespawn: { label: 'プラナリア：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
+    planMax: { label: 'プラナリア：増える上限', cat: FW, kind: 'int', min: 1, max: 48, unit: '匹', desc: '切って増えるのはここまで（越えた切れ端は溶けて消える）' },
+  });
   P.bind(FRESH_TUNE, 'fresh', {
     caddisHold: { label: 'トビケラ：引き抜きの抵抗', cat: FW, min: 0.2, max: 4, unit: '倍', desc: '巣に踏ん張る強さ（小さいほど軽くスポッと抜ける）' },
     caddisPeek: { label: 'トビケラ：巣から出ている量', cat: FW, min: 0.3, max: 2, unit: '倍' },
@@ -1558,9 +1539,7 @@ export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespa
     caddisRecoil: { label: 'トビケラ：抜けた瞬間の反動', cat: FW, min: 0, max: 4, unit: 'm/秒', desc: '抜けた幼虫が鋏の側へ飛ぶ勢い（鋏が受け止めて小さく反動する）' },
     caddisFx: { label: 'トビケラ：抜けた瞬間の演出の強さ', cat: FW, min: 0, max: 3, unit: '倍', desc: '砂粒・泡・カメラの揺れ・振動' },
     caddisSnd: { label: 'トビケラ：抜けた瞬間の効果音', cat: FW, min: 0, max: 3, unit: '倍' },
-    caddisRespawn: { label: 'トビケラ：空の巣に次が入るまで', cat: FW, min: 2, max: 300, unit: '秒' },
     caddisStray: { label: 'トビケラ：落とした幼虫が潜るまで', cat: FW, min: 3, max: 120, unit: '秒' },
-    mayflyN: { label: 'カゲロウ：数', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹', desc: '減ったら再出現の時間ごとに隠れ石の下へ戻る' },
     mayflySpeed: { label: 'カゲロウ：逃げる速さ', cat: FW, min: 0.2, max: 4, unit: 'm/秒' },
     mayflyFlee: { label: 'カゲロウ：逃げ続ける時間', cat: FW, min: 0.3, max: 8, unit: '秒' },
     mayflyMove: { label: 'カゲロウ：見つかる石のずれ', cat: FW, min: 0.01, max: 0.4, unit: 'm', desc: '隠れ石がこれだけ動く（または持ち上がる）と逃げ出す' },
@@ -1569,20 +1548,14 @@ export function registerFreshTunables(P: DevParams, onEnv: () => void, lifeRespa
     mayflyOutTime: { label: 'カゲロウ：餌を探している時間', cat: FW, min: 1, max: 60, unit: '秒' },
     mayflyForageSpeed: { label: 'カゲロウ：餌を探す歩きの速さ', cat: FW, min: 0.02, max: 0.6, unit: 'm/秒' },
     mayflyForageR: { label: 'カゲロウ：餌を探す範囲（石から）', cat: FW, min: 0.3, max: 3, unit: 'm' },
-    mayflyRespawn: { label: 'カゲロウ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
-    snailN: { label: 'カワニナ：数', cat: FW, kind: 'int', min: 0, max: 40, unit: '匹' },
     snailSpeed: { label: 'カワニナ：這う速さ', cat: FW, min: 0.005, max: 0.3, unit: 'm/秒' },
     snailAlertR: { label: 'カワニナ：引っ込む距離（警戒）', cat: FW, min: 0, max: 3, unit: 'm', desc: 'カニがこの距離の中で動くと殻に引っ込む（鋏の先が触れても）' },
     snailHide: { label: 'カワニナ：引っ込んでいる時間', cat: FW, min: 0.5, max: 20, unit: '秒' },
     snailHold: { label: 'カワニナ：剥がす力（捕獲の抵抗）', cat: FW, min: 0.5, max: 7.5, unit: 'N', desc: '標準サイズの剥離抵抗。殻を挟む鋏の張りがこの値を越えると剥がれていく' },
-    snailRespawn: { label: 'カワニナ：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
     shellMax: { label: 'カワニナ：空の殻の数の上限', cat: FW, kind: 'int', min: 1, max: 30, unit: '個', desc: '食べた後に捨てた殻。越えたら古い殻から消える' },
-    planN: { label: 'プラナリア：数（初めと再出現の目標）', cat: FW, kind: 'int', min: 0, max: 30, unit: '匹' },
-    planMax: { label: 'プラナリア：増える上限', cat: FW, kind: 'int', min: 1, max: 48, unit: '匹', desc: '切って増えるのはここまで（越えた切れ端は溶けて消える）' },
     planSpeed: { label: 'プラナリア：這う速さ', cat: FW, min: 0.01, max: 0.6, unit: 'm/秒' },
     planRegen: { label: 'プラナリア：再生の時間', cat: FW, min: 2, max: 900, unit: '秒', desc: '切れ端が、失った頭・尾を少しずつ伸ばして元の体に戻るまで（戻るまでは切れない）' },
     planCutMin: { label: 'プラナリア：切れる大きさの下限', cat: FW, min: 0.2, max: 1, unit: '倍', desc: 'これより小さい個体は「掘る」で切らずに食べる' },
     planKick: { label: 'プラナリア：挟まれて暴れる強さ', cat: FW, min: 0, max: 10 },
-    planRespawn: { label: 'プラナリア：再出現', cat: FW, min: 2, max: 300, unit: '秒' },
   });
 }
