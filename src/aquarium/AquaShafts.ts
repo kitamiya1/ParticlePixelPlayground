@@ -13,6 +13,7 @@ export class AquaShafts {
   private readonly apertures: Aperture[];
   private readonly params: THREE.InstancedBufferAttribute;
   private readonly dirs: THREE.InstancedBufferAttribute;
+  private readonly colors: THREE.InstancedBufferAttribute;
   private nextCheck = 0;
   private revision = -1;
   private detail = -1;
@@ -33,6 +34,8 @@ export class AquaShafts {
     const starts = new THREE.InstancedBufferAttribute(new Float32Array(this.apertures.length*3), 3);
     this.params = new THREE.InstancedBufferAttribute(new Float32Array(this.apertures.length*4), 4);
     this.dirs = new THREE.InstancedBufferAttribute(new Float32Array(this.apertures.length*3), 3);
+    this.colors = new THREE.InstancedBufferAttribute(new Float32Array(this.apertures.length*3), 3);
+    g.setAttribute('iColor',this.colors);
     g.setAttribute('iStart', starts);
     g.setAttribute('iParam', this.params);
     g.setAttribute('iDirection', this.dirs);
@@ -40,7 +43,7 @@ export class AquaShafts {
     for (const [i,a] of this.apertures.entries()) starts.setXYZ(i,...a.p);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       vertexShader: shaftVertex, fragmentShader: shaftFragment,
-      uniforms: { uTime: time, uShaftColor: { value: new THREE.Vector3() } },
+      uniforms: { uTime: time, uShaftStrength: { value: 0 } },
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     }));
     this.mesh.frustumCulled = false;
@@ -48,28 +51,27 @@ export class AquaShafts {
   }
 
   update(lighting: AquaLighting, strength: number, detail: number) {
-    const power = strength * lighting.tankPower;
-    const color = this.mesh.material.uniforms.uShaftColor.value as THREE.Vector3;
-    color.set(...lighting.tankTint).multiplyScalar(power);
+    this.mesh.material.uniforms.uShaftStrength.value = strength;
     this.mesh.visible = false;
-    if (power <= .001 || detail === 0 || color.lengthSq() <= .000001) {
+    if (strength*lighting.tankPower <= .001 || detail === 0) {
       this.active = 0;
       this.nextCheck = 0;
       return;
     }
     const now = performance.now();
-    if (lighting.revision !== this.revision || now >= this.nextCheck || detail !== this.detail) {
-      this.revision = lighting.revision;
+    if (lighting.tankRevision !== this.revision || now >= this.nextCheck || detail !== this.detail) {
+      this.revision = lighting.tankRevision;
       this.detail = detail;
       this.nextCheck = now + 350;
       this.active = 0;
       for (const [i,a] of this.apertures.entries()) {
         const ray = a.narrow || detail >= 2 ? lighting.shaft(a.p,a.length,a.pipe) : null;
         if (ray) this.active++;
+        this.colors.setXYZ(i,...(ray?.color ?? [0,0,0]));
         this.dirs.setXYZ(i,...(ray?.dir ?? [0,-1,0]));
         this.params.setXYZW(i, a.width, ray?.length ?? 0, a.narrow ? -i-1 : i+1, ray?.gain ?? 0);
       }
-      this.params.needsUpdate = this.dirs.needsUpdate = true;
+      this.colors.needsUpdate = this.params.needsUpdate = this.dirs.needsUpdate = true;
     }
     this.mesh.visible = this.active > 0;
   }

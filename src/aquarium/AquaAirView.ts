@@ -1,3 +1,4 @@
+import { sharedTankLights } from './AquaTankLightTextures';
 // エアレーションの見た目（Three.js）：エアポンプ（本体・ダイヤル・吐出口・脚ゴム・振動）・半透明のエアチューブ・吸盤・電源コード・
 // エアストーンから上る細かな泡・水面の泡立ち。2026-12-04。
 // - 形の部品は既存の作り方（MeshBuilder・surfaceNets・smoothTube）。チューブは透明な管のシェーダー（AquariumPlumbingFx の pipe）を使う
@@ -169,7 +170,7 @@ export class AirView {
       vertexShader: pipeVertex,
       fragmentShader: pipeFragment,
       uniforms: {
-        uTime: u.uTime, uSunDir: u.uSunDir, uTint: { value: new THREE.Color(0.86, 0.94, 0.94) }, uFill: { value: 0 }, uTopY: { value: 0 }, uTopLight: { value: 0 },
+        uTime: u.uTime, ...sharedTankLights(u), uHomeGridMin: u.uHomeGridMin, uHomeGridInvSize: u.uHomeGridInvSize, uHomeCell: u.uHomeCell, uTint: { value: new THREE.Color(0.86, 0.94, 0.94) }, uFill: { value: 0 }, uTopY: { value: 0 }, uTopLight: { value: 0 },
         uBoost: { value: 0.55 }, uWaterY: { value: TANK.waterY }, uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) }, uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) },
       },
       transparent: true,

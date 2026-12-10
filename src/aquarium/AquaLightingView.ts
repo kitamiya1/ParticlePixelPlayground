@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { hex } from '../core/math';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
+import { facePoint } from './AquaTankFixtures';
 import { ROCKER } from './AquaEquip';
-import { LIGHT_CELL, LIGHT_TUNE, tankEmitter, type AquaLighting, type LightRemote } from './AquaLighting';
+import { LIGHT_CELL, LIGHT_TUNE, type AquaLighting, type LightRemote } from './AquaLighting';
 import { triGeometry, type AquariumRenderer } from './AquariumRenderer';
 import { frameBox } from './AquariumStandBuild';
 
@@ -54,11 +55,13 @@ export class AquaLightingView {
   private updateGuides() {
     const L = this.lighting;
     this.guides.visible = LIGHT_TUNE.showSources;
-    const key = `${L.revision}:${L.tankRevision}:${L.tankPower > .001}`;
-    if (!this.guides.visible || key === this.guideKey) return;
+    if (!this.guides.visible) return;
+    const sources = L.sources();
+    const key = JSON.stringify(sources.map(([id,s]) => [id,s.p,s.normal,s.radius,s.power>.001,s.color,s.panel?.face,s.panel?.angle]));
+    if (key === this.guideKey) return;
     this.guideKey = key;
     const points: number[] = [], colors: number[] = [];
-    for (const [, source] of L.sources()) {
+    for (const [, source] of sources) {
       const p = new THREE.Vector3(...source.p), n = new THREE.Vector3(...source.normal);
       const axis = new THREE.Vector3(Math.abs(n.y) > .9 ? 1 : 0, Math.abs(n.y) > .9 ? 0 : 1, 0);
       const u = axis.cross(n).normalize(), v = n.clone().cross(u);
@@ -73,19 +76,18 @@ export class AquaLightingView {
           if (previous && i%5 === 0) line(previous[i],ring[i],gain);
         }
       };
-      if (source.kind === 'tank') {
-        const { x0,x1,y,z0,z1,range } = tankEmitter();
-        const corners = [[x1,z1],[x0,z1],[x0,z0],[x1,z0]];
-        ringLines(corners.map(([x,z]) => new THREE.Vector3(x,y,z)));
-        // 外側の照射角と距離上限を、発光面の四隅から表示する。
-        const half = LIGHT_TUNE.tankAngle * Math.PI / 360;
-        for (const [x,z] of corners) {
-          const origin = new THREE.Vector3(x,y,z);
+      if (source.panel) {
+        const { face,range,angle } = source.panel;
+        const corners = [[face.width,face.depth],[-face.width,face.depth],
+          [-face.width,-face.depth],[face.width,-face.depth]].map(([x,z]) => new THREE.Vector3(...facePoint(face,x,0,z)));
+        ringLines(corners);
+        const half = angle*Math.PI/360, up = new THREE.Vector3(...face.up);
+        for (const origin of corners) {
           const rim = Array.from({length:20},(_,i) => {
             const a = i*Math.PI/10;
             const dir = n.clone().multiplyScalar(Math.cos(half))
               .addScaledVector(u,Math.sin(half)*Math.cos(a)).addScaledVector(v,Math.sin(half)*Math.sin(a));
-            return origin.clone().addScaledVector(dir,dir.y > 0 ? 0 : range);
+            return origin.clone().addScaledVector(dir,dir.dot(up) > 0 ? 0 : range);
           });
           for (let i=0; i<rim.length; i++) {
             const next = rim[(i+1)%rim.length];

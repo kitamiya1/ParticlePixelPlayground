@@ -92,7 +92,8 @@ import { loadStop, runLoadCompare } from './AquaLoadCompare';
 import { SandFlow, sandFlowRef } from './AquaSand';
 import * as AquaStirMod from './AquaStir';
 import { stir, stirMotion } from './AquaStir';
-import { BAG, Equip, EQUIP_TUNE, legacyTankLightDefaults } from './AquaEquip';
+import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
+import { TankFixtures } from './AquaTankFixtures';
 import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
@@ -256,7 +257,8 @@ async function boot() {
   });
   addFieldBodies(world, props);
   const built = buildAquariumMeshes(world);
-  const lighting = new AquaLighting(world);
+  const fixtures = new TankFixtures(world.stand);
+  const lighting = new AquaLighting(world,fixtures);
   const plants = buildAquariumSurfels(world, built.light);
   diag(`build meshes+plants done ${(performance.now() - t0).toFixed(0)}ms`);
   const crabMesh = meshForModel();
@@ -452,7 +454,7 @@ async function boot() {
   grabL.other = grab;
   // 水槽の設備と生活用品（AquaEquip。2026-12-03）：照明・電源タップのスイッチ（口ごとのシーソー）・台の中のエサの袋。
   // どれも同じ鋏の仕組み（GrabCreature）で、左右の鋏・集中モード・4 本指・パッドのどれでも挟んで動かせる
-  const equip = new Equip(world.stand, props);
+  const equip = new Equip(world.stand, props, fixtures);
   for (const g of equip.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const equipView = new EquipView(view.equipHost(), equip);
   const roomLightsView = new AquaLightingView(view.equipHost(), lighting);
@@ -2599,7 +2601,6 @@ async function boot() {
     },
   });
   // 見た目（ピクセル・後処理・ライティング・水中）の調整
-  dev.rebase(legacyTankLightDefaults(FIELD.layout));
   registerLookTunables(dev, settings);
   registerCompare(dev);
   // デバッグ表示（当たり判定・鋏の範囲・掘る範囲・IK・カニの状態・生き物の警戒）の入 / 切
@@ -2947,14 +2948,14 @@ async function boot() {
     dbgCtx.stopSave('設備のテスト操作');
   };
   const lightActions = [
-    { label: '水槽照明', isOn: () => equip.lightOn, toggle: equipTest(() => equip.setPower('light', !equip.lightOn)) },
+    { label: '水槽照明の電源タップ', isOn: () => equip.lightOn, toggle: equipTest(() => equip.setPower('light', !equip.lightOn)) },
     ...lighting.lamps.map(lamp => ({
       label: lamp.name, isOn: () => lighting.isOn(lamp.id),
       toggle: equipTest(() => lighting.set(lamp.id, !lighting.isOn(lamp.id))),
     })),
   ];
   const mountEquipTab = (el: HTMLElement) => {
-    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。照明は「調整 → 照明」、スイッチの固さやポンプ・袋は「調整 → 設備・エサの袋」で変更できます。通常プレイではスイッチを鋏で挟んで押す・引くと切り替わります。</p><pre class="db-growth"></pre><div class="db-bar db-qbtns"></div><div class="db-bar db-qtp"></div>`;
+    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。器具は「フィールド → 設備」、スイッチの固さやポンプ・袋は「調整 → 設備・エサの袋」で変更できます。通常プレイではスイッチを鋏で挟んで押す・引くと切り替わります。</p><pre class="db-growth"></pre><div class="db-bar db-qbtns"></div><div class="db-bar db-qtp"></div>`;
     equipInfo = el.querySelector('.db-growth');
     const btn = (bar: Element, label: string, fn: () => void) => {
       const b = document.createElement('button');
@@ -2979,7 +2980,16 @@ async function boot() {
     };
     const P = POWER_STRIP;
     btn(qt, '頂上の尖った岩の上へ', equipTest(() => tp(8.6, -7.3, SPIRE_TOP + 0.5)));
-    btn(qt, '照明の上へ', equipTest(() => tp(EQUIP_TUNE.lightX, -3, equip.light.top + 0.5)));
+    for (const lamp of fixtures.lights()) {
+      btn(qb, lamp.label + '：個別点灯 / 消灯', () => {
+        fixtures.set(lamp.id,!fixtures.isOn(lamp.id));
+        saver.markImportant();
+      });
+      btn(qt, lamp.label + 'の上へ', equipTest(() => {
+        const [x,y,z] = lamp.face!.centre;
+        tp(x,z,Math.max(y,lamp.box.max[1])+.5);
+      }));
+    }
     btn(qt, '裏の棚の上へ', equipTest(() => tp(RACK.x0 + 9, (RACK.z0 + RACK.z1) / 2, RACK.top + 0.5)));
     btn(qt, '電源タップの前へ', equipTest(() => tp(P.x0 + P.pitch * 1.5, P.z1 + 0.7, CABINET.floorTop + 0.5)));
     btn(qt, 'エアポンプの前へ', equipTest(() => tp(air.pump.x + 1.2, air.pump.z + 1.4, RACK.top + 0.5)));
@@ -3177,7 +3187,7 @@ async function boot() {
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
-  Object.assign(debug, { fractures, fractureView, population, lighting, LIGHT_TUNE });
+  Object.assign(debug, { fractures, fractureView, population, lighting, fixtures, LIGHT_TUNE });
   const syncCreativeUi = () => {
     const active = !!creative?.mode;
     camera.creativePose = active ? creative!.pose : null;
@@ -3421,7 +3431,6 @@ async function boot() {
     if (!debug.freeze && !creative?.mode) crabPanel.pollPad();
     if (!fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
     if (creative?.mode && !fieldEd?.active) {
-      equip.light.refresh();
       creative.step(Math.min(dtRaw, 0.05), input);
       equip.updatePower(dtRaw);
       if (creative.mode === 'crab') rig.update(0, crab);

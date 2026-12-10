@@ -1,6 +1,6 @@
 // 水槽の設備と生活用品（ゲームロジック側。Three.js に依存しない）。2026-12-03。
 //
-// - 水槽の照明（EquipLight）：水槽の上に載せた LED 照明。前後のガラスの上縁に脚で載り、後ろの端は裏の棚の天板まで届く。
+// - 水槽の照明（AquaTankFixtures）：水槽の上に載せた LED 照明。前後のガラスの上縁に脚で載り、後ろの端は裏の棚の天板まで届く。
 //   上に乗れる足場（登れない面）。電源タップの 3 口目のスイッチで点く / 消える（消すと水槽の照明の光・光の網・光の筋が消え、
 //   室内灯と窓明かりは独立。AquariumRenderer が AquaStand.power.lampK を読む）。
 // - 電源タップのスイッチ（SwitchBank / SwitchRocker）：口ごとのシーソー（手前の側面）。ハサミで挟んで引く・押すと、
@@ -22,11 +22,11 @@ import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
 import type { RoomLightsSave } from './AquaLighting';
-import { boxCenter, FIELD_MIGRATE, ownEdit, registerField, type FieldLayout } from './AquaField';
+import type { TankFixtures } from './AquaTankFixtures';
+import { FIELD_MIGRATE, registerField, type FieldLayout } from './AquaField';
 
 /**
  * 設備・エサの袋の調整（開発用設定ボード「設備・エサの袋」）
- * - lightX / lightW / lightY / lightH：照明の中心・幅・下面・厚み。岩頂と裏棚へ渡れる高さは共通の当たり判定で決まる。
  * - lightPower / lightColor / lightRange：水槽灯の強さ・色・照射距離（「調整 → 照明」）
  * - lampFade：点く / 消えるまでの時間（秒）
  * - swAngle：スイッチの板の傾き（rad。入 / 切の位置）・swResist：板を倒すのに要るトルク（大きいほど固い）・swSnap：板が動く速さ
@@ -39,11 +39,7 @@ import { boxCenter, FIELD_MIGRATE, ownEdit, registerField, type FieldLayout } fr
  *
  * 照射範囲は lightRange。旧 roomLight は室内全体に残す一律の光を表した履歴で、現在は AquaLighting で各位置の照度を求める。
  */
-export const EQUIP_LIGHT_ORIGIN: Readonly<{ lightX: number; lightW: number; lightY: number }> =
-  { lightX: 6.3, lightW: 3.4, lightY: 13.11 };
 export const EQUIP_TUNE = {
-  ...EQUIP_LIGHT_ORIGIN,
-  lightH: 0.35,
   lightPower: 1,
   lightColor: 0xf2dcc0,
   lightRange: 30,
@@ -68,29 +64,6 @@ export const EQUIP_TUNE = {
   burst: 7,
 };
 
-/** 照明の前後の端（後ろは棚の天板の手前の縁まで、前はガラスの上縁の少し先） */
-export const LIGHT_Z = { z0: RACK.z1 + 0.06, z1: TANK.maxZ + TANK.glass + 0.18 } as const;
-export const LIGHT_EMIT_Z = { z0: TANK.minZ + .2, z1: TANK.maxZ - .2 } as const;
-const LIGHT_EMIT_INSET = .12;
-
-/** LED の拡散板。発光メッシュと配光が同じ位置・寸法を使う。 */
-export function lightEmitterFace() {
-  const { lightX, lightY, lightW } = EQUIP_TUNE;
-  const w = Math.max(0,lightW*.5-LIGHT_EMIT_INSET), y = lightY-.004;
-  return { min: [lightX-w,y,LIGHT_EMIT_Z.z0] as V3, max: [lightX+w,y,LIGHT_EMIT_Z.z1] as V3 };
-}
-
-/** 旧フィールドの固有属性を、照明設定の標準値として読めるようにする。 */
-export function legacyTankLightDefaults(layout: FieldLayout): Record<string, number> {
-  const attrs = ownEdit('equip:light', layout)?.a;
-  const defaults: Record<string, number> = {};
-  for (const [key, id] of [['power','lightPower'], ['color','lightColor'], ['range','lightRange']]) {
-    const value = attrs?.[key];
-    if (typeof value === 'number') defaults[`equip.${id}`] = value;
-  }
-  return defaults;
-}
-
 /** 電源タップの口の機器の名前（スイッチの案内） */
 const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : i === POWER_STRIP.air ? 'エアポンプ' : '空き');
 
@@ -104,40 +77,6 @@ export type EquipEvent =
   | { kind: 'rip'; at: V3 }
   | { kind: 'spill'; at: V3; n: number }
   | { kind: 'strain'; at: V3; k: number };
-
-// ---------------- 照明 ----------------
-
-/** 水槽の照明の当たり判定（本体 + 前後の脚）。調整値の位置からそのつど作る（設定ボードで動かせる） */
-export class EquipLight implements Mover {
-  readonly name = 'light';
-  readonly box: Box = { min: [0, 0, 0], max: [0, 0, 0] };
-  readonly body: Box = { min: [0, 0, 0], max: [0, 0, 0] };
-  readonly legs: Box[] = [{ min: [0, 0, 0], max: [0, 0, 0] }, { min: [0, 0, 0], max: [0, 0, 0] }];
-
-  constructor() {
-    this.refresh();
-  }
-
-  /** 調整値から形を作り直す（毎フレーム呼んでも軽い） */
-  refresh() {
-    const T = EQUIP_TUNE, x0 = T.lightX - T.lightW / 2, x1 = T.lightX + T.lightW / 2, y0 = T.lightY, y1 = T.lightY + T.lightH;
-    set(this.body, x0, y0, LIGHT_Z.z0, x1, y1, LIGHT_Z.z1);
-    // 脚：ガラスの上縁（TANK.topY）から本体の下面まで（前後のガラスにまたがる）
-    const g = TANK.glass;
-    set(this.legs[0], x0 + 0.25, TANK.topY, TANK.minZ - g - 0.12, x1 - 0.25, y0, TANK.minZ + 0.14);
-    set(this.legs[1], x0 + 0.25, TANK.topY, TANK.maxZ - 0.14, x1 - 0.25, y0, TANK.maxZ + g + 0.12);
-    set(this.box, x0, TANK.topY, LIGHT_Z.z0, x1, y1, LIGHT_Z.z1);
-  }
-
-  sd(x: number, y: number, z: number): number {
-    return Math.min(sdBox(x, y, z, this.body), sdBox(x, y, z, this.legs[0]), sdBox(x, y, z, this.legs[1]));
-  }
-
-  /** 上面の高さ */
-  get top(): number {
-    return this.body.max[1];
-  }
-}
 
 function set(b: Box, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
   b.min[0] = x0; b.min[1] = y0; b.min[2] = z0;
@@ -704,6 +643,8 @@ export interface EquipSave {
   air?: AirSave;
   /** 省略時は全室消灯。水槽灯は sw のまま。 */
   rooms?: RoomLightsSave;
+  /** 器具ごとのスイッチ。省略時はフィールドの点灯設定。 */
+  lights?: Record<string, boolean>;
 }
 
 export interface AirSave {
@@ -712,7 +653,6 @@ export interface AirSave {
 }
 
 export class Equip {
-  readonly light = new EquipLight();
   readonly switches: SwitchBank;
   readonly bag = new FoodBag();
   readonly bagBody: BagBodyGrip;
@@ -741,7 +681,7 @@ export class Equip {
   private n = 0;
   private burstLeft = 0;
 
-  constructor(private readonly stand: AquaStand, private readonly props: PropSystem) {
+  constructor(private readonly stand: AquaStand, private readonly props: PropSystem, readonly fixtures: TankFixtures) {
     this.switches = new SwitchBank([]);
     this.bagBody = new BagBodyGrip(this.bag);
     this.bagSeal = new BagSealGrip(this.bag, () => {
@@ -749,7 +689,7 @@ export class Equip {
       this.burstLeft = Math.round(EQUIP_TUNE.burst);
       this.events.push({ kind: 'rip', at: this.bag.mouth([0, 0, 0]) });
     });
-    stand.movers.push(this.light, this.bag);
+    stand.movers.push(this.bag);
     this.registerField();
   }
 
@@ -758,22 +698,9 @@ export class Equip {
    * 固有属性は開発用設定ボードの調整値（param）と同じ値（名前・範囲・単位は調整値の登録から）
    */
   private registerField() {
-    const T = EQUIP_TUNE, L = this.light, B = this.bag;
-    const std = { x: T.lightX, y: T.lightY, w: T.lightW, bx: T.bagX, bz: T.bagZ };
+    const T = EQUIP_TUNE, B = this.bag;
+    const std = { bx: T.bagX, bz: T.bagZ };
     const copy = (b: Box): Box => ({ min: [...b.min] as V3, max: [...b.max] as V3 });
-    registerField({
-      id: 'equip:light', label: '水槽の照明', kind: 'equip', cat: '設備', adapter: 'live', box: copy(L.box), pivot: boxCenter(L.body),
-      sd: (x, y, z) => L.sd(x, y, z), liveBox: () => L.box,
-      ops: { move: [true, true, false], scale: [true, false, false] },
-      place: (x) => {
-        T.lightX = std.x + x.t[0];
-        T.lightY = std.y + x.t[1];
-        T.lightW = std.w * x.s[0];
-        L.refresh();
-      },
-      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }],
-      note: '移動 x = 中心の x・移動 y = 下面の高さ・倍率 x = 幅。色や照射範囲は「調整 → 照明」',
-    });
     registerField({
       id: 'equip:bag', label: '台の中のエサの袋（置き場所）', kind: 'equip', cat: '設備', adapter: 'live', box: copy(B.box),
       sd: (x, y, z) => B.sd(x, y, z), liveBox: () => B.box,
@@ -796,7 +723,6 @@ export class Equip {
         if (Math.abs(sx - 1) > 1e-6) o.s = [r3(sx), 1, 1];
         if (o.t || o.s || o.a) l.objects[id] = o;
       };
-      if (e.lightX !== undefined || e.lightY !== undefined || e.lightW !== undefined) take('equip:light', [(e.lightX ?? std.x) - std.x, (e.lightY ?? std.y) - std.y, 0], (e.lightW ?? std.w) / std.w);
       if (e.bagX !== undefined || e.bagZ !== undefined) take('equip:bag', [(e.bagX ?? std.bx) - std.bx, 0, (e.bagZ ?? std.bz) - std.bz], 1);
       l.equip = {};
     });
@@ -809,7 +735,6 @@ export class Equip {
 
   update(dt: number, blockers: readonly { x: number; y: number; z: number; r: number }[]) {
     const T = EQUIP_TUNE;
-    this.light.refresh();
     this.switches.update(dt, this.events);
     for (const e of this.events) if (e.kind === 'switch') this.stats.clicks++;
     this.updatePower(dt);
@@ -889,14 +814,18 @@ export class Equip {
   updatePower(dt: number) {
     const T = EQUIP_TUNE, P = this.stand.power;
     P.pumpK = approach(P.pumpK, Number(this.pumpOn), dt / Math.max(0.05, T.pumpRamp));
-    P.lampK = approach(P.lampK, Number(this.lightOn), dt / Math.max(0.02, T.lampFade));
+    const fade = dt / Math.max(0.02, T.lampFade);
+    P.lampK = approach(P.lampK, Number(this.lightOn), fade);
+    this.fixtures.update(this.lightOn,fade);
     P.crawl = T.crawl;
   }
 
   toSave(fallSand: number, flowSand = 0): EquipSave {
     const B = this.bag;
+    const lights = this.fixtures.snapshot();
     return {
       sw: this.switches.states,
+      ...(Object.keys(lights).length ? { lights } : {}),
       bag: { x: B.px, z: B.pz, phi: B.phi, open: B.open, left: B.left },
       pellets: this.pellets.slice(0, Math.max(0, Math.round(EQUIP_TUNE.pelletMax))).map((p) => [p.p[0], p.p[1], p.p[2]] as [number, number, number]),
       fallSand: Math.max(0, fallSand),
@@ -909,6 +838,8 @@ export class Equip {
     const P = this.stand.power;
     P.pumpK = this.pumpOn ? 1 : 0;
     P.lampK = this.lightOn ? 1 : 0;
+    this.fixtures.restore(s.lights);
+    this.fixtures.update(this.lightOn,1);
     for (const pr of this.pellets.splice(0)) this.props.remove(pr);
     const B = this.bag;
     B.reset();
