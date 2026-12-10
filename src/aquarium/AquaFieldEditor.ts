@@ -552,8 +552,9 @@ export class FieldEditor {
       mode = 'translate';
       axes = ALL3;
     } else {
-      const x = this.dxf(o), own = this.oxf(o);
-      h.position.set(o.pivot[0] + x.t[0], o.pivot[1] + x.t[1], o.pivot[2] + x.t[2]);
+      const x = this.dxf(o), own = o.e.viewTransform?.(x) ?? this.oxf(o);
+      const position = o.e.viewTransform ? own.t : x.t;
+      h.position.set(o.pivot[0] + position[0], o.pivot[1] + position[1], o.pivot[2] + position[2]);
       h.rotation.set((own.r[0] * Math.PI) / 180, (own.r[1] * Math.PI) / 180, (own.r[2] * Math.PI) / 180, 'XYZ');
       h.scale.set(own.s[0], own.s[1], own.s[2]);
       if (mode === 'rotate' && !o.rot.some(Boolean)) mode = 'translate';
@@ -586,6 +587,7 @@ export class FieldEditor {
 
   /** いまの（下書きの）外接箱 */
   private curBox(o: FObj): BoxLike {
+    if (o.e.layoutBox) return o.e.layoutBox(o.id, this.draft);
     const A = this.ad(o);
     if (A === 'pipe') return this.ptsBox(this.pipePts(o.id.slice(5)), this.pipeInner(o.id.slice(5)) + 0.08);
     if (A === 'live') return o.e.liveBox?.() ?? xfBox(o.baseBox, xfMatrix(this.dxf(o), o.pivot));
@@ -623,8 +625,9 @@ export class FieldEditor {
     let s = [0, 1, 2].map((k) => (o.scale[k] ? hs[k] : prev.s[k])) as V3;
     if (o.e.ops.uniformXZ) s = [s[0], s[1], s[0]];
     s = s.map((v) => Math.max(0.05, v)) as V3;
-    this.setXf(o, { t, r, s });
-    if (this.ad(o) === 'live') this.applyLive();
+    const xf = { t, r, s };
+    this.setXf(o, o.e.editTransform?.(xf) ?? xf);
+    if (this.ad(o) === 'live' || o.e.layoutBox) this.applyLive();
     this.sync(o);
     for (const q of this.objs) if (q.e.parent && this.isDescendant(q, o)) this.sync(q);
     this.updateSelBox();
@@ -1140,7 +1143,7 @@ export class FieldEditor {
 
   // ---------------- 操作 ----------------
 
-  private duplicate() {
+  private duplicate(create = false) {
     const o = this.sel;
     if (!o || !o.e.ops.dup) return this.C.toast('この物は複製できません（登録の ops.dup）');
     const src = o.rangeId !== o.id ? this.draft.clones.find((c) => c.id === o.id)?.src ?? o.rangeId : o.id.split('~')[0];
@@ -1150,13 +1153,13 @@ export class FieldEditor {
     const x = this.dxf(o);
     const id = `${src}~${n}`;
     const b = this.curBox(o);
-    const shift = Math.max(0.6, (b.max[0] - b.min[0]) * 0.6);
+    const shift = Math.max(0.6, (b.max[0] - b.min[0]) * (o.e.ops.create ? 1.1 : 0.6));
     // （複製の変換は元の物の基準点から。元の物を動かした分も引き継ぐ）
     const base = srcObj ? srcObj.pivot : o.pivot;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const t: V3 = [r3(o.pivot[0] + x.t[0] - base[0] + shift), r3(o.pivot[1] + x.t[1] - base[1]), r3(o.pivot[2] + x.t[2] - base[2])];
     const attrs = this.draftEntry(o.id)?.a;
-    this.change(() => this.draft.clones.push({ id, src, t, a: attrs ? { ...attrs } : undefined, r: isIdent({ ...x, t: [0, 0, 0], s: [1, 1, 1] }) ? undefined : x.r, s: x.s.every((v) => v === 1) ? undefined : x.s }));
+    this.change(() => this.draft.clones.push({ id, src, t, a: !create && attrs ? { ...attrs } : undefined, r: create || isIdent({ ...x, t: [0, 0, 0], s: [1, 1, 1] }) ? undefined : x.r, s: create || x.s.every((v) => v === 1) ? undefined : x.s }));
     const c = this.byId.get(id);
     if (c) this.select(c);
   }
@@ -1288,6 +1291,7 @@ export class FieldEditor {
       if (o) {
         const A = this.ad(o), del = this.deleted(o);
         h += `<div class="fe-sel"><b>${esc(o.label)}</b> <span class="db-note">${esc(o.cat)}・${esc(o.e.kind)}</span><div class="db-bar">`;
+        if (o.e.ops.create) h += b('create', '新規配置');
         if (o.e.ops.dup) h += b('dup', '複製（Ctrl+D）');
         if (o.e.ops.del) h += b('del', '削除（Del）');
         if (this.hasRange(o)) h += `${b('hide', this.viewHidden.has(o.id) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
@@ -1370,7 +1374,7 @@ export class FieldEditor {
         return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
       }).join('')}</div></div>`;
     }
-    return h + '<p class="db-note">＊ 変更・＋ 複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽本体（ガラス・底板）・濾過槽のアクリル・水草は未登録（制限事項は報告書）。</p>';
+    return h + '<p class="db-note">＊ 変更・＋ 複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽の内寸・水位・底床厚は、選択した物の固有属性から変更します。</p>';
   }
 
   /** 固有属性の入力欄（属性の定義から作る） */
@@ -1484,6 +1488,7 @@ export class FieldEditor {
         return this.undo();
       case 'redo':
         return this.redo();
+      case 'create': this.duplicate(true); break;
       case 'dup':
         return this.duplicate();
       case 'del':

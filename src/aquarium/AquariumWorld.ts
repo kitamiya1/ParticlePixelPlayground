@@ -12,12 +12,14 @@
 
 import { clamp, fbm2, lerp, noise3, smoothstep } from '../core/math';
 import { sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual/sdf/sdf';
-import { LAMP_DIR, TANK } from './aquaConst';
+import { LAMP_DIR, mainTankDimensions, sdBox, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
 import { AquaDigCollision } from './AquaDigCollision';
 import { applyLayoutTo, attrOf, boxCenter, ceilingDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
-import { anyCurrent, currentAt } from './AquaCurrent';
+import { homeCurrents, TankCurrents } from './AquaCurrent';
+import { tankPanels, type TankPlacement } from './AquaTankPlacement';
+import type { TankSpace } from './AquaTankSpace';
 
 /** 水槽の中の局所的な流れ（AquaCurrent）に、泳いでいる・沈んでいるカニの速さを寄せる強さ（1/秒。接地中は CrabController が弱める） */
 export const CURRENT_COUPLE = 0.9;
@@ -165,7 +167,12 @@ function makeWood(name: string, branches: Driftwood['branches'], seed: number, h
 
 export class AquariumWorld {
   /** 水槽の外側：水槽台・濾過槽・配管・部屋（AquariumStand） */
-  readonly stand = new AquaStand();
+  readonly stand: AquaStand;
+  readonly bounds: typeof TANK;
+  readonly currents: TankCurrents;
+  readonly panels: ReturnType<typeof tankPanels>;
+  private readonly bedOffset: number;
+  tanks: TankSpace | null = null;
   /** カニが掘った空洞（砂だけを削る） */
   readonly dig: DigField;
   readonly digCollision: AquaDigCollision;
@@ -209,16 +216,26 @@ export class AquariumWorld {
     knots: [] as { c: [number, number, number]; r: number }[],
   };
 
-  constructor() {
-    this.nx = Math.round((TANK.maxX - TANK.minX) / this.cell) + 1;
-    this.nz = Math.round((TANK.maxZ - TANK.minZ) / this.cell) + 1;
+  constructor(readonly placement?: TankPlacement, sharedStand?: AquaStand) {
+    this.stand = sharedStand ?? new AquaStand();
+    this.bounds = placement?.bounds ?? TANK;
+    this.currents = placement ? new TankCurrents() : homeCurrents;
+    this.panels = placement ? tankPanels(this.bounds) : [];
+    this.bedOffset = placement ? 0 : mainTankDimensions().substrate - 1.25;
+    this.nx = Math.round((this.bounds.maxX - this.bounds.minX) / this.cell) + 1;
+    this.nz = Math.round((this.bounds.maxZ - this.bounds.minZ) / this.cell) + 1;
     this.height = new Float32Array(this.nx * this.nz);
-    this.dig = new DigField(this.stand.columns);
+    this.dig = new DigField(placement ? [] : this.stand.columns, this.bounds);
+    this.waterfall.bottom[1] = this.bounds.waterY;
     this.digCollision = new AquaDigCollision(this.dig);
     for (let j = 0; j < this.nz; j++) {
       for (let i = 0; i < this.nx; i++) {
-        this.height[j * this.nx + i] = this.rawHeight(TANK.minX + i * this.cell, TANK.minZ + j * this.cell);
+        this.height[j * this.nx + i] = this.rawHeight(this.bounds.minX + i * this.cell, this.bounds.minZ + j * this.cell);
       }
+    }
+    if (placement) {
+      this.spawn.x = this.spawn.z = 0;
+      return;
     }
     this.buildRocks();
     this.buildWoods();
@@ -230,19 +247,20 @@ export class AquariumWorld {
 
   /** 底床の形：水中の砂地（手前が低く奥が高い）→ 曲がった汀線の緩やかな斜面 → 陸地 */
   private rawHeight(x: number, z: number): number {
+    if (this.placement) return this.placement.substrate;
     // 汀線を z 方向にうねらせる
     const xs = x + 2.4 * Math.sin(z * 0.26 + 0.6);
-    const back = (TANK.maxZ - z) / (TANK.maxZ - TANK.minZ); // 0 = 手前, 1 = 奥
-    const sand = 0.75 + 1.25 * back + 0.28 * fbm2(x * 0.18, z * 0.18, 3, 11) + 0.06 * fbm2(x * 0.9, z * 0.9, 2, 12);
+    const back = (this.bounds.maxZ - z) / (this.bounds.maxZ - this.bounds.minZ); // 0 = 手前, 1 = 奥
+    const sand = 0.75 + this.bedOffset + 1.25 * back + 0.28 * fbm2(x * 0.18, z * 0.18, 3, 11) + 0.06 * fbm2(x * 0.9, z * 0.9, 2, 12);
     // 陸地：手前右に苔の丘のふくらみ
     const hill = 0.6 * Math.exp(-((x - 12.5) ** 2 + (z - 5.5) ** 2) / 8);
     const land = 6.7 + 0.45 * fbm2(x * 0.16, z * 0.16, 3, 13) + 0.1 * fbm2(x * 0.7, z * 0.7, 2, 14) + hill;
     const t = smoothstep(-6, 11, xs);
     let h = lerp(sand, land, t);
     // ガラス際は少しだけ下げる（底床の断面が見えるように）
-    const edge = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
+    const edge = Math.min(x - this.bounds.minX, this.bounds.maxX - x, z - this.bounds.minZ, this.bounds.maxZ - z);
     h -= (1 - smoothstep(0, 0.8, edge)) * 0.12;
-    return Math.max(h, TANK.floorY + 0.25);
+    return Math.max(h, this.bounds.floorY + 0.25);
   }
 
   private buildRocks() {
@@ -468,7 +486,7 @@ export class AquariumWorld {
           const base = { sdf: o.sdf, box: o.box, pivot: boxCenter(o.box) };
           o.base = base;
           return registerField({
-            id, label: ROCK_LABEL[o.name] ?? o.name, kind, cat: kind === 'rock' ? '岩' : '流木', adapter: 'static', box: base.box, pivot: base.pivot, sd: base.sdf,
+            id, parent: 'tank:home', localToParent: true, label: ROCK_LABEL[o.name] ?? o.name, kind, cat: kind === 'rock' ? '岩' : '流木', adapter: 'static', box: base.box, pivot: base.pivot, sd: base.sdf,
             attrs: bodyAttrs(o.name, kind === 'wood'),
             ops: { rot: [true, true, true], scale: [true, true, true], dup: true, del: true },
           });
@@ -490,8 +508,8 @@ export class AquariumWorld {
     apply(this.rocks, 'rock');
     apply(this.woods, 'wood');
     registerField({
-      id: 'terrain:substrate', label: '水槽の底床・掘った穴', kind: 'terrain', cat: '地形', adapter: 'static',
-      box: { min: [TANK.minX, TANK.floorY, TANK.minZ], max: [TANK.maxX, TANK.topY, TANK.maxZ] },
+      id: 'terrain:substrate', parent: 'tank:home', localToParent: true, label: '水槽の底床・掘った穴', kind: 'terrain', cat: '地形', adapter: 'static',
+      box: { min: [this.bounds.minX, this.bounds.floorY, this.bounds.minZ], max: [this.bounds.maxX, this.bounds.topY, this.bounds.maxZ] },
       sd: (x, y, z) => this.substrateDistance(x, y, z, 'live'),
       ops: { move: [false, false, false] },
     });
@@ -538,7 +556,7 @@ export class AquariumWorld {
       const d = this.solid(x, py, z);
       if (d < 0.01) return py;
       py -= Math.max(d * 0.9, 0.015);
-      if (py < TANK.floorY) break;
+      if (py < this.bounds.floorY) break;
     }
     return this.groundAt(x, z);
   }
@@ -620,26 +638,27 @@ export class AquariumWorld {
     for (const r of this.rocks) if ((!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.3) rock = Math.min(rock, r.sdf(x, y, z));
     for (const w of this.woods) if ((!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.3) wood = Math.min(wood, w.sdf(x, y, z));
     const S = this.stand;
-    const fix = Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.pipeWalls(x, y, z));
+    const pipe = this.placement ? Infinity : S.pipeWalls(x, y, z);
+    const fix = this.placement ? this.panelDistance(x, y, z) : Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), pipe);
     rock = Math.min(rock, this.dyn?.fieldDist?.(x, y, z, 'rock', true) ?? Infinity);
     wood = Math.min(wood, this.dyn?.fieldDist?.(x, y, z, 'wood', true) ?? Infinity);
     const m = Math.min(sand, rock, wood, fix);
     if (m === rock) return { t, p, material: 'rock' };
     if (m === wood) return { t, p, material: 'wood' };
-    if (m === fix) return { t, p, material: fix === S.pipeWalls(x, y, z) ? 'pipe' : 'glass' };
+    if (m === fix) return { t, p, material: fix === pipe ? 'pipe' : 'glass' };
     // 砂：少し奥（掘る空洞の中心のあたり）が打ち切りの範囲なら掘れない
     const q = 0.2;
     const cx = x + dir[0] * q, cy = y + dir[1] * q, cz = z + dir[2] * q;
     if (this.dig.clip(cx, cy, cz) > -0.08) return { t, p, material: this.dig.clipReason(cx, cy, cz) };
-    return { t, p, material: y > TANK.waterY ? 'soil' : 'sand' };
+    return { t, p, material: y > this.bounds.waterY ? 'soil' : 'sand' };
   }
 
   // ---------------- 高さ場 ----------------
 
   /** 底床の上面の高さ（双一次補間） */
   groundAt(x: number, z: number): number {
-    const fx = clamp((x - TANK.minX) / this.cell, 0, this.nx - 1.001);
-    const fz = clamp((z - TANK.minZ) / this.cell, 0, this.nz - 1.001);
+    const fx = clamp((x - this.bounds.minX) / this.cell, 0, this.nx - 1.001);
+    const fz = clamp((z - this.bounds.minZ) / this.cell, 0, this.nz - 1.001);
     const i = Math.floor(fx), j = Math.floor(fz);
     const u = fx - i, v = fz - j;
     const n = this.nx, h = this.height;
@@ -665,6 +684,7 @@ export class AquariumWorld {
     // 砂（高さ場）。カニが掘った空洞はここだけを削る（岩・流木は下で min するので削れない）
     const d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view, loose);
     // 縦の管が砂を貫く所は、管の中を空ける（管の中を落ちられる・登れる）
+    if (this.placement) return d;
     const pi = this.stand.columnInterior(x, y, z);
     return pi < 0.6 ? Math.max(d, -pi) : d;
   }
@@ -718,7 +738,7 @@ export class AquariumWorld {
     let t = 0.12, vis = 1;
     for (let i = 0; i < 40 && t < 16; i++) {
       const px = x + dir[0] * t, py = y + dir[1] * t, pz = z + dir[2] * t;
-      if (py > TANK.topY) break;
+      if (py > this.bounds.topY) break;
       const d = this.solid(px, py, pz);
       if (d < 0.02) return 0.08;
       vis = Math.min(vis, (5 * d) / t);
@@ -753,8 +773,10 @@ export class AquariumWorld {
   /** contactSolid のうち動かない物だけ（箱は含めない） */
   staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0, bodyReach = 0): number {
     const S = this.stand;
-    let d = Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
-    if (this.insideTank(x, z) && y > DECK.top - 0.5) {
+    let d = this.placement ? this.panelDistance(x, y, z)
+      : Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
+    if (this.tanks) d = this.tanks.distance(x, y, z, d, 'contact', bodyReach, view, bedAllowance);
+    if (this.insideTank(x, z) && y > this.bounds.floorY - .5) {
       d = Math.min(d, this.fixedHardSolid(x, y, z));
       if (bedAllowance !== Infinity) {
         let sand = this.substrateDistance(x, y, z, view, loose);
@@ -762,6 +784,12 @@ export class AquariumWorld {
         d = Math.min(d, sand + bedAllowance);
       }
     }
+    return d;
+  }
+
+  panelDistance(x: number, y: number, z: number, glass = true): number {
+    let d = Infinity;
+    for (const panel of this.panels) if (glass || panel.material !== 'glass') d = Math.min(d, sdBox(x, y, z, panel.box));
     return d;
   }
 
@@ -789,7 +817,8 @@ export class AquariumWorld {
   }
 
   sandSurfaceBelow(x: number, y: number, z: number): number {
-    return Math.max(ROOM.minY, this.sandTop(x, y, z, ROOM.minY));
+    const bottom = this.placement ? this.bounds.floorY : ROOM.minY;
+    return Math.max(bottom, this.sandTop(x, y, z, bottom));
   }
 
   contactNormal(x: number, y: number, z: number, bodyReach = 0): [number, number, number] {
@@ -811,7 +840,7 @@ export class AquariumWorld {
     add('acrylic', S.acrylicSolid(x, y, z));
     add('opaque', S.opaqueSolid(x, y, z));
     add('pipe', S.pipeWalls(x, y, z));
-    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) {
+    if (x > this.bounds.minX && x < this.bounds.maxX && z > this.bounds.minZ && z < this.bounds.maxZ && y > DECK.top - 0.5) {
       const base = (y - this.groundAt(x, z)) * this.groundNormal(x, z)[1];
       add('sandBase', base);
       add('sand', this.dig.cut(base, x, y, z, 'live'));
@@ -841,14 +870,14 @@ export class AquariumWorld {
   }
 
   equipmentClimbDistance(x: number, y: number, z: number): number {
-    const d = Math.min(ceilingDistance(x, y, z), this.stand.apartment.climbDistance(x, y, z));
+    const d = Math.min(ceilingDistance(x, y, z), this.stand.apartment.climbDistance(x, y, z), this.tanks?.distance(x, y, z, .8, 'climb') ?? Infinity);
     // 登録の選択形状だけでは支持できない。実際の固体形状とも接していること。
     return d < 1 ? Math.max(d, this.contactSolid(x, y, z)) : Infinity;
   }
 
   climbSolid(x: number, y: number, z: number, bodyReach = 0): number {
     const extra = this.equipmentClimbDistance(x, y, z);
-    const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
+    const e = Math.min(x - this.bounds.minX, this.bounds.maxX - x, z - this.bounds.minZ, this.bounds.maxZ - z);
     if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, this.dyn?.fieldDist?.(x, y, z) ?? Infinity, Math.max(-e, DECK.top - 0.5 - y, 0.6));
     const hard = this.hardSolid(x, y, z);
     let sand = this.substrateDistance(x, y, z, 'live');
@@ -879,6 +908,13 @@ export class AquariumWorld {
    */
   surfaceMaterial(x: number, y: number, z: number): SurfaceMaterial {
     const S = this.stand;
+    if (this.placement) {
+      const sand = this.sandSolid(x, y, z);
+      if (this.insideTank(x, z) && sand < this.panelDistance(x, y, z)) return y > this.bounds.waterY ? 'soil' : 'sand';
+      return this.panelDistance(x, y, z) < this.panelDistance(x, y, z, false) ? 'glass' : 'deck';
+    }
+    const auxiliary = this.tanks?.at(x, y, z);
+    if (auxiliary) return auxiliary.world.surfaceMaterial(...auxiliary.toLocal(x, y, z));
     const homeWood = S.apartment.climbDistance(x, y, z);
     const parts: [SurfaceMaterial, number][] = [
       ['glass', S.glassSolid(x, y, z)],
@@ -891,7 +927,7 @@ export class AquariumWorld {
     let rock = this.dyn?.fieldDist?.(x, y, z, 'rock') ?? Infinity;
     let wood = this.dyn?.fieldDist?.(x, y, z, 'wood') ?? Infinity;
     if (this.insideTank(x, z) && y > DECK.top - 0.5) {
-      parts.push([y > TANK.waterY ? 'soil' : 'sand', this.sandSolid(x, y, z)]);
+      parts.push([y > this.bounds.waterY ? 'soil' : 'sand', this.sandSolid(x, y, z)]);
       for (const r of this.rocks) if ((!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.5) rock = Math.min(rock, r.sdf(x, y, z));
       for (const w of this.woods) if ((!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.5) wood = Math.min(wood, w.sdf(x, y, z));
     }
@@ -908,17 +944,17 @@ export class AquariumWorld {
   viewSolid(x: number, y: number, z: number, region: Region): number {
     const S = this.stand;
     let d = Math.min(S.deck(x, y, z), S.opaqueSolid(x, y, z), this.dyn?.fieldDist?.(x, y, z, undefined, true) ?? Infinity);
-    if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.5) d = Math.min(d, this.substrateDistance(x, y, z, 'live'), this.fixedHardSolid(x, y, z));
+    if (x > this.bounds.minX && x < this.bounds.maxX && z > this.bounds.minZ && z < this.bounds.maxZ && y > DECK.top - 0.5) d = Math.min(d, this.substrateDistance(x, y, z, 'live'), this.fixedHardSolid(x, y, z));
     if (region !== 'tank') d = Math.min(d, S.glassSolid(x, y, z));
     if (region !== 'sump') d = Math.min(d, S.acrylicSolid(x, y, z));
     if (region !== 'drain' && region !== 'return') d = Math.min(d, S.pipeWalls(x, y, z));
-    return d;
+    return this.tanks?.distance(x, y, z, d, 'view') ?? d;
   }
 
   /** 水槽灯の格子を焼く時の不透明な距離。住戸は専用の線分判定で別に調べる。 */
   lightSolid(x: number, y: number, z: number): number {
     const S = this.stand;
-    const edge = Math.max(TANK.minX-x,x-TANK.maxX,TANK.minZ-z,z-TANK.maxZ,DECK.top-.5-y);
+    const edge = Math.max(this.bounds.minX-x,x-this.bounds.maxX,this.bounds.minZ-z,z-this.bounds.maxZ,DECK.top-.5-y);
     const sand = edge > 2 ? edge : Math.max(edge,this.substrateDistance(x,y,z,'live'));
     const rock = Math.min(this.fixedHardSolid(x,y,z),this.dyn?.fieldDist?.(x,y,z,undefined,true) ?? Infinity);
     return Math.min(sand,rock,S.deck(x,y,z),S.opaqueSolid(x,y,z,false));
@@ -935,7 +971,7 @@ export class AquariumWorld {
    */
   cameraSolid(x: number, y: number, z: number, region: Region): number {
     let d = this.viewSolid(x, y, z, region);
-    if (region === 'tank' && (x < TANK.minX || x > TANK.maxX || z < TANK.minZ || z > TANK.maxZ)) d = Math.min(d, y - this.groundAt(x, z));
+    if (region === 'tank' && (x < this.bounds.minX || x > this.bounds.maxX || z < this.bounds.minZ || z > this.bounds.maxZ)) d = Math.min(d, y - this.groundAt(x, z));
     return d;
   }
 
@@ -955,21 +991,35 @@ export class AquariumWorld {
   }
 
   regionAt(x: number, y: number, z: number): Region {
+    if (this.placement) return this.insideTank(x, z) && y >= 0 && y <= this.bounds.topY ? 'tank' : 'room';
     return this.stand.regionAt(x, y, z);
   }
 
   /** 点のある水の水面の高さ（水の外は −1000、管の中は +1000） */
   waterLevelAt(x: number, y: number, z: number): number {
-    return this.stand.waterLevelAt(x, y, z);
+    if (this.placement) return this.regionAt(x, y, z) === 'tank' ? this.bounds.waterY : -1e3;
+    const auxiliary = this.tanks?.at(x, y, z);
+    return auxiliary ? auxiliary.placement.origin[1] + auxiliary.world.bounds.waterY : this.stand.waterLevelAt(x, y, z);
   }
 
   flowAt(x: number, y: number, z: number, out: Flow): Flow {
-    this.stand.flowAt(x, y, z, out);
+    if (!this.placement) {
+      const auxiliary = this.tanks?.at(x, y, z);
+      if (auxiliary) {
+        auxiliary.world.flowAt(...auxiliary.toLocal(x, y, z), out);
+        [out.vx, out.vy, out.vz] = auxiliary.toWorldVector(out.vx, out.vy, out.vz);
+        return out;
+      }
+      this.stand.flowAt(x, y, z, out);
+    } else {
+      out.vx = out.vy = out.vz = out.k = 0;
+      out.ride = false;
+    }
     out.open = false;
     // 水槽の中の局所的な流れ（AquaCurrent：エアレーションの上昇流・滝の着水点。2026-12-04）。管・渦の流れの無い所だけ。
     // open = 開いた水の流れ（CrabController：接地中は脚で踏ん張って弱く受け、縦の流れは宙・水中だけ受ける。体が大きいほど受けにくい）
-    if (out.k === 0 && anyCurrent() && y < TANK.waterY && this.insideTank(x, z)) {
-      const c = currentAt(x, y, z, this.curTmp);
+    if (out.k === 0 && this.currents.anyCurrent() && y < this.bounds.waterY && this.insideTank(x, z)) {
+      const c = this.currents.currentAt(x, y, z, this.curTmp);
       if (Math.abs(c[0]) + Math.abs(c[1]) + Math.abs(c[2]) > 0.01) {
         out.vx = c[0];
         out.vy = c[1];
@@ -985,7 +1035,7 @@ export class AquariumWorld {
 
   /** 縦の管からの水平の余白（植物・小石を管に重ねない） */
   pipeClear(x: number, z: number): number {
-    return this.stand.pipeClear(x, z);
+    return this.placement ? Infinity : this.stand.pipeClear(x, z);
   }
 
   /** contactSolid で真下へ探った最初の上面（水槽の外の床・濾過槽の中でも使える） */
@@ -995,14 +1045,15 @@ export class AquariumWorld {
       const d = this.contactSolid(x, py, z);
       if (d < 0.01) return py;
       py -= Math.max(d * 0.9, 0.015);
-      if (py < ROOM.minY) return ROOM.minY;
+      const bottom = this.placement ? this.bounds.floorY : ROOM.minY;
+      if (py < bottom) return bottom;
     }
     return py;
   }
 
   /** 点が水槽の内側か */
   insideTank(x: number, z: number, margin = 0): boolean {
-    return x > TANK.minX + margin && x < TANK.maxX - margin && z > TANK.minZ + margin && z < TANK.maxZ - margin;
+    return x > this.bounds.minX + margin && x < this.bounds.maxX - margin && z > this.bounds.minZ + margin && z < this.bounds.maxZ - margin;
   }
 }
 

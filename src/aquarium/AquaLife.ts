@@ -8,8 +8,7 @@
 //   カニが近づくと後ろへ跳ねて逃げる（エビの尾の一打ちのような、短く速い後退 + 小さな跳ね上がり）。
 
 import { clamp, lerp, mulberry32, type Rng } from '../core/math';
-import { TANK, type AquariumWorld } from './AquariumWorld';
-import { anyCurrent, currentAt } from './AquaCurrent';
+import type { AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
 import type { TankPopulation } from './AquaPopulation';
@@ -131,19 +130,26 @@ export class AquaLife {
 
   constructor(private readonly world: AquariumWorld, private readonly population: TankPopulation) {
     const rng = this.rng;
+    const t = world.bounds;
+    const wet = t.waterY > world.groundAt(0, 0) + .5;
     // 群れ：砂の広場の上 / 洞窟と柱のあいだの開けた水 / 柱の奥（滝壺の手前）
     const defs: [number, number, number, number, number, number, number, number][] = [
       [-10.4, 3.4, 5.4, 2.8, 1.9, 0.5, 0.9, 9], // 排水管（x −6.5, z 5.6）にかからないよう西寄り
       [-3.4, 4.1, -0.6, 2.6, 2.0, 0.6, 1.1, 8],
       [-0.2, 3.9, -7.4, 2.2, 1.3, 0.4, 0.8, 7],
     ];
+    if (world.placement) {
+      const floor = world.groundAt(0, 0);
+      defs.splice(0, defs.length, [0, (floor + t.waterY) / 2, 0,
+        t.maxX * .55, t.maxZ * .55, Math.max(0, (t.waterY - floor) * .16), .75, 4]);
+    }
     let slot = 0;
     defs.forEach(([cx, cy, cz, rx, rz, ry, speed, n], si) => {
       this.schools.push({ c: [cx, cy, cz], rx, rz, ry, speed, a: rng() * Math.PI * 2, dir: si % 2 ? -1 : 1 });
       for (let i = 0; i < n; i++, slot++) {
         const off: [number, number, number] = [(rng() - 0.5) * 1.3, (rng() - 0.5) * 0.6, (rng() - 0.5) * 1.3];
         const phase = rng() * 6.28;
-        if (population.preySlots.fish.includes(slot)) {
+        if ((!world.placement || wet) && population.preySlots.fish.includes(slot)) {
           this.fish.push({ x: cx + off[0] + rx, y: cy + off[1], z: cz + off[2], vx: 0, vy: 0, vz: 0, heading: 0, pitch: 0, phase, school: si, off, fear: 0, slot });
         }
       }
@@ -158,9 +164,10 @@ export class AquaLife {
       [(L.logA[0] + L.logB[0]) / 2, (L.logA[2] + L.logB[2]) / 2, 1.0],
       [-12.6, -1.3, 0.8],
     ];
+    if (world.placement) homes.splice(0, homes.length, [-t.maxX*.45, t.maxZ*.35, .8], [0, -t.maxZ*.35, .7], [t.maxX*.4, t.maxZ*.2, .6]);
     for (const [slot, [hx, hz, range]] of homes.entries()) {
       const heading = rng() * 6.28, timer = rng() * 2, phase = rng() * 6.28;
-      if (!population.preySlots.shrimp.includes(slot)) continue;
+      if ((world.placement && !wet) || !population.preySlots.shrimp.includes(slot)) continue;
       const y = this.homeFloor(hx, hz);
       this.shrimp.push({ x: hx, y, z: hz, vx: 0, vy: 0, vz: 0, heading, state: 'idle', timer, home: [hx, hz], range, phase, tx: hx, tz: hz, airborne: false, slot });
     }
@@ -170,7 +177,7 @@ export class AquaLife {
   private homeFloor(x: number, z: number): number {
     let start = this.world.groundAt(x, z) + 0.35;
     // 岩に埋まった位置から下向きに探すと、その位置自体が床になってしまう。
-    while (start < TANK.waterY && this.world.solid(x, start, z) < 0) start += 0.12;
+    while (start < this.world.bounds.waterY && this.world.solid(x, start, z) < 0) start += 0.12;
     return this.floorAt(x, z, start);
   }
 
@@ -182,11 +189,11 @@ export class AquaLife {
   lodSkipped = 0;
   private frameNo = 0;
 
-  update(dt: number, threat: Threat) {
+  update(dt: number, threat: Threat, elapsed = dt) {
     if (dt <= 0) return;
     this.updateFish(dt, threat);
     this.updateShrimp(dt, threat);
-    this.goneT += dt;
+    this.goneT += elapsed;
     if (this.goneT >= 1) {
       const changed = this.respawn(this.goneT, threat);
       this.goneT = 0;
@@ -260,7 +267,7 @@ export class AquaLife {
       }
       if (b.eat) partial++;
       if (![b.x, b.y, b.z, b.vx, b.vy, b.vz, b.phase, b.heading, 'pitch' in b ? b.pitch : 0].every(Number.isFinite)) invalid++;
-      else if (!this.world.insideTank(b.x, b.z) || b.y < TANK.floorY || b.y > TANK.waterY) outside++;
+      else if (!this.world.insideTank(b.x, b.z) || b.y < this.world.bounds.floorY || b.y > this.world.bounds.waterY) outside++;
       else if (this.world.contactSolid(b.x, b.y + (kind === 'shrimp' ? 0.08 : 0), b.z) < -0.03) buried++;
     }
     return { registered: list.length, alive: list.length - waiting - partial, partial, drawn, waiting, distanceWait, caught, enabled, invalid, outside, buried };
@@ -314,9 +321,9 @@ export class AquaLife {
       if (!b) continue;
       b.eat = { left: clamp(e.left, 0, 1), gone: e.gone || e.left <= 0, goneT: e.goneT ?? 0, vy: 0 };
       if (!b.eat.gone) {
-        b.x = clamp(e.x, TANK.minX + 0.2, TANK.maxX - 0.2);
-        b.z = clamp(e.z, TANK.minZ + 0.2, TANK.maxZ - 0.2);
-        b.y = clamp(e.y, TANK.floorY, TANK.waterY - 0.15);
+        b.x = clamp(e.x, this.world.bounds.minX + 0.2, this.world.bounds.maxX - 0.2);
+        b.z = clamp(e.z, this.world.bounds.minZ + 0.2, this.world.bounds.maxZ - 0.2);
+        b.y = clamp(e.y, this.world.bounds.floorY, this.world.bounds.waterY - 0.15);
       }
       n++;
     }
@@ -386,10 +393,10 @@ export class AquaLife {
       f.y += f.vy * dtF;
       f.z += f.vz * dtF;
       // 水流に流される（エアレーションの上昇流で少し持ち上がり、水面で外へ流される）
-      if (anyCurrent()) {
-        const c = currentAt(f.x, f.y, f.z, curTmp);
+      if (this.world.currents.anyCurrent()) {
+        const c = this.world.currents.currentAt(f.x, f.y, f.z, curTmp);
         f.x += c[0] * DRIFT.fish * dtF;
-        f.y = Math.min(TANK.waterY - 0.15, f.y + c[1] * DRIFT.fish * 0.5 * dtF);
+        f.y = Math.min(this.world.bounds.waterY - 0.15, f.y + c[1] * DRIFT.fish * 0.5 * dtF);
         f.z += c[2] * DRIFT.fish * dtF;
       }
       // 岩・流木・底床・透明な管から押し戻す
@@ -408,9 +415,9 @@ export class AquaLife {
           f.vz -= n[2] * vn;
         }
       }
-      f.x = clamp(f.x, TANK.minX + margin, TANK.maxX - margin);
-      f.z = clamp(f.z, TANK.minZ + margin, TANK.maxZ - margin);
-      f.y = clamp(f.y, w.groundAt(f.x, f.z) + 0.2 * size, TANK.waterY - 0.25 * size);
+      f.x = clamp(f.x, this.world.bounds.minX + margin, this.world.bounds.maxX - margin);
+      f.z = clamp(f.z, this.world.bounds.minZ + margin, this.world.bounds.maxZ - margin);
+      f.y = clamp(f.y, w.groundAt(f.x, f.z) + 0.2 * size, this.world.bounds.waterY - 0.25 * size);
       if (recovery.watch(f,dtF,dl>.12,.06*size,true) && recovery.detourFor===0) {
         recovery.detour(f,Math.atan2(dx,dz),.8);
       }
@@ -491,8 +498,8 @@ export class AquaLife {
         }
       }
       // 底の水流に流される（底を歩いている・跳ねている間）
-      if (anyCurrent()) {
-        const c = currentAt(s.x, s.y + lift, s.z, curTmp);
+      if (this.world.currents.anyCurrent()) {
+        const c = this.world.currents.currentAt(s.x, s.y + lift, s.z, curTmp);
         nx += c[0] * DRIFT.shrimp * dt;
         nz += c[2] * DRIFT.shrimp * dt;
       }
@@ -503,8 +510,8 @@ export class AquaLife {
         nx = s.home[0] + (hx / hl) * lim;
         nz = s.home[1] + (hz / hl) * lim;
       }
-      nx = clamp(nx, TANK.minX + margin, TANK.maxX - margin);
-      nz = clamp(nz, TANK.minZ + margin, TANK.maxZ - margin);
+      nx = clamp(nx, this.world.bounds.minX + margin, this.world.bounds.maxX - margin);
+      nz = clamp(nz, this.world.bounds.minZ + margin, this.world.bounds.maxZ - margin);
       // 壁（岩・流木の側面）には入らない
       const recovery = s.recovery ??= new MovementRecovery();
       recovery.tickDetour(s,dt,.08*size);
@@ -540,7 +547,7 @@ export class AquaLife {
           s.vy = 0;
         }
       } else s.y += (floor - s.y) * (1 - Math.exp(-dt * 20));
-      s.y = Math.min(s.y, TANK.waterY - 0.15 * size);
+      s.y = Math.min(s.y, this.world.bounds.waterY - 0.15 * size);
     }
   }
 }

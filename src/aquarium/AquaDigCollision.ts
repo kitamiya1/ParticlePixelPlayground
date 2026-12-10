@@ -1,7 +1,6 @@
 import { Triangle, Vector3 } from 'three';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { DIG, type DigField } from './AquariumDig';
-import { TANK } from './aquaConst';
 
 type Chunk = { pos: Float32Array; index: Uint32Array; bounds: Float32Array; rows: Map<number, number[]> };
 const ROW = DIG.chunk / 4;
@@ -52,7 +51,7 @@ export class AquaDigCollision {
     const row0 = Math.floor((y - limit) / ROW), row1 = Math.floor((y + limit) / ROW);
     const p = this.point.set(x, y, z), tri = this.triangle;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const bx = TANK.minX + i * DIG.chunk, bz = TANK.minZ + j * DIG.chunk;
+      const bx = this.dig.tank.minX + i * DIG.chunk, bz = this.dig.tank.minZ + j * DIG.chunk;
       const dx = Math.max(bx - x, 0, x - bx - DIG.chunk);
       const dz = Math.max(bz - z, 0, z - bz - DIG.chunk);
       const bound = dx * dx + dz * dz;

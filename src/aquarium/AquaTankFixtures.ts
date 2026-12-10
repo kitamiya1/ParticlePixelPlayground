@@ -8,7 +8,7 @@ import { TANK } from './aquaConst';
 export const FIRST_TANK_LIGHT = 'equip:light';
 export const TANK_LIGHT_DEFAULTS = { power: 1, color: 0xf2dcc0, range: 30, angle: 120, decay: 1.5, on: true };
 const ALL: [boolean, boolean, boolean] = [true, true, true];
-const LIGHT = { x: 6.3, width: 3.4, y: 13.11, height: .35, z0: RACK.z1+.06, z1: TANK.maxZ+TANK.glass+.18 };
+const LIGHT = { x: 6.3, width: 3.4, y: TANK.topY+.11, height: .35, z0: Math.min(RACK.z1+.06, TANK.minZ-TANK.glass-.1), z1: TANK.maxZ+TANK.glass+.18 };
 const LED: Box = { min: [LIGHT.x-LIGHT.width/2+.12, LIGHT.y-.004, TANK.minZ+.2],
   max: [LIGHT.x+LIGHT.width/2-.12, LIGHT.y-.004, TANK.maxZ-.2] };
 
@@ -194,7 +194,7 @@ export class TankFixtures {
         if (exists && (!old || !part.sameShape(old))) this.geometryRevision++;
         const current = () => this.parts.get(id);
         registerField({ id, src: id === spec.id ? undefined : spec.id,
-          label: part.label, kind: 'equip', cat: '設備', adapter: 'live', box: spec.box, pivot: spec.pivot,
+          label: part.label, kind: 'equip', cat: '設備', parent: 'tank:home', localToParent: true, adapter: 'live', box: spec.box, pivot: spec.pivot,
           liveBox: () => current()?.box ?? spec.box,
           sd: (x,y,z) => current()?.sd(x,y,z) ?? sdBox(x,y,z,spec.box),
           ops: { rot: ALL, scale: ALL, dup: true, del: true },

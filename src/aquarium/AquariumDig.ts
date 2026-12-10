@@ -30,7 +30,7 @@
 
 import { clamp } from '../core/math';
 import { smin } from '../visual/sdf/sdf';
-import { TANK } from './aquaConst';
+import { type TankBounds, TANK } from './aquaConst';
 
 type V3 = [number, number, number];
 
@@ -343,9 +343,9 @@ export class DigField {
   /** 計測（自動検証・表示用）。fills = 盛った回数 */
   readonly stats = { strokes: 0, carves: 0, blocked: 0, carveMs: 0, lastCarveMs: 0, maxCarveMs: 0, fills: 0, fillMs: 0, auditMs: 0, fillShift: 0 };
 
-  constructor(columns: readonly { x: number; z: number; r: number }[]) {
-    this.ncx = Math.round((TANK.maxX - TANK.minX) / DIG.chunk);
-    this.ncz = Math.round((TANK.maxZ - TANK.minZ) / DIG.chunk);
+  constructor(columns: readonly { x: number; z: number; r: number }[], readonly tank: TankBounds = TANK) {
+    this.ncx = Math.ceil((this.tank.maxX - this.tank.minX) / DIG.chunk);
+    this.ncz = Math.ceil((this.tank.maxZ - this.tank.minZ) / DIG.chunk);
     this.cells = Array.from({ length: this.ncx * this.ncz }, () => []);
     this.locked = new Uint8Array(this.ncx * this.ncz);
     this.fillN = new Uint16Array(this.ncx * this.ncz);
@@ -355,7 +355,7 @@ export class DigField {
       const R = c.r + 0.1;
       const i0 = this.ci(c.x - R), i1 = this.ci(c.x + R), j0 = this.cj(c.z - R), j1 = this.cj(c.z + R);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) this.locked[j * this.ncx + i] = 1;
-      this.lockRects.push({ x0: TANK.minX + i0 * DIG.chunk, z0: TANK.minZ + j0 * DIG.chunk, x1: TANK.minX + (i1 + 1) * DIG.chunk, z1: TANK.minZ + (j1 + 1) * DIG.chunk });
+      this.lockRects.push({ x0: this.tank.minX + i0 * DIG.chunk, z0: this.tank.minZ + j0 * DIG.chunk, x1: this.tank.minX + (i1 + 1) * DIG.chunk, z1: this.tank.minZ + (j1 + 1) * DIG.chunk });
     }
   }
 
@@ -369,11 +369,11 @@ export class DigField {
   }
 
   ci(x: number): number {
-    return clamp(Math.floor((x - TANK.minX) / DIG.chunk), 0, this.ncx - 1);
+    return clamp(Math.floor((x - this.tank.minX) / DIG.chunk), 0, this.ncx - 1);
   }
 
   cj(z: number): number {
-    return clamp(Math.floor((z - TANK.minZ) / DIG.chunk), 0, this.ncz - 1);
+    return clamp(Math.floor((z - this.tank.minZ) / DIG.chunk), 0, this.ncz - 1);
   }
 
   chunkId(i: number, j: number): number {
@@ -450,7 +450,7 @@ export class DigField {
 
   /** 空洞の打ち切り（正 = 空洞を作らない所）。底の少し上・ガラス際・管の区画・発見物のまわり */
   clip(x: number, y: number, z: number, floor = true): number {
-    let c = DIG.glassClip - Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
+    let c = DIG.glassClip - Math.min(x - this.tank.minX, this.tank.maxX - x, z - this.tank.minZ, this.tank.maxZ - z);
     if (floor) c = Math.max(c, DIG.floorClip - y);
     // 管の区画・発見物は、c より大きくなりうる近さのときだけ平方根を取る（離れた所の値は max に効かない）
     for (const r of this.lockRects) {
@@ -481,7 +481,7 @@ export class DigField {
   /** 打ち切りの理由（掘れない場所の表示用） */
   clipReason(x: number, y: number, z: number, withFloor = true): DigMaterial {
     const floor = withFloor ? DIG.floorClip - y : -Infinity;
-    const glass = DIG.glassClip - Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
+    const glass = DIG.glassClip - Math.min(x - this.tank.minX, this.tank.maxX - x, z - this.tank.minZ, this.tank.maxZ - z);
     let pipe = -Infinity;
     for (const r of this.lockRects) {
       const dx = Math.max(r.x0 - x, 0, x - r.x1), dz = Math.max(r.z0 - z, 0, z - r.z1);
@@ -545,10 +545,10 @@ export class DigField {
    */
   private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true, loose?: (id: number) => boolean, fit?: { limit: number; clipLimit: number }): number {
     const V = this.arr(view), P = this.prims;
-    const e = Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
+    const e = Math.min(x - this.tank.minX, this.tank.maxX - x, z - this.tank.minZ, this.tank.maxZ - z);
     const nearGlass = e < GLASS_ROW;
-    const qx = nearGlass ? clamp(x, TANK.minX + GLASS_ROW, TANK.maxX - GLASS_ROW) : x;
-    const qz = nearGlass ? clamp(z, TANK.minZ + GLASS_ROW, TANK.maxZ - GLASS_ROW) : z;
+    const qx = nearGlass ? clamp(x, this.tank.minX + GLASS_ROW, this.tank.maxX - GLASS_ROW) : x;
+    const qz = nearGlass ? clamp(z, this.tank.minZ + GLASS_ROW, this.tank.maxZ - GLASS_ROW) : z;
     this.carveNear = false;
     let i = 0;
     while (i < list.length) {
@@ -613,10 +613,10 @@ export class DigField {
     const first = (i: number) => Math.ceil((Math.min(candidate.a[i], candidate.b[i]) - reach) / h);
     const last = (i: number) => Math.floor((Math.max(candidate.a[i], candidate.b[i]) + reach) / h);
     const fit = { limit: NaN, clipLimit: NaN };
-    const j0 = Math.max(first(1), Math.ceil(TANK.floorY / h)), j1 = last(1);
+    const j0 = Math.max(first(1), Math.ceil(this.tank.floorY / h)), j1 = last(1);
     for (let i = first(0); i <= last(0); i++) for (let k = first(2); k <= last(2); k++) {
       const x = i * h, z = k * h;
-      if (x <= TANK.minX || x >= TANK.maxX || z <= TANK.minZ || z >= TANK.maxZ) continue;
+      if (x <= this.tank.minX || x >= this.tank.maxX || z <= this.tank.minZ || z >= this.tank.maxZ) continue;
       const horizontal = fillDist(candidate, x, cy, z), horizontal2 = horizontal * horizontal;
       if (horizontal > reach) continue;
       const column = base(x, z), list = this.cells[this.cj(z) * this.ncx + this.ci(x)];
@@ -780,7 +780,7 @@ export class DigField {
     // 余白：空洞のつなぎの丸み（rimK）・盛った砂のなじませ（blendK 0.22）で面が動く分（第 10 段階：0.15 → 0.25。なじませの分を測り漏らしていた）
     const B = this.editBox, m = 0.25;
     const i0 = Math.ceil((B.min[0] - m) / h), i1 = Math.floor((B.max[0] + m) / h);
-    const j0 = Math.ceil((Math.max(B.min[1] - m, TANK.floorY)) / h), j1 = Math.floor((B.max[1] + m) / h);
+    const j0 = Math.ceil((Math.max(B.min[1] - m, this.tank.floorY)) / h), j1 = Math.floor((B.max[1] + m) / h);
     const k0 = Math.ceil((B.min[2] - m) / h), k1 = Math.floor((B.max[2] + m) / h);
     this.job = { before, h, i0, i1, j0, j1, k0, k1, i: i0, k: k0, delta: 0, sample, done };
   }
@@ -798,7 +798,7 @@ export class DigField {
     try {
       while (J.i <= J.i1) {
         const x = J.i * h, z = J.k * h;
-        if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ) {
+        if (x > this.tank.minX && x < this.tank.maxX && z > this.tank.minZ && z < this.tank.maxZ) {
           for (let j = J.j0; j <= J.j1; j++) {
             const y = j * h;
             const a = J.sample(x, y, z, 'latest') < 0, b = J.sample(x, y, z, 'before') < 0;
@@ -862,7 +862,7 @@ export class DigField {
     while (A.ci < A.cells.length) {
       const id = A.cells[A.ci];
       const cx = id % this.ncx, cz = Math.floor(id / this.ncx);
-      const x0 = TANK.minX + cx * DIG.chunk, z0 = TANK.minZ + cz * DIG.chunk;
+      const x0 = this.tank.minX + cx * DIG.chunk, z0 = this.tank.minZ + cz * DIG.chunk;
       const i0 = Math.ceil(x0 / h), i1 = Math.ceil((x0 + DIG.chunk) / h) - 1, k0 = Math.ceil(z0 / h), k1 = Math.ceil((z0 + DIG.chunk) / h) - 1;
       // （格子の番号は負にもなるので、区画の始めは NaN で表す）
       if (Number.isNaN(A.i)) {
@@ -881,10 +881,10 @@ export class DigField {
         A.i = A.k = NaN;
         continue;
       }
-      const j0 = Math.ceil(Math.max(ylo - 0.3, TANK.floorY) / h), j1 = Math.floor((yhi + 0.3) / h);
+      const j0 = Math.ceil(Math.max(ylo - 0.3, this.tank.floorY) / h), j1 = Math.floor((yhi + 0.3) / h);
       while (A.i <= i1) {
         const x = A.i * h, z = A.k * h;
-        if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ) {
+        if (x > this.tank.minX && x < this.tank.maxX && z > this.tank.minZ && z < this.tank.maxZ) {
           for (let j = j0; j <= j1; j++) {
             const y = j * h;
             const a = A.after(x, y, z) < 0, b = A.base(x, y, z) < 0;

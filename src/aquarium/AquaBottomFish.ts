@@ -48,6 +48,7 @@ export class BottomFishLife {
     applyLayoutTo(stock, h => h.fid, (h, id) => {
       const y = world.groundAt(h.x, h.z), b = BOTTOM_BODY[h.kind], size = CREATURE_SIZE[h.kind] * (h.size ?? 1);
       return registerField({
+        parent: 'tank:home', localToParent: true,
         id, kind: 'bottomFish', label: h.kind === 'loach' ? 'ドジョウの出現地点' : 'ナマズの出現地点',
         cat: '生き物', adapter: 'static', box: { min: [h.x - b.width * size, y, h.z - b.half * size], max: [h.x + b.width * size, y + b.height * 2 * size, h.z + b.half * size] },
         ops: { move: [true, false, true], rot: [false, true, false], dup: true, del: true },

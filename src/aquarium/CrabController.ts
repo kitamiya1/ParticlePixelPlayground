@@ -1,3 +1,4 @@
+import type { TankInstance } from './AquaTankSpace';
 // カニの移動・状態管理（ゲームロジック）。見た目（ボーン・メッシュ）は CrabRig / AquariumRenderer が担当する。
 // 既存の CharacterController と同じ考え方（カメラ基準の入力 → 指数平滑の加速、向きの平滑化、移動距離に比例する歩行位相、
 // 状態ラベル）を、カニの 3D の移動（重力・浮力・ジャンプ・遊泳・地形との球の当たり判定）に広げたもの。
@@ -792,7 +793,26 @@ export class CrabController {
   private digging = false;
 
   private updateDig(dt: number, inp: CrabInput) {
-    const w = this.world;
+    const tank = this.npc ? undefined : this.world.tanks?.at(this.x, this.y + this.radius, this.z);
+    const first = this.events.length;
+    this.digInTank(dt, inp, tank);
+    if (!tank) return;
+    const aim = this.digAim;
+    aim.p = tank.toWorld(...aim.p);
+    aim.dir = tank.toWorldVector(...aim.dir);
+    if (aim.tool === 'fill') aim.n = tank.toWorldVector(...aim.n);
+    for (let i = first; i < this.events.length; i++) {
+      const e = this.events[i];
+      [e.x, e.y, e.z] = tank.toWorld(e.x, e.y, e.z);
+      if (e.dir) e.dir = tank.toWorldVector(...e.dir);
+    }
+  }
+
+  private digInTank(dt: number, inp: CrabInput, tank?: TankInstance) {
+    const w = tank?.world ?? this.world;
+    const flow = tank?.sand ?? sandFlowRef.cur;
+    const [x, y, z] = tank ? tank.toLocal(this.x, this.y, this.z) : [this.x, this.y, this.z];
+    const yaw = this.digYaw - (tank?.placement.yaw ?? 0);
     const fillMode = this.tool === 'fill';
     // 上下の向き：地表では斜め下、足元が十分深くなったら（または水槽の底の近く）水平。ジャンプで上へ、走るで急に下へ。
     // 照準を上下へずらしている間は、ずらした量で連続的に上・下へ向ける（自動の切り替えは止める：
@@ -800,8 +820,8 @@ export class CrabController {
     // 盛るときは、照準をずらしていなければ浅い斜め下（FILL.pitch。体から離れた所へ盛り、体を埋めない）
     const aimY = inp.digAim?.y ?? 0;
     const swiping = Math.abs(aimY) > 0.02;
-    const depth = w.groundAt(this.x, this.z) - this.y;
-    const nearBottom = this.y < DIG.floorClip + 0.12;
+    const depth = w.groundAt(x, z) - y;
+    const nearBottom = y < w.bounds.floorY + DIG.floorClip - TANK.floorY + 0.12;
     if (!swiping) {
       if (depth > DIG.tunnelDepth - 0.05 || nearBottom) this.digDeep = true;
       else if (depth < 0.25) this.digDeep = false;
@@ -813,8 +833,8 @@ export class CrabController {
     else if (inp.run && !nearBottom && !fillMode) pitch = -0.85;
     this.digPitch += (pitch - this.digPitch) * (1 - Math.exp(-dt * 10));
     const cp = Math.cos(this.digPitch);
-    const dir: [number, number, number] = [cp * Math.sin(this.digYaw), Math.sin(this.digPitch), cp * Math.cos(this.digYaw)];
-    const o: [number, number, number] = [this.x, this.y + this.radius, this.z];
+    const dir: [number, number, number] = [cp * Math.sin(yaw), Math.sin(this.digPitch), cp * Math.cos(yaw)];
+    const o: [number, number, number] = [x, y + this.radius, z];
     // 上へ掘るときは天井・掘り口までが遠くなるので、届く距離を延ばす（盛るときは FILL.reach）
     const reachDelta = (this.shape.armLength + this.shape.pinchZ) * Math.max(this.shape.palm.R, this.shape.palm.L)
       - (LEGACY_SHAPE.armLength + LEGACY_SHAPE.pinchZ) * LEGACY_SHAPE.palm.R;
@@ -826,8 +846,8 @@ export class CrabController {
     let pr = w.digProbe(o[0], o[1], o[2], dir, reach + (fillMode ? 0 : FACE_AHEAD));
     // 上へ掘っていて体の中心からは何も無い（地表へ抜けた）とき：足もとの少し上から水平にも探る。斜め上の穴が地表へ
     // 抜けた所には、穴の床と地表の間に足もとの段（登れない急な縁）が残るので、それを掘り取って出口を平らにする
-    if (!fillMode && pr.t === null && this.digPitch > 0.15 && w.groundAt(this.x, this.z) - this.y > 0.06) {
-      const flat: [number, number, number] = [Math.sin(this.digYaw), 0, Math.cos(this.digYaw)];
+    if (!fillMode && pr.t === null && this.digPitch > 0.15 && w.groundAt(x, z) - y > 0.06) {
+      const flat: [number, number, number] = [Math.sin(yaw), 0, Math.cos(yaw)];
       const low = w.digProbe(o[0], o[1] - 0.12, o[2], flat, digReach * 0.6);
       if (low.t !== null) {
         pr = low;
@@ -847,14 +867,18 @@ export class CrabController {
     // 盛るとき：盛れるか（砂が足りる・盛ってよい面・保護する物から離れている・カニや仲間を埋めない）と、砂山の大きさの目安
     let maxR: FillMaxR | null = null;
     // 盛る砂山を横へ伸ばす向き（盛る向きに垂直な水平。押し続けると左右へ広い足場になる）・手持ちの砂で盛れる量
-    const side: [number, number, number] = [Math.cos(this.digYaw), 0, -Math.sin(this.digYaw)];
+    const side: [number, number, number] = [Math.cos(yaw), 0, -Math.sin(yaw)];
     const budget = Math.max(0, this.sandHeld);
     // （積む高さの目安：カニの足元から 0.3 まで＝歩いて越えられる段。それより高くは、奥・横へ広げてから積む：目の前に壁を作って進めなくならない）
     // 砂の性質は、盛る個体の能力で決める（AquaSand）：砂の固化の能力 ABILITY.sandBridge があれば固めた砂（盛った所に固定する：
     // 橋・壁・天井・物の面に付ける。崩れない）。無ければ通常の砂（真下へ落ちて、安息角より急な所は転がって止まる。支えを失うと崩れる）
-    const env: FillEnv = sandFillEnv(w, ABILITY.sandBridge, this.y + 0.3);
+    const env: FillEnv = sandFillEnv(w, ABILITY.sandBridge, y + 0.3, flow);
     if (fillMode) {
-      const blockers = [{ x: this.x, y: this.y + this.radius, z: this.z, r: this.radius }, ...this.fillBlockers()];
+      const blockers = [{ x: x, y: y + this.radius, z: z, r: this.radius }, ...this.fillBlockers().map(p => {
+        if (!tank) return p;
+        const [x, y, z] = tank.toLocal(p.x, p.y, p.z);
+        return { x, y, z, r: p.r };
+      })];
       // （砂山はカプセル：保護する物の中心から砂山の軸までの距離で決める）
       maxR = (a, b, r) => {
         let m = r;
@@ -908,7 +932,7 @@ export class CrabController {
       }
       // 通常の砂を高い所から放す（照準の面の真下の面まで dropMin より遠い：壁・物の側面・高い所の縁）：粒のかたまりになって
       // 時間をかけて落ち、着いた所に積もる（AquaSand.SandFlow）。手持ちは放したときに盛る見積もりの分だけ減る
-      if (!env.fixed && sandFlowOn() && !this.npc) {
+      if (!env.fixed && sandFlowOn(flow) && !this.npc) {
         const o: [number, number, number] = [pr.p[0] + A.n[0] * 0.08, pr.p[1] + A.n[1] * 0.08, pr.p[2] + A.n[2] * 0.08];
         const g = w.sandSurfaceBelow(o[0], o[1], o[2]);
         if (o[1] - g > SAND_PHYS.dropMin && o[1] - g < SAND_PHYS.maxDrop) {
@@ -917,7 +941,7 @@ export class CrabController {
           if (vol >= SAND.minPlace) {
             this.lastPlaceT = this.clock;
             this.spendSand(vol);
-            sandFlowRef.cur!.launch([o[0] + A.n[0] * r * 0.5, o[1] + Math.max(0, A.n[1]) * r * 0.5, o[2] + A.n[2] * r * 0.5], [dir[0] * 0.5 + A.n[0] * 0.4, 0.1, dir[2] * 0.5 + A.n[2] * 0.4], vol, r);
+            flow!.launch([o[0] + A.n[0] * r * 0.5, o[1] + Math.max(0, A.n[1]) * r * 0.5, o[2] + A.n[2] * r * 0.5], [dir[0] * 0.5 + A.n[0] * 0.4, 0.1, dir[2] * 0.5 + A.n[2] * 0.4], vol, r);
             this.sandStats.places++;
             this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.25, dir, material: 'sand' });
             return;
@@ -927,7 +951,7 @@ export class CrabController {
       w.dig.beginEdit();
       const res = w.dig.place(pr.p, A.n, this.clock, maxR, side, budget, env);
       // （通常の砂：置いた砂山は、まわりの傾きに従ってこれから少しずつ流れる）
-      if (res.changed) sandFlowRef.cur?.activateBox(w.dig.editBox.min, w.dig.editBox.max, 0.1);
+      if (res.changed) flow?.activateBox(w.dig.editBox.min, w.dig.editBox.max, 0.1);
       if (res.changed) this.lastPlaceT = this.clock;
       // 通常の砂が照準の所から転がって離れた所に止まった：こぼれる砂粒を照準の所にも少し出す
       if (res.changed && Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35) this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.15, dir, material: 'sand' });
@@ -938,8 +962,10 @@ export class CrabController {
         this.sandStats.places++;
         A.fillR = res.r;
         const fx = Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35 ? res.at : pr.p;
-        stir('crabFill', fx[0], fx[1], fx[2], 0.25 + 0.4 * (res.r / FILL.rMax), { dir: [dir[0], 0.5, dir[2]], terrain: true });
-        this.events.push({ kind: 'fill', x: fx[0], y: fx[1], z: fx[2], power: res.r / FILL.rMax, dir, material: pr.material === 'soil' || fx[1] > TANK.waterY ? 'soil' : 'sand' });
+        const at = tank ? tank.toWorld(...fx) : fx;
+        const push = tank ? tank.toWorldVector(dir[0], .5, dir[2]) : [dir[0], .5, dir[2]] as const;
+        stir('crabFill', at[0], at[1], at[2], 0.25 + 0.4 * (res.r / FILL.rMax), { dir: [...push], terrain: true });
+        this.events.push({ kind: 'fill', x: fx[0], y: fx[1], z: fx[2], power: res.r / FILL.rMax, dir, material: pr.material === 'soil' || fx[1] > w.bounds.waterY ? 'soil' : 'sand' });
       } else this.sandStats.placeFails++;
       return;
     }
@@ -960,17 +986,19 @@ export class CrabController {
       }
       const res = w.dig.stroke(o, dir, diggable(material) ? pr.t : null, this.clock, floorMin, reach, this.sandCap - this.sandHeld);
       // 掘った所の上・まわりの通常の砂山は、支えを失えば落ちる（AquaSand。固めた砂は落ちない）。同じ編集の中で測る
-      let fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' })) : 0;
+      let fell = res.changed ? collapseLoose(w, w.dig.editBox.min, w.dig.editBox.max, (c, r) => this.events.push({ kind: 'fill', x: c[0], y: c[1] + r * 0.5, z: c[2], power: r / FILL.rMax, dir, material: 'sand' }), flow) : 0;
       // 上の開いた穴の縁の底砂が急なら、少し崩れて穴の中へ流れ込む（AquaSand.SandFlow.slump。トンネル・巣穴の天井は崩さない）。同じ編集の中で測る
-      if (res.changed && diggable(material) && !this.npc && sandFlowRef.cur) fell += sandFlowRef.cur.slump(res.at, res.r);
+      if (res.changed && diggable(material) && !this.npc && flow) fell += flow.slump(res.at, res.r);
       // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0）
       // （測り終えたとき＝数フレーム後に足す）。崩れた砂が掘った穴へ落ちて地形の砂が増えた分は、手持ちから減らす（砂は増えない）
-      if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v))));
+      if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v), w)));
       else w.dig.endEdit();
       if (res.changed) {
         const at = diggable(material) ? pr.p : res.at;
         // 砂煙り（AquaStir：底砂がある所だけ描画側が出す。強さ = 掘った空洞の大きさ）
-        stir('crabDig', at[0], at[1], at[2], (0.35 + 0.5 * (res.r / DIG.rMax)) * (A.hit ? 1 : 0.35), { dir: [-dir[0], 0.8, -dir[2]], terrain: true });
+        const visual = tank ? tank.toWorld(...at) : at;
+        const push = tank ? tank.toWorldVector(-dir[0], .8, -dir[2]) : [-dir[0], .8, -dir[2]] as const;
+        stir('crabDig', visual[0], visual[1], visual[2], (0.35 + 0.5 * (res.r / DIG.rMax)) * (A.hit ? 1 : 0.35), { dir: [...push], terrain: true });
         this.events.push({ kind: 'dig', x: at[0], y: at[1], z: at[2], power: (res.r / DIG.rMax) * (A.hit ? 1 : 0.3), dir, material: material === 'none' ? (A.face && diggable(pr.material) ? pr.material : 'sand') : material });
       }
     } else {
@@ -982,10 +1010,10 @@ export class CrabController {
   /**
    * 実測量で精算する。空き容量を越えた格子の差や崩れた砂は、通常砂の堆積に返す。
    */
-  private gainSand(v: number) {
+  private gainSand(v: number, source = this.world) {
     const gain = Math.min(v, Math.max(0, this.sandCap - this.sandHeld));
     this.sandHeld += gain;
-    this.world.looseSandRemainder += v - gain;
+    source.looseSandRemainder += v - gain;
     this.sandStats.gained += gain;
     this.sandStats.lastGain = gain;
   }
@@ -1012,7 +1040,7 @@ export class CrabController {
    */
   auditSand(force = false) {
     const w = this.world;
-    if (w.dig.auditing || (!force && this.clock - this.auditAt < 8)) return;
+    if (w.tanks?.editedSubstrate || w.dig.auditing || (!force && this.clock - this.auditAt < 8)) return;
     this.auditAt = this.clock;
     if (w.dig.count === 0) return;
     this.sandStats.audits++;
@@ -1059,7 +1087,7 @@ export class CrabController {
 
     // 穴掘り：地面（または掘った穴の床・壁）に触れているときだけ。掘った穴へ少し沈み込む間も掘り続ける。水槽の中だけ掘れる
     const touching = this.grounded || this.coyote > 0 || (s > 0.5 && w.contactSolid(this.x, cy, this.z) < this.radius + 0.2);
-    const digging = !!inp.dig && this.sandWorkRate > 0 && !ride && !this.swimming && touching && this.region === 'tank';
+    const digging = !!inp.dig && this.sandWorkRate > 0 && !ride && !this.swimming && touching && (this.region === 'tank' || (!this.npc && !!w.tanks?.at(this.x, cy, this.z)));
 
     if (first) {
       // 掘り始め：基準の向き = いまの体の向き。カメラがカニの正面側（顔を見ている）なら、照準の左右を画面に合わせて反転する

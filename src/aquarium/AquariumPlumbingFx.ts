@@ -290,15 +290,6 @@ export class AquariumPlumbingFx {
     acr.frustumCulled = false;
     acr.renderOrder = 1.6;
     scenes.alpha.add(acr);
-    // 別の水槽（部屋の奥。2026-12-02）：同じ透明な板で、水面より下を水の色に
-    const lv2 = S.tank2Level;
-    const tank2 = new THREE.Mesh(
-      boxesGeometry(S.tank2Glass),
-      new THREE.ShaderMaterial({ vertexShader: acrylicVertex, fragmentShader: acrylicFragment, uniforms: { uLevels: { value: new THREE.Vector4(lv2, lv2, lv2, lv2) }, uBounds: { value: new THREE.Vector3(1e3, 1e3, 1e3) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    tank2.frustumCulled = false;
-    tank2.renderOrder = 1.6;
-    scenes.alpha.add(tank2);
     for (const c of ch) {
       const hole: [number, number, number] = c.id === 'drop' ? [ax, az, S.drain.outer] : c.id === 'pump' ? [6.6, -5.0, S.ret.outer] : [0, 0, 0];
       const fall: [number, number, number] = c.id === 'drop' ? [ax, az, 1.5] : c.id === 'pump' ? [c.x0 + 0.1, 0, 0] : [0, 0, 0];

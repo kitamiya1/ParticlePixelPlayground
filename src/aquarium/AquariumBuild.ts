@@ -123,7 +123,7 @@ const SOIL = { top: hex('#4a3a2a'), moss: hex('#3b5529'), deep: hex('#5b4431'), 
 
 /** 地表の色（高さと場所から。水中の砂・汀線の濡れた砂・陸地の土） */
 export function groundColor(world: AquariumWorld, x: number, z: number, h: number): RGB {
-  const wl = TANK.waterY;
+  const wl = world.bounds.waterY;
   const n1 = noise2(x * 0.9, z * 0.9, 3) * 0.5 + 0.5;
   const n2 = noise2(x * 3.1, z * 3.1, 4) * 0.5 + 0.5;
   let c = mixRGB(SAND.mid, SAND.light, n1 * 0.8 + n2 * 0.2);
@@ -142,8 +142,7 @@ export function groundColor(world: AquariumWorld, x: number, z: number, h: numbe
 }
 
 /** ガラス際の断面の色（層状の底床：下の大粒の砂利 → 砂の層 → 陸地は土） */
-export function strataColor(x: number, y: number, z: number, top: number): RGB {
-  const wl = TANK.waterY;
+export function strataColor(x: number, y: number, z: number, top: number, wl = TANK.waterY): RGB {
   if (y < 0.3 + noise2(x * 2, z * 2, 8) * 0.08) return SOIL.gravel;
   const band = Math.sin(y * 9 + noise2(x * 0.7, z * 0.7, 9) * 3) * 0.5 + 0.5;
   const sand = mixRGB(SAND.mid, SAND.dark, band * 0.5);
@@ -296,9 +295,9 @@ const GLASS_FACE = 0.015;
  *   元の地表より深いほど暗く・日が当たらなくする（トンネルの中は薄暗いが、環境光で見える）。
  * - 空洞の形は view の版（作り直し中は 'snap'。AquariumDigFx が全区画を同時に差し替えてから当たり判定へ commit する）。
  */
-export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number, j: number, view: DigView = 'live'): TriMesh {
+export function buildDigChunk(world: AquariumWorld, light: Pick<LightGrid, "sample">, i: number, j: number, view: DigView = 'live'): TriMesh {
   const mb = new MeshBuilder();
-  const dig = world.dig;
+  const dig = world.dig, T = dig.tank;
   const h = DIG.cell;
   const per = Math.round(DIG.chunk / h);
   const I0 = i * per - 1, K0 = j * per - 1;
@@ -306,13 +305,13 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
   // ガラスに接する区画：砂をガラスの内側の面（の GLASS_FACE 内側）で切り、断面（ガラスの面）も同じ Surface Nets で作る。
   // 穴がガラスまで届いた所は面に穴が開き、その周りには地層の断面が残る。断面は水槽の底の少し下まで（底板に隠れる）
   const edge = i === 0 || j === 0 || i === dig.ncx - 1 || j === dig.ncz - 1;
-  const glassIn = (x: number, z: number) => Math.min(x - TANK.minX, TANK.maxX - x, z - TANK.minZ, TANK.maxZ - z);
-  const ox = TANK.minX + I0 * h, oz = TANK.minZ + K0 * h;
+  const glassIn = (x: number, z: number) => Math.min(x - T.minX, T.maxX - x, z - T.minZ, T.maxZ - z);
+  const ox = T.minX + I0 * h, oz = T.minZ + K0 * h;
   // 標本の列ごとの地表の高さと法線の y（solid と同じ式）
   const H = new Float32Array(n * n), NY = new Float32Array(n * n);
   let gMin = Infinity, gMax = -Infinity;
   for (let k = 0; k < n; k++) for (let q = 0; q < n; q++) {
-    const x = TANK.minX + (I0 + q) * h, z = TANK.minZ + (K0 + k) * h;
+    const x = T.minX + (I0 + q) * h, z = T.minZ + (K0 + k) * h;
     const g = world.groundAt(x, z);
     H[k * n + q] = g;
     NY[k * n + q] = world.groundNormal(x, z)[1];
@@ -320,11 +319,11 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
     gMax = Math.max(gMax, g);
   }
   const cMin = dig.chunkMinY(dig.chunkId(i, j), view);
-  const lo = edge ? TANK.floorY - 0.25 : Math.max(TANK.floorY, Math.min(gMin, cMin) - 0.3);
+  const lo = edge ? T.floorY - 0.25 : Math.max(T.floorY, Math.min(gMin, cMin) - 0.3);
   // ガラスに接する区画の、空洞のいちばん低い所より十分下（空洞の値が必ず下限 PAD になる所）：空洞を調べずに砂と面だけで決める
   // （断面は水槽の底まであるので、その大半を占める空洞の下の部分を安くする。符号と面の近くの値は空洞を調べたときと同じ）
   const deepY = cMin - 0.6;
-  const y0 = TANK.floorY + Math.floor((lo - TANK.floorY) / h) * h;
+  const y0 = T.floorY + Math.floor((lo - T.floorY) / h) * h;
   const ny = Math.ceil((gMax + 0.3 - y0) / h) + 1;
   // ガラスの 1 面だけに接する区画（角の区画を除く）：断面の下の部分（空洞・地表より十分下で、砂の中に平らな断面だけがある所）は
   // Surface Nets を使わず、Surface Nets が作るのと同じ格子の頂点・四角形を並べる（cut 行目の格子点まで。stripCap）。
@@ -364,7 +363,7 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
     }
     return dig.meshValue((y - g) * nyv, x, y, z, view);
   };
-  const wl = TANK.waterY;
+  const wl = T.waterY;
   const vert = (x: number, y: number, z: number, nx: number, nyy: number, nz: number): number => {
     const g = world.groundAt(x, z);
     const depth = g - y;
@@ -373,12 +372,12 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
       // （ガラスに接するトンネルの床・壁の頂点は、下の掘った面の色にする）
       const e = glassIn(x, z);
       if (e < GLASS_FACE + 0.06) {
-        const ox = x - TANK.minX === e ? -1 : TANK.maxX - x === e ? 1 : 0;
-        const oz = ox !== 0 ? 0 : z - TANK.minZ === e ? -1 : 1;
+        const ox = x - T.minX === e ? -1 : T.maxX - x === e ? 1 : 0;
+        const oz = ox !== 0 ? 0 : z - T.minZ === e ? -1 : 1;
         const l = Math.hypot(nx, nyy, nz) || 1;
         if ((nx * ox + nz * oz) / l > 0.7) {
           // 元の地表より上（盛った砂の断面）は、盛りたての砂の色（層は無い）
-          const c = y > g + 0.02 ? mixRGB(strataColor(x, g, z, g), g < wl ? SAND.fresh : SAND.freshDry, 0.55) : strataColor(x, Math.min(y, g), z, g);
+          const c = y > g + 0.02 ? mixRGB(strataColor(x, g, z, g, wl), g < wl ? SAND.fresh : SAND.freshDry, 0.55) : strataColor(x, Math.min(y, g), z, g, wl);
           return mb.vertex(x, y, z, ox, 0.8, oz, u8(c[0]), u8(c[1]), u8(c[2]), 0.9, 0.6);
         }
       }
@@ -407,7 +406,7 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
     }
     // 掘った面：地層の色（縁の近くは地表の色へなじませる）。湿って少し暗い
     const top = groundColor(world, x, z, g);
-    const st = strataColor(x, Math.min(y, g - 0.13), z, g);
+    const st = strataColor(x, Math.min(y, g - 0.13), z, g, wl);
     let c = mixRGB(top, st, smoothstep(0.02, 0.25, depth));
     c = mixRGB(c, SAND.wetDark, 0.12);
     const cover = smoothstep(0.08, 0.75, depth);
@@ -417,7 +416,7 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
     return mb.vertex(x, y, z, nx, nyy, nz, u8(c[0] * k), u8(c[1] * k), u8(c[2] * k), sun, 0.7);
   };
   surfaceNets(sdf, box, h, mb, vert, true);
-  if (cut > 0) stripCap(mb, vert, i === 0 ? 'minX' : i === dig.ncx - 1 ? 'maxX' : j === 0 ? 'minZ' : 'maxZ', ox, oz, y0, h, n, cut);
+  if (cut > 0) stripCap(T, mb, vert, i === 0 ? 'minX' : i === dig.ncx - 1 ? 'maxX' : j === 0 ? 'minZ' : 'maxZ', ox, oz, y0, h, n, cut);
   return mb.finish();
 }
 
@@ -428,10 +427,10 @@ export function buildDigChunk(world: AquariumWorld, light: LightGrid, i: number,
  * 格子点のまわり（Surface Nets が箱の中の 4 つのセルで張るのと同じ）。cut 行目のセルの頂点は Surface Nets の側にも同じ位置にあり、
  * 継ぎ目は同じ位置の頂点どうしでつながる。頂点の色は vert（Surface Nets と同じ関数）で決める
  */
-function stripCap(mb: MeshBuilder, vert: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number, side: 'minX' | 'maxX' | 'minZ' | 'maxZ', ox: number, oz: number, y0: number, h: number, n: number, cut: number) {
+function stripCap(T: typeof TANK, mb: MeshBuilder, vert: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number, side: 'minX' | 'maxX' | 'minZ' | 'maxZ', ox: number, oz: number, y0: number, h: number, n: number, cut: number) {
   const alongX = side === 'minZ' || side === 'maxZ';
   const out: [number, number] = side === 'minX' ? [-1, 0] : side === 'maxX' ? [1, 0] : side === 'minZ' ? [0, -1] : [0, 1];
-  const face = side === 'minX' ? TANK.minX + GLASS_FACE : side === 'maxX' ? TANK.maxX - GLASS_FACE : side === 'minZ' ? TANK.minZ + GLASS_FACE : TANK.maxZ - GLASS_FACE;
+  const face = side === 'minX' ? T.minX + GLASS_FACE : side === 'maxX' ? T.maxX - GLASS_FACE : side === 'minZ' ? T.minZ + GLASS_FACE : T.maxZ - GLASS_FACE;
   const o = alongX ? ox : oz;
   const cols = n - 1;
   const id = new Int32Array((cut + 1) * cols);

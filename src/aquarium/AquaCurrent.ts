@@ -28,56 +28,65 @@ export interface CurrentSource {
   up?: number;
 }
 
-export const CURRENTS = new Map<string, CurrentSource>();
+export class TankCurrents {
+  readonly sources = new Map<string, CurrentSource>();
 
-/** 動いている流れの数（speed > 0。setCurrent / removeCurrent で数え直す） */
-let live = 0;
-function recount() {
-  live = 0;
-  for (const s of CURRENTS.values()) if (s.speed > 0.001) live++;
-}
-
-export function setCurrent(s: CurrentSource) {
-  const prev = CURRENTS.get(s.id);
-  CURRENTS.set(s.id, s);
-  if (!prev || (prev.speed > 0.001) !== (s.speed > 0.001)) recount();
-}
-
-export function removeCurrent(id: string) {
-  if (CURRENTS.delete(id)) recount();
-}
-
-/** どこかで水が動いているか（無ければ currentAt を呼ばなくてよい：物・生き物・泡の処理を省く） */
-export function anyCurrent(): boolean {
-  return live > 0;
-}
-
-/** (x, y, z) の流れ（m/秒）を out へ（[vx, vy, vz]）。返り値 = out */
-export function currentAt(x: number, y: number, z: number, out: number[] = [0, 0, 0]): number[] {
-  out[0] = out[1] = out[2] = 0;
-  for (const s of CURRENTS.values()) {
-    if (s.speed <= 0.001) continue;
-    const dx = x - s.x, dy = y - s.y, dz = z - s.z;
-    if (Math.abs(dy) > s.height) continue;
-    const dh = Math.hypot(dx, dz);
-    if (dh >= s.radius) continue;
-    const fr = (1 - dh / s.radius) ** 2, ay = Math.abs(dy) / s.height;
-    const f = fr * (1 - ay);
-    const v = s.speed * f;
-    // 上向きの流れ（泡の柱）は高さの方向にほぼ一様（端だけ弱まる）
-    const fu = s.up ? s.up * fr * (1 - ay * ay * ay) : 0;
-    if (s.shape === 'radial') {
-      // 中心のすぐそばは向きが定まらないので、片寄る向きを強める
-      const k = Math.min(1, dh / 0.25);
-      const ux = dh > 1e-4 ? dx / dh : 0, uz = dh > 1e-4 ? dz / dh : 0;
-      out[0] += v * (ux * k * 0.75 + s.dir[0] * 0.45);
-      out[2] += v * (uz * k * 0.75 + s.dir[2] * 0.45);
-      out[1] += v * 0.15 + fu;
-    } else {
-      out[0] += v * s.dir[0];
-      out[1] += v * s.dir[1] + fu;
-      out[2] += v * s.dir[2];
-    }
+  /** 動いている流れの数（speed > 0。setCurrent / removeCurrent で数え直す） */
+  private live = 0;
+  private recount() {
+    this.live = 0;
+    for (const s of this.sources.values()) if (s.speed > 0.001) this.live++;
   }
-  return out;
+
+  setCurrent(s: CurrentSource) {
+    const prev = this.sources.get(s.id);
+    this.sources.set(s.id, s);
+    if (!prev || (prev.speed > 0.001) !== (s.speed > 0.001)) this.recount();
+  }
+
+  removeCurrent(id: string) {
+    if (this.sources.delete(id)) this.recount();
+  }
+
+  /** どこかで水が動いているか（無ければ currentAt を呼ばなくてよい：物・生き物・泡の処理を省く） */
+  anyCurrent(): boolean {
+    return this.live > 0;
+  }
+
+  /** (x, y, z) の流れ（m/秒）を out へ（[vx, vy, vz]）。返り値 = out */
+  currentAt(x: number, y: number, z: number, out: number[] = [0, 0, 0]): number[] {
+    out[0] = out[1] = out[2] = 0;
+    for (const s of this.sources.values()) {
+      if (s.speed <= 0.001) continue;
+      const dx = x - s.x, dy = y - s.y, dz = z - s.z;
+      if (Math.abs(dy) > s.height) continue;
+      const dh = Math.hypot(dx, dz);
+      if (dh >= s.radius) continue;
+      const fr = (1 - dh / s.radius) ** 2, ay = Math.abs(dy) / s.height;
+      const f = fr * (1 - ay);
+      const v = s.speed * f;
+      // 上向きの流れ（泡の柱）は高さの方向にほぼ一様（端だけ弱まる）
+      const fu = s.up ? s.up * fr * (1 - ay * ay * ay) : 0;
+      if (s.shape === 'radial') {
+        // 中心のすぐそばは向きが定まらないので、片寄る向きを強める
+        const k = Math.min(1, dh / 0.25);
+        const ux = dh > 1e-4 ? dx / dh : 0, uz = dh > 1e-4 ? dz / dh : 0;
+        out[0] += v * (ux * k * 0.75 + s.dir[0] * 0.45);
+        out[2] += v * (uz * k * 0.75 + s.dir[2] * 0.45);
+        out[1] += v * 0.15 + fu;
+      } else {
+        out[0] += v * s.dir[0];
+        out[1] += v * s.dir[1] + fu;
+        out[2] += v * s.dir[2];
+      }
+    }
+    return out;
+  }
 }
+
+export const homeCurrents = new TankCurrents();
+export const CURRENTS = homeCurrents.sources;
+export const setCurrent = homeCurrents.setCurrent.bind(homeCurrents);
+export const removeCurrent = homeCurrents.removeCurrent.bind(homeCurrents);
+export const anyCurrent = homeCurrents.anyCurrent.bind(homeCurrents);
+export const currentAt = homeCurrents.currentAt.bind(homeCurrents);

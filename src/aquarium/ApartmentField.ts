@@ -1,13 +1,14 @@
-import { applyLayoutTo, boxCenter, IDENT, registerField, xfBox, xfMatrix, xfSdf, type FieldLayout, type V3 } from './AquaField';
+import { applyLayoutTo, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
 import { apartmentPlan, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
 import { apartmentLightingFixtures } from './ApartmentLightingPlan';
-import { sdBox } from './aquaConst';
+import { HOUSE_TO_MAIN, HOUSE_FROM_MAIN, housePoint, sdBox } from './aquaConst';
 import type { Box } from './AquariumStand';
 
+const lower = planPoint(0, -.24, -APARTMENT.balcony), upper = planPoint(APARTMENT.width, APARTMENT.height, APARTMENT.depth);
+const room = xfBox({ min: lower, max: upper }, HOUSE_TO_MAIN);
 export const HOME_BOUNDS = {
-  minX: planPoint(0, 0, 0)[0], maxX: planPoint(APARTMENT.width, 0, 0)[0],
-  minZ: planPoint(0, 0, -APARTMENT.balcony)[2], maxZ: planPoint(0, 0, APARTMENT.depth)[2],
-  floorY: APARTMENT.floor, minY: planPoint(0, -0.24, 0)[1], ceilY: planPoint(0, APARTMENT.height, 0)[1],
+  minX: room.min[0], maxX: room.max[0], minZ: room.min[2], maxZ: room.max[2],
+  floorY: housePoint(planPoint(0, 0, 0))[1], minY: room.min[1], ceilY: room.max[1],
 };
 function union(boxes: Box[]): Box {
   const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
@@ -109,19 +110,30 @@ export class ApartmentField {
   private readonly climbRoot: Branch<Shape>;
   private readonly lightObstacles: Branch<{ box: Box }>;
   constructor(layout?: FieldLayout) {
+    const compose = (a: Float64Array, b: Float64Array) => {
+      const out = new Float64Array(12);
+      for (let row = 0; row < 12; row += 4) for (let j = 0; j < 4; j++) {
+        out[row+j] = a[row]*b[j] + a[row+1]*b[4+j] + a[row+2]*b[8+j] + (j === 3 ? a[row+3] : 0);
+      }
+      return out;
+    };
     const plan = apartmentPlan();
     this.shapes = [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
     applyLayoutTo(this.shapes, s => s.id, (s, id) => registerField({
-      id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static', box: s.box, sd: s.sd,
+      id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static',
+      box: xfBox(s.box, HOUSE_TO_MAIN), pivot: housePoint(boxCenter(s.box)),
+      sd: (x, y, z) => s.sd(...mapPoint(HOUSE_FROM_MAIN, x, y, z)),
       parent: s.parent,
       ops: { rot: [false, true, false], scale: s.lighting ? [false, false, false] : [true, true, true], dup: !s.lighting, del: true },
     }), (s, xf) => {
-      const pivot = boxCenter(s.box), matrix = xfMatrix(xf, pivot);
+      const pivot = boxCenter(s.box), actualPivot = housePoint(pivot);
+      const matrix = compose(xfMatrix(xf, actualPivot), HOUSE_TO_MAIN);
       // 箱に各軸の倍率を焼いてから剛体変換する。薄い壁・机の脚まで接触距離が実寸になる。
       const resized = xf.s.some(v => v !== 1);
       const scale = xfMatrix({ ...IDENT, s: xf.s }, pivot);
       const sd = resized ? pieceDistance(s.pieces.map(p => ({ ...p, box: xfBox(p.box, scale) }))) : s.sd;
-      return { ...s, matrix, box: xfBox(s.box, matrix), sd: xfSdf(sd, { ...xf, s: [1, 1, 1] }, pivot) };
+      const inverse = compose(HOUSE_FROM_MAIN, xfInverse({ ...xf, s: [1, 1, 1] }, actualPivot));
+      return { ...s, matrix, box: xfBox(s.box, matrix), sd: (x: number, y: number, z: number) => sd(...mapPoint(inverse, x, y, z)) };
     }, layout);
     this.root = tree([...this.shapes]);
     this.climbRoot = tree(this.shapes.filter(s => s.climb));

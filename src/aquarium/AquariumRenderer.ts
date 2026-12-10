@@ -1,3 +1,5 @@
+import { AquaTankView } from './AquaTankView';
+import type { TankSpace } from './AquaTankSpace';
 import type { FieldMeshKind } from './AquaField';
 import type { FractureStrain } from './AquaFracture';
 // 水槽ゲームの描画。方式 F v2（Hybrid E+C）と同じ組み立て：
@@ -892,6 +894,11 @@ export class AquariumRenderer {
    * インスタンスの束の詳細度・ボーンで動かすメッシュ（ほかのカニ）の詳細度
    */
   readonly scaleView = new ScaleView();
+  tanks: AquaTankView | null = null;
+
+  attachTanks(space: TankSpace, fish: TriMesh, shrimp: TriMesh) {
+    this.tanks = new AquaTankView(space, triGeometry, this.meshScene, this.alphaScene, this.meshMaterial(false), triGeometry(fish), triGeometry(shrimp));
+  }
   readonly cellSets: MeshCells[] = [];
   private readonly instLods: InstLod[] = [];
   private readonly instLodSpecs: { im: THREE.InstancedMesh; lods: TriMesh[]; base: TriMesh; done?: boolean }[] = [];
@@ -2339,6 +2346,7 @@ export class AquariumRenderer {
     const v = this.scaleView, S = SCALE_STATS;
     S.reset();
     v.set(rc, lowH);
+    this.tanks?.draw(v);
     SCALE.freeze = editing;
     const on = SCALE.on;
     // 静的なメッシュの区画（持ち主・編集が決めた元のメッシュの表示を、区画の表示にする）
