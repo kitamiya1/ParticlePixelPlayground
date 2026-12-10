@@ -68,7 +68,7 @@ export class NewtLife {
     homes.length = Math.min(homes.length, population.count('newt'));
     applyLayoutTo(homes, h => h.fid, (h, id) => {
       const y = this.motion.top(h.x, h.z), size = h.size * CREATURE_SIZE.newt;
-      return registerField({ id, kind: 'newt', label: 'アカハライモリの出現地点', cat: '生き物', adapter: 'static',
+      return registerField({ id, parent: 'tank:home', localToParent: true, kind: 'newt', label: 'アカハライモリの出現地点', cat: '生き物', adapter: 'static',
         box: { min: [h.x - .12 * size, y, h.z - NEWT_BODY.half * size], max: [h.x + .12 * size, y + .11 * size, h.z + NEWT_BODY.half * size] },
         ops: { move: [true,false,true], rot: [false,true,false], dup: true, del: true },
         attrs: [{ key: 'size', label: '成体の大きさ', kind: 'num', def: 1, min: .5, max: 2, step: .05 },

@@ -189,7 +189,7 @@ const STAND_LABEL: Record<string, string> = {
   basket3_1: 'かごの段 1', basket3_2: 'かごの段 2', basket5: '奥の低いかご', wool2: '帰り道の段 1', wool3: '帰り道の段 2', basketR1: '帰り道のかご 1', basketR2: '帰り道のかご 2', basketR3: '帰り道のかご 3',
   pump: 'ポンプ', motor: 'モーター', rug: 'ラグ', books1: '本の山', books2: '本の山（上）', carton: '段ボール箱', bucket: 'バケツ', foodcan: 'エサの缶',
   rackTop: '棚の天板', rackMid: '棚の中段', rackPost: '棚の柱', rackBox: '棚の箱', ramp: '立てかけた板', doormat: '足ふき', magazine: '雑誌',
-  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', plug3: 'プラグ（エアポンプ）', tank2Stand: '別の水槽の台', tank2Sand: '別の水槽の砂', tank2Rock: '別の水槽の岩', tank2Rock2: '別の水槽の岩 2',
+  powerStrip: '電源タップ', plug: 'プラグ（ポンプ）', plug2: 'プラグ（照明）', plug3: 'プラグ（エアポンプ）',
 };
 
 /** 一覧の分類（見た目の種類と名前から） */
@@ -198,7 +198,6 @@ function standCat(name: string, look: PartLook): string {
   if (look === 'sponge' || look === 'wool' || look === 'basket' || look === 'pump') return '濾過槽の中身';
   if (name.startsWith('step') || look === 'strip' || look === 'plug') return '台の中';
   if (look === 'rack' || look === 'bag' || name === 'rackBox') return '裏の棚';
-  if (name.startsWith('tank2')) return '別の水槽';
   return '部屋の家具';
 }
 
@@ -449,9 +448,6 @@ export class AquaStand {
    * 管の上は裏の棚（エサの袋）へ続く（将来の探索の道）
    */
   readonly fall: Pipe;
-  /** 別の水槽（部屋の奥。眺めるだけの透明な板）と、その水面の高さ */
-  readonly tank2Glass: Box[] = [];
-  readonly tank2Level = 6.2;
   /**
    * 大きなカニが管の口をふさいでいる（体が管の内径より大きい：main が毎フレーム決める）。当たり判定は変えない（体が口の縁・内壁に
    * 引っかかるのは管の形そのもの）。ふさいでいる間は排水口の渦・吸い込み口の流れを弱める（口へ押し付け続けて震えない）
@@ -491,16 +487,16 @@ export class AquaStand {
       [6.6, fy, -3.6],
       [6.6, fy, -5.0],
       [6.6, -3.0, -5.0],
-      [6.6, -3.0, -9.3],
-      [1.5, -3.0, -9.3],
-      [1.5, TANK.waterY - 0.95, -9.3],
-      [1.5, TANK.waterY - 0.95, -8.2],
+      [6.6, -3.0, TANK.minZ+.7],
+      [1.5, -3.0, TANK.minZ+.7],
+      [1.5, TANK.waterY - 0.95, TANK.minZ+.7],
+      [1.5, TANK.waterY - 0.95, TANK.minZ+1.8],
     ];
     const rP = this.basePipe('ret', '給水管', retPts, PIPE_R.ret);
     this.ret = new Pipe('return', rP.pts, rP.inner, 0.07, 0.9);
     // 滝へ戻る管：ポンプ室の床ぎわの吸い込み口（手前 +z を向く。下の内壁が床とほぼ同じ高さ）→ 上へ（濾過槽の開いた上を、上縁のつばの内側で抜ける）→
     // 台の中を奥へ → 水槽の裏で天板・台の奥の板を貫いて上へ → ガラスの上を越えて手前へ → 滝の岩の頂上の上で下へ向いて開く（口の位置は従来どおり）
-    const fx = 8.6, fz0 = -10.9, fyTop = 14.15, fi = 7.2, fiy = SUMP.floorTop + PIPE_R.fall + 0.06;
+    const fx = 8.6, fz0 = TANK.minZ - .9, fyTop = TANK.topY + 1.15, fi = 7.2, fiy = SUMP.floorTop + PIPE_R.fall + 0.06;
     // （台の中の横の区間の高さ：給水管の曲がり角の上を越え、台の天板の下に収まる）
     const hy = -1.75;
     const fP = this.basePipe('fall', '滝へ戻る管', [
@@ -658,19 +654,6 @@ export class AquaStand {
       const cx = ps.x0 + ps.pitch * (i + 0.5) - 0.12;
       put('plug', name, box(cx - 0.26, py0 + ps.h, (ps.z0 + ps.z1) / 2 - 0.3, cx + 0.26, py0 + ps.h + 0.42, (ps.z0 + ps.z1) / 2 + 0.3), i === ps.light ? 1 : 0);
     }
-    // 別の水槽：部屋の左奥の低い台の上（中には砂と岩。滝の頂上から見える次の行き先）
-    const t2 = { x0: -40, x1: -24, z0: -24, z1: -14, y0: -2.5, y1: 7.5 };
-    put('box', 'tank2Stand', box(t2.x0 - 0.6, fl, t2.z0 - 0.6, t2.x1 + 0.6, t2.y0, t2.z1 + 0.6), 2);
-    put('sand2', 'tank2Sand', box(t2.x0, t2.y0, t2.z0, t2.x1, t2.y0 + 1.2, t2.z1));
-    put('rock2', 'tank2Rock', box(-34.5, t2.y0 + 1.2, -21.5, -30.5, t2.y0 + 5.2, -18.5));
-    put('rock2', 'tank2Rock2', box(-30.5, t2.y0 + 1.2, -20.5, -28.0, t2.y0 + 3.0, -17.5), 1);
-    const g2 = 0.15;
-    this.tank2Glass.push(
-      box(t2.x0, t2.y0, t2.z0, t2.x1, t2.y1, t2.z0 + g2),
-      box(t2.x0, t2.y0, t2.z1 - g2, t2.x1, t2.y1, t2.z1),
-      box(t2.x0, t2.y0, t2.z0 + g2, t2.x0 + g2, t2.y1, t2.z1 - g2),
-      box(t2.x1 - g2, t2.y0, t2.z0 + g2, t2.x1, t2.y1, t2.z1 - g2),
-    );
     this.applyField();
   }
 
@@ -700,7 +683,6 @@ export class AquaStand {
     // まとまり（形を持たない親）
     const groups: Record<string, { label: string; cat: string; kids: (n: string) => boolean }> = {
       'group:rack': { label: '裏の棚ぜんたい', cat: '裏の棚', kids: (n) => n.startsWith('rack') || n === 'ramp' },
-      'group:tank2': { label: '別の水槽ぜんたい', cat: '別の水槽', kids: (n) => n.startsWith('tank2') },
     };
     const parentOfName = (n: string) => (n === 'plug' || n === 'plug2' || n === 'plug3' ? 'box:powerStrip' : Object.keys(groups).find((g) => groups[g].kids(n)));
     const all: Box[] = [];

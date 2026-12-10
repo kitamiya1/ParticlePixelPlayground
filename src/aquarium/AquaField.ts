@@ -143,7 +143,7 @@ export interface FieldStart {
  * ?nosave（自動検証）では常に標準
  */
 export const FIELD = (() => {
-  const test = readSession(FIELD_TEST_KEY) === '1' && !new URLSearchParams(location.search).has('nosave');
+  const test = readSession(FIELD_TEST_KEY) === '1' && !new URLSearchParams(globalThis.location?.search).has('nosave');
   let start: FieldStart | null = null;
   if (test) {
     try {
@@ -319,6 +319,8 @@ export interface FieldAttr {
 export type FieldAdapter = 'static' | 'live' | 'pipe' | 'group';
 
 export interface FieldOps {
+  /** 登録済みの物を初期値で新規配置できる。 */
+  create?: boolean;
   /** 動かせる軸（省略 = 3 軸とも） */
   move?: [boolean, boolean, boolean];
   /** 回せる軸（省略 = 回せない） */
@@ -332,6 +334,9 @@ export interface FieldOps {
 }
 
 export interface FieldEntry {
+  layoutBox?: (id: string, layout: FieldLayout) => BoxLike;
+  viewTransform?: (xf: FieldXf) => FieldXf;
+  editTransform?: (xf: FieldXf) => FieldXf;
   /** 安定した ID（`種類:名前`。複製は `元の ID~番号`） */
   id: string;
   label: string;
@@ -349,6 +354,8 @@ export interface FieldEntry {
   ops: FieldOps;
   /** 親の ID（親を動かすと付いてくる。いまは移動だけを引き継ぐ） */
   parent?: string;
+  /** 親の座標系で組み立て済みの物。親の移動量をここで重ねない。 */
+  localToParent?: boolean;
   attrs?: FieldAttr[];
   /** 接続位置（標準の座標。fieldPoint で編集後の位置になる：コード・配管・場所の基準点） */
   anchors?: Record<string, V3>;
@@ -445,9 +452,10 @@ export function ownEdit(id: string, layout: FieldLayout = FIELD.layout): FieldOb
 
 function parentOf(id: string, layout: FieldLayout): string | undefined {
   const e = FIELD_REG.get(id);
-  if (e) return e.parent;
+  if (e) return e.localToParent ? undefined : e.parent;
   const c = layout.clones.find((q) => q.id === id);
-  return c ? FIELD_REG.get(c.src)?.parent : undefined;
+  const source = c && FIELD_REG.get(c.src);
+  return source && !source.localToParent ? source.parent : undefined;
 }
 
 /** 親から引き継ぐ移動（親・祖父… の移動の和） */

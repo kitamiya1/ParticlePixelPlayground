@@ -50,7 +50,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 11：フィールドの可動物を props に追加。wet は吸水率で、積み木・旧データでは省略。
 // 版 12：ザリガニの欠損・脱皮・死亡・再出現と、残った部位・殻・遺体を tanks[id].crayfish に追加。
 // 版 14：自然配置の底魚の位置・向き・行動を引き継ぐ。
-export const SAVE_VERSION = 14;
+// 版 15：水槽 ID ごとの地形・底床・生き物と、別水槽の可動物のローカル座標。
+export const SAVE_VERSION = 15;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -104,7 +105,17 @@ export interface CutSave {
 }
 
 /** 水槽 1 つ分の状態（将来：植物 plants・生き物 creatures を足す） */
+export interface ResidentSave {
+  kind: CritterSave['kind'];
+  slot: number;
+  x: number; y: number; z: number;
+  heading: number;
+}
+
 export interface TankSave {
+  residents?: ResidentSave[];
+  /** この水槽の通常砂のうち、まだ堆積していない体積。 */
+  sandOwed?: number;
   dig: DigSave;
   food: FoodSave;
   /** 版 4 から */
@@ -190,6 +201,7 @@ export interface SaveContext {
   spotIds: ReadonlySet<string>;
   buddyIds: ReadonlySet<string>;
   tankIds: ReadonlySet<string>;
+  tankBoxes?: ReadonlyMap<string, SaveContext['tankBox']>;
   /** 編集（空洞・盛った砂）の上限・半径の上限・手持ちの砂の上限・水槽の範囲（x, y, z の min / max。少し余白を含む） */
   maxPrims: number;
   maxR: number;
@@ -337,6 +349,7 @@ export function migrate(raw: unknown): unknown {
   }
   if (d.version === 12) d = { ...d, version: 13 };
   if (d.version === 13) d = { ...d, version: 14 };
+  if (d.version === 14) d = { ...d, version: 15 };
   return d;
 }
 
@@ -555,8 +568,7 @@ function readProps(v: unknown, id: string, ctx: SaveContext): PropSave[] {
     if (out.some((q) => q.id === pid)) fail(`物 ${pid} が重複しています`);
     const x = num(p.x, 'prop.x'), y = num(p.y, 'prop.y'), z = num(p.z, 'prop.z');
     const fracture = p.fracture === undefined ? undefined : readFracture(p.fracture);
-    const field = pid.startsWith('rock:') || pid.startsWith('wood:') || fracture;
-    if (!inBox(x, y, z, field ? ctx.worldBox : ctx.tankBox)) fail(`物 ${pid} の位置が保存範囲の外です`);
+    if (!inBox(x, y, z, ctx.tankBoxes?.has(id) ? ctx.tankBox : ctx.worldBox)) fail(`物 ${pid} の位置が保存範囲の外です`);
     if (!Array.isArray(p.q) || p.q.length !== 4) fail(`物 ${pid} の向きの形が違います`);
     const q = p.q.map((c, i) => num(c, `prop.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail(`物 ${pid} の向きが正しくありません`);
@@ -675,6 +687,20 @@ function readFood(v: unknown, id: string, ctx: SaveContext): FoodSave {
   return { critters };
 }
 
+function readResidents(value: unknown, ctx: SaveContext): ResidentSave[] {
+  if (!Array.isArray(value) || value.length > 128) fail('水槽の生き物の一覧が違います');
+  const result: ResidentSave[] = [];
+  for (const r of value) {
+    if (!isObj(r) || (r.kind !== 'fish' && r.kind !== 'shrimp')) fail('水槽の生き物の種類が違います');
+    const slot = num(r.slot, '水槽の生き物の番号', 0, 9999);
+    if (!Number.isInteger(slot) || result.some(p => p.kind === r.kind && p.slot === slot)) fail('水槽の生き物の番号が重複しています');
+    const x = num(r.x, 'resident.x'), y = num(r.y, 'resident.y'), z = num(r.z, 'resident.z');
+    if (!inBox(x, y, z, ctx.tankBox)) fail('生き物の位置が水槽の外です');
+    result.push({ kind: r.kind, slot, x, y, z, heading: num(r.heading, 'resident.heading', -100, 100) });
+  }
+  return result;
+}
+
 /** 保存データを検証して、ゲームへ渡せる形にする（知らない id は捨てて警告にする。形が違えば拒否） */
 export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
   const warnings: string[] = [];
@@ -731,7 +757,16 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         continue;
       }
       if (!isObj(t) || !isObj(t.dig)) fail(`水槽 ${id} の情報の形が違います`);
-      tanks[id] = { dig: { prims: readPrims(t.dig.prims, ctx) }, food: readFood(t.food, id, ctx), props: readProps(t.props, id, ctx), crayfish: readCray(t.crayfish, ctx), bottomFish: readBottomFish(t.bottomFish, ctx), newts: readAmphibians(t.newts, ctx, NEWT_STATES, () => ({})), frogs: readAmphibians(t.frogs, ctx, FROG_STATES, frogFlight) };
+      const tankBox = ctx.tankBoxes?.get(id);
+      const local = tankBox ? { ...ctx, tankBox } : ctx;
+      tanks[id] = {
+        dig: { prims: readPrims(t.dig.prims, local) }, food: readFood(t.food, id, local),
+        props: readProps(t.props, id, local), crayfish: readCray(t.crayfish, local),
+        bottomFish: readBottomFish(t.bottomFish, local), newts: readAmphibians(t.newts, local, NEWT_STATES, () => ({})),
+        frogs: readAmphibians(t.frogs, local, FROG_STATES, frogFlight),
+        ...(t.sandOwed === undefined ? {} : { sandOwed: num(t.sandOwed, 'sandOwed') }),
+        ...(t.residents === undefined ? {} : { residents: readResidents(t.residents, local) }),
+      };
     }
 
     const buddies: BuddySave[] = [];

@@ -60,7 +60,7 @@ export class FrogLife {
     ].slice(0, population.count('frog'));
     applyLayoutTo(homes,h=>h.fid,(h,id)=>{
       const y=this.motion.top(h.x,h.z), size=h.size*CREATURE_SIZE.frog, half=FROG_BODY.half*size;
-      return registerField({id,kind:'frog',cat:'生き物',label:'トウキョウダルマガエルの出現地点',adapter:'static',
+      return registerField({id,parent:'tank:home',localToParent:true,kind:'frog',cat:'生き物',label:'トウキョウダルマガエルの出現地点',adapter:'static',
         box:{min:[h.x-half,y,h.z-half],max:[h.x+half,y+.20*size,h.z+half]},
         ops:{move:[true,false,true],rot:[false,true,false],dup:true,del:true},
         attrs:[{key:'size',kind:'num',label:'成体の大きさ',def:h.size,min:.5,max:2,step:.05},

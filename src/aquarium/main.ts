@@ -1,3 +1,6 @@
+import { housePoint, MAIN_TANK_FIELD_ID } from './aquaConst';
+import { TankSpace } from './AquaTankSpace';
+import { tankBox, tankPlacements } from './AquaTankPlacement';
 import { addFieldBodies, bodyMotion, bodyPose, fieldRider, poseChanged } from './AquaFieldBodies';
 import { addPackingFoam } from './AquaFoam';
 import { FractureSystem } from './AquaFracture';
@@ -29,7 +32,7 @@ import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
 import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
 import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, registerFreshTunables, type Critter } from './AquaFresh';
-import { createTankPopulation, HOME_TANK, SPECIES } from './AquaPopulation';
+import { createTankPopulation, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
@@ -85,6 +88,7 @@ import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
 import { APARTMENT, planPoint } from './ApartmentPlan';
+import { attrOf, FIELD_STANDARD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
 import * as AquaSandMod from './AquaSand';
@@ -237,6 +241,8 @@ async function boot() {
 
   const world = new AquariumWorld();
   const crab = new CrabController(world, shape);
+  const tanks = new TankSpace(world, () => saver.markDirty(), () => ({ point: [crab.x, crab.y + crab.radius, crab.z], radius: crab.radius }));
+  world.tanks = tanks;
   const rig = new CrabRig(shape);
   // 接地 IK（第 4 段階）：8 本の脚が地形の上に足場を探す
   rig.attachFeet(world);
@@ -269,7 +275,7 @@ async function boot() {
   // 発見物（貝殻・光る石・泡の湧く所）のまわりは掘らない（掘ると宙に浮くので）
   for (const f of finds) world.dig.protectPoint(f.pos[0], f.pos[1], f.pos[2], 0.45 + 0.25 * f.scale);
   const tracker = new DiscoveryTracker(spots);
-  const population = createTankPopulation(HOME_TANK);
+  const population = createTankPopulation(HOME_TANK, HABITATS[Math.round(attrOf(MAIN_TANK_FIELD_ID, 'habitat', 0 as number))]);
   const life = new AquaLife(world, population);
   const frogs = new FrogLife(world, event => view.swimmerSurface(event), f => {
     const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
@@ -357,6 +363,7 @@ async function boot() {
     worms,
     fresh: { sys: fresh, meshes: freshMeshes, cap: FRESH_CAP },
   }, { light: built.light, plantAnchors: plants.anchors, plantOwners: plants.owners }, lighting);
+  view.attachTanks(tanks, fishMesh, shrimpMesh);
   const fractureView = new FractureView(view, built.light);
   for (const piece of packing) fractureView.add(piece, true);
   view.crabMeshScale = effScale();
@@ -1050,11 +1057,16 @@ async function boot() {
   const M = 1.5;
   // 手持ちの砂の帯（上限が無いので、持っている量の目安：2 で約 63%、6 で約 95%）
   const sandBar = (v: number) => 1 - Math.exp(-v / 2);
+  const savedTankPlacements = FIELD.test ? tankPlacements(FIELD_STANDARD) : tankPlacements();
   const saveCtx: SaveContext = {
     spotIds: new Set(spots.map((s) => s.id)),
     // 仲間の一覧（buddies）にゴカイの個体も入れる（species = 'gokai'。体長・太さ・体色・砂の中か外かは traits）
     buddyIds: new Set([BUDDY_ID, ...worms.ids]),
-    tankIds: new Set([HOME_TANK]),
+    tankIds: new Set([HOME_TANK, ...savedTankPlacements.map(t => t.id)]),
+    tankBoxes: new Map(savedTankPlacements.map(t => {
+      const b = tankBox(t.bounds);
+      return [t.id, { min: b.min.map(v => v - M) as [number,number,number], max: b.max.map(v => v + M) as [number,number,number] }];
+    })),
     maxPrims: DIG.maxPrims,
     maxR: DIG.rMax,
     sandCap: SAND.maxStore,
@@ -1084,10 +1096,17 @@ async function boot() {
     // 掘った穴：空洞を戻し、最初のフレームより前に区画をすべて作り直して当たり判定へ入れる（見た目と同時）
     const tr = performance.now();
     const tank = d.tanks[HOME_TANK];
+    if (!FIELD.test) for (const [id, state] of Object.entries(d.tanks)) tanks.restore(id, state);
+    const savedProps = Object.entries(d.tanks).flatMap(([id, state]) => {
+      if (id === HOME_TANK) return state.props;
+      const target = tanks.instances.get(id);
+      return target ? state.props.map(prop => target.propPose(prop, true)) : [];
+    });
+    view.tanks?.restoreTerrain();
     if (tank) {
       restoreInfo.prims = world.dig.restore(tank.dig.prims);
-      restoreInfo.fieldBodies = restoreBlocks(props, fieldBodies, tank.props);
-      fractures.restore(tank.props);
+      restoreInfo.fieldBodies = restoreBlocks(props, fieldBodies, savedProps);
+      fractures.restore(savedProps);
       for (const piece of fractures.pieces.values()) if (piece.cuts.length) fractureView.add(piece);
       syncFieldBodies();
     }
@@ -1126,7 +1145,7 @@ async function boot() {
       else enemy.remains.restore(tank.crayfish.remains);
     }
     // 積み木の検証エリア（版 4）：置いた・組み立てた位置と向き
-    if (tank) restoreInfo.blocks = restoreBlocks(props, blocks, tank.props);
+    if (tank) restoreInfo.blocks = restoreBlocks(props, blocks, savedProps);
     // 設備（版 9）：スイッチ・袋・床の粒。滝の侵食で削ってまだ返していない砂は、地形へ返す続きにする（手持ちに足さない）
     if (d.equip) {
       equip.restore(d.equip);
@@ -1201,6 +1220,7 @@ async function boot() {
   });
   const gather = (): SaveData => {
     world.dig.measureStep(Infinity);
+    tanks.finishMeasures();
     // 死亡の演出の途中なら、次の個体へ移ってから集める（読み込み直しても死んだ個体が戻らない・操作する個体が消えない）
     finishDeath();
     const L = lineage.toSave();
@@ -1213,6 +1233,16 @@ async function boot() {
     d.lineage = { ...L.save, corpses: corpses.toSave(), sandBack: sandBack.toSave() };
     return d;
   };
+  const gatherTanks = (): SaveData['tanks'] => {
+    const states = Object.fromEntries([...tanks.instances].map(([id, tank]) => [id, tank.snapshot()]));
+    states[HOME_TANK] = { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() },
+      props: [], crayfish: enemy.tankSave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot() };
+    for (const p of [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()]) {
+      const target = tanks.at(p.x, p.y, p.z);
+      states[target?.placement.id ?? HOME_TANK].props.push(target ? target.propPose(p, false) : p);
+    }
+    return states;
+  };
   const gather0 = (): SaveData => ({
     format: SAVE_FORMAT,
     version: SAVE_VERSION,
@@ -1222,9 +1252,9 @@ async function boot() {
     // 世代と識別子は SaveStore が書くときに付ける
     rev: 0,
     saveId: '',
-    player: { tank: HOME_TANK, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
+    player: { tank: tanks.idAt(crab.x, crab.y + crab.radius, crab.z), x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
-    tanks: { [HOME_TANK]: { dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() }, props: [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()], crayfish: enemy.tankSave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot() } },
+    tanks: gatherTanks(),
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
@@ -3252,8 +3282,12 @@ async function boot() {
   }
   const destinations: Destination[] = [];
   if (creative) {
+    destinations.push({ label: 'メイン水槽', point: [world.spawn.x, world.groundAt(world.spawn.x, world.spawn.z)+.4, world.spawn.z] });
+    for (const t of tanks.instances.values()) {
+      destinations.push({ label: t.placement.label, point: t.toWorld(0, t.placement.substrate+.4, 0) });
+    }
     for (const l of lighting.lamps) destinations.push({ label: l.name, point: [l.p[0], ROOM.floorY + 3, l.p[2]] });
-    destinations.push({ label: 'バルコニー', point: planPoint(APARTMENT.width * .5, .3, -APARTMENT.balcony * .5) });
+    destinations.push({ label: 'バルコニー', point: housePoint(planPoint(APARTMENT.width * .5, .3, -APARTMENT.balcony * .5)) });
     const control = (label: string, target: Destination['point'], x: number, z: number) =>
       destinations.push({ label, point: [target[0] + x * 1.7, target[1], target[2] + z * 1.7], target });
     for (const r of lighting.rockers.values()) control(r.name, r.pivot, Math.sin(r.yaw), Math.cos(r.yaw));
@@ -3271,7 +3305,7 @@ async function boot() {
       board?.setState('min');
     },
   }) : null;
-  if (creative) Object.assign(debug, { creative });
+  if (creative) Object.assign(debug, { creative, tanks });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
   const fieldEd = devOn
     ? new FieldEditor({
@@ -3842,6 +3876,8 @@ async function boot() {
         if (popT <= 0) popWord.classList.remove('show');
       }
       const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed };
+      tanks.update(dt, threat);
+      view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
       if (life.update(dt, threat)) saver.markMoved();
       if (frogs.update(dt, threat, fresh, equip.pellets, eatPellet)) saver.markMoved();
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();

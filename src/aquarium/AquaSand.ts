@@ -17,7 +17,6 @@
 // 崩れて移った砂も同じ編集の中で測るので、砂は消えない・増えない。
 
 import { TANK } from './aquaConst';
-import { currentAt } from './AquaCurrent';
 import { stir } from './AquaStir';
 import { DIG, FILL, SAND, fillVolume, type FillEnv } from './AquariumDig';
 import { qrot, type Prop } from './AquaGrab';
@@ -212,7 +211,7 @@ export interface SandWorld {
  * fixed = 固めた砂（砂の固化の能力）：今までどおり盛った所に固定する。通常の砂：照準の表示は軽い判定（settle：真下の面まで落とす）、
  * 実際に盛るときは restSpot で止まる所を決める（rest）
  */
-export function sandFillEnv(w: SandWorld, fixed: boolean, topMax?: number): FillEnv {
+export function sandFillEnv(w: SandWorld, fixed: boolean, topMax?: number, flow = sandFlowRef.cur): FillEnv {
   const env: FillEnv = { topMax, fixed, surf: (x, y, z) => w.contactSurfaceBelow(x, y, z), solid: (x, y, z) => w.sandSolid(x, y, z, 'latest') };
   if (fixed) return env;
   env.settle = (c, r, n) => {
@@ -224,14 +223,15 @@ export function sandFillEnv(w: SandWorld, fixed: boolean, topMax?: number): Fill
     return [bx, g - r * FILL.sink, bz];
   };
   // （時間をかけて流れるとき：真下の面へ落とすだけ。転がるのは置いた後に SandFlow が少しずつ）
-  const steps = sandFlowOn() ? 0 : SAND_PHYS.maxSteps;
+  const steps = sandFlowOn(flow) ? 0 : SAND_PHYS.maxSteps;
   env.rest = (p) => restSpot((x, y, z) => w.sandSurfaceBelow(x, y, z), p[0], p[1], p[2], (x, g, z) => sandCanRest(w, x, g, z), steps);
   return env;
 }
 
 /** 通常の砂山の中心を置ける所か（面の点 (x, g, z)。水槽の中・打ち切り（ガラス・管の区画・発見物・底）から離れている） */
 export function sandCanRest(w: SandWorld, x: number, g: number, z: number): boolean {
-  if (x < TANK.minX || x > TANK.maxX || z < TANK.minZ || z > TANK.maxZ) return false;
+  const { minX, maxX, minZ, maxZ } = w.dig.tank;
+  if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
   return w.dig.fillClip(x, g - FILL.rMin * FILL.sink, z) <= -FILL.rMin * 0.5;
 }
 
@@ -239,11 +239,11 @@ export function sandCanRest(w: SandWorld, x: number, g: number, z: number): bool
  * 掘った範囲（min〜max。dig.editBox）のまわりの通常の砂山のうち、支えを失ったものを落ちる先へ移す（いまの編集の中で行う：
  * 呼ぶ側の測る処理が、掘った量と崩れて移った量をまとめて測る）。返り値 = 落とした数。onFall(落ちた先の中心, 半径)
  */
-export function collapseLoose(w: SandWorld, min: readonly number[], max: readonly number[], onFall?: (c: V3, r: number) => void): number {
+export function collapseLoose(w: SandWorld, min: readonly number[], max: readonly number[], onFall?: (c: V3, r: number) => void, flow = sandFlowRef.cur): number {
   if (!SAND_PHYS.collapse) return 0;
   // 時間をかけて流れる（SandFlow）：まわりの通常の砂山を「動くかもしれない」に入れるだけ（落ちる・流れるのは次のフレームから）
-  if (sandFlowOn()) {
-    sandFlowRef.cur!.activateBox(min, max);
+  if (flow && sandFlowOn(flow)) {
+    flow.activateBox(min, max);
     return 0;
   }
   const D = w.dig, m = 0.35;
@@ -269,7 +269,7 @@ export function collapseLoose(w: SandWorld, min: readonly number[], max: readonl
     const nc: V3 = [fall[0], fall[1] - p.r * FILL.sink, fall[2]];
     // 落ちた先が打ち切り（ガラスの面の外・管の区画・発見物・底）に近い・ほとんど動かない：そのまま
     if (D.fillClip(nc[0], nc[1], nc[2]) > -FILL.rMin * 0.5 || Math.hypot(nc[0] - c[0], nc[1] - c[1], nc[2] - c[2]) < 0.05) continue;
-    if (nc[0] < TANK.minX || nc[0] > TANK.maxX || nc[2] < TANK.minZ || nc[2] > TANK.maxZ || D.prims.length >= DIG.maxPrims) continue;
+    if (nc[0] < D.tank.minX || nc[0] > D.tank.maxX || nc[2] < D.tank.minZ || nc[2] > D.tank.maxZ || D.prims.length >= DIG.maxPrims) continue;
     D.moveLoose(id, [nc[0] - c[0], nc[1] - c[1], nc[2] - c[2]]);
     n++;
     SAND_STATS.collapses++;
@@ -291,8 +291,8 @@ export function keepOutMaxR(keep: readonly { x: number; y: number; z: number; r:
 /** 時間をかけて流れる処理（main が作る）。無ければ PR #48 の方式 */
 export const sandFlowRef: { cur: SandFlow | null } = { cur: null };
 
-export function sandFlowOn(): boolean {
-  return !!sandFlowRef.cur && SAND_PHYS.flow >= 0.5;
+export function sandFlowOn(flow = sandFlowRef.cur): boolean {
+  return !!flow && SAND_PHYS.flow >= 0.5;
 }
 
 /** 宙を落ちている砂のかたまり（見た目は粒の列：AquaSiltFx）。 */
@@ -321,6 +321,7 @@ export class SandFlow {
   get pool(): number { return this.world.looseSandRemainder; }
   set pool(v: number) { this.world.looseSandRemainder = v; }
   private readonly arrivals: SandPacket[] = [];
+  private readonly emitStir: typeof stir;
   private readonly moved = new Map<number, number>();
   private t = 0;
   private idleT = 0;
@@ -328,7 +329,9 @@ export class SandFlow {
   private slumpT = 0;
   private restored = 0;
 
-  constructor(private readonly world: AquariumWorld, private readonly onChange: () => void, private readonly keepOut: () => Keep = () => []) {}
+  constructor(private readonly world: AquariumWorld, private readonly onChange: () => void, private readonly keepOut: () => Keep = () => [], emitStir: typeof stir = stir) {
+    this.emitStir = emitStir;
+  }
 
   /** 落下・滑走中、着地待ち、計量差を通算して保存する。 */
   get owed(): number {
@@ -386,7 +389,7 @@ export class SandFlow {
       const top = w.sandSurfaceBelow(tx, y + r + 0.1, tz);
       this.launch([tx, Math.max(y, top) + 0.12, tz], [vx * 0.35, 0.28, vz * 0.35], -v, r);
       this.activateBox([x - r, y - r, z - r], [x + r, y + r, z + r]);
-      stir('objectDrag', x, y, z, Math.min(1.4, pr.mass * speed * 0.15), { dir: [vx, 0.3, vz], terrain: true });
+      this.emitStir('objectDrag', x, y, z, Math.min(1.4, pr.mass * speed * 0.15), { dir: [vx, 0.3, vz], terrain: true });
       this.onChange();
     });
   }
@@ -476,18 +479,18 @@ export class SandFlow {
         }
         continue;
       }
-      const under = p.y < TANK.waterY;
+      const under = p.y < this.world.dig.tank.waterY;
       const g = under ? T.gWater : T.gAir, k = under ? T.dragW : 0.05;
       p.vy += (-g - k * p.vy) * dt;
       if (under) {
-        currentAt(p.x, p.y, p.z, f);
+        w.currents.currentAt(p.x, p.y, p.z, f);
         const kk = 1 - Math.exp(-dt * k);
         p.vx += (f[0] * T.current - p.vx) * kk;
         p.vz += (f[2] * T.current - p.vz) * kk;
       }
       let nx = p.x + p.vx * dt, nz = p.z + p.vz * dt;
       const ny = p.y + p.vy * dt;
-      if (nx < TANK.minX + 0.04 || nx > TANK.maxX - 0.04 || nz < TANK.minZ + 0.04 || nz > TANK.maxZ - 0.04 ||
+      if (nx < this.world.dig.tank.minX + 0.04 || nx > this.world.dig.tank.maxX - 0.04 || nz < this.world.dig.tank.minZ + 0.04 || nz > this.world.dig.tank.maxZ - 0.04 ||
           (w.sandContact(nx, p.y, nz) < -0.015 && w.sandContact(p.x, p.y, p.z) >= -0.015)) {
         nx = p.x;
         nz = p.z;
@@ -497,7 +500,7 @@ export class SandFlow {
       p.x = nx;
       p.z = nz;
       p.y = Number.isFinite(gnd) ? gnd : ny;
-      if (Number.isFinite(gnd) || ny < TANK.floorY + 0.25) {
+      if (Number.isFinite(gnd) || ny < this.world.dig.tank.floorY + 0.25) {
         this.packets.splice(i, 1);
         this.arrivals.push(p);
       }
@@ -573,7 +576,7 @@ export class SandFlow {
       }
       const half: V3 = [(p.b[0] - p.a[0]) / 2, 0, (p.b[2] - p.a[2]) / 2];
       const pushAt = (x: number, g: number, z: number, out: number[]) => {
-        currentAt(x, g + r * 0.5, z, out);
+        w.currents.currentAt(x, g + r * 0.5, z, out);
         out[3] = Math.max(0, (Math.hypot(out[0], out[2]) * T.current - 0.35) / 0.8);
       };
       const path = supported ? D.withHidden(id, () => {
@@ -590,7 +593,7 @@ export class SandFlow {
       const at: V3 = path?.[0] ?? [c[0], c[1] + r * FILL.sink, c[2]];
       if (buried && body) {
         // 押し出された砂は、物の上面の外から既存の流れに戻す。
-        const roof = Math.min(TANK.topY, at[1] + 4);
+        const roof = Math.min(this.world.dig.tank.topY, at[1] + 4);
         while (at[1] < roof && body.call(w.dyn, ...at, undefined, true) < 0.045) at[1] += 0.12;
       }
       const [x, y, z] = at;
@@ -611,7 +614,7 @@ export class SandFlow {
         SAND_STATS.falls++;
         SAND_STATS.collapses++;
       }
-      stir(path ? 'slide' : 'collapse', x, y, z, path ? 0.35 : 0.7, { dir: [vx, -0.5, vz], terrain: true });
+      this.emitStir(path ? 'slide' : 'collapse', x, y, z, path ? 0.35 : 0.7, { dir: [vx, -0.5, vz], terrain: true });
     }
     if (!started.length) {
       D.endEdit();
@@ -638,7 +641,7 @@ export class SandFlow {
       const q = path[p.pi!];
       if (!q) return true;
       const dx = q[0] - p.x, dz = q[2] - p.z, h = Math.hypot(dx, dz);
-      const under = p.y < TANK.waterY;
+      const under = p.y < this.world.dig.tank.waterY;
       if (p.y > q[1] + 0.06 + h * 0.6) {
         // 落ちる（横へは少しだけ寄る）
         const g = under ? T.gWater : T.gAir, kd = under ? T.dragW : 0.05;
@@ -681,7 +684,7 @@ export class SandFlow {
     if (!p) return false;
     const w = this.world, D = w.dig;
     const g = w.sandTop(p.x, p.y + 0.08, p.z, p.y - 0.16);
-    if (!Number.isFinite(g) && p.y > TANK.floorY + 0.25) {
+    if (!Number.isFinite(g) && p.y > this.world.dig.tank.floorY + 0.25) {
       if (this.packets.length >= MAX_PACKETS) this.arrivals.push(p);
       else {
         p.path = undefined;
@@ -759,7 +762,7 @@ export class SandFlow {
       }
     });
     SAND_STATS.landed++;
-    stir('sandLand', x, g + 0.03, z, 0.35 + Math.min(0.6, r), { dir: [p.vx, p.vy, p.vz], terrain: true });
+    this.emitStir('sandLand', x, g + 0.03, z, 0.35 + Math.min(0.6, r), { dir: [p.vx, p.vy, p.vz], terrain: true });
     return true;
   }
 
@@ -780,7 +783,7 @@ export class SandFlow {
    */
   slump(c: readonly number[], r: number): number {
     const T = SAND_PHYS, w = this.world, D = w.dig;
-    if (!sandFlowOn() || T.baseCrumble <= 0.01 || this.slumpT > 0 || D.prims.length > DIG.maxPrims - 100) return 0;
+    if (!sandFlowOn(this) || T.baseCrumble <= 0.01 || this.slumpT > 0 || D.prims.length > DIG.maxPrims - 100) return 0;
     if (Math.random() > 0.35 + T.baseCrumble) return 0;
     // 上が開いている穴だけ（トンネル・巣穴の天井は崩さない）
     const top = w.sandSurfaceBelow(c[0], c[1] + r + 1.4, c[2]);
@@ -814,7 +817,7 @@ export class SandFlow {
     this.activateBox([best.ix - 0.5, ig - 1, best.iz - 0.5], [best.ix + 0.5, best.g + 0.5, best.iz + 0.5], 0.1);
     this.slumpT = 0.45;
     SAND_STATS.slumps++;
-    stir('collapse', best.x, best.g, best.z, 0.7, { dir: [best.ix - best.x, -0.5, best.iz - best.z], terrain: true });
+    this.emitStir('collapse', best.x, best.g, best.z, 0.7, { dir: [best.ix - best.x, -0.5, best.iz - best.z], terrain: true });
     return 1;
   }
 
