@@ -1,16 +1,17 @@
 import { clamp, lerp, smoothstep } from '../core/math';
 import { HOME_BOUNDS } from './ApartmentField';
 import { METRE, PAINT } from './ApartmentPlan';
-import { clawGrip, EQUIP_LIGHT_ORIGIN, EQUIP_TUNE, LIGHT_EMIT_INSET, LIGHT_EMIT_Z, SwitchRocker } from './AquaEquip';
-import { clawSpring, type GrabCreature } from './AquaGrab';
+import { clawGrip, EQUIP_TUNE, lightEmitterFace, SwitchRocker } from './AquaEquip';
+import { clawSpring, type GrabCreature, type Prop } from './AquaGrab';
 import { boxCenter, mapPoint, type V3 } from './AquaField';
-import type { LightGrid } from './AquariumBuild';
-import { LOOK, LOOK_DEF } from './AquaLook';
+import { bodyPose } from './AquaFieldBodies';
+import { LOOK } from './AquaLook';
 import type { AquariumWorld } from './AquariumWorld';
 import { LAMP_DIR, TANK } from './aquaConst';
 
 export const LIGHT_TUNE = {
   ambient: .19, ambientColor: 0xe8f1ff, ambientRange: 10,
+  tankAngle: 120, tankDecay: 1.5,
   tankDiffuse: .42, tankBounce: 1.16,
   roomPower: 1.22, roomColor: 0xfff2e1, roomRange: 4.2,
   windowPower: .28, windowColor: 0x91b7ed, windowRange: 2.5,
@@ -30,7 +31,10 @@ type RoomSource = { id: string; name: string; p: V3; normal: V3; face: V3[]; ext
 export type LightSource = { p: V3; normal: V3; radius: number; power: number; color: number; kind: 'room' | 'window' | 'tank' };
 export type LitShaft = { dir: V3; length: number; gain: number };
 type Influence = { indices: Uint32Array; strengths: Float32Array };
-type Reflection = { p: V3; normal: V3; spread: number; gain: number; rise: number };
+type Reflection = { p: V3; normal: V3; spread: number; gain: number };
+type TankRay = { p: V3; dir: V3; distance: number; spread: number; face: number; cone: number };
+const BAKE_BUDGET_MS = 3;
+const RAY_CACHE_CELL = 2;
 const CELL = METRE * .20;
 export const AMBIENT_CENTRE: V3 = [
   (HOME_BOUNDS.minX + HOME_BOUNDS.maxX)*.5,
@@ -53,8 +57,13 @@ function unit(x: number, y: number, z: number): V3 {
 }
 
 export function tankEmitter() {
-  const E = EQUIP_TUNE, w = E.lightW*.5 - LIGHT_EMIT_INSET;
-  return { x0: E.lightX-w, x1: E.lightX+w, y: E.lightY, z0: LIGHT_EMIT_Z.z0, z1: LIGHT_EMIT_Z.z1, range: E.lightRange };
+  const { min, max } = lightEmitterFace();
+  return { x0: min[0], x1: max[0], y: min[1], z0: min[2], z1: max[2], range: EQUIP_TUNE.lightRange };
+}
+
+export function tankCone(): [number, number] {
+  const half = LIGHT_TUNE.tankAngle * Math.PI / 360;
+  return [Math.cos(half), Math.cos(half * .65)];
 }
 
 function falloff(distanceSq: number, range: number) {
@@ -115,7 +124,6 @@ export class AquaLighting {
   readonly windows: { p: V3; normal: V3 }[] = [];
   tankDir: V3 = [...LAMP_DIR];
   tankTint: V3 = [1,1,1];
-  usesBakedShade = true;
   private tankLuma = 1;
   private ambientLuma = 1;
   private readonly on = new Set<string>();
@@ -123,6 +131,14 @@ export class AquaLighting {
   private readonly mix: Float32Array;
   private key = '';
   private tankKey = '';
+  private tankBake: Generator<void> | null = null;
+  private readonly tankBuffer: Uint8Array;
+  readonly tankDetailSize = TANK_DETAIL_SIZE;
+  readonly tankDetailMin: V3 = [0,0,0];
+  readonly tankDetail = new Uint8Array(TANK_DETAIL_SIZE[0]*TANK_DETAIL_SIZE[1]*TANK_DETAIL_SIZE[2]*2);
+  private readonly detailBuffer = new Uint8Array(this.tankDetail.length);
+  private occluders: readonly Prop[] = [];
+  private occluderPoses: ReturnType<typeof bodyPose>[] = [];
   readonly min: V3;
   readonly size: V3;
   readonly data: Uint8Array;
@@ -131,7 +147,9 @@ export class AquaLighting {
   tankRevision = 0;
   bakeMs = 0;
 
-  constructor(private readonly world: AquariumWorld, private readonly shade: LightGrid) {
+  get tankUpdating() { return this.tankBake !== null; }
+
+  constructor(private readonly world: AquariumWorld) {
     const apt = world.stand.apartment;
     for (const shape of apt.shapes) {
       const { lighting, matrix } = shape;
@@ -174,6 +192,7 @@ export class AquaLighting {
     const cells = this.size[0] * this.size[1] * this.size[2];
     this.data = new Uint8Array(cells * 4);
     this.scatter = new Uint8Array(cells * 2);
+    this.tankBuffer = new Uint8Array(cells * 2);
     this.mix = new Float32Array(cells * 3);
   }
 
@@ -237,24 +256,14 @@ export class AquaLighting {
   /** 照明の状態や調整が変わった時にだけ RGB を合成する。遮蔽は位置と範囲が変わるまで再使用。 */
   refresh() {
     const T = LIGHT_TUNE, E = EQUIP_TUNE;
-    const tankKey = [E.lightX,E.lightY,E.lightW,E.lightRange,LOOK.sunAz,LOOK.sunEl,LOOK.atten].join(',');
-    const key = [tankKey,E.lightColor,T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,T.ambientColor,...this.on].join(',');
+    this.refreshTank();
+    const key = [E.lightColor,T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,T.ambientColor,...this.on].join(',');
     if (key === this.key) return;
     this.key = key;
     this.tankTint = rgb(E.lightColor);
     this.tankLuma = luma(this.tankTint);
     this.ambientLuma = luma(rgb(T.ambientColor));
     const t = performance.now();
-    if (tankKey !== this.tankKey) {
-      this.tankKey = tankKey;
-      const az = LOOK.sunAz * Math.PI / 180, el = LOOK.sunEl * Math.PI / 180;
-      const originalDirection = LOOK.sunAz === LOOK_DEF.sunAz && LOOK.sunEl === LOOK_DEF.sunEl;
-      this.tankDir = originalDirection ? [...LAMP_DIR] : [Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)];
-      const origin = EQUIP_LIGHT_ORIGIN;
-      this.usesBakedShade = originalDirection && E.lightX === origin.lightX && E.lightY === origin.lightY && E.lightW === origin.lightW;
-      this.bakeTank();
-      this.tankRevision++;
-    }
     this.mix.fill(0);
     for (const [id, s] of this.sources()) {
       if (s.kind === 'tank') continue;
@@ -284,7 +293,7 @@ export class AquaLighting {
   }
 
   sources(): [string, LightSource][] {
-    const T = LIGHT_TUNE, E = EQUIP_TUNE;
+    const T = LIGHT_TUNE, E = EQUIP_TUNE, panel = tankEmitter();
     return [
       ...this.lamps.map((l): [string, LightSource] => [l.id, {
         p: l.p, normal: l.normal, radius: T.roomRange*METRE + l.extent,
@@ -293,139 +302,222 @@ export class AquaLighting {
       ...this.windows.map((w, i): [string, LightSource] => ['window'+i, {
         ...w, radius: T.windowRange*METRE, power: T.windowPower, color: T.windowColor, kind: 'window',
       }]),
-      ['tank', { p: [E.lightX, E.lightY, (LIGHT_EMIT_Z.z0 + LIGHT_EMIT_Z.z1)*.5], normal: this.tankDir.map(v => -v) as V3,
+      ['tank', { p: [E.lightX, panel.y, (panel.z0 + panel.z1)*.5], normal: this.tankDir.map(v => -v) as V3,
         radius: E.lightRange, power: this.tankPower, color: E.lightColor, kind: 'tank' }],
     ];
   }
 
   get tankPower() { return this.world.stand.power.lampK * EQUIP_TUNE.lightPower; }
 
-  private tankSpread(x: number, y: number, z: number) {
-    const { x0,x1,y:sy,z0,z1,range } = tankEmitter();
-    const dx = Math.max(0, x0-x, x-x1), dz = Math.max(0, z0-z, z-z1);
-    return falloff(dx*dx + (y-sy)**2 + dz*dz, range);
+  watchTankOccluders(bodies: readonly Prop[]) {
+    this.occluders = bodies;
   }
 
-  private insideTank(x: number,y: number,z: number) {
-    return this.world.insideTank(x,z) && y >= TANK.floorY-.05 && y <= TANK.topY+.5;
-  }
-
-  private tankRay(x: number,y: number,z: number) {
-    const { x0,x1,y:sy,z0,z1 } = tankEmitter(), up = this.tankDir;
-    const dy = Math.max(0, sy-y);
-    const sx = clamp(x+dy*up[0]/up[1], x0,x1);
-    const sz = clamp(z+dy*up[2]/up[1], z0,z1);
-    const distance = Math.hypot(sx-x, dy, sz-z);
-    if (distance < .01) return { dir: up, weight: 1, distance, p: [sx,sy,sz] as V3 };
-    const dir = unit(sx-x, dy, sz-z);
-    const weight = .28 + .72 * clamp(dir[0]*up[0] + dir[1]*up[1] + dir[2]*up[2], 0, 1)**3;
-    return { dir, weight, distance, p: [sx,sy,sz] as V3 };
-  }
-
-  private march(x: number, y: number, z: number, dir: V3, end: number, contact = false) {
-    let s = .06;
-    for (let i = 0; i < 100 && s < end; i++) {
-      const px = x+dir[0]*s, py = y+dir[1]*s, pz = z+dir[2]*s;
-      const d = contact ? this.world.contactSolid(px,py,pz) : this.world.solid(px,py,pz);
-      if (d < .025) break;
-      s += clamp(d*.8, .045, 1.5);
+  private refreshTank() {
+    const E = EQUIP_TUNE;
+    const key = [E.lightX,E.lightY,E.lightW,E.lightRange,LOOK.sunAz,LOOK.sunEl,LOOK.atten,
+      LIGHT_TUNE.tankAngle,LIGHT_TUNE.tankDecay].join(',');
+    const moved = !this.tankBake && this.occluders.some((body, i) => {
+      const last = this.occluderPoses[i];
+      // 格子より小さな動きも、前回の更新を始めた位置からの差として積算する。
+      return !last || Math.hypot(body.p[0]-last.p[0],body.p[1]-last.p[1],body.p[2]-last.p[2]) > CELL*.06 ||
+        Math.abs(body.q.reduce((dot, v, k) => dot+v*last.q[k], 0)) < .9998;
+    });
+    if (key !== this.tankKey || moved) {
+      this.tankKey = key;
+      this.occluderPoses = this.occluders.map(bodyPose);
+      const az = LOOK.sunAz * Math.PI / 180, el = LOOK.sunEl * Math.PI / 180;
+      this.tankDir = [Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)];
+      this.tankBake = this.bakeTank();
     }
-    return Math.min(end, s);
-  }
-
-  private tankVisibility(x: number,y: number,z: number) {
-    if (!this.insideTank(x,y,z)) {
-      const ray = this.tankRay(x,y,z);
-      return ray.weight * (ray.distance < .01 ? 1 : this.visible(ray.p,x,y,z,ray.distance));
-    }
-    // 器具を動かしたときだけ、水槽内の遮蔽を新しい拡散板へ引き直す。
-    if (this.usesBakedShade) return this.shade.sample(x,y,z) * this.tankRay(x,y,z).weight;
-    const d = this.world.solid(x,y,z);
-    if (d < .15) {
-      const n = this.world.solidNormal(x,y,z);
-      x += n[0]*(.15-d); y += n[1]*(.15-d); z += n[2]*(.15-d);
-    }
-    const ray = this.tankRay(x,y,z);
-    const end = ray.distance-.12;
-    return this.march(x,y,z,ray.dir,end) < end-.01 ? ray.weight*.08 : ray.weight;
-  }
-
-  private reflections(): Reflection[] {
-    const { x0,x1,y,z0,z1,range } = tankEmitter(), down = this.tankDir;
-    const cx = (x0+x1)*.5, cz = (z0+z1)*.5;
-    const point = (height: number, z: number): V3 => [
-      clamp(cx-(y-height)*down[0]/down[1], TANK.minX+.5,TANK.maxX-.5),
-      height, clamp(z-(y-height)*down[2]/down[1], TANK.minZ+.5,TANK.maxZ-.5),
-    ];
-    const candidates: Reflection[] = [];
-    for (const z of [lerp(z0,z1,.2), lerp(z0,z1,.8)]) {
-      const surface = point(TANK.waterY+.1,z);
-      candidates.push({ p: surface, normal: [0,1,0], spread: 12, gain: .40, rise: .5 });
-      const bed = point(TANK.floorY+.5,z);
-      bed[1] = Math.min(TANK.waterY-.5, this.world.groundAt(bed[0], bed[2])+.3);
-      candidates.push({ p: bed, normal: [0,1,0], spread: 10, gain: .72, rise: .25 });
-    }
-    const wallY = (y+TANK.waterY)*.5;
-    for (const [z, sign] of [[TANK.minZ+.25,1], [TANK.maxZ-.25,-1]]) {
-      const wall = point(wallY,z);
-      wall[2] = z;
-      candidates.push({ p: wall, normal: [0,0,sign], spread: 10, gain: .26, rise: .6 });
-    }
-    return candidates.map(s => ({ ...s, spread: Math.min(s.spread, range), gain: s.gain *
-      this.tankSpread(...s.p) * this.tankVisibility(...s.p) * Math.exp(-Math.max(0,TANK.waterY-s.p[1])*LOOK.atten) }));
-  }
-
-  /** R は拡散板からの広がり、G は水面・底床・ガラス面からの一次反射。色・電源は描画と照度照会で掛ける。 */
-  private bakeTank() {
-    const { x0,x1,y:sy,z0,z1,range } = tankEmitter();
-    const [nx,ny,nz] = this.size, [mx,my,mz] = this.min;
-    const reflectors = this.reflections();
-    this.scatter.fill(0);
-    for (let i = 3; i < this.data.length; i += 4) this.data[i] = 0;
-    const start = (p: number, m: number) => Math.max(0,Math.ceil((p-range-m)/CELL));
-    const end = (p: number, m: number, n: number) => Math.min(n-1,Math.floor((p+range-m)/CELL));
-    const imax = end(x1,mx,nx), jmax = end(sy,my,ny), kmax = end(z1,mz,nz);
-    for (let k = start(z0,mz); k <= kmax; k++) for (let j = start(sy,my); j <= jmax; j++) for (let i = start(x0,mx); i <= imax; i++) {
-      const x = mx+i*CELL, y = my+j*CELL, z = mz+k*CELL;
-      const sx = clamp(x,x0,x1), sz = clamp(z,z0,z1), dy = y-sy;
-      const d = Math.hypot(x-sx,dy,z-sz);
-      if (d >= range) continue;
-      const cell = (k*ny+j)*nx+i, inside = this.insideTank(x,y,z);
-      // 格子間を補間するため拡散板の直上にも直射の遮蔽値を入れる。直射の上端は描画と照度照会で切る。
-      const visibility = dy <= CELL ? this.tankVisibility(x,Math.min(y,sy-.01),z) : 0;
-      this.data[cell*4+3] = Math.round(visibility*255);
-      const visible = inside ? .55+.45*visibility : d < .01 ? 1 : this.visible([sx,sy,sz],x,y,z,d);
-      const water = inside ? Math.exp(-Math.max(0,TANK.waterY-y)*LOOK.atten*.65) : 1;
-      const diffuse = visible * water * (inside ? 1 : dy > 0 ? .38 : .52);
-      let indirect = 0;
-      for (const s of reflectors) {
-        const dx = x-s.p[0], ry = y-s.p[1], dz = z-s.p[2];
-        // 広い面を少数の代表点で近似する。上下で急に切らず、底板より下への漏れを抑える。
-        const distanceSq = dx*dx + (ry*s.rise)**2 + dz*dz;
-        if (distanceSq >= s.spread**2 || y < TANK.floorY-CELL) continue;
-        const cosine = (dx*s.normal[0]+ry*s.normal[1]+dz*s.normal[2])/Math.max(.1,Math.hypot(dx,ry,dz));
-        const bounce = falloff(distanceSq,s.spread) * (.22+.78*clamp(cosine,0,1));
-        if (bounce < .01) continue;
-        const distance = Math.hypot(dx,ry,dz);
-        const clear = inside || distance < .01 ? 1 : this.visible(s.p,x,y,z,distance);
-        indirect += s.gain * bounce * clear;
+    if (!this.tankBake) return;
+    const start = performance.now();
+    do {
+      if (this.tankBake.next().done) {
+        this.tankBake = null;
+        for (let i = 0; i < this.scatter.length/2; i++) {
+          this.data[i*4+3] = this.tankBuffer[i*2];
+        }
+        this.scatter.set(this.tankBuffer);
+        this.tankRevision++;
+        break;
       }
-      this.scatter[cell*2] = Math.round(diffuse*255);
-      this.scatter[cell*2+1] = Math.round(Math.min(1,indirect*water)*255);
+    } while (performance.now()-start < BAKE_BUDGET_MS);
+    this.bakeMs = performance.now()-start;
+  }
+
+  private tankRay(x: number,y: number,z: number, emitter = tankEmitter(), cone = tankCone()): TankRay {
+    const { x0,x1,y:sy,z0,z1,range } = emitter, up = this.tankDir;
+    const dy = sy-y;
+    const sx = clamp(x+dy*up[0]/up[1], x0,x1), sz = clamp(z+dy*up[2]/up[1], z0,z1);
+    const distance = Math.hypot(sx-x, dy, sz-z);
+    const dir: V3 = distance < .0001 ? [0,0,0] : [(sx-x)/distance,dy/distance,(sz-z)/distance];
+    const face = smoothstep(0,.45,dir[1]);
+    return { dir, distance, p: [sx,sy-.025,sz], spread: Math.max(0,1-(distance/range)**2)**LIGHT_TUNE.tankDecay,
+      face, cone: smoothstep(cone[0],cone[1],dir[0]*up[0]+dir[1]*up[1]+dir[2]*up[2]) };
+  }
+
+  private readonly occluderDistance = (x: number,y: number,z: number) => this.world.lightSolid(x,y,z);
+
+  private clearTankPath(from: V3, to: V3, solid = this.occluderDistance) {
+    const dx = to[0]-from[0], dy = to[1]-from[1], dz = to[2]-from[2];
+    const distance = Math.hypot(dx,dy,dz);
+    if (distance <= .18) return true;
+    const dir: V3 = [dx/distance,dy/distance,dz/distance];
+    if (this.world.stand.apartment.blocksLight(from,...dir,distance-.12)) return false;
+    // Trace backwards, so a cell inside a rock stops immediately and the emitter
+    // housing cannot slow down the beginning of every ray.
+    const end = distance-.12;
+    return this.march(to,[-dir[0],-dir[1],-dir[2]],end,solid) >= end;
+  }
+
+  private march(p: V3, dir: V3, end: number, solid: (x: number,y: number,z: number) => number) {
+    let s = .06;
+    for (let i = 0; i < 160 && s < end; i++) {
+      const d = solid(p[0]+dir[0]*s,p[1]+dir[1]*s,p[2]+dir[2]*s);
+      if (d < .015) break;
+      s += clamp(d*.8,.035,2);
+    }
+    return Math.min(end,s);
+  }
+
+  private waterTransmission(x: number,y: number,z: number) {
+    return this.world.insideTank(x,z) && y >= TANK.floorY-.05
+      ? Math.exp(-Math.max(0,TANK.waterY-y)*LOOK.atten) : 1;
+  }
+
+  private reflections(emitter: ReturnType<typeof tankEmitter>, cone: [number, number]): Reflection[] {
+    const { x0,x1,y,z0,z1,range } = emitter, up = this.tankDir;
+    const cx = (x0+x1)*.5;
+    const project = (height: number, z: number): V3 =>
+      [cx-(y-height)*up[0]/up[1],height,z-(y-height)*up[2]/up[1]];
+    const candidates: Reflection[] = [];
+    for (const z of [lerp(z0,z1,.25),lerp(z0,z1,.75)]) {
+      const surface = project(TANK.waterY+.04,z);
+      const bed = project(TANK.floorY+.5,z);
+      if (this.world.insideTank(surface[0],surface[2],.25)) {
+        candidates.push({ p: surface, normal: [0,1,0], spread: 13, gain: .42 });
+      }
+      if (this.world.insideTank(bed[0],bed[2],.25)) {
+        bed[1] = Math.min(TANK.waterY-.3,this.world.groundAt(bed[0],bed[2])+.23);
+        candidates.push({ p: bed, normal: [0,1,0], spread: 12, gain: .82 });
+      }
+    }
+    for (const [z, sign] of [[TANK.minZ+.24,1],[TANK.maxZ-.24,-1]]) {
+      if (cx > TANK.minX && cx < TANK.maxX) {
+        candidates.push({ p: [cx, (y+TANK.waterY)*.5, z], normal: [0,0,sign], spread: 12, gain: .23 });
+      }
+    }
+    return candidates.filter(s => {
+      const ray = this.tankRay(...s.p, emitter, cone);
+      const incidence = Math.max(0,s.normal[0]*ray.dir[0]+s.normal[1]*ray.dir[1]+s.normal[2]*ray.dir[2]);
+      s.spread = Math.min(s.spread,range-ray.distance);
+      s.gain *= ray.spread * ray.face * (.35+.65*ray.cone) * incidence * this.waterTransmission(...s.p);
+      return s.spread > .1 && s.gain > .003 && this.clearTankPath(ray.p,s.p);
+    });
+  }
+
+  /** 直射・拡散光の共有可視率と一次反射を格子に格納する。 */
+  private *bakeTank() {
+    const emitter = tankEmitter(), cone = tankCone();
+    const { x0,x1,y:sy,z0,z1,range } = emitter;
+    const reflectors = this.reflections(emitter,cone);
+    const solid = this.cachedOccluderDistance();
+    // 近くの影に必要な細かさは、発光面の周囲だけに使う。
+    // 左右約 2 wu の尖った岩は、部屋全体の 4.64 wu 格子だけでは拾えない。
+    const detailMin: V3 = [
+      Math.round((x0+x1)*.5)-Math.floor(TANK_DETAIL_SIZE[0]/2),
+      Math.round(sy)-8, Math.round((z0+z1)*.5)-Math.floor(TANK_DETAIL_SIZE[2]/2),
+    ];
+    yield* this.bakeTankGrid(emitter,reflectors,detailMin,TANK_DETAIL_SIZE,TANK_DETAIL_CELL,this.detailBuffer,solid);
+    this.tankDetail.set(this.detailBuffer);
+    for (let axis = 0; axis < 3; axis++) this.tankDetailMin[axis] = detailMin[axis];
+    this.tankRevision++;
+    // 周囲の影を先に表示してから、広域格子を残りのフレームで更新する。
+    yield;
+    yield* this.bakeTankGrid(emitter,reflectors,this.min,this.size,CELL,this.tankBuffer,solid);
+  }
+
+  private cachedOccluderDistance() {
+    const [mx,my,mz] = this.min;
+    const nx = Math.ceil(this.size[0]*CELL/RAY_CACHE_CELL), ny = Math.ceil(this.size[1]*CELL/RAY_CACHE_CELL);
+    const nz = Math.ceil(this.size[2]*CELL/RAY_CACHE_CELL);
+    const distances = new Map<number,number>();
+    return (x: number,y: number,z: number) => {
+      const i = Math.round((x-mx)/RAY_CACHE_CELL), j = Math.round((y-my)/RAY_CACHE_CELL), k = Math.round((z-mz)/RAY_CACHE_CELL);
+      if (i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz) {
+        const index = (k*ny+j)*nx+i;
+        let d = distances.get(index);
+        if (d === undefined) {
+          d = this.occluderDistance(mx+i*RAY_CACHE_CELL,my+j*RAY_CACHE_CELL,mz+k*RAY_CACHE_CELL);
+          distances.set(index,d);
+        }
+        // このセルのどこからでも固体から離れている場合だけ距離を再利用。
+        const lower = d-Math.sqrt(3)*RAY_CACHE_CELL*.5;
+        if (lower > .5) return lower;
+      }
+      return this.occluderDistance(x,y,z);
+    };
+  }
+
+  private *bakeTankGrid(emitter: ReturnType<typeof tankEmitter>, reflectors: Reflection[],
+    min: V3, size: V3, step: number, buffer: Uint8Array, solid: typeof this.occluderDistance) {
+    const { x0,x1,y:sy,z0,z1,range } = emitter;
+    const [nx,ny,nz] = size, [mx,my,mz] = min;
+    buffer.fill(0);
+    const start = (p: number, m: number) => Math.max(0,Math.ceil((p-range-step-m)/step));
+    const end = (p: number, m: number, n: number) => Math.min(n-1,Math.floor((p+range+step-m)/step));
+    const imin = start(x0,mx), imax = end(x1,mx,nx), jmax = end(sy,my,ny), kmax = end(z1,mz,nz);
+    const target: V3 = [0,0,0];
+    for (let k = start(z0,mz); k <= kmax; k++) for (let j = start(sy,my); j <= jmax; j++) {
+      const y = my+j*step, z = mz+k*step;
+      for (let i = imin; i <= imax; i++) {
+        const x = mx+i*step, dy = sy-y;
+        const nearest = Math.hypot(Math.max(0,x0-x,x-x1),dy,Math.max(0,z0-z,z-z1));
+        if (nearest > range+step) continue;
+        target[0] = x; target[1] = y; target[2] = z;
+        const p = ((k*ny+j)*nx+i)*2;
+        if (dy > -step) {
+          // The first row above the panel supplies visibility for interpolation below it.
+          const rayTarget: V3 = y < sy ? target : [x,sy-.08,z];
+          const height = sy-rayTarget[1], up = this.tankDir;
+          const origin: V3 = [
+            clamp(x+height*up[0]/up[1],x0,x1),sy-.025,clamp(z+height*up[2]/up[1],z0,z1),
+          ];
+          if (this.clearTankPath(origin,rayTarget,solid)) buffer[p] = 255;
+        }
+        let indirect = 0;
+        for (const s of reflectors) {
+          const dx = x-s.p[0], ry = y-s.p[1], dz = z-s.p[2];
+          const distanceSq = dx*dx + ry*ry + dz*dz;
+          if (distanceSq >= s.spread**2) continue;
+          const cosine = (dx*s.normal[0]+ry*s.normal[1]+dz*s.normal[2])/Math.max(.1,Math.sqrt(distanceSq));
+          const bounce = s.gain * falloff(distanceSq,s.spread) * clamp(cosine,0,1);
+          if (bounce > .002 && this.clearTankPath(s.p,target,solid)) indirect += bounce;
+        }
+        buffer[p+1] = Math.round(Math.min(1,indirect*this.waterTransmission(x,y,z))*255);
+        if ((i-imin)%4 === 0) yield;
+      }
+      yield;
     }
   }
 
-  /** Actual emitter-to-aperture path for the few visible beams. No tracing per pixel. */
+  /** 発光面から開口に届いた光だけを、少数の光の筋に使う。 */
   shaft(at: V3, maxLength: number, pipe = false): LitShaft | null {
-    if (this.tankPower <= .001 || this.tankLuma <= .001 || at[1] >= EQUIP_TUNE.lightY) return null;
-    const [x,y,z] = at, ray = this.tankRay(x,y,z);
-    const gain = this.tankSpread(x,y,z) * ray.weight;
-    const end = ray.distance - .12;
-    if (gain < .015 || this.march(x,y,z,ray.dir,end) < end-.01) return null;
-    const dir = ray.dir.map(v => -v) as V3;
-    const { range } = tankEmitter();
-    const length = this.march(x,y,z,dir,Math.min(maxLength,range-ray.distance),pipe);
+    if (this.tankPower <= .001 || this.tankLuma <= .001) return null;
+    const ray = this.tankRay(...at);
+    const gain = ray.spread * ray.face * ray.cone;
+    if (gain < .015 || !this.clearTankPath(ray.p,at)) return null;
+    const dir: V3 = [-ray.dir[0],-ray.dir[1],-ray.dir[2]];
+    const length = this.march(at,dir,Math.min(maxLength,EQUIP_TUNE.lightRange-ray.distance),
+      (x,y,z) => pipe ? this.world.contactSolid(x,y,z) : this.world.solid(x,y,z));
     return length > .27 ? { dir, length, gain } : null;
+  }
+
+  private interpolate(a: Uint8Array, cell: number, nx: number, ny: number, u: number, v: number, w: number, channel = 0) {
+    const p = cell*2+channel, r = nx*2, s = r*ny;
+    return lerp(lerp(lerp(a[p],a[p+2],u),lerp(a[p+r],a[p+r+2],u),v),
+      lerp(lerp(a[p+s],a[p+s+2],u),lerp(a[p+s+r],a[p+s+r+2],u),v),w)/255;
   }
 
   private texel(i: number): number {
@@ -443,18 +535,22 @@ export class AquaLighting {
     const i = 4*cell, row = 4*nx, slice = row*ny;
     let tank = 0;
     const power = this.tankPower * this.tankLuma;
-    const spread = power > 0 ? this.tankSpread(x,y,z) : 0;
-    if (spread > 0) {
-      const interpolate = (a: Uint8Array, channel: number, stride: number) => {
-        const p = cell*stride+channel, r = nx*stride, s = r*ny;
-        return lerp(lerp(lerp(a[p],a[p+stride],u),lerp(a[p+r],a[p+r+stride],u),v),
-          lerp(lerp(a[p+s],a[p+s+stride],u),lerp(a[p+s+r],a[p+s+r+stride],u),v),w)/255;
-      };
-      const inside = this.insideTank(x,y,z);
-      const water = inside ? Math.exp(-Math.max(0,TANK.waterY-y)*LOOK.atten) : 1;
-      const direct = y <= EQUIP_TUNE.lightY ? interpolate(this.data,3,4)*water*(inside ? 1 : .32) : 0;
-      tank = power*spread*(direct + LIGHT_TUNE.tankDiffuse*interpolate(this.scatter,0,2) +
-        LIGHT_TUNE.tankBounce*interpolate(this.scatter,1,2));
+    if (power > 0) {
+      let visibility = this.interpolate(this.scatter,cell,nx,ny,u,v,w);
+      let indirect = this.interpolate(this.scatter,cell,nx,ny,u,v,w,1);
+      const [dx,dy,dz] = this.tankDetailSize, [mx,my,mz] = this.tankDetailMin;
+      const tx = (x-mx)/TANK_DETAIL_CELL, ty = (y-my)/TANK_DETAIL_CELL, tz = (z-mz)/TANK_DETAIL_CELL;
+      const blend = clamp(Math.min(tx,ty,tz,dx-1-tx,dy-1-ty,dz-1-tz),0,1);
+      if (blend > 0 && this.tankRevision > 0) {
+        const ix = Math.floor(tx), iy = Math.floor(ty), iz = Math.floor(tz), detail = (iz*dy+iy)*dx+ix;
+        visibility = lerp(visibility,this.interpolate(this.tankDetail,detail,dx,dy,tx-ix,ty-iy,tz-iz),blend);
+        indirect = lerp(indirect,this.interpolate(this.tankDetail,detail,dx,dy,tx-ix,ty-iy,tz-iz,1),blend);
+      }
+      const ray = this.tankRay(x,y,z);
+      const inside = this.world.insideTank(x,z) && y >= TANK.floorY-.05 && y <= TANK.topY+.5;
+      const direct = ray.cone * (inside ? 1 : .32);
+      tank = power * (ray.spread * ray.face * this.waterTransmission(x,y,z) * visibility * (direct+LIGHT_TUNE.tankDiffuse) +
+        LIGHT_TUNE.tankBounce * indirect);
     }
     const room = lerp(lerp(lerp(this.texel(i),this.texel(i+4),u),lerp(this.texel(i+row),this.texel(i+row+4),u),v),
       lerp(lerp(this.texel(i+slice),this.texel(i+slice+4),u),lerp(this.texel(i+slice+row),this.texel(i+slice+row+4),u),v),w);
@@ -465,3 +561,5 @@ export class AquaLighting {
 }
 
 export const LIGHT_CELL = CELL;
+export const TANK_DETAIL_CELL = 1;
+const TANK_DETAIL_SIZE: V3 = [21,12,27];

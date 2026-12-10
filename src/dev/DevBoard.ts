@@ -15,6 +15,12 @@ import type { DevParams, ParamDef } from './DevParams';
 import { setDevMode } from './DevParams';
 import type { PerfMonitor, PerfRecord } from './PerfMonitor';
 
+interface TuneAction {
+  label: string;
+  isOn: () => boolean;
+  toggle: () => void;
+}
+
 export interface DevBoardOpts {
   /** 不具合報告に入れるゲームの状態 */
   state: () => Record<string, unknown>;
@@ -22,6 +28,7 @@ export interface DevBoardOpts {
   perfInfo: () => Record<string, string | number>;
   /** 選んだ調整分類に表示する参考値 */
   tuneNote?: (category: string) => string;
+  tuneActions?: (category: string) => readonly TuneAction[];
   /** 端末・設定の情報（記録・不具合報告） */
   meta: () => Record<string, unknown>;
   /** 最近のエラー（不具合報告） */
@@ -71,6 +78,7 @@ export class DevBoard {
           <input type="search" class="db-search" placeholder="名前で探す（全分類）">
           <div class="db-builtins"></div>
           <div class="db-tune-note db-meta" role="status"></div>
+          <div class="db-bar db-tune-actions"></div>
           <div class="db-list"></div>
           <div class="db-bar">
             <button type="button" data-a="undo">取り消し</button><button type="button" data-a="redo">やり直し</button>
@@ -164,6 +172,7 @@ export class DevBoard {
     const s = this.perf.summary(2);
     this.pill.textContent = `DEV ${s.fps.toFixed(0)}fps`;
     if (this.state !== 'open') return;
+    if (this.tab === 'tune') this.updateTuneActions();
     if (this.tab === 'perf') this.renderPerf();
     if (this.tab === 'rec') this.renderRecProgress();
     this.o.extraTabs?.find((t) => t.id === this.tab)?.tick?.();
@@ -335,10 +344,37 @@ export class DevBoard {
     if (note.textContent !== value) note.textContent = value;
   }
 
+  private tuneActions: { button: HTMLButtonElement; action: TuneAction }[] = [];
+
+  private updateTuneActions() {
+    for (const { button, action } of this.tuneActions) {
+      const on = action.isOn();
+      if (button.getAttribute('aria-pressed') === String(on)) continue;
+      button.setAttribute('aria-pressed',String(on));
+      button.classList.toggle('on',on);
+      button.textContent = action.label + (on ? '：点灯中' : '：消灯中');
+    }
+  }
+
   private renderTune() {
     const cats = this.P.categories();
     if (!cats.includes(this.cat)) this.cat = cats[0] ?? '';
     this.refreshTuneNote();
+    const controls = this.root.querySelector('.db-tune-actions')!;
+    controls.replaceChildren();
+    this.tuneActions = [];
+    for (const action of this.filter ? [] : this.o.tuneActions?.(this.cat) ?? []) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-label',action.label);
+      button.addEventListener('click', () => {
+        action.toggle();
+        this.updateTuneActions();
+      });
+      this.tuneActions.push({ button, action });
+      controls.appendChild(button);
+    }
+    this.updateTuneActions();
     const cw = this.root.querySelector('.db-cats')!;
     cw.innerHTML = '';
     for (const c of cats) {
@@ -353,6 +389,7 @@ export class DevBoard {
         this.filter = '';
         (this.root.querySelector('.db-search') as HTMLInputElement).value = '';
         this.renderTune();
+        this.tuneActions[0]?.button.scrollIntoView({ block: 'nearest' });
       });
       cw.appendChild(b);
     }

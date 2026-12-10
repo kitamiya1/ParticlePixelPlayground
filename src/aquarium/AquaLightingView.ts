@@ -54,8 +54,7 @@ export class AquaLightingView {
   private updateGuides() {
     const L = this.lighting;
     this.guides.visible = LIGHT_TUNE.showSources;
-    const spread = LIGHT_TUNE.tankDiffuse > 0 || LIGHT_TUNE.tankBounce > 0;
-    const key = `${L.revision}:${L.tankPower > .001}:${spread}`;
+    const key = `${L.revision}:${L.tankRevision}:${L.tankPower > .001}`;
     if (!this.guides.visible || key === this.guideKey) return;
     this.guideKey = key;
     const points: number[] = [], colors: number[] = [];
@@ -78,29 +77,23 @@ export class AquaLightingView {
         const { x0,x1,y,z0,z1,range } = tankEmitter();
         const corners = [[x1,z1],[x0,z1],[x0,z0],[x1,z0]];
         ringLines(corners.map(([x,z]) => new THREE.Vector3(x,y,z)));
-        // 照度と同じ、矩形の発光面から距離 range の境界。上側は拡散・間接光の上限。
-        for (const side of spread ? [-1,1] : [-1]) {
-          let previous: THREE.Vector3[] | undefined;
-          const gain = side > 0 ? .45 : 1;
-          for (const angle of [0,Math.PI/6,Math.PI/3,Math.PI/2]) {
-            const rad = Math.cos(angle)*range, height = y+side*Math.sin(angle)*range;
-            const ring = corners.flatMap(([x,z],corner) => Array.from({length:5},(_,i) => {
-              const a = (corner + i/4)*Math.PI/2;
-              return new THREE.Vector3(x+Math.cos(a)*rad,height,z+Math.sin(a)*rad);
-            }));
-            ringLines(ring,previous,gain);
-            previous = ring;
+        // 外側の照射角と距離上限を、発光面の四隅から表示する。
+        const half = LIGHT_TUNE.tankAngle * Math.PI / 360;
+        for (const [x,z] of corners) {
+          const origin = new THREE.Vector3(x,y,z);
+          const rim = Array.from({length:20},(_,i) => {
+            const a = i*Math.PI/10;
+            const dir = n.clone().multiplyScalar(Math.cos(half))
+              .addScaledVector(u,Math.sin(half)*Math.cos(a)).addScaledVector(v,Math.sin(half)*Math.sin(a));
+            return origin.clone().addScaledVector(dir,dir.y > 0 ? 0 : range);
+          });
+          for (let i=0; i<rim.length; i++) {
+            const next = rim[(i+1)%rim.length];
+            if (!rim[i].equals(origin) && !next.equals(origin)) line(rim[i],next,.45);
+            if (i%5 === 0) line(origin,rim[i],.45);
           }
         }
-        // 矢印は配光の向き。先端は丸みの付いた範囲の外周に置く。
-        let near = range, far = range/Math.abs(n.y);
-        for (let i = 0; i < 14; i++) {
-          const mid = (near+far)*.5, q = p.clone().addScaledVector(n,mid);
-          const d = Math.hypot(Math.max(0,x0-q.x,q.x-x1),q.y-y,Math.max(0,z0-q.z,q.z-z1));
-          if (d < range) near = mid;
-          else far = mid;
-        }
-        line(p,p.clone().addScaledVector(n,near));
+        line(p,p.clone().addScaledVector(n,range));
       } else {
         let previous: THREE.Vector3[] | undefined;
         for (const offset of [-LIGHT_CELL*.35, source.radius*.5, source.radius]) {

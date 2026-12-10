@@ -43,6 +43,11 @@
 #dev-board .db-seg { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
 #dev-board .db-seg button { padding: 2px 7px; min-height: 26px; }
 #dev-board .db-meta { color: #93a9a6; font-size: 11px; }
+#dev-board .db-tune-actions:empty { display: none; }
+#dev-board .db-tune-actions:not(:empty) { margin-bottom: 6px; }
+@media (pointer: coarse) {
+  #dev-board .db-tune-actions button { min-height: 44px; }
+}
 #dev-board .db-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; align-items: center; }
 #dev-board .db-presets select { flex: 1; min-width: 90px; min-height: 28px; }
 #dev-board .db-presets input { flex: 1; min-width: 90px; min-height: 26px; padding: 2px 5px; }

@@ -71,7 +71,14 @@ export const EQUIP_TUNE = {
 /** 照明の前後の端（後ろは棚の天板の手前の縁まで、前はガラスの上縁の少し先） */
 export const LIGHT_Z = { z0: RACK.z1 + 0.06, z1: TANK.maxZ + TANK.glass + 0.18 } as const;
 export const LIGHT_EMIT_Z = { z0: TANK.minZ + .2, z1: TANK.maxZ - .2 } as const;
-export const LIGHT_EMIT_INSET = .12;
+const LIGHT_EMIT_INSET = .12;
+
+/** LED の拡散板。発光メッシュと配光が同じ位置・寸法を使う。 */
+export function lightEmitterFace() {
+  const { lightX, lightY, lightW } = EQUIP_TUNE;
+  const w = Math.max(0,lightW*.5-LIGHT_EMIT_INSET), y = lightY-.004;
+  return { min: [lightX-w,y,LIGHT_EMIT_Z.z0] as V3, max: [lightX+w,y,LIGHT_EMIT_Z.z1] as V3 };
+}
 
 /** 旧フィールドの固有属性を、照明設定の標準値として読めるようにする。 */
 export function legacyTankLightDefaults(layout: FieldLayout): Record<string, number> {
