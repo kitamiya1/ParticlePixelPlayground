@@ -71,7 +71,7 @@ import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from '
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
-import { LOOK_CATS, registerLookTunables } from './AquaLook';
+import { LOOK_CATS, migrateLightingParams, registerLookTunables } from './AquaLook';
 import { DebugOverlay, DebugTools, registerDebugViews, type DebugCtx } from './AquaDebug';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { AquaLighting, LIGHT_TUNE } from './AquaLighting';
@@ -92,7 +92,7 @@ import { loadStop, runLoadCompare } from './AquaLoadCompare';
 import { SandFlow, sandFlowRef } from './AquaSand';
 import * as AquaStirMod from './AquaStir';
 import { stir, stirMotion } from './AquaStir';
-import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
+import { BAG, Equip, EQUIP_TUNE, legacyTankLightDefaults } from './AquaEquip';
 import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
@@ -195,7 +195,7 @@ async function boot() {
   const settings = gameSettings();
 
   const devOn = devModeFromUrl();
-  const dev = new DevParams('aquarium', { enabled: devOn });
+  const dev = new DevParams('aquarium', { enabled: devOn, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
@@ -2598,6 +2598,7 @@ async function boot() {
     },
   });
   // 見た目（ピクセル・後処理・ライティング・水中）の調整
+  dev.rebase(legacyTankLightDefaults(FIELD.layout));
   registerLookTunables(dev, settings);
   registerCompare(dev);
   // デバッグ表示（当たり判定・鋏の範囲・掘る範囲・IK・カニの状態・生き物の警戒）の入 / 切
@@ -2945,7 +2946,7 @@ async function boot() {
     dbgCtx.stopSave('設備のテスト操作');
   };
   const mountEquipTab = (el: HTMLElement) => {
-    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。調整値は「調整」の「設備・エサの袋」。スイッチは鋏で挟んで押す・引くと切り替わる（ここのボタンは確かめる用）。</p><pre class="db-growth"></pre><div class="db-bar db-qbtns"></div><div class="db-bar db-qtp"></div>`;
+    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。照明は「調整 → 照明」、スイッチの固さやポンプ・袋は「調整 → 設備・エサの袋」で変更できます。通常プレイではスイッチを鋏で挟んで押す・引くと切り替わります。</p><pre class="db-growth"></pre><div class="db-bar db-qbtns"></div><div class="db-bar db-qtp"></div>`;
     equipInfo = el.querySelector('.db-growth');
     const btn = (bar: Element, label: string, fn: () => void) => {
       const b = document.createElement('button');
@@ -3254,7 +3255,6 @@ async function boot() {
       }
       board?.setState('min');
     },
-    showLights: visible => roomLightsView.showSources(visible),
   }) : null;
   if (creative) Object.assign(debug, { creative });
   // フィールドの確認・編集（AquaFieldEditor。開発用設定ボードの「フィールド」の欄）
@@ -3420,7 +3420,6 @@ async function boot() {
       equip.updatePower(dtRaw);
       if (creative.mode === 'crab') rig.update(0, crab);
     }
-    lighting.ambientScale = settings.ambient / DEFAULT_SETTINGS.ambient;
     const dt = debug.freeze || creative?.mode ? 0 : Math.min(dtRaw, 0.05) * slow;
     time += dt;
     renderDt += dt;

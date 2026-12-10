@@ -180,7 +180,6 @@ export class CreativeBoard {
     stop(): void;
     go(point: V3, target?: V3): void;
     destinations: Destination[];
-    showLights(visible: boolean): void;
   }) {}
 
   mount(root: HTMLElement) {
@@ -189,7 +188,7 @@ export class CreativeBoard {
       <p class="db-note">開始すると、このページで通常プレイに戻ったあともセーブを保護します。保存を再開するにはページを開き直してください。</p>
       <div class="db-bar"><button data-crab>カニの自由飛行</button><button data-camera>フリーカメラ</button><button data-stop>この位置から通常プレイへ</button></div>
       <div class="db-bar"><label>速度 <input data-speed type="range" min="1" max="90" step="1"></label>
-        <label><input data-collision type="checkbox">カニの衝突</label><label><input data-lights type="checkbox">光源と照射範囲</label></div>
+        <label><input data-collision type="checkbox">カニの衝突</label></div>
       <div class="db-bar"><label>目的地 <select data-place></select></label><button data-go>移動</button></div>
       <div class="db-bar"><label>X <input data-x type="number" step="any"></label><label>Y <input data-y type="number" step="any"></label><label>Z <input data-z type="number" step="any"></label><button data-xyz>座標に移動</button></div>
       <pre class="db-growth" data-status></pre>
@@ -209,10 +208,9 @@ export class CreativeBoard {
       const p = ['x', 'y', 'z'].map(k => get<HTMLInputElement>(k).valueAsNumber) as V3;
       this.actions.go(p);
     });
-    const speed = get<HTMLInputElement>('speed'), collision = get<HTMLInputElement>('collision'), lights = get<HTMLInputElement>('lights');
+    const speed = get<HTMLInputElement>('speed'), collision = get<HTMLInputElement>('collision');
     speed.oninput = () => { this.mode.speed = speed.valueAsNumber; };
     collision.onchange = () => { this.mode.setCollision(collision.checked); };
-    lights.onchange = () => this.actions.showLights(lights.checked);
     this.tick();
   }
 

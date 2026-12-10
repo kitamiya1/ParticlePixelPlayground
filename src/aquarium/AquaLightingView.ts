@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { hex } from '../core/math';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { ROCKER } from './AquaEquip';
-import { LIGHT_TUNE, type AquaLighting, type LightRemote } from './AquaLighting';
+import { LIGHT_CELL, LIGHT_TUNE, tankEmitter, type AquaLighting, type LightRemote } from './AquaLighting';
 import { triGeometry, type AquariumRenderer } from './AquariumRenderer';
 import { frameBox } from './AquariumStandBuild';
-import { EQUIP_TUNE, LIGHT_EMIT_INSET, LIGHT_EMIT_Z } from './AquaEquip';
 
 export class AquaLightingView {
   private readonly switches: { id: string; lever: THREE.Group; locator: THREE.Mesh }[] = [];
@@ -52,11 +51,11 @@ export class AquaLightingView {
     host.scene.add(this.guides);
   }
 
-  showSources(visible: boolean) { this.guides.visible = visible; }
-
   private updateGuides() {
     const L = this.lighting;
-    const key = `${L.revision}:${L.tankPower > .001}`;
+    this.guides.visible = LIGHT_TUNE.showSources;
+    const spread = LIGHT_TUNE.tankDiffuse > 0 || LIGHT_TUNE.tankBounce > 0;
+    const key = `${L.revision}:${L.tankPower > .001}:${spread}`;
     if (!this.guides.visible || key === this.guideKey) return;
     this.guideKey = key;
     const points: number[] = [], colors: number[] = [];
@@ -64,29 +63,56 @@ export class AquaLightingView {
       const p = new THREE.Vector3(...source.p), n = new THREE.Vector3(...source.normal);
       const axis = new THREE.Vector3(Math.abs(n.y) > .9 ? 1 : 0, Math.abs(n.y) > .9 ? 0 : 1, 0);
       const u = axis.cross(n).normalize(), v = n.clone().cross(u);
-      const color = new THREE.Color(source.power > .001 ? source.color : 0x69727e);
-      const line = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const color = new THREE.Color(source.power > .001 && source.color !== 0 ? source.color : 0x69727e);
+      const line = (a: THREE.Vector3, b: THREE.Vector3, gain = 1) => {
         points.push(a.x,a.y,a.z,b.x,b.y,b.z);
-        colors.push(color.r,color.g,color.b,color.r,color.g,color.b);
+        colors.push(color.r*gain,color.g*gain,color.b*gain,color.r*gain,color.g*gain,color.b*gain);
       };
-      const tip = p.clone().addScaledVector(n, source.radius);
-      line(p, tip);
-      const ring = Array.from({ length: 20 }, (_, i) => {
-        const a = i*Math.PI/10;
-        return p.clone().addScaledVector(n, source.radius*.5)
-          .addScaledVector(u, Math.cos(a)*source.radius*Math.sqrt(.75))
-          .addScaledVector(v, Math.sin(a)*source.radius*Math.sqrt(.75));
-      });
-      for (let i = 0; i < ring.length; i++) {
-        line(ring[i], ring[(i+1)%ring.length]);
-        if (i%5 === 0) line(p, ring[i]);
-      }
+      const ringLines = (ring: THREE.Vector3[], previous?: THREE.Vector3[], gain = 1) => {
+        for (let i = 0; i < ring.length; i++) {
+          line(ring[i], ring[(i+1)%ring.length], gain);
+          if (previous && i%5 === 0) line(previous[i],ring[i],gain);
+        }
+      };
       if (source.kind === 'tank') {
-        const { lightX:x, lightY:y, lightW } = EQUIP_TUNE;
-        const w = lightW - LIGHT_EMIT_INSET*2;
-        const ends = [LIGHT_EMIT_Z.z0, LIGHT_EMIT_Z.z1];
-        for (const s of [-1, 1]) line(new THREE.Vector3(x+s*w/2,y,ends[0]), new THREE.Vector3(x+s*w/2,y,ends[1]));
-        for (const z of ends) line(new THREE.Vector3(x-w/2,y,z), new THREE.Vector3(x+w/2,y,z));
+        const { x0,x1,y,z0,z1,range } = tankEmitter();
+        const corners = [[x1,z1],[x0,z1],[x0,z0],[x1,z0]];
+        ringLines(corners.map(([x,z]) => new THREE.Vector3(x,y,z)));
+        // 照度と同じ、矩形の発光面から距離 range の境界。上側は拡散・間接光の上限。
+        for (const side of spread ? [-1,1] : [-1]) {
+          let previous: THREE.Vector3[] | undefined;
+          const gain = side > 0 ? .45 : 1;
+          for (const angle of [0,Math.PI/6,Math.PI/3,Math.PI/2]) {
+            const rad = Math.cos(angle)*range, height = y+side*Math.sin(angle)*range;
+            const ring = corners.flatMap(([x,z],corner) => Array.from({length:5},(_,i) => {
+              const a = (corner + i/4)*Math.PI/2;
+              return new THREE.Vector3(x+Math.cos(a)*rad,height,z+Math.sin(a)*rad);
+            }));
+            ringLines(ring,previous,gain);
+            previous = ring;
+          }
+        }
+        // 矢印は配光の向き。先端は丸みの付いた範囲の外周に置く。
+        let near = range, far = range/Math.abs(n.y);
+        for (let i = 0; i < 14; i++) {
+          const mid = (near+far)*.5, q = p.clone().addScaledVector(n,mid);
+          const d = Math.hypot(Math.max(0,x0-q.x,q.x-x1),q.y-y,Math.max(0,z0-q.z,q.z-z1));
+          if (d < range) near = mid;
+          else far = mid;
+        }
+        line(p,p.clone().addScaledVector(n,near));
+      } else {
+        let previous: THREE.Vector3[] | undefined;
+        for (const offset of [-LIGHT_CELL*.35, source.radius*.5, source.radius]) {
+          const ring = Array.from({length:20},(_,i) => {
+            const a = i*Math.PI/10, rad = Math.sqrt(source.radius**2-offset**2);
+            return p.clone().addScaledVector(n,offset)
+              .addScaledVector(u,Math.cos(a)*rad).addScaledVector(v,Math.sin(a)*rad);
+          });
+          ringLines(ring,previous);
+          previous = ring;
+        }
+        line(p,p.clone().addScaledVector(n,source.radius));
       }
     }
     this.guides.geometry.dispose();
