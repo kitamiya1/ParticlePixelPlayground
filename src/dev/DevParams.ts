@@ -107,14 +107,16 @@ export class DevParams {
   /** 読み込み・検証で直した値の記録（ボードに出す） */
   readonly warnings: string[] = [];
 
-  constructor(readonly app: string, opts: { enabled: boolean; storage?: Storage | null }) {
+  constructor(readonly app: string, opts: { enabled: boolean; storage?: Storage | null; migrate?: (values: Record<string, unknown>) => void }) {
     this.enabled = opts.enabled;
     this.storage = opts.storage === undefined ? safeStorage() : opts.storage;
+    this.migrate = opts.migrate;
     this.stored = this.read();
     if (this.enabled) for (const [k, v] of Object.entries(this.stored.overrides)) this.pending.set(k, v);
   }
 
   private readonly storage: Storage | null;
+  private readonly migrate?: (values: Record<string, unknown>) => void;
   private get key() {
     return `ppp-dev:${this.app}`;
   }
@@ -437,6 +439,7 @@ export class DevParams {
     } else values = rec;
     const clean: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(values)) if (typeof k === 'string' && k.length < 80) clean[k] = v;
+    this.migrate?.(clean);
     return this.setMany(replace ? { ...this.fullFrom({}), ...clean } : clean, '読み込み');
   }
 
@@ -491,6 +494,7 @@ export class DevParams {
       const num = (r: unknown): Record<string, number> => {
         const out: Record<string, number> = {};
         if (r && typeof r === 'object') for (const [k, v] of Object.entries(r)) if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+        this.migrate?.(out);
         return out;
       };
       const presets: Record<string, Record<string, number>> = {};

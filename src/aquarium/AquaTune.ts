@@ -140,11 +140,18 @@ export interface TuneHooks {
 
 export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   const light = '照明';
+  P.bind(EQUIP_TUNE, 'equip', {
+    lightPower: { label: '水槽灯の強さ', cat: light, group: '水槽灯', min: 0, max: 5, step: .01 },
+    lightColor: { label: '水槽灯の色', cat: light, group: '水槽灯', kind: 'color', min: 0, max: 0xffffff },
+    lightRange: { label: '水槽灯の照射範囲', cat: light, group: '水槽灯', min: 10, max: 52, step: .5, unit: 'wu', desc: '拡散板から光が届く最大距離。直射・光の筋・反射に適用' },
+    lampFade: { label: '水槽灯の点灯・消灯にかかる時間', cat: light, group: '水槽灯', min: .02, max: 2, step: .01, unit: '秒' },
+  });
   P.bind(LIGHT_TUNE, 'lighting', {
     ambient: { label: '環境光の強さ', cat: light, group: '環境光', min: 0, max: .4, step: .005 },
     ambientColor: { label: '環境光の色', cat: light, group: '環境光', kind: 'color' },
     ambientRange: { label: '環境光が届く距離', cat: light, group: '環境光', min: .5, max: 10, step: .1, unit: 'm', desc: '住戸の中央から周辺に向けて弱まる。最大は全域。' },
-    tankBounce: { label: '水槽灯の拡散光', cat: light, group: '水槽灯', min: 0, max: 1.5, step: .01 },
+    tankDiffuse: { label: '水槽灯の拡散光', cat: light, group: '水槽灯', min: 0, max: 1.5, step: .01, desc: '拡散板から横や上にも回り込む弱い光' },
+    tankBounce: { label: '水槽灯の間接光', cat: light, group: '水槽灯', min: 0, max: 2, step: .01, desc: '水面・底床・ガラス面から反射する光' },
     roomPower: { label: '室内灯の明るさ', cat: light, group: '室内灯', min: 0, max: 2, step: .02 },
     roomColor: { label: '室内灯の色', cat: light, group: '室内灯', kind: 'color', min: 0, max: 0xffffff },
     roomRange: { label: '室内灯の照射範囲', cat: light, group: '室内灯', min: 2, max: 6, step: .1, unit: 'm' },
@@ -153,6 +160,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     windowRange: { label: '窓明かりが届く範囲', cat: light, group: '窓', min: 1, max: 4, step: .1, unit: 'm' },
     response: { label: '生き物の明暗反応の強さ', cat: light, group: '生き物', min: 0, max: 1, step: .05 },
     threshold: { label: '明るさの基準', cat: light, group: '生き物', min: .05, max: .85, step: .01, desc: '水槽照明・窓・物陰を反映した個体位置の照度で判断' },
+    showSources: { label: '光源と照射範囲を表示', cat: light, group: '可視化', desc: '発光位置・向き・距離減衰の外周を表示。灰色は消灯中' },
   });
   // ---------------- カニの移動 ----------------
   const MV = 'カニの移動';
@@ -237,14 +245,10 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 設備・エサの袋（AquaEquip。2026-12-03） ----------------
   const EQ = '設備・エサの袋';
   P.bind(EQUIP_TUNE, 'equip', {
-    lightX: { label: '照明の位置（x）', cat: EQ, group: '照明', min: -14, max: 14, step: 0.1, unit: 'm', desc: '後ろの端は裏の棚の天板の上（棚は x 1〜15.5）' },
-    lightW: { label: '照明の幅', cat: EQ, group: '照明', min: 1.5, max: 8, step: 0.1, unit: 'm' },
-    lightY: { label: '照明の下面の高さ', cat: EQ, group: '照明', min: 13.05, max: 14, step: 0.01, unit: 'm', desc: '上面 = 下面 + 厚み。頂上の尖った岩の上面（13.26）との差が登れる体の大きさを決める' },
-    lightH: { label: '照明の厚み', cat: EQ, group: '照明', min: 0.15, max: 0.8, step: 0.01, unit: 'm' },
-    lightPower: { label: '点いているときの明るさ', cat: EQ, group: '照明', min: 0, max: 2, step: 0.01 },
-    lightColor: { label: '照明の色', cat: EQ, group: '照明', kind: 'color', min: 0, max: 0xffffff },
-    lightRange: { label: '水槽照明の照射範囲', cat: EQ, group: '照明', min: 10, max: 52, step: .5, unit: 'wu' },
-    lampFade: { label: '点く・消えるまでの時間', cat: EQ, group: '照明', min: 0.02, max: 2, step: 0.01, unit: '秒' },
+    lightX: { label: '照明の位置（x）', cat: EQ, hidden: true, min: -14, max: 14, step: .1, unit: 'wu' },
+    lightW: { label: '照明の幅', cat: EQ, hidden: true, min: 1.5, max: 8, step: .1, unit: 'wu' },
+    lightY: { label: '照明の下面の高さ', cat: EQ, hidden: true, min: 13.05, max: 14, step: .01, unit: 'wu' },
+    lightH: { label: '照明の厚み', cat: EQ, hidden: true, min: .15, max: .8, step: .01, unit: 'wu' },
     swAngle: { label: 'スイッチの板の傾き', cat: EQ, group: 'スイッチ', min: 0.12, max: 0.5, step: 0.01, unit: 'rad' },
     swResist: { label: 'スイッチの固さ（倒すのに要るトルク）', cat: EQ, group: 'スイッチ', min: 0.3, max: 8, step: 0.1, desc: '大きいほど強く押す・引く必要がある' },
     swSnap: { label: '板の動く速さ', cat: EQ, group: 'スイッチ', min: 4, max: 40, step: 1 },

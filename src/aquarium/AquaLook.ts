@@ -26,6 +26,28 @@ export const LOOK_ORIG = {
 };
 const LAND_BRIGHT = 1.07;
 
+/** 重複していた光源と環境光の調整を、保存・プリセット・読み込み時に一つの値へ移す。 */
+export function migrateLightingParams(values: Record<string, unknown>) {
+  const number = (key: string, fallback: number) => {
+    const v = values[key];
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  };
+  if ('look.sunPower' in values) {
+    values['equip.lightPower'] = number('equip.lightPower',1) * number('look.sunPower',1);
+    delete values['look.sunPower'];
+  }
+  if ('look.sunColor' in values) {
+    const color = number('equip.lightColor',0xfff4e2), sun = number('look.sunColor',hex(LOOK_ORIG.sun));
+    const channel = (shift: number) => Math.round((color >> shift & 255) * (sun >> shift & 255)/255);
+    values['equip.lightColor'] = (channel(16) << 16) | (channel(8) << 8) | channel(0);
+    delete values['look.sunColor'];
+  }
+  if ('look.ambient' in values) {
+    values['lighting.ambient'] = number('lighting.ambient',.045) * (number('look.ambient',.72)/.7);
+    delete values['look.ambient'];
+  }
+}
+
 export const LOOK = {
   // ---- ピクセル・後処理（既存：入 / 切だけ。値は settings） ----
   outlineOn: true,
@@ -48,8 +70,6 @@ export const LOOK = {
   vignette: 0.45,
   vignetteRange: 0.55,
   // ---- ライティング ----
-  sunColor: hex(LOOK_ORIG.sun),
-  sunPower: 1,
   sunAz: (Math.atan2(LAMP_DIR[0], LAMP_DIR[2]) * 180) / Math.PI,
   sunEl: (Math.asin(LAMP_DIR[1]) * 180) / Math.PI,
   skyColor: hex(LOOK_ORIG.sky),
@@ -96,7 +116,7 @@ export function lookRGB(v: number, def: number, orig: RGB, mul = 1): [number, nu
 /** 減色で選べるパレット（「なし」「階調」以外） */
 const PAL = PALETTES.filter((p) => p.colors.length > 0);
 
-export const LOOK_CATS = { post: '見た目：ピクセル・後処理', light: '見た目：ライティング', water: '見た目：水中' };
+export const LOOK_CATS = { post: '見た目：ピクセル・後処理', light: '照明', water: '見た目：水中' };
 
 export function registerLookTunables(P: DevParams, s: RenderSettings) {
   const { post: PX, light: LT, water: WT } = LOOK_CATS;
@@ -141,17 +161,14 @@ export function registerLookTunables(P: DevParams, s: RenderSettings) {
 
   // ---------------- ライティング ----------------
   P.bind(LOOK, 'look', {
-    sunColor: { label: '光源：色', cat: LT, kind: 'color', desc: '水槽の照明の色' },
-    sunPower: { label: '光源：強さ', cat: LT, min: 0, max: 2.5, step: 0.01, unit: '倍' },
-    sunAz: { label: '光源：向き（水平）', cat: LT, min: -180, max: 180, step: 1, unit: '度', desc: '光の来る向き。影は焼き込みなので動かない（陰影・水底の光の網・光の筋が変わる）' },
-    sunEl: { label: '光源：向き（高さ）', cat: LT, min: 10, max: 90, step: 1, unit: '度', desc: '90 = 真上から' },
-    skyColor: { label: '環境光：上からの色', cat: LT, kind: 'color', desc: '上向きの面に当たる環境光' },
-    groundColor: { label: '環境光：下からの色', cat: LT, kind: 'color', desc: '下向きの面に当たる環境光（照り返し）' },
+    sunAz: { label: '水槽灯の向き（水平）', cat: LT, group: '水槽灯', min: -180, max: 180, step: 1, unit: '度', desc: '光が来る方位。直射の陰影・光の筋・コースティクスに適用' },
+    sunEl: { label: '水槽灯の向き（高さ）', cat: LT, group: '水槽灯', min: 10, max: 90, step: 1, unit: '度', desc: '90°で真上から。器具本体の位置はフィールドで調整' },
+    skyColor: { label: '環境光：上向きの面の色', cat: LT, group: '環境光', kind: 'color' },
+    groundColor: { label: '環境光：下向きの面の色', cat: LT, group: '環境光', kind: 'color' },
   });
   P.bind(s, 'look', {
-    ambient: { label: '環境光：強さ', cat: LT, min: 0, max: 2, step: 0.01 },
-    shadowStrength: { label: '影の濃さ', cat: LT, min: 0, max: 1, step: 0.01, desc: '焼き込んだ影・カニの足元の影の濃さ' },
-    lightSteps: { label: '光の階調', cat: LT, kind: 'int', min: 0, max: 10, desc: '直射光の明るさの段数（0 = 段階にしない・なめらか）' },
+    shadowStrength: { label: '影の濃さ', cat: LT, group: '陰影', min: 0, max: 1, step: 0.01, desc: '焼き込んだ影・カニの足元の影の濃さ' },
+    lightSteps: { label: '光の階調', cat: LT, group: '陰影', kind: 'int', min: 0, max: 10, desc: '直射光の明るさの段数（0 = 段階にしない・なめらか）' },
   });
 
   // ---------------- 水中 ----------------
@@ -166,18 +183,18 @@ export function registerLookTunables(P: DevParams, s: RenderSettings) {
     hazeOn: on('距離による霞：入 / 切', WT, '水の中を遠くまで見るほど水の色に近づく'),
     haze: { label: '距離による霞：強さ', cat: WT, min: 0, max: 1.5, step: 0.01 },
     clarity: { label: '透明度（遠くの見通し）', cat: WT, min: 0, max: 0.8, step: 0.01, desc: 'どれだけ遠くても霞に隠れきらずに残る割合' },
-    causticOn: on('水中の光の揺らぎ：入 / 切', WT, '水面の揺らぎが水底に落とす光の網'),
-    caustic: { label: '水中の光の揺らぎ：強さ', cat: WT, min: 0, max: 2, step: 0.01 },
-    atten: { label: '水による光の減衰', cat: WT, min: 0, max: 0.4, step: 0.005, unit: '1/m', desc: '深い所ほど直射光・光の網が弱まる。新方式では水を通る視線でも減衰する' },
-    shaftsOn: on('水中の光の筋：入 / 切', WT, '水面から差し込む光の筋（画質の「水中の効果」が「すべて」のときだけ出る）'),
-    shafts: { label: '水中の光の筋：強さ', cat: WT, min: 0, max: 3, step: 0.01, unit: '倍' },
+    causticOn: { ...on('コースティクス：入 / 切', LT, '水面の揺らぎが水底に落とす光の網'), group: '水の中の光' },
+    caustic: { label: 'コースティクス：強さ', cat: LT, group: '水の中の光', min: 0, max: 2, step: .01 },
+    atten: { label: '水による光の減衰', cat: LT, group: '水の中の光', min: 0, max: .4, step: .005, unit: '1/wu', desc: '深い所ほど光が弱まる。新方式では水を通る視線でも減衰する' },
+    shaftsOn: { ...on('光の筋：入 / 切', LT, '表示する筋は画質の「水中の効果」に応じて変わる'), group: '水の中の光' },
+    shafts: { label: '光の筋：強さ', cat: LT, group: '水の中の光', min: 0, max: 3, step: .01, unit: '倍' },
     waveOn: on('水面の揺らぎ：入 / 切', WT, '切 = 平らな水面（波紋は残る）'),
     wave: { label: '水面の揺らぎ：強さ', cat: WT, min: 0, max: 3, step: 0.01, unit: '倍' },
     current: { label: '水草を揺らす水の流れ', cat: WT, min: 0, max: 1.5, step: 0.01 },
     landOn: on('陸上の色味：入 / 切', WT, '水面より上の陸地の暖かい色味と木漏れ日（水中との色の差）'),
     landColor: { label: '陸上の色味：色', cat: WT, kind: 'color' },
     landBright: { label: '陸上の色味：明るさ', cat: WT, min: 0.5, max: 1.6, step: 0.01, unit: '倍' },
-    dapple: { label: '陸上の木漏れ日のまだら', cat: WT, min: 0, max: 0.6, step: 0.01 },
+    dapple: { label: '陸上の木漏れ日のまだら', cat: LT, group: '陰影', min: 0, max: .6, step: .01 },
   });
 
   // ---------------- 組み込みのプリセット ----------------
@@ -190,8 +207,8 @@ export function registerLookTunables(P: DevParams, s: RenderSettings) {
   P.addBuiltin({ name: 'look-clean', label: 'くっきり（後処理なし）', cat: PX, desc: '輪郭・ディザ・減色を切（フルカラーの素の絵）', values: { 'look.outlineOn': 0, 'look.ditherOn': 0, 'look.quantOn': 0, 'look.gradeOn': 0, 'look.bloomOn': 0, 'look.vignetteOn': 0 } });
   P.addBuiltin({ name: 'look-retro', label: 'レトロ（粗い減色）', cat: PX, desc: '階調制限 4 段・2×2 のディザ・濃い輪郭', values: { 'look.quantOn': 1, 'look.palette': 0, 'look.colorLevels': 4, 'look.ditherOn': 1, 'look.dither': 0.8, 'look.ditherMatrix': 2, 'look.outlineOn': 1, 'look.outlineDarken': 0.3 } });
   P.addBuiltin({ name: 'look-cine', label: '映画風（色調・ブルーム・ビネット）', cat: PX, desc: 'コントラスト少し強く・やや暖かく・明るい所をにじませ・四隅を暗く', values: { 'look.gradeOn': 1, 'look.contrast': 1.12, 'look.saturation': 1.1, 'look.temperature': 0.15, 'look.bloomOn': 1, 'look.bloom': 0.5, 'look.bloomThresh': 0.6, 'look.vignetteOn': 1, 'look.vignette': 0.4 } });
-  P.addBuiltin({ name: 'look-evening', label: '夕方の光', cat: LT, desc: '橙の低い光・青い環境光', values: { 'look.sunColor': 0xffb070, 'look.sunPower': 0.9, 'look.sunEl': 35, 'look.skyColor': 0x8090b8 } });
-  P.addBuiltin({ name: 'look-soft', label: '柔らかい光', cat: LT, desc: '光の階調なし・影を薄く・環境光を強く', values: { 'look.lightSteps': 0, 'look.shadowStrength': 0.45, 'look.ambient': 0.9 } });
+  P.addBuiltin({ name: 'look-evening', label: '夕方の光', cat: LT, desc: '橙の低い光・青い環境光', values: { 'equip.lightColor': 0xffa863, 'equip.lightPower': 0.9, 'look.sunEl': 35, 'look.skyColor': 0x8090b8 } });
+  P.addBuiltin({ name: 'look-soft', label: '柔らかい光', cat: LT, desc: '光の階調なし・影を薄く・環境光を強く', values: { 'look.lightSteps': 0, 'look.shadowStrength': 0.45, 'lighting.ambient': 0.24 } });
   P.addBuiltin({ name: 'look-clear', label: '澄んだ水', cat: WT, desc: '濁りを減らし遠くまで見通せる', values: { 'look.density': 0.03, 'look.clarity': 0.25, 'look.caustic': 0.75 } });
   P.addBuiltin({ name: 'look-murky', label: '濁った水', cat: WT, desc: '緑がかった濃い霞・光の網を弱く', values: { 'look.density': 0.16, 'look.waterColor': 0x2a5a3a, 'look.clarity': 0.02, 'look.caustic': 0.25 } });
 }

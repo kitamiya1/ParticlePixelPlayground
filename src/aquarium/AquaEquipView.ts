@@ -115,7 +115,9 @@ export class EquipView {
     const gb = new MeshBuilder();
     const c = T.lightColor;
     const rgb: [number, number, number] = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
-    flatBox(gb, { min: [b.min[0] + LIGHT_EMIT_INSET, b.min[1] - 0.004, LIGHT_EMIT_Z.z0], max: [b.max[0] - LIGHT_EMIT_INSET, b.min[1] + 0.001, LIGHT_EMIT_Z.z1] }, () => rgb, 1, (f) => f === 'bottom');
+    if (T.lightPower > 0 && c !== 0) {
+      flatBox(gb, { min: [b.min[0] + LIGHT_EMIT_INSET, b.min[1] - 0.004, LIGHT_EMIT_Z.z0], max: [b.max[0] - LIGHT_EMIT_INSET, b.min[1] + 0.001, LIGHT_EMIT_Z.z1] }, () => rgb, 1, (f) => f === 'bottom');
+    }
     flatBox(gb, { min: [T.lightX - 0.1, b.max[1] - 0.12, b.max[2] + 0.001], max: [T.lightX + 0.1, b.max[1] - 0.06, b.max[2] + 0.004] }, () => hex('#5ab4ff'), 1, (f) => f === 'front');
     this.lampMesh = this.add(gb, H.glow);
   }
@@ -123,7 +125,7 @@ export class EquipView {
   update(dt: number) {
     const T = EQUIP_TUNE, E = this.equip;
     this.t += dt;
-    const key = `${T.lightX},${T.lightW},${T.lightY},${T.lightH},${T.lightColor}`;
+    const key = `${T.lightX},${T.lightW},${T.lightY},${T.lightH},${T.lightColor},${T.lightPower > 0}`;
     if (key !== this.lightKey) {
       this.lightKey = key;
       this.buildLight();

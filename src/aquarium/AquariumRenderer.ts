@@ -19,7 +19,7 @@ import type { FractureStrain } from './AquaFracture';
 import * as THREE from 'three';
 import { AquaShafts } from './AquaShafts';
 import { clamp } from '../core/math';
-import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE, type AquaLighting } from './AquaLighting';
+import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE, tankEmitter, type AquaLighting } from './AquaLighting';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
@@ -60,7 +60,6 @@ import { bubbleFragment, bubbleVertex, fallFragment, fallVertex, pointFragment, 
 import { LOOK, LOOK_DEF, LOOK_ORIG, lookRGB } from './AquaLook';
 import { AquaWaterPass } from './AquaWaterPass';
 import { FALL_TUNE } from './AquaFall';
-import { LIGHT_EMIT_INSET, LIGHT_EMIT_Z, EQUIP_TUNE } from './AquaEquip';
 import { AquaRenderCompare, COMPARE } from './AquaRenderCompare';
 import { STIR_TUNE } from './AquaStir';
 import { AquaSiltFx } from './AquaSiltFx';
@@ -726,13 +725,15 @@ export class AquariumRenderer {
   /** 共有ユニフォーム（方式 A〜F と同じもの）+ 水中表現 */
   readonly uniforms = Object.assign(createSharedUniforms(), {
     uHomeLight: { value: null as THREE.Data3DTexture | null },
+    uTankScatter: { value: null as THREE.Data3DTexture | null },
     uHomeGridMin: { value: new THREE.Vector3() },
     uHomeGridInvSize: { value: new THREE.Vector3() },
     uHomeCell: { value: LIGHT_CELL },
     uHomeAmbient: { value: LIGHT_TUNE.ambient },
     uTankLamp: { value: new THREE.Vector4() },
     uTankSpan: { value: new THREE.Vector2() },
-    uTankBounce: { value: LIGHT_TUNE.tankBounce },
+    uTankScatterPower: { value: new THREE.Vector2() },
+    uTankBakedShade: { value: 1 },
     uHomeAmbientColor: { value: new THREE.Color() },
     uHomeAmbientExtent: { value: new THREE.Vector4(...AMBIENT_CENTRE, 0) },
     uWaterY: { value: TANK.waterY },
@@ -758,6 +759,7 @@ export class AquariumRenderer {
     uSumpMax: { value: SUMP.chambers.map((c) => new THREE.Vector3(c.x1, c.level, SUMP_IN.maxZ)) },
   });
   private lightRevision = -1;
+  private tankRevision = -1;
   private readonly cutU = { uCutaway: { value: 0 }, uCutTo: { value: new THREE.Vector3() }, uCutRange: { value: new THREE.Vector4() }, uCap: { value: 0 } };
   /** 砂（底床・掘った区画・小石・巣穴）を抜く範囲（自由追従・腕の最短で抜いている間だけ w > 0） */
   private readonly cutSandU = { value: new THREE.Vector4() };
@@ -1018,6 +1020,11 @@ export class AquariumRenderer {
     texture.minFilter = texture.magFilter = THREE.LinearFilter;
     texture.needsUpdate = true;
     u.uHomeLight.value = texture;
+    const scatter = new THREE.Data3DTexture(lighting.scatter, ...lighting.size);
+    scatter.format = THREE.RGFormat;
+    scatter.minFilter = scatter.magFilter = THREE.LinearFilter;
+    scatter.needsUpdate = true;
+    u.uTankScatter.value = scatter;
     u.uHomeGridMin.value.set(...lighting.min);
     u.uHomeGridInvSize.value.set(...lighting.size.map(s => 1/(s*LIGHT_CELL)) as [number, number, number]);
     u.uSunDir.value.set(...LAMP_DIR);
@@ -2404,18 +2411,23 @@ export class AquariumRenderer {
   /** 見た目の調整（AquaLook の LOOK）をユニフォームへ書く。標準の値ならこれまでと同じ値になる */
   private applyLook() {
     const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
-    const E = EQUIP_TUNE;
+    const lamp = tankEmitter();
     if (this.lightRevision !== this.lighting.revision) {
       this.lightRevision = this.lighting.revision;
       u.uHomeLight.value!.needsUpdate = true;
     }
-    u.uHomeAmbient.value = LIGHT_TUNE.ambient * this.lighting.ambientScale;
+    if (this.tankRevision !== this.lighting.tankRevision) {
+      this.tankRevision = this.lighting.tankRevision;
+      u.uTankScatter.value!.needsUpdate = true;
+    }
+    u.uHomeAmbient.value = LIGHT_TUNE.ambient;
     u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
     const ambientColor = LIGHT_TUNE.ambientColor;
     u.uHomeAmbientColor.value.setRGB((ambientColor >> 16 & 255)/255, (ambientColor >> 8 & 255)/255, (ambientColor & 255)/255);
-    u.uTankBounce.value = LIGHT_TUNE.tankBounce;
-    u.uTankLamp.value.set(E.lightX, E.lightY, E.lightRange, E.lightW*.5-LIGHT_EMIT_INSET);
-    u.uTankSpan.value.set(LIGHT_EMIT_Z.z0, LIGHT_EMIT_Z.z1);
+    u.uTankScatterPower.value.set(LIGHT_TUNE.tankDiffuse, LIGHT_TUNE.tankBounce);
+    u.uTankBakedShade.value = this.lighting.usesBakedShade ? 1 : 0;
+    u.uTankLamp.value.set((lamp.x0+lamp.x1)*.5, lamp.y, lamp.range, (lamp.x1-lamp.x0)*.5);
+    u.uTankSpan.value.set(lamp.z0,lamp.z1);
     u.uSunColor.value.setRGB(...this.lighting.tankTint).multiplyScalar(this.lighting.tankPower);
     u.uSkyColor.value.setRGB(...lookRGB(L.skyColor, D.skyColor, O.sky));
     u.uGroundColor.value.setRGB(...lookRGB(L.groundColor, D.groundColor, O.ground));
@@ -2428,13 +2440,13 @@ export class AquariumRenderer {
     u.uWaterHaze.value = L.hazeOn ? L.haze : 0;
     u.uWaterScreen.value = L.waterScreen ? 1 : 0;
     u.uWaterFogMax.value = 1 - L.clarity;
-    u.uCaustic.value = L.causticOn && this.lighting.tankPower * L.sunPower > .001 ? L.caustic : 0;
+    u.uCaustic.value = L.causticOn && this.lighting.tankPower > .001 ? L.caustic : 0;
     u.uWaterAtten.value = L.atten;
     u.uWaveAmp.value = L.waveOn ? L.wave : 0;
     u.uCurrent.value = L.current;
     if (L.landOn) u.uLandTint.value.set(...lookRGB(L.landColor, D.landColor, O.land, L.landColor === D.landColor ? L.landBright / D.landBright : L.landBright));
     else u.uLandTint.value.set(1, 1, 1);
-    u.uDapple.value = L.landOn ? L.dapple * Math.min(1, this.lighting.tankPower * L.sunPower) : 0;
+    u.uDapple.value = L.landOn ? L.dapple * Math.min(1, this.lighting.tankPower) : 0;
     const pu = this.pipeline.post.uniforms;
     pu.uGradeOn.value = L.gradeOn ? 1 : 0;
     if (L.gradeOn) {

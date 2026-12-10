@@ -22,12 +22,12 @@ import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
 import type { RoomLightsSave } from './AquaLighting';
-import { boxCenter, FIELD_MIGRATE, registerField, type FieldLayout } from './AquaField';
+import { boxCenter, FIELD_MIGRATE, ownEdit, registerField, type FieldLayout } from './AquaField';
 
 /**
  * 設備・エサの袋の調整（開発用設定ボード「設備・エサの袋」）
  * - lightX / lightW / lightY / lightH：照明の中心・幅・下面・厚み。岩頂と裏棚へ渡れる高さは共通の当たり判定で決まる。
- * - lightPower / lightColor：点いているときの照明の強さ・色（光の色に掛ける）・roomLight：照明を消したときに残る部屋の明かり（割合）
+ * - lightPower / lightColor / lightRange：水槽灯の強さ・色・照射距離（「調整 → 照明」）
  * - lampFade：点く / 消えるまでの時間（秒）
  * - swAngle：スイッチの板の傾き（rad。入 / 切の位置）・swResist：板を倒すのに要るトルク（大きいほど固い）・swSnap：板が動く速さ
  * - pumpRamp：ポンプを止める / 動かしたときに流れが変わりきるまで（秒）・crawl：止まっている間に管の中を脚で進む速さ（流れの割合）
@@ -45,7 +45,7 @@ export const EQUIP_TUNE = {
   ...EQUIP_LIGHT_ORIGIN,
   lightH: 0.35,
   lightPower: 1,
-  lightColor: 0xfff4e2,
+  lightColor: 0xf2dcc0,
   lightRange: 30,
   lampFade: 0.18,
   swAngle: 0.3,
@@ -72,6 +72,17 @@ export const EQUIP_TUNE = {
 export const LIGHT_Z = { z0: RACK.z1 + 0.06, z1: TANK.maxZ + TANK.glass + 0.18 } as const;
 export const LIGHT_EMIT_Z = { z0: TANK.minZ + .2, z1: TANK.maxZ - .2 } as const;
 export const LIGHT_EMIT_INSET = .12;
+
+/** 旧フィールドの固有属性を、照明設定の標準値として読めるようにする。 */
+export function legacyTankLightDefaults(layout: FieldLayout): Record<string, number> {
+  const attrs = ownEdit('equip:light', layout)?.a;
+  const defaults: Record<string, number> = {};
+  for (const [key, id] of [['power','lightPower'], ['color','lightColor'], ['range','lightRange']]) {
+    const value = attrs?.[key];
+    if (typeof value === 'number') defaults[`equip.${id}`] = value;
+  }
+  return defaults;
+}
 
 /** 電源タップの口の機器の名前（スイッチの案内） */
 const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : i === POWER_STRIP.air ? 'エアポンプ' : '空き');
@@ -753,8 +764,8 @@ export class Equip {
         T.lightW = std.w * x.s[0];
         L.refresh();
       },
-      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }, { key: 'power', param: 'equip.lightPower', apply: 'live' }, { key: 'color', param: 'equip.lightColor', apply: 'live' }, { key: 'range', param: 'equip.lightRange', apply: 'live' }],
-      note: '移動 x = 中心の x・移動 y = 下面の高さ・倍率 x = 幅（設備の調整値 lightX / lightY / lightW に写す。すぐ反映）',
+      attrs: [{ key: 'thick', param: 'equip.lightH', apply: 'live' }],
+      note: '移動 x = 中心の x・移動 y = 下面の高さ・倍率 x = 幅。色や照射範囲は「調整 → 照明」',
     });
     registerField({
       id: 'equip:bag', label: '台の中のエサの袋（置き場所）', kind: 'equip', cat: '設備', adapter: 'live', box: copy(B.box),

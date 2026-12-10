@@ -97,3 +97,48 @@ export async function testLighting(a = window.__aqua) {
   check(states[0].state === 'forage' && states[1].state === 'burrow', 'ドジョウは同じ砂底で照度によって探餌と潜砂を切り替える');
   return { room: [before, after], tank: [tankOff, tankOn], reachWall, reachRemote, states, grid: L.size, bakeMs: L.bakeMs };
 }
+
+export async function testTankLightTuning(a = window.__aqua) {
+  const { tankEmitter } = await import('/src/aquarium/AquaLighting.ts');
+  const L = a.lighting, dev = a.dev;
+  const { x0,x1,y,z0,z1 } = tankEmitter();
+  const upper = [(x0+x1)/2,y+5,(z0+z1)/2];
+  const edge = [upper[0],y+11,upper[2]];
+  const check = (passed, message) => { if (!passed) throw Error(message); };
+  const ids = ['equip.lightPower','equip.lightColor','equip.lightRange','look.sunAz','look.sunEl',
+    'lighting.tankDiffuse','lighting.tankBounce','lighting.ambient','lighting.showSources','look.caustic','look.shafts'];
+  const initial = Object.fromEntries(ids.map(id => [id,dev.get(id)]));
+  const set = (id,value) => { dev.set(id,value); L.refresh(); };
+  const revert = a.equip.lightOn;
+  try {
+    for (const id of ids) check(dev.defs.get(id)?.cat === '照明', id+' は「調整 → 照明」に所属');
+    for (const id of ['look.sunPower','look.sunColor','look.ambient']) check(!dev.defs.has(id), id+' は一つの設定に統合済み');
+    a.equip.setPower('light',true);
+    a.equip.update(.5,[]);
+    L.refresh();
+    const lit = L.sample(...upper), far = L.sample(...edge), rev = L.tankRevision;
+    set('lighting.tankDiffuse',0);
+    const bounced = L.sample(...upper);
+    set('lighting.tankBounce',0);
+    const base = L.sample(...upper);
+    set('lighting.tankDiffuse',initial['lighting.tankDiffuse']);
+    const diffused = L.sample(...upper);
+    check(lit > bounced && lit > diffused && bounced > base && diffused > base, '器具の上に拡散・間接光がそれぞれ届く');
+    check(L.tankRevision === rev, '拡散・間接光の強さだけでは焼き直さない');
+    set('lighting.tankBounce',initial['lighting.tankBounce']);
+    set('equip.lightPower',0);
+    check(L.sample(...upper) === base, '出力ゼロで水槽灯の拡散光と間接光も消える');
+    const farOff = L.sample(...edge);
+    set('equip.lightPower',initial['equip.lightPower']);
+    set('equip.lightRange',10);
+    check(far > farOff && L.sample(...edge) === farOff, '距離上限の外に補間で光が漏れない');
+    set('look.sunAz',-60);
+    check(!L.usesBakedShade && L.tankDir[0] < 0 && L.tankRevision > rev, '配光を変えると既定の影から新しい方向へ切り替わる');
+    return { lit,bounced,diffused,base,far,farOff, rebakeMs:L.bakeMs };
+  } finally {
+    dev.setMany(initial,'照明検証から復帰');
+    a.equip.setPower('light',revert);
+    a.equip.update(.5,[]);
+    L.refresh();
+  }
+}
