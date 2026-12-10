@@ -50,7 +50,7 @@ export type FieldEquipKey = 'lightX' | 'lightW' | 'lightY' | 'bagX' | 'bagZ';
 
 export interface FieldLayout {
   format: 'aqua-field';
-  version: 1;
+  version: 1 | 2;
   /** 名前・メモ（書き出したファイルの見分け） */
   note?: string;
   objects: Record<string, FieldObjEdit>;
@@ -64,7 +64,7 @@ export const FIELD_TEST_KEY = 'aqua.fieldTest';
 export const FIELD_START_KEY = 'aqua.fieldStart';
 
 export function emptyLayout(): FieldLayout {
-  return { format: 'aqua-field', version: 1, objects: {}, clones: [], pipes: {}, equip: {} };
+  return { format: 'aqua-field', version: 2, objects: {}, clones: [], pipes: {}, equip: {} };
 }
 
 /**
@@ -88,6 +88,7 @@ export function parseLayout(text: string): FieldLayout {
     return Object.keys(o).length ? o : undefined;
   };
   const out = emptyLayout();
+  out.version = j.version === 2 ? 2 : 1;
   out.note = typeof j.note === 'string' ? j.note : undefined;
   for (const [id, e] of Object.entries(j.objects ?? {})) {
     if (!e || typeof e !== 'object') continue;
@@ -426,6 +427,13 @@ export function registerField(e: FieldEntry): FieldEntry {
   return e;
 }
 
+export function unregisterField(id: string) {
+  FIELD_REG.delete(id);
+  fieldBodyHome.delete(id);
+  ceilingSurfaces.delete(id);
+  extraClimbSurfaces.delete(id);
+}
+
 export function pivotOf(e: FieldEntry): V3 {
   return e.pivot ?? boxCenter(e.box);
 }
@@ -503,7 +511,10 @@ export function applyLayoutTo<T extends { fid?: string }>(list: T[], idOf: (p: T
   list.push(...out);
 }
 
-/** 旧形式の値を共通の形へ移す（登録の migrate を順に呼ぶ）。読み込んだ配置データ・下書きに 1 回かける */
+/** 設備の集合など、配置から live の一覧を組み立てる登録。 */
+export const FIELD_LIVE_LAYOUT = new Set<(l: FieldLayout, preview: boolean) => void>();
+
+/** 旧形式の値を共通の形に移す。読み込んだ配置データと下書きに適用する。 */
 export const FIELD_MIGRATE: ((l: FieldLayout) => void)[] = [];
 
 export function migrateLayout(l: FieldLayout): FieldLayout {

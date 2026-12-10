@@ -79,6 +79,7 @@ export async function testLighting(a = window.__aqua) {
 
   a.equip.setPower('light', false);
   a.equip.update(.25, []);
+  L.refresh();
   const tankOff = L.sample(...tank);
   check(tankOff < tankOn - .3 && Math.abs(L.sample(...room) - before) < .18, '水槽灯の独立消灯と局所照度');
   const bottom = a.bottomLife, fish = bottom.fish.find(f => f.kind === 'loach');
@@ -88,6 +89,7 @@ export async function testLighting(a = window.__aqua) {
   for (const on of [false, true]) {
     a.equip.setPower('light', on);
     a.equip.update(.25, []);
+    L.refresh();
     Object.assign(fish, originalFish, { state: 'forage', timer: 0 });
     bottom.rng = () => .29;
     bottom.update(dt, threat, undefined, []);
@@ -101,25 +103,26 @@ export async function testLighting(a = window.__aqua) {
 
 function finishTankBake(L) {
   const start = performance.now();
-  let slices = 0, maxMs = 0;
+  let slices = 0, maxMs = 0, idle = 0;
   do {
     L.refresh();
     maxMs = Math.max(maxMs,L.bakeMs);
     if (++slices > 900) throw Error('水槽灯の格子更新が完了しない');
-  } while (L.tankUpdating);
+    idle = L.tankUpdating ? 0 : idle+1;
+  } while (idle < 2);
   return { slices, maxMs, totalMs: performance.now()-start };
 }
 
 export async function testTankLightTuning(a = window.__aqua) {
-  const { tankEmitter } = await import('/src/aquarium/AquaLighting.ts');
-  const { EQUIP_TUNE } = await import('/src/aquarium/AquaEquip.ts');
+  const { FIELD, FIELD_LIVE_LAYOUT, parseLayout } = await import('/src/aquarium/AquaField.ts');
+  const apply = layout => { for (const update of FIELD_LIVE_LAYOUT) update(layout,false); };
   const L = a.lighting, dev = a.dev;
   const check = (passed, message) => { if (!passed) throw Error(message); };
   const ids = ['equip.lightPower','equip.lightColor','equip.lightRange','look.sunAz','look.sunEl',
     'lighting.tankAngle','lighting.tankDecay','lighting.tankDiffuse','lighting.tankBounce','lighting.ambient',
     'lighting.showSources','look.caustic','look.shafts'];
   const initial = Object.fromEntries(ids.map(id => [id,dev.get(id)]));
-  const revert = a.equip.lightOn, frozen = a.freeze, lampX = EQUIP_TUNE.lightX;
+  const revert = a.equip.lightOn, frozen = a.freeze;
   const rock = a.fieldBodies.find(body => body.id === 'rock:ledge1'), rockPos = [...rock.p];
   const position = {
     above: [2.3,14,-2], below: [6.3,11.9,-2], left: [2.3,11,-2], right: [10.3,11,-2],
@@ -127,7 +130,7 @@ export async function testTankLightTuning(a = window.__aqua) {
     rockShadow: [10,8.2,-1], room: [16.704,26.276,14.616],
   };
   const levels = () => Object.fromEntries(Object.entries(position).map(([id,p]) => [id,L.sample(...p)]));
-  const power = on => { a.equip.setPower('light',on); a.equip.updatePower(2); };
+  const power = on => { a.equip.setPower('light',on); a.equip.updatePower(2); L.refresh(); };
   try {
     a.freeze = true;
     for (const id of ids) check(dev.defs.get(id)?.cat === '照明', id+' は「調整 → 照明」に所属');
@@ -145,7 +148,7 @@ export async function testTankLightTuning(a = window.__aqua) {
     check(delta('above') > .005 && delta('above') < delta('below'), '上方に弱い反射光が届く');
     check(delta('front') > .15 && delta('back') < .03, '尖った岩が裏側を遮光する');
     check(Math.abs(delta('room')) < .005, '水槽灯から離れた室内の照度は維持');
-    const { y } = tankEmitter();
+    const [,y] = a.fixtures.parts.get('equip:light').face.centre;
     check(Math.abs(L.sample(10,y-.06,-2)-L.sample(10,y+.06,-2)) < .04, '器具脇で高さをまたいでも照度が急変しない');
     dev.set('lighting.tankDiffuse',0);
     dev.set('lighting.tankBounce',0);
@@ -174,18 +177,102 @@ export async function testTankLightTuning(a = window.__aqua) {
     rock.p.splice(0,3,...rockPos);
     finishTankBake(L);
     check(Math.abs(L.sample(...position.rockShadow)-on.rockShadow) < .04, '可動岩を戻すと影も戻る');
-    EQUIP_TUNE.lightX = lampX-4;
-    a.equip.light.refresh();
+    const layout = parseLayout(JSON.stringify(FIELD.layout));
+    layout.objects['equip:light'] = { t: [-4,0,0] };
+    apply(layout);
     const lampBake = finishTankBake(L), shifted = levels();
     check(shifted.front < on.front-.12 && shifted.far > on.far+.15, '発光面を動かすと配光と陰影が移る');
     return { on,off,blocked,shifted,initialBake,rockBake,lampBake };
   } finally {
     rock.p.splice(0,3,...rockPos);
-    EQUIP_TUNE.lightX = lampX;
-    a.equip.light.refresh();
+    apply(FIELD.layout);
     dev.setMany(initial,'照明検証から復帰');
     power(revert);
     finishTankBake(L);
     a.freeze = frozen;
+  }
+}
+
+
+/** 同じブラウザで、複製の色・遮光・電源・旧配置とセーブを調べる。 */
+export async function testPlacedTankLights(a = window.__aqua) {
+  const { FIELD, FIELD_LIVE_LAYOUT, emptyLayout, migrateLayout, parseLayout } = await import('/src/aquarium/AquaField.ts');
+  const { facePoint } = await import('/src/aquarium/AquaTankFixtures.ts');
+  const { encodeSaveFile, decodeSaveFile, validateSave } = await import('/src/aquarium/AquaSave.ts');
+  const check = (passed,message) => { if (!passed) throw Error(message); };
+  const id = 'equip:light', clone = id+'~1', leg = 'equip:lightLegBack';
+  const L = a.lighting, F = a.fixtures, E = a.equip, freeze = a.freeze, saved = F.snapshot(), outlet = E.lightOn;
+  const apply = layout => { for (const update of FIELD_LIVE_LAYOUT) update(layout,false); };
+  const power = () => { E.updatePower(2); L.refresh(); };
+  const lamp = id => F.parts.get(id);
+  const layout = emptyLayout();
+  layout.objects[id] = { a: { color: 0xffb777, power: .22 } };
+  layout.clones.push({ id: clone, src: id, t: [-4,.2,.6], r: [0,10,12], s: [.7,1.4,.75],
+    a: { color: 0x86c4ff, power: .23, angle: 90, range: 22, decay: 2 } });
+  const lit = [5,10.5,-2], shadow = [9.8,11.85,-7.3], front = [7.45,11.85,-7.3];
+  try {
+    a.freeze = true;
+    F.restore();
+    E.setPower('light',true);
+    apply(parseLayout(JSON.stringify(layout)));
+    power();
+    const bothBake = finishTankBake(L);
+    const part = lamp(clone), support = lamp(leg), p = part.face.centre, up = part.face.up;
+    check(Math.abs(up[0]) > .1 && part.face.width < lamp(id).face.width && part.face.depth < lamp(id).face.depth,
+      '複製の回転・拡大縮小が発光面に一致する');
+    const inside = facePoint(part.face,0,.1,0);
+    check(part.sd(...inside) < 0 && part.sd(...facePoint(part.face,0,-.4,0)) > 0
+      && a.world.stand.movers.includes(part),'同じ変換を筐体の当たり判定が使う');
+    const both = L.sample(...lit), rev = L.tankRevision;
+    F.set(clone,false); power();
+    const first = L.sample(...lit), contrast = [L.sample(...front),L.sample(...shadow)];
+    check(contrast[0] > contrast[1]+.1,'片側を照らしていても岩の裏には漏れない');
+    check(lamp(id).gain === 1 && lamp(clone).gain === 0 && L.tankRevision === rev,'個別消灯は他の器具や格子を変更しない');
+    F.set(id,false); F.set(clone,true); power();
+    const second = L.sample(...lit);
+    E.setPower('light',false); power();
+    const off = L.sample(...lit);
+    check(both > Math.max(first,second)+.04 && Math.abs(both-first-second+off) < .025,'重複範囲は両方の照度を加算する');
+    check(off < Math.min(first,second) && !L.panels.length && F.isOn(clone),'共通電源を切っても個別スイッチの設定を保つ');
+
+    const file = a.save.gather();
+    const read = validateSave(decodeSaveFile(encodeSaveFile(file)),a.save.ctx);
+    check(read.ok && read.data.equip.lights[id] === false && read.data.equip.lights[clone] === true,
+      '個別スイッチを ID ごとに保存する');
+    E.restore(read.data.equip);
+    check(!E.lightOn && !F.isOn(id) && F.isOn(clone),'共通電源と個別スイッチを復元する');
+    delete file.equip.lights;
+    const old = validateSave(decodeSaveFile(encodeSaveFile(file)),a.save.ctx);
+    E.restore(old.data.equip);
+    check(old.ok && F.isOn(id) && F.isOn(clone),'旧セーブでは配置の点灯状態を使う');
+
+    layout.clones[0].r = [0,0,180];
+    apply(layout);
+    E.setPower('light',true); power();
+    finishTankBake(L);
+    check(lamp(clone).face.up[1] < -.999 && lamp(leg).sameShape(support),'反転した照明だけが上を向く');
+    const above = facePoint(lamp(clone).face,0,-2,0);
+    F.set(id,false); power();
+    const flipped = L.sample(...above);
+    const below = facePoint(lamp(clone).face,0,2,0);
+    check(flipped > L.sample(...below)+.025,'上向きの器具は世界座標の上側へ照らす');
+    layout.clones.length = 0;
+    apply(layout);
+    power();
+    check(!lamp(clone) && !a.world.stand.movers.some(m => m.name === clone),'複製削除で光源と当たり判定が消える');
+
+    const legacy = migrateLayout(parseLayout(JSON.stringify({ format: 'aqua-field', version: 1,
+      equip: { lightX: 4.3,lightW: 4.4,lightY: 13.31 }, objects: { [id]: { a: { thick: .5, color: 0x7788ff } } } })));
+    apply(legacy);
+    check(Math.abs(lamp(id).face.centre[0]-4.3) < .001 && Math.abs(lamp(id).box.max[1]-13.81) < .001
+      && Math.abs(lamp(leg).box.max[1]-13.31) < .001 && lamp(id).prefs.color === 0x7788ff,'旧配置の下面・厚み・支持脚・色を引き継ぐ');
+    return { both,first,second,off,contrast,flipped,bothBake,rotatedCentre:p };
+  } finally {
+    apply(FIELD.layout);
+    F.restore(saved);
+    E.setPower('light',outlet);
+    power();
+    finishTankBake(L);
+    a.freeze = freeze;
   }
 }

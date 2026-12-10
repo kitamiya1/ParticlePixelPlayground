@@ -88,17 +88,18 @@ float pppCaustic(vec3 p, vec3 n) {
   return exp(-(top - p.y) * uWaterAtten);
 }
 /** 水面の揺らぎが底に落とす光の網（段階化の後に足す。段階の境目で模様がつぶれないように） */
-float pppCausticGlow(vec3 p, vec3 n) {
+float pppCausticGlowFrom(vec3 p, vec3 n, vec3 up) {
   // （光の網を切っている・照明が消えている・上を向いていない面（結果が 0 になる）は模様を計算しない。絵は同じ）
   if (uCaustic <= 0.0 || n.y <= 0.0) return 0.0;
   float top = pppWaterTop(p);
   if (top < -1e3) return 0.0;
   float depth = top - p.y;
   // 水面の位置まで光の向きに沿って戻した座標で模様を決める
-  vec2 q = p.xz + uSunDir.xz / max(uSunDir.y, 0.05) * depth;
+  vec2 q = p.xz + up.xz / max(up.y, 0.05) * depth;
   float k = pppCausticPattern(q * 2.1, uTime * 1.3);
   return uCaustic * k * max(n.y, 0.0) * exp(-depth * uWaterAtten * 2.0);
 }
+float pppCausticGlow(vec3 p, vec3 n) { return pppCausticGlowFrom(p,n,uSunDir); }
 /** 線分 ro→p のうち、箱の中にある長さ */
 float pppBoxPath(vec3 ro, vec3 p, vec3 bmin, vec3 bmax) {
   vec3 d = p - ro;
@@ -151,12 +152,12 @@ vec3 pppWaterTint(vec3 c, vec3 p) {
 export const HOME_LIGHT_CHUNK = /* glsl */ `
 uniform highp sampler3D uHomeLight;
 uniform highp sampler3D uTankScatter;
-#ifdef PPP_HOME
 uniform highp sampler3D uTankDetail;
-uniform vec3 uTankDetailMin;
+uniform highp sampler2D uTankParams;
+uniform int uTankCount;
+uniform vec2 uTankSlots;
 uniform vec3 uTankDetailSize;
 uniform float uTankDetailCell;
-#endif
 uniform vec3 uHomeGridMin;
 uniform vec3 uHomeGridInvSize;
 uniform float uHomeCell;
@@ -164,34 +165,67 @@ uniform float uHomeAmbient;
 uniform vec3 uHomeAmbientColor;
 uniform vec4 uHomeAmbientExtent;
 uniform vec2 uTankScatterPower;
-uniform vec4 uTankLamp; // strip x, y, range, half width
-uniform vec2 uTankSpan;
-uniform vec3 uTankBeam; // outer / inner cosine and distance decay
 
-vec3 pppTankRay(vec3 p) {
-  float dy = uTankLamp.y-p.y;
-  vec2 projected = p.xz + dy * uSunDir.xz / uSunDir.y;
-  vec2 source = clamp(projected, vec2(uTankLamp.x-uTankLamp.w,uTankSpan.x),
-    vec2(uTankLamp.x+uTankLamp.w,uTankSpan.y));
-  return vec3(source.x-p.x,dy,source.y-p.z);
+vec3 pppTankTile(float slot) {
+  return vec3(mod(slot,uTankSlots.x),mod(floor(slot/uTankSlots.x),uTankSlots.y),
+    floor(slot/(uTankSlots.x*uTankSlots.y)));
 }
 
-vec3 pppTankDirection(vec3 ray) {
-  return ray * inversesqrt(max(dot(ray,ray),0.00000001));
+vec2 pppTankGrid(highp sampler3D atlas, vec3 pos, vec3 size, vec3 tile) {
+  // Clamp inside the slot, including at the edge of the room, so neighbours never leak in.
+  vec3 texel = clamp(pos+0.5,vec3(0.5),size-0.5)+tile*size;
+  return textureLod(atlas,texel/vec3(textureSize(atlas,0)),0.0).rg;
 }
 
-float pppTankSpread(vec3 ray, vec3 dir) {
-  float f = max(0.0,1.0-dot(ray,ray)/(uTankLamp.z*uTankLamp.z));
-  return pow(f,uTankBeam.z) * smoothstep(0.0,0.45,dir.y);
+struct TankLight {
+  vec3 dir;
+  vec3 up;
+  vec3 color;
+  float direct;
+  float diffuse;
+  float bounce;
+};
+
+TankLight pppTankLight(int index, vec3 p, vec3 n) {
+  TankLight outLight = TankLight(vec3(0),vec3(0,1,0),vec3(0),0.0,0.0,0.0);
+  vec4 centre = texelFetch(uTankParams,ivec2(0,index),0);
+  vec3 delta = p-centre.xyz;
+  if (dot(delta,delta) >= centre.w) return outLight;
+  vec4 x = texelFetch(uTankParams,ivec2(1,index),0);
+  vec4 y = texelFetch(uTankParams,ivec2(2,index),0);
+  vec4 z = texelFetch(uTankParams,ivec2(3,index),0);
+  vec4 up = texelFetch(uTankParams,ivec2(4,index),0);
+  vec4 colorSlot = texelFetch(uTankParams,ivec2(5,index),0);
+  vec4 detailMin = texelFetch(uTankParams,ivec2(6,index),0);
+  vec4 slope = texelFetch(uTankParams,ivec2(7,index),0);
+  vec2 local = vec2(dot(delta,x.xyz),dot(delta,z.xyz));
+  float height = -dot(delta,y.xyz);
+  vec2 halfSize = vec2(x.w,z.w);
+  vec2 from = clamp(local+height*slope.xy,-halfSize,halfSize)-local;
+  vec3 ray = x.xyz*from.x+y.xyz*height+z.xyz*from.y;
+  float distanceSq = dot(ray,ray);
+  vec3 dir = ray*inversesqrt(max(distanceSq,0.00000001));
+  float spread = pow(max(0.0,1.0-distanceSq/y.w),up.w)*smoothstep(0.0,0.45,dot(dir,y.xyz));
+  float cone = smoothstep(slope.z,slope.w,dot(dir,up.xyz));
+  vec3 coarseSize = round(1.0/(uHomeCell*uHomeGridInvSize));
+  vec3 tile = pppTankTile(colorSlot.w);
+  vec2 scatter = pppTankGrid(uTankScatter,(p-uHomeGridMin)/uHomeCell+n*0.36,coarseSize,tile);
+  vec3 q = (p-detailMin.xyz)/uTankDetailCell;
+  vec3 edge = min(q,uTankDetailSize-1.0-q);
+  float blend = clamp(min(edge.x,min(edge.y,edge.z)),0.0,1.0)*detailMin.w;
+  if (blend > 0.0) scatter = mix(scatter,pppTankGrid(uTankDetail,q+n*0.36,uTankDetailSize,tile),blend);
+  return TankLight(dir,up.xyz,colorSlot.rgb,spread*cone*scatter.r,spread*scatter.r,scatter.g);
 }
 
-float pppTankCone(vec3 dir) {
-  return smoothstep(uTankBeam.x,uTankBeam.y,dot(dir,uSunDir));
-}
-
-float pppTankFalloff(vec3 p) {
-  vec3 ray = pppTankRay(p), dir = pppTankDirection(ray);
-  return pppTankSpread(ray,dir) * pppTankCone(dir);
+void pppTankHighlights(vec3 p, vec3 direction, float sharpness, out vec3 light, out vec3 specular) {
+  light = vec3(0);
+  specular = vec3(0);
+  for (int i=0; i<uTankCount; i++) {
+    TankLight l = pppTankLight(i,p,vec3(0.0));
+    vec3 direct = l.color*l.direct;
+    light += direct;
+    specular += direct*pow(max(0.0,dot(direction,l.dir)),sharpness);
+  }
 }
 
 vec3 pppHomeUV(vec3 p) {
@@ -264,10 +298,7 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
   }
 #endif
 
-  // 水槽灯は各面から見た発光面の方向を使う。日照の焼き込み値は従来の日光向け。
 #ifdef PPP_HOME
-  vec3 ray = pppTankRay(wp.xyz), lampDir = pppTankDirection(ray);
-  float ndl = max(dot(wn,lampDir),0.0);
   float sh = 1.0;
 #else
   float ndl = max(dot(wn,uSunDir),0.0);
@@ -285,11 +316,13 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
 #endif
     sh *= 1.0 - blob * uShadowStrength;
   }
+#ifndef PPP_HOME
   float direct = ndl * sh;
 #ifdef PPP_WATER
   direct *= pppCaustic(wp.xyz, wn);
 #endif
   if (uLightSteps > 0.5) direct = floor(direct * uLightSteps + 0.5) / uLightSteps;
+#endif
   vec3 hemi = mix(uGroundColor, uSkyColor, wn.y * 0.5 + 0.5);
 #ifdef PPP_HOME
   // One texture fetch for all room and window lights. Offset walls toward the visible room.
@@ -304,24 +337,22 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
     ambient *= 1.0-smoothstep(0.64,1.0,dot(offset,offset)*uHomeAmbientExtent.w);
   }
   vec3 sky = hemi * ambient * uHomeAmbientColor;
-  if (max(max(uSunColor.r,uSunColor.g),uSunColor.b) > 0.0) {
-    // 面から空間側を読む。岩の裏面が向こう側の明るいセルを拾いにくくする。
-    vec3 tankUV = pppHomeUV(wp.xyz + wn * (0.36 * uHomeCell));
-    vec2 scatter = texture(uTankScatter,tankUV).rg;
-    vec3 detail = (wp.xyz-uTankDetailMin)/uTankDetailCell;
-    vec3 edge = min(detail,uTankDetailSize-1.0-detail);
-    float blend = clamp(min(edge.x,min(edge.y,edge.z)),0.0,1.0);
-    if (blend > 0.0) {
-      vec3 detailUV = (detail + 0.5 + wn*0.36)/uTankDetailSize;
-      scatter = mix(scatter,texture(uTankDetail,detailUV).rg,blend);
-    }
-    float spread = pppTankSpread(ray,lampDir) * exp(-max(0.0,uWaterY-wp.y)*uWaterAtten*tank);
-    lamp = spread * pppTankCone(lampDir) * scatter.r * mix(0.32,1.0,tank);
-    sky += uSunColor * (spread * scatter.r * uTankScatterPower.x * (.24+.76*ndl) +
-      scatter.g * uTankScatterPower.y * (.78+.22*max(-wn.y,0.0)));
+  vec3 directed = vec3(0);
+  float transmission = exp(-max(0.0,uWaterY-wp.y)*uWaterAtten*tank);
+  for (int i=0; i<uTankCount; i++) {
+    TankLight l = pppTankLight(i,wp.xyz,wn);
+    float ndl = max(dot(wn,l.dir),0.0);
+    float direct = ndl*sh*pppCaustic(wp.xyz,wn);
+    if (uLightSteps > 0.5) direct = floor(direct*uLightSteps+0.5)/uLightSteps;
+    float localLamp = l.direct*transmission*mix(0.32,1.0,tank);
+    sky += l.color*(l.diffuse*transmission*uTankScatterPower.x*(.24+.76*ndl) +
+      l.bounce*uTankScatterPower.y*(.78+.22*max(-wn.y,0.0)));
+    directed += l.color*localLamp*direct;
+    if (tank > 0.0 && localLamp > 0.0 && l.up.y > 0.05)
+      directed += l.color*pppCausticGlowFrom(wp.xyz,wn,l.up)*localLamp*ndl;
+    lamp += localLamp*max(l.color.r,max(l.color.g,l.color.b));
   }
-  vec3 c = baseColor * ((sky + room) * (1.0-blob*0.3) + uSunColor*lamp*direct);
-  if (tank > 0.0 && lamp > 0.0) c += baseColor * uSunColor * pppCausticGlow(wp.xyz,wn) * lamp * ndl;
+  vec3 c = baseColor*((sky+room)*(1.0-blob*0.3)+directed);
   c = pppLandTint(c, wp.xyz, wn, sh * lamp);
   c = pppWaterTint(c, wp.xyz);
 #else

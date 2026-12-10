@@ -16,11 +16,10 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_REG, FIELD_STANDARD, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_STANDARD, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
-import { EQUIP_TUNE, LIGHT_Z } from './AquaEquip';
 import { GROWTH_TUNE, MOLT_AT } from './AquaGrowth';
 import { CABINET, RACK, type Box } from './AquariumStand';
 import type { DevParams } from '../dev/DevParams';
@@ -80,7 +79,8 @@ export function resolveAttr(a: FieldAttr, params?: DevParams): AttrDef {
 }
 
 /** live の物・属性を配置データに合わせる（変わった所だけ。last = 前に当てた値） */
-function applyLiveLayout(l: FieldLayout, params: DevParams | undefined, last: Map<string, string>) {
+function applyLiveLayout(l: FieldLayout, params: DevParams | undefined, last: Map<string, string>, preview?: boolean) {
+  if (preview !== undefined) for (const apply of FIELD_LIVE_LAYOUT) apply(l,preview);
   for (const e of FIELD_REG.values()) {
     if (e.adapter === 'live' && e.place) {
       const x = xfOf(ownEdit(e.id, l)), k = JSON.stringify(x);
@@ -100,7 +100,7 @@ function applyLiveLayout(l: FieldLayout, params: DevParams | undefined, last: Ma
 /** 「反映してプレイ」で読み込み直した後：live の物（照明・袋…）と属性を配置データに合わせる（main から 1 回） */
 export function applyFieldLive(l: FieldLayout, params?: DevParams) {
   migrateLayout(l);
-  applyLiveLayout(l, params, new Map());
+  applyLiveLayout(l, params, new Map(), false);
 }
 
 export interface FieldCtx {
@@ -227,7 +227,7 @@ export class FieldEditor {
     if (FIELD.start) this.start = { ...FIELD.start };
     // 組み立て・起動で当ててある live の値（標準、または編集テストの配置）を「前に当てた値」として覚える
     migrateLayout(FIELD.layout);
-    applyLiveLayout(FIELD.layout, this.C.params, this.lastLive);
+    applyLiveLayout(FIELD.layout, this.C.params, this.lastLive, false);
   }
 
   // ---------------- 物の一覧（共通の登録から） ----------------
@@ -368,7 +368,7 @@ export class FieldEditor {
   private lastLive = new Map<string, string>();
 
   private applyLive() {
-    applyLiveLayout(this.draft, this.C.params, this.lastLive);
+    applyLiveLayout(this.draft, this.C.params, this.lastLive, this.active ? true : undefined);
   }
 
   private pushUndo() {
@@ -498,13 +498,13 @@ export class FieldEditor {
   }
 
   private refreshAll() {
+    this.applyLive();
     this.buildList();
     // 一覧から消えた物の影を片付ける
     for (const [id, g] of this.ghosts) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
     for (const [id, g] of this.wires) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
     for (const o of this.objs) this.sync(o);
     if (this.sel) this.sel = this.byId.get(this.sel.id) ?? null;
-    this.applyLive();
     this.placeHandle();
     this.drawPipes();
     this.buildCollWire();
@@ -1034,6 +1034,7 @@ export class FieldEditor {
       this.tc.enabled = true;
       this.refreshAll();
     } else {
+      for (const apply of FIELD_LIVE_LAYOUT) apply(FIELD.layout,false);
       V.fieldView = null;
       this.tc.enabled = false;
       this.tc.detach();
@@ -1154,7 +1155,8 @@ export class FieldEditor {
     const base = srcObj ? srcObj.pivot : o.pivot;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const t: V3 = [r3(o.pivot[0] + x.t[0] - base[0] + shift), r3(o.pivot[1] + x.t[1] - base[1]), r3(o.pivot[2] + x.t[2] - base[2])];
-    this.change(() => this.draft.clones.push({ id, src, t, r: isIdent({ ...x, t: [0, 0, 0], s: [1, 1, 1] }) ? undefined : x.r, s: x.s.every((v) => v === 1) ? undefined : x.s }));
+    const attrs = this.draftEntry(o.id)?.a;
+    this.change(() => this.draft.clones.push({ id, src, t, a: attrs ? { ...attrs } : undefined, r: isIdent({ ...x, t: [0, 0, 0], s: [1, 1, 1] }) ? undefined : x.r, s: x.s.every((v) => v === 1) ? undefined : x.s }));
     const c = this.byId.get(id);
     if (c) this.select(c);
   }
@@ -1248,7 +1250,6 @@ export class FieldEditor {
     const pipes = Object.keys(PIPE_BASE).map((n) => `${PIPE_BASE[n].label} 内径 ${this.pipeInner(n).toFixed(2)}`).join('・');
     return [
       `水槽：内寸 幅 ${TANK.maxX - TANK.minX} × 高さ ${TANK.topY - TANK.floorY} × 奥行 ${TANK.maxZ - TANK.minZ}（x ${TANK.minX}〜${TANK.maxX}・z ${TANK.minZ}〜${TANK.maxZ}）・底 y ${TANK.floorY}・縁 y ${TANK.topY}・水面 y ${TANK.waterY}・ガラス厚 ${TANK.glass}`,
-      `照明：下面 y ${EQUIP_TUNE.lightY.toFixed(2)}・上面 y ${(EQUIP_TUNE.lightY + EQUIP_TUNE.lightH).toFixed(2)}・x ${(EQUIP_TUNE.lightX - EQUIP_TUNE.lightW / 2).toFixed(2)}〜${(EQUIP_TUNE.lightX + EQUIP_TUNE.lightW / 2).toFixed(2)}・z ${LIGHT_Z.z0.toFixed(2)}〜${LIGHT_Z.z1.toFixed(2)}`,
       `裏の棚：天板 y ${RACK.top}・頂上の尖った岩 y ${SPIRE_TOP}・水槽台の中の床 y ${CABINET.floorTop}・部屋の床 y -12`,
       `配管：${pipes}・排水口の上端 y ${S.drainRim.toFixed(2)}`,
     ].join(String.fromCharCode(10));

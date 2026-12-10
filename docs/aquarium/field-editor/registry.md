@@ -10,7 +10,7 @@
 | **新しい置き物（距離関数で形を書ける静的な物）** | `defineFieldProp({...})` を 1 回呼ぶ。描画（三角形）・当たり判定・編集・JSON は自動 | `src/aquarium/AquaFieldProps.ts`（または新しいモジュールを作り、`AquaFieldProps.ts` から import） |
 | 水槽台・家具・濾過槽の中身の**箱 / 円柱 / 開いた扉 / 立てかけた板** | `AquaStand` の一覧（`opaque` / `cyls` / `oriented` / `tilted`）へ足す（`put(...)`）。名前を `STAND_LABEL` に足す | `src/aquarium/AquariumStand.ts` |
 | **岩・流木** | `AquariumWorld` の `rocks` / `woods` へ足す。名前を `ROCK_LABEL` に足す | `src/aquarium/AquariumWorld.ts` |
-| **位置を調整値で持つ物・動く物**（設備・生活用品・物理で動く物） | その物のモジュールで `registerField({ adapter: 'live', place, liveBox, sd, ... })`。照明・エサの袋（`AquaEquip.registerField`）が見本 | その物のモジュールだけ |
+| **位置を調整値で持つ物・動く物**（設備・生活用品・物理で動く物） | その物のモジュールで `registerField({ adapter: 'live', place, liveBox, sd, ... })`。エサの袋（`AquaEquip.registerField`）と照明（`TankFixtures`）が見本 | その物のモジュールだけ |
 
 どの道でも、ID（`種類:名前`）が付き、一覧・選択・ギズモ・数値・Undo / Redo・JSON・標準へ戻す・反映してプレイが使える。
 
@@ -72,7 +72,7 @@ defineFieldProp({
 
 ## 配置データ（JSON）
 
-形式は PR #46 と同じ（`format: aqua-field`, `version: 1`）に、物ごとの固有属性 `a` を足しただけ。
+形式は `format: aqua-field`。版 2 では照明本体と支持脚の配置を独立させる。版 1 と旧 `equip` の照明は読み込み時に変換する。
 
 ```json
 { "objects": { "prop:fieldSample": { "t": [-2, 0, 0], "a": { "shape": 1, "color": 13647936 } },
@@ -80,7 +80,7 @@ defineFieldProp({
                "group:rack": { "t": [0, 0.5, 0] } } }
 ```
 
-- 旧形式の `equip`（`lightX` など絶対値）は読み込むと `equip:light` / `equip:bag` の変換へ移す（`FIELD_MIGRATE`。照明：移動 x = 中心 x の差・移動 y = 下面の差・倍率 x = 幅の比。袋：置き場所の差）。
+- 旧形式の `equip`（`lightX` など絶対値）は読み込むと `equip:light` / `equip:bag` の変換へ移す（`FIELD_MIGRATE`）。照明は中心 x・下面 y・幅を変換し、旧来の脚の位置・高さも個別の変換へ移す。旧属性の厚みは本体の y 倍率に変換する。袋は置き場所の差を使う。
 - 水槽灯の色・強さ・照射範囲は開発用設定ボードの「調整 → 照明」で編集する。旧配置 JSON の `equip:light.a` にある `color` / `power` / `range` は、その配置でプレイするときの標準値として読み込む。開発用ボードの上書きがあれば優先する。
 - トウキョウダルマガエルの出現地点も同じ登録で移動・Y回転・複製・削除できる。大きさ・性別・初期行動を属性に持つ。[カエルの配置](../frog.md)
 - アカハライモリの出現地点も共通の複製・削除・移動・Y回転を使う。大きさと初期行動は配置属性で指定する。[アカハライモリの配置](../newt.md)

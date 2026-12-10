@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sharedTankLights } from './AquaTankLightTextures';
 import { HOME_LIGHT_CHUNK, postVertex } from '../render/shaders';
 import type { PixelPipeline } from '../render/PixelPipeline';
 import { SWIM_WAVE_SLOTS } from './SwimmerSurface';
@@ -56,9 +57,9 @@ export class AquaWaterPass {
         uOptics: { value: new THREE.Vector3() },
         uSkyTop: post.uSkyTop, uSkyHorizon: post.uSkyHorizon,
         uTime: shared.uTime, uCharPos: shared.uCharPos, uWaveAmp: shared.uWaveAmp,
-        uSunDir: shared.uSunDir, uSunColor: shared.uSunColor,
+        ...sharedTankLights(shared),
         uHomeLight: shared.uHomeLight, uHomeGridMin: shared.uHomeGridMin, uHomeGridInvSize: shared.uHomeGridInvSize,
-        uHomeCell: shared.uHomeCell, uTankLamp: shared.uTankLamp, uTankSpan: shared.uTankSpan, uTankBeam: shared.uTankBeam,
+        uHomeCell: shared.uHomeCell,
         uWaterFog: shared.uWaterFog, uWaterAbsorb: shared.uWaterAbsorb,
         uWaterDensity: shared.uWaterDensity, uWaterHaze: shared.uWaterHaze,
         uWaterFogMax: shared.uWaterFogMax, uWaterAtten: shared.uWaterAtten,
@@ -139,8 +140,6 @@ uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform float uTime;
 uniform vec3 uCharPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
 uniform vec3 uWaterFog;
 uniform vec3 uWaterAbsorb;
 uniform float uWaterDensity;
@@ -268,11 +267,13 @@ void main() {
     vec3 reflected = reflect(ray.dir, n);
     vec3 env = exiting ? uWaterFog * 1.65 : mix(vec3(0.37, 0.43, 0.42), vec3(0.76, 0.78, 0.72), smoothstep(0.05, 0.9, reflected.y));
     vec4 local = pppLocalLight(p);
-    vec3 light = uSunColor * pppTankFalloff(p) * local.a * (i == 0 ? 1.0 : 0.32);
+    vec3 light, glint;
+    pppTankHighlights(p,reflected,80.0,light,glint);
+    float coverageLamp = i == 0 ? 1.0 : 0.32;
+    light *= coverageLamp;
+    glint *= coverageLamp*uOptics.x;
     float environment = clamp(0.18 + dot(local.rgb + light, vec3(0.21,0.72,0.07))*1.6, 0.18, 1.0);
     env *= (0.87 + 0.23 * detail.shimmer) * environment;
-    vec3 lampDir = pppTankDirection(pppTankRay(p));
-    vec3 glint = light * pow(max(dot(reflected, lampDir), 0.0), 80.0) * uOptics.x;
     vec2 drainOffset = p.xz - uDrain[i].xy;
     float streak = uDrain[i].z > 0.0 ? drainStreak(drainOffset, length(drainOffset), uDrain[i].z) : 0.0;
     float foam = max(detail.foam, streak * 0.65);

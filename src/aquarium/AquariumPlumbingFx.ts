@@ -7,6 +7,7 @@
 // - 流木のトンネル：節穴から差す光の筋（芯のはっきりした筋）と、光の中を漂う粒
 
 import * as THREE from 'three';
+import { sharedTankLights } from './AquaTankLightTextures';
 import { BAYER, HOME_LIGHT_CHUNK } from '../render/shaders';
 import { bubbleFragment, bubbleVertex, waterFragment, waterVertex } from './aquaShaders';
 import { TANK } from './aquaConst';
@@ -35,8 +36,6 @@ void main() {
 /** 透明な管：aLayer = 0 外壁, 1 内壁, 2 切り口 */
 export const pipeFragment = /* glsl */ `
 uniform float uTime;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
 uniform vec3 uTint;
 uniform float uFill;
 uniform float uTopY;
@@ -60,10 +59,10 @@ void main() {
   vec3 col = uTint;
   // 映り込みの帯（縁の少し内側に細い明るい縦の帯）と照明のハイライト
   float band = smoothstep(0.16, 0.26, ndv) * (1.0 - smoothstep(0.26, 0.38, ndv));
-  float lamp = pppTankFalloff(vWorld) * pppLocalLight(vWorld).a;
-  float spec = lamp * pow(max(dot(reflect(-V,n),pppTankDirection(pppTankRay(vWorld))), 0.0), 26.0);
-  col += vec3(1.0) * band * 0.2 + uSunColor * spec * 0.9;
-  a += band * 0.2 + spec * 0.5 * max(max(uSunColor.r,uSunColor.g),uSunColor.b);
+  vec3 lamp, spec;
+  pppTankHighlights(vWorld,reflect(-V,n),26.0,lamp,spec);
+  col += vec3(1.0)*band*0.2 + spec*0.9;
+  a += band*0.2 + max(max(spec.r,spec.g),spec.b)*0.5;
   // 薄い曇り（細かな粒のむら）
   float fr = fract(sin(dot(floor(vWorld * 36.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   a += (fr - 0.5) * 0.04 + 0.02;
@@ -74,9 +73,9 @@ void main() {
   float inTank = step(uTankMin.x, vWorld.x) * step(vWorld.x, uTankMax.x) * step(uTankMin.z, vWorld.z) * step(vWorld.z, uTankMax.z) * step(uTankMin.y, vWorld.y) * step(vWorld.y, uWaterY);
   col = mix(col, vec3(0.3, 0.6, 0.58), inTank * 0.45);
   // 上から差す光：管の口に近い内壁ほど明るい
-  float lit = lamp * exp(-max(uTopY - vWorld.y, 0.0) * 0.3) * uTopLight * step(0.5, vLayer) * step(vLayer, 1.5);
-  col += uSunColor * lit * 0.35;
-  a += lit * 0.1 * max(max(uSunColor.r,uSunColor.g),uSunColor.b);
+  vec3 lit = lamp * exp(-max(uTopY - vWorld.y, 0.0) * 0.3) * uTopLight * step(0.5, vLayer) * step(vLayer, 1.5);
+  col += lit*0.35;
+  a += max(max(lit.r,lit.g),lit.b)*0.1;
   // 上から覗き込むと、口から深いほど暗い（細い縦穴の奥へは光が届かない）。横から見たときは暗くしない
   float down = smoothstep(0.5, 0.9, V.y) * uTopLight;
   float deep = smoothstep(0.2, 2.6, uTopY - vWorld.y) * step(vWorld.y, uTopY + 0.05);
@@ -225,8 +224,7 @@ export class AquariumPlumbingFx {
         new THREE.ShaderMaterial({
           vertexShader: pipeVertex,
           fragmentShader: pipeFragment,
-          uniforms: { uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uTankLamp: shared.uTankLamp,
-            uTankSpan: shared.uTankSpan, uTankBeam: shared.uTankBeam, uHomeLight: shared.uHomeLight,
+          uniforms: { uTime: shared.uTime, ...sharedTankLights(shared),
             uHomeGridMin: shared.uHomeGridMin, uHomeGridInvSize: shared.uHomeGridInvSize, uHomeCell: shared.uHomeCell, uTint: { value: tint }, uFill: { value: fill }, uTopY: { value: topY },
             uTopLight: { value: topLight }, uBoost: this.boost, ...tankU },
           transparent: true,

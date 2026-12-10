@@ -19,8 +19,6 @@ void main() {
 
 export const waterFragment = /* glsl */ `
 uniform float uTime;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
 uniform float uSurfaceLamp;
 uniform float uWaterY;
 uniform vec3 uWaterFog;
@@ -54,7 +52,11 @@ void main() {
   float shimmer = detail.shimmer;
   float foam = detail.foam;
   vec4 local = pppLocalLight(vWorld);
-  vec3 light = uSunColor * local.a * pppTankFalloff(vWorld) * uSurfaceLamp;
+  vec3 light, spec;
+  vec3 direction = below ? refract(-V,-n,1.33) : reflect(-V,n);
+  pppTankHighlights(vWorld,direction,below ? 40.0 : 90.0,light,spec);
+  light *= uSurfaceLamp;
+  spec *= uSurfaceLamp;
   float environment = clamp(0.18 + dot(local.rgb + light, vec3(0.21,0.72,0.07))*1.6, 0.18, 1.0);
   vec3 col;
   float a;
@@ -64,17 +66,15 @@ void main() {
     vec3 refl = mix(vec3(0.62, 0.66, 0.64), vec3(0.92, 0.92, 0.86), smoothstep(0.2, 0.9, reflect(-V, n).y));
     col = mix(uWaterFog * 1.5 + vec3(0.02, 0.06, 0.05), refl * environment, clamp(fres * 1.4, 0.0, 1.0));
     a = 0.1 + fres * 0.7;
-    float spec = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 90.0);
-    col += light * spec * 2.0;
-    a = clamp(a + spec * max(max(light.r,light.g),light.b), 0.0, 0.95);
+    col += spec*2.0;
+    a = clamp(a+max(max(spec.r,spec.g),spec.b),0.0,0.95);
     col *= 0.92 + 0.16 * shimmer;
   } else {
     float up = -V.y;
     float window = smoothstep(0.62, 0.72, up);
     col = mix(uWaterFog * 1.7 + vec3(0.05, 0.1, 0.08) * shimmer, vec3(0.85, 0.96, 0.95) * environment, window);
     a = mix(0.82, 0.32, window);
-    float sp = pow(max(dot(refract(-V, -n, 1.33), uSunDir), 0.0), 40.0);
-    col += light * sp * 0.8 * window;
+    col += spec*0.8*window;
   }
   col = mix(col, vec3(0.95, 0.98, 0.98), foam * 0.85);
   a = max(a, foam * 0.9);
@@ -196,6 +196,8 @@ float drainStreak(vec2 dq, float dr, float radius) {
 export const shaftVertex = /* glsl */ `
 attribute vec3 iStart;
 attribute vec3 iDirection;
+attribute vec3 iColor;
+varying vec3 vShaftColor;
 attribute vec4 iParam; // width, length, phase (negative for narrow apertures), gain
 varying vec2 vUv;
 varying float vStrength;
@@ -209,6 +211,7 @@ void main() {
   vAlign = abs(dot(iDirection, vd));
   vUv = position.xy;
   vStrength = iParam.w;
+  vShaftColor = iColor;
   vPhase = iParam.z;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
@@ -217,7 +220,8 @@ void main() {
 
 export const shaftFragment = /* glsl */ `
 uniform float uTime;
-uniform vec3 uShaftColor;
+uniform float uShaftStrength;
+varying vec3 vShaftColor;
 varying vec2 vUv;
 varying float vStrength;
 varying float vPhase;
@@ -229,7 +233,7 @@ void main() {
     * smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.65, 1.0, v));
   k *= (0.78 + 0.22*sin(uTime*0.8 + abs(vPhase) + v*4.0))
     * (1.0 - smoothstep(0.9, 0.99, vAlign)*0.85);
-  gl_FragColor = vec4(uShaftColor * k * vStrength * (vPhase < 0.0 ? 0.38 : 0.17), 1.0);
+  gl_FragColor = vec4(vShaftColor * uShaftStrength * k * vStrength * (vPhase < 0.0 ? 0.38 : 0.17), 1.0);
 }
 `;
 
