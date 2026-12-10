@@ -58,7 +58,7 @@ export class AquaWaterPass {
         uTime: shared.uTime, uCharPos: shared.uCharPos, uWaveAmp: shared.uWaveAmp,
         uSunDir: shared.uSunDir, uSunColor: shared.uSunColor,
         uHomeLight: shared.uHomeLight, uHomeGridMin: shared.uHomeGridMin, uHomeGridInvSize: shared.uHomeGridInvSize,
-        uHomeCell: shared.uHomeCell, uTankLamp: shared.uTankLamp, uTankSpan: shared.uTankSpan,
+        uHomeCell: shared.uHomeCell, uTankLamp: shared.uTankLamp, uTankSpan: shared.uTankSpan, uTankBeam: shared.uTankBeam,
         uWaterFog: shared.uWaterFog, uWaterAbsorb: shared.uWaterAbsorb,
         uWaterDensity: shared.uWaterDensity, uWaterHaze: shared.uWaterHaze,
         uWaterFogMax: shared.uWaterFogMax, uWaterAtten: shared.uWaterAtten,
@@ -271,7 +271,8 @@ void main() {
     vec3 light = uSunColor * pppTankFalloff(p) * local.a * (i == 0 ? 1.0 : 0.32);
     float environment = clamp(0.18 + dot(local.rgb + light, vec3(0.21,0.72,0.07))*1.6, 0.18, 1.0);
     env *= (0.87 + 0.23 * detail.shimmer) * environment;
-    vec3 glint = light * pow(max(dot(reflected, uSunDir), 0.0), 80.0) * uOptics.x;
+    vec3 lampDir = pppTankDirection(pppTankRay(p));
+    vec3 glint = light * pow(max(dot(reflected, lampDir), 0.0), 80.0) * uOptics.x;
     vec2 drainOffset = p.xz - uDrain[i].xy;
     float streak = uDrain[i].z > 0.0 ? drainStreak(drainOffset, length(drainOffset), uDrain[i].z) : 0.0;
     float foam = max(detail.foam, streak * 0.65);

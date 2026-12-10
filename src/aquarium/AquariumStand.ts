@@ -804,7 +804,7 @@ export class AquaStand {
   }
 
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
-  opaqueSolid(x: number, y: number, z: number): number {
+  opaqueSolid(x: number, y: number, z: number, includeApartment = true): number {
     let d = Infinity;
     for (const b of this.opaque) {
       let e = sdBox(x, y, z, b);
@@ -825,7 +825,7 @@ export class AquaStand {
       const e = boxOutside(m.box, x, y, z);
       d = Math.min(d, e > 0.3 ? e : m.sd(x, y, z));
     }
-    return this.apartment.distance(x, y, z, d);
+    return includeApartment ? this.apartment.distance(x, y, z, d) : d;
   }
 
   // ---------------- 区画・水・流れ ----------------

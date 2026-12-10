@@ -60,8 +60,8 @@ void main() {
   vec3 col = uTint;
   // 映り込みの帯（縁の少し内側に細い明るい縦の帯）と照明のハイライト
   float band = smoothstep(0.16, 0.26, ndv) * (1.0 - smoothstep(0.26, 0.38, ndv));
-  float lamp = pppTankFalloff(vWorld);
-  float spec = lamp * pow(max(dot(reflect(-V, n), uSunDir), 0.0), 26.0);
+  float lamp = pppTankFalloff(vWorld) * pppLocalLight(vWorld).a;
+  float spec = lamp * pow(max(dot(reflect(-V,n),pppTankDirection(pppTankRay(vWorld))), 0.0), 26.0);
   col += vec3(1.0) * band * 0.2 + uSunColor * spec * 0.9;
   a += band * 0.2 + spec * 0.5 * max(max(uSunColor.r,uSunColor.g),uSunColor.b);
   // 薄い曇り（細かな粒のむら）
@@ -226,7 +226,8 @@ export class AquariumPlumbingFx {
           vertexShader: pipeVertex,
           fragmentShader: pipeFragment,
           uniforms: { uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uTankLamp: shared.uTankLamp,
-            uTankSpan: shared.uTankSpan, uTint: { value: tint }, uFill: { value: fill }, uTopY: { value: topY },
+            uTankSpan: shared.uTankSpan, uTankBeam: shared.uTankBeam, uHomeLight: shared.uHomeLight,
+            uHomeGridMin: shared.uHomeGridMin, uHomeGridInvSize: shared.uHomeGridInvSize, uHomeCell: shared.uHomeCell, uTint: { value: tint }, uFill: { value: fill }, uTopY: { value: topY },
             uTopLight: { value: topLight }, uBoost: this.boost, ...tankU },
           transparent: true,
           depthWrite: false,

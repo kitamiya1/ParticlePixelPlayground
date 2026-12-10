@@ -915,6 +915,15 @@ export class AquariumWorld {
     return d;
   }
 
+  /** 水槽灯の格子を焼く時の不透明な距離。住戸は専用の線分判定で別に調べる。 */
+  lightSolid(x: number, y: number, z: number): number {
+    const S = this.stand;
+    const edge = Math.max(TANK.minX-x,x-TANK.maxX,TANK.minZ-z,z-TANK.maxZ,DECK.top-.5-y);
+    const sand = edge > 2 ? edge : Math.max(edge,this.substrateDistance(x,y,z,'live'));
+    const rock = Math.min(this.fixedHardSolid(x,y,z),this.dyn?.fieldDist?.(x,y,z,undefined,true) ?? Infinity);
+    return Math.min(sand,rock,S.deck(x,y,z),S.opaqueSolid(x,y,z,false));
+  }
+
   viewNormal(x: number, y: number, z: number, region: Region): [number, number, number] {
     return gradient((a, b, c) => this.viewSolid(a, b, c, region), x, y, z);
   }

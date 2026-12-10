@@ -19,7 +19,7 @@ import type { FractureStrain } from './AquaFracture';
 import * as THREE from 'three';
 import { AquaShafts } from './AquaShafts';
 import { clamp } from '../core/math';
-import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE, tankEmitter, type AquaLighting } from './AquaLighting';
+import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE, TANK_DETAIL_CELL, tankCone, tankEmitter, type AquaLighting } from './AquaLighting';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
@@ -305,16 +305,17 @@ void main() {
   vec4 wp = vec4(vWorld, 1.0);
   vec3 c = pppWorldLit(vec3(0.0), wp, n, base, 0.0, vMisc.x);
 #ifdef BOTTOM_FISH
-  vec3 h = normalize(uSunDir + normalize(cameraPosition - vWorld));
+  vec3 lampDir = pppTankDirection(pppTankRay(vWorld));
+  vec3 h = normalize(lampDir + normalize(cameraPosition - vWorld));
   float facing = clamp(dot(n, normalize(cameraPosition - vWorld)), 0.0, 1.0);
   float wet = 1.0 - skin.a;
 #if defined(NEWT) || defined(FROG)
   wet *= mix(1.0, 0.48, smoothstep(uWaterY - 0.04, uWaterY + 0.15, vWorld.y));
 #endif
   float reflection = pow(max(0.0, dot(n, h)), mix(14.0, 110.0, wet));
-  vec3 specularLamp = uSunColor * pppTankFalloff(vWorld) * pppTankInterior(vWorld) * pppLocalLight(vWorld).a * vMisc.x;
+  vec3 specularLamp = uSunColor * pppTankFalloff(vWorld) * pppTankInterior(vWorld) * pppLocalLight(vWorld).a;
   c += specularLamp * vSkin * wet * (0.33 + 0.32 * pow(1.0 - facing, 3.0)) * reflection;
-  c += vFin.z * base * specularLamp * (0.19 + 0.43 * max(dot(-n, uSunDir), 0.0));
+  c += vFin.z * base * specularLamp * (0.19 + 0.43 * max(dot(-n, lampDir), 0.0));
 #endif
 #ifdef WORM
   // ゴカイ：柔らかさと半透明（縁を体の色で明るく = 光が薄い体を透ける。全体も少しだけ自ら明るい）
@@ -726,6 +727,10 @@ export class AquariumRenderer {
   readonly uniforms = Object.assign(createSharedUniforms(), {
     uHomeLight: { value: null as THREE.Data3DTexture | null },
     uTankScatter: { value: null as THREE.Data3DTexture | null },
+    uTankDetail: { value: null as THREE.Data3DTexture | null },
+    uTankDetailMin: { value: new THREE.Vector3() },
+    uTankDetailSize: { value: new THREE.Vector3() },
+    uTankDetailCell: { value: TANK_DETAIL_CELL },
     uHomeGridMin: { value: new THREE.Vector3() },
     uHomeGridInvSize: { value: new THREE.Vector3() },
     uHomeCell: { value: LIGHT_CELL },
@@ -733,7 +738,7 @@ export class AquariumRenderer {
     uTankLamp: { value: new THREE.Vector4() },
     uTankSpan: { value: new THREE.Vector2() },
     uTankScatterPower: { value: new THREE.Vector2() },
-    uTankBakedShade: { value: 1 },
+    uTankBeam: { value: new THREE.Vector3() },
     uHomeAmbientColor: { value: new THREE.Color() },
     uHomeAmbientExtent: { value: new THREE.Vector4(...AMBIENT_CENTRE, 0) },
     uWaterY: { value: TANK.waterY },
@@ -1025,6 +1030,12 @@ export class AquariumRenderer {
     scatter.minFilter = scatter.magFilter = THREE.LinearFilter;
     scatter.needsUpdate = true;
     u.uTankScatter.value = scatter;
+    const detail = new THREE.Data3DTexture(lighting.tankDetail,...lighting.tankDetailSize);
+    detail.format = THREE.RGFormat;
+    detail.minFilter = detail.magFilter = THREE.LinearFilter;
+    detail.needsUpdate = true;
+    u.uTankDetail.value = detail;
+    u.uTankDetailSize.value.set(...lighting.tankDetailSize);
     u.uHomeGridMin.value.set(...lighting.min);
     u.uHomeGridInvSize.value.set(...lighting.size.map(s => 1/(s*LIGHT_CELL)) as [number, number, number]);
     u.uSunDir.value.set(...LAMP_DIR);
@@ -2412,20 +2423,22 @@ export class AquariumRenderer {
   private applyLook() {
     const L = LOOK, D = LOOK_DEF, O = LOOK_ORIG, u = this.uniforms;
     const lamp = tankEmitter();
-    if (this.lightRevision !== this.lighting.revision) {
+    if (this.lightRevision !== this.lighting.revision || this.tankRevision !== this.lighting.tankRevision) {
       this.lightRevision = this.lighting.revision;
       u.uHomeLight.value!.needsUpdate = true;
     }
     if (this.tankRevision !== this.lighting.tankRevision) {
       this.tankRevision = this.lighting.tankRevision;
       u.uTankScatter.value!.needsUpdate = true;
+      u.uTankDetail.value!.needsUpdate = true;
+      u.uTankDetailMin.value.set(...this.lighting.tankDetailMin);
     }
     u.uHomeAmbient.value = LIGHT_TUNE.ambient;
     u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
     const ambientColor = LIGHT_TUNE.ambientColor;
     u.uHomeAmbientColor.value.setRGB((ambientColor >> 16 & 255)/255, (ambientColor >> 8 & 255)/255, (ambientColor & 255)/255);
     u.uTankScatterPower.value.set(LIGHT_TUNE.tankDiffuse, LIGHT_TUNE.tankBounce);
-    u.uTankBakedShade.value = this.lighting.usesBakedShade ? 1 : 0;
+    u.uTankBeam.value.set(...tankCone(), LIGHT_TUNE.tankDecay);
     u.uTankLamp.value.set((lamp.x0+lamp.x1)*.5, lamp.y, lamp.range, (lamp.x1-lamp.x0)*.5);
     u.uTankSpan.value.set(lamp.z0,lamp.z1);
     u.uSunColor.value.setRGB(...this.lighting.tankTint).multiplyScalar(this.lighting.tankPower);

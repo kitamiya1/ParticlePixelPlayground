@@ -256,7 +256,7 @@ async function boot() {
   });
   addFieldBodies(world, props);
   const built = buildAquariumMeshes(world);
-  const lighting = new AquaLighting(world, built.light);
+  const lighting = new AquaLighting(world);
   const plants = buildAquariumSurfels(world, built.light);
   diag(`build meshes+plants done ${(performance.now() - t0).toFixed(0)}ms`);
   const crabMesh = meshForModel();
@@ -299,6 +299,7 @@ async function boot() {
   const blocksArea = addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
   const blocks = blocksArea.list;
   const fieldBodies = [...props.fieldBodies.values()];
+  lighting.watchTankOccluders(fieldBodies);
   const fractures = new FractureSystem(world, props);
   const packing = addPackingFoam(fractures);
   props.checkFieldSupports();
@@ -2945,6 +2946,13 @@ async function boot() {
     fn();
     dbgCtx.stopSave('設備のテスト操作');
   };
+  const lightActions = [
+    { label: '水槽照明', isOn: () => equip.lightOn, toggle: equipTest(() => equip.setPower('light', !equip.lightOn)) },
+    ...lighting.lamps.map(lamp => ({
+      label: lamp.name, isOn: () => lighting.isOn(lamp.id),
+      toggle: equipTest(() => lighting.set(lamp.id, !lighting.isOn(lamp.id))),
+    })),
+  ];
   const mountEquipTab = (el: HTMLElement) => {
     el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。照明は「調整 → 照明」、スイッチの固さやポンプ・袋は「調整 → 設備・エサの袋」で変更できます。通常プレイではスイッチを鋏で挟んで押す・引くと切り替わります。</p><pre class="db-growth"></pre><div class="db-bar db-qbtns"></div><div class="db-bar db-qtp"></div>`;
     equipInfo = el.querySelector('.db-growth');
@@ -2957,10 +2965,7 @@ async function boot() {
     };
     const qb = el.querySelector('.db-qbtns')!, qt = el.querySelector('.db-qtp')!;
     btn(qb, 'ポンプ：入 / 切', equipTest(() => equip.setPower('pump', !equip.pumpOn)));
-    btn(qb, '水槽照明：入 / 切', equipTest(() => equip.setPower('light', !equip.lightOn)));
-    for (const lamp of lighting.lamps) {
-      btn(qb, lamp.name + '：点灯 / 消灯', equipTest(() => lighting.set(lamp.id, !lighting.isOn(lamp.id))));
-    }
+    for (const action of lightActions) btn(qb, action.label + '：点灯 / 消灯', action.toggle);
     btn(qb, '袋を戻す（中身も満タン）', equipTest(() => equip.resetBag()));
     btn(qb, 'エアポンプ：入 / 切', equipTest(() => equip.setPower('air', !equip.airOn)));
     btn(qb, 'ダイヤル：最小', equipTest(() => (air.pump.dial = 0)));
@@ -3303,6 +3308,7 @@ async function boot() {
     { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
   const board = devOn
     ? new DevBoard(dev, perf, {
+        tuneActions: cat => cat === LOOK_CATS.light ? lightActions : [],
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
           if (!Object.values(CRAB_MODEL_CATEGORIES).includes(cat)) return '';
@@ -3879,6 +3885,7 @@ async function boot() {
     R.info.reset();
     perf.gpuTimer?.begin();
     fractureView.update(fractures);
+    if (dbgPaused && !creative?.mode) equip.updatePower(dtRaw);
     if (creative?.mode || dbgPaused) equipView.update(0);
     lighting.refresh();
     roomLightsView.update();
