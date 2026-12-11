@@ -132,6 +132,7 @@ export class StatusPanel {
     this.previousButtons = [];
     this.render();
     this.dialog.showModal();
+    this.scroll.scrollTop = 0;
     this.button.setAttribute('aria-expanded', 'true');
     (this.select.disabled ? this.dialog.querySelector<HTMLButtonElement>('.status-close')! : this.select).focus({ preventScroll: true });
   }
@@ -227,7 +228,7 @@ export class StatusPanel {
       ['運搬回数', quantity(p.carried, '回')], ['運搬距離', quantity(p.carryDistance, 'wu')], ['最大重量', quantity(p.maxCarryKg, 'kg')],
     ]);
     card('探索', [
-      ['訪ねた部屋', names(p.rooms, lifeRoomName)], ['訪ねた水槽', names(p.tanks, this.names.tank)], ['発見した場所', names(p.spots, this.names.spot)],
+      ['部屋', names(p.rooms, lifeRoomName)], ['水槽', names(p.tanks, this.names.tank)], ['発見地点', names(p.spots, this.names.spot)],
     ]);
     card('食事', [
       ...lifeFood(p).map((item): [string, string] => [item.name, `摂取量 ${quantity(item.amount, '個分')}・栄養 ${statusNumber(item.nutrition)}・完食 ${item.finished} 回`]),
