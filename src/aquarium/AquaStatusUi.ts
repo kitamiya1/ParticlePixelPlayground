@@ -202,6 +202,10 @@ export class StatusPanel {
     append(title, 'h3', row.name);
     append(title, 'p', STATUS_LABEL[row.state] + (row.death ? ` · ${DEATH_LABEL[row.death]}` : ''));
     facts(this.profile, row.profile);
+    if (row.heredity?.length) {
+      append(this.profile, 'h4', '遺伝');
+      facts(this.profile, row.heredity);
+    }
     this.renderMolt(row);
     append(this.profile, 'h4', row.state === 'dead' ? '死亡時の能力' : '現在の能力');
     facts(this.profile, row.abilities);

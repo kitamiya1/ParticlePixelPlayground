@@ -16,9 +16,14 @@ import type { CrabRemnant } from './AquaCrabRemnant';
 //   内径より小さければ通れる。濾過槽への入り口（排水管）より帰り道（滝へ戻る管）を太くして、濾過槽で脱皮しても柔らかいうちに帰れる。
 
 /** 能力（進化で得る。保存する）。標準はどちらも無し */
-export const ABILITY = { landJump: false, sandBridge: false };
+export const ABILITY = { landJump: false, sandBridge: false, swimLegs: false, climbHooks: false };
 export type AbilityKey = keyof typeof ABILITY;
-export const ABILITY_LABEL: Record<AbilityKey, string> = { landJump: '地上ジャンプ', sandBridge: '砂の固化・橋づくり' };
+export const ABILITY_LABEL: Record<AbilityKey, string> = { landJump: '地上ジャンプ', sandBridge: '砂の固化・橋づくり', swimLegs: '遊泳脚', climbHooks: '登攀の鉤爪' };
+/**
+ * 遺伝する身体的特徴の効果（2026-12-11。AquaGenetics.TRAITS）：遊泳脚 = 泳ぐ速さ・泳げる時間、登攀の鉤爪 = 壁を登る速さ。
+ * 獲得した遊泳力・登攀力に掛ける（能力の上限 CRAB_ABILITIES とは別に、形の違いとして働く）
+ */
+export const TRAIT_FX = { swimLegsSpeed: 1.3, swimLegsTime: 1.6, climbHooks: 1.25 };
 
 /**
  * 成長・初期能力の調整（開発用設定ボード「成長・脱皮」「初期能力」）
@@ -85,7 +90,7 @@ export const MOLT_AT = [40, 100, 180, 300, 460] as const;
 export const GROWTH_MUL = {
   size: 1, speed: 1, grip: 1, dig: 1, step: 1, sandCap: GROWTH_TUNE.sandCap0, soft: 0, squeeze: 0,
   armL: 1, armR: 1, gripL: 1, gripR: 1, clawSpeedL: 1, clawSpeedR: 1,
-  shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, climb: 1, chewRate: 1, biteSize: 1,
+  shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, swimTime: 1, climb: 1, chewRate: 1, biteSize: 1,
   bright: 1, dim: 1, dark: 1, fresh: 1, brackish: 1, marine: 1, land: 1,
 };
 
@@ -109,7 +114,7 @@ export function growthSize(g: Pick<GrowthSave, 'molts' | 'juv' | 'development' |
 }
 
 /** 段階・寸法・獲得済みの能力から物理に渡す値。操作中は出力先を再利用する。 */
-export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development' | 'adultSize'>, size: number, out = { ...GROWTH_MUL }) {
+export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development' | 'adultSize'> & { abilities?: Record<string, boolean> }, size: number, out = { ...GROWTH_MUL }, abilities = g.abilities) {
   const T = GROWTH_TUNE, J = JUV_TUNE;
   const juvenile = (g.juv ?? 0) > 0;
   out.size = size;
@@ -135,8 +140,9 @@ export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' |
   }
   out.legStrength = (a?.legStrength ?? 1) * Math.sqrt(d?.legThickness ?? 1);
   out.step *= out.legStrength * (d?.legLength ?? 1);
-  out.climb = a?.climb ?? 1;
-  out.swim = a?.swim ?? 1;
+  out.climb = (a?.climb ?? 1) * (abilities?.climbHooks ? TRAIT_FX.climbHooks : 1);
+  out.swim = (a?.swim ?? 1) * (abilities?.swimLegs ? TRAIT_FX.swimLegsSpeed : 1);
+  out.swimTime = abilities?.swimLegs ? TRAIT_FX.swimLegsTime : 1;
   out.dig *= a?.dig ?? 1;
   out.chewRate = a?.chewRate ?? 1;
   out.biteSize = a?.biteSize ?? 1;
@@ -194,7 +200,7 @@ export class Growth {
 
   /** 倍率を GROWTH_MUL へ書く */
   applyMul() {
-    growthMultipliers(this, this.size, GROWTH_MUL);
+    growthMultipliers(this, this.size, GROWTH_MUL, ABILITY);
   }
 
   /** 管を通るときの体の半径（柔らかいほど小さい） */

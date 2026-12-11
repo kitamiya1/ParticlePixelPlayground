@@ -62,6 +62,7 @@ import { SAVE_FORMAT, SAVE_VERSION, SaveStore, type LoadResult, type SaveContext
 import { AutoSaver, SaveMenu } from './AquaSaveUi';
 import { HELP_KEY, HelpPanel } from './AquaHelp';
 import { statusIndividual, statusMultipliers } from './AquaCrabStatus';
+import { breedStatsText, compareBreeding, GENE_TUNE, heredityRows, TRAIT_KEYS, TRAITS } from './AquaGenetics';
 import { STATUS_KEY, StatusPanel } from './AquaStatusUi';
 import { ViewportGuard } from './AquaViewport';
 import { AquaHud } from './AquaHud';
@@ -118,7 +119,7 @@ import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
 import { baseCreatureSize, CREATURE_SCALE, CREATURE_SIZE, registerCreatureSizes, WORLD_PER_MM } from './AquaCreatureSize';
 import { EnemySystem } from './AquaEnemy';
 import { LIMB_IDS, LIMB_LABEL, LIMB_MUL, LIMB_TUNE } from './AquaLimbs';
-import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_DESC, KIND_LABEL, KIND_TUNE, kindOf, Lineage, NPC_MODE_LABEL, NPC_TUNE, PAL_TUNE, PALETTES, type CrabAppearance, type CrabBody, type CrabKind, type CrabRec, type DeathWhy } from './AquaLineage';
+import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_LABEL, KIND_TUNE, kindOf, Lineage, NPC_MODE_LABEL, NPC_TUNE, PAL_TUNE, PALETTES, type CrabAppearance, type CrabBody, type CrabRec, type DeathWhy } from './AquaLineage';
 import { Corpses, DEATH_TUNE, SandReturn } from './AquaDeath';
 import { LineagePanel, mixColor, type PanelRow } from './AquaLineageUi';
 
@@ -627,6 +628,7 @@ async function boot() {
     },
     lodFor: npcLodFor,
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
+    activePose: () => ({ root: rig.root, size: growth.size, x: crab.x, y: crab.y, z: crab.z, heading: crab.heading }),
     onMove: (id, mode, distance, ascent, against) => recordTravel(id, mode, distance, ascent, against),
     time: () => playTime,
   }, MATE_XZ);
@@ -1612,10 +1614,11 @@ async function boot() {
           changes: { number: r.life.molts + 1, before: growthSnapshot(g, l, size),
             after: growthSnapshot(next, { ...l, lost: [] }, growthSize(next)), reasons: plan.reasons, regenerated: [...l.lost] } };
       }
+      row.heredity = heredityRows(r, g.development, g.abilities, id => lineage.nameOf(id));
       return row;
     });
     const dead = lineage.dead.filter(r => !r.test).slice().reverse()
-      .map(r => statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)));
+      .map(r => ({ ...statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)), heredity: heredityRows(r, r.development, r.abilities, id => lineage.nameOf(id)) }));
     statusPanel.open([...live, ...dead], lineage.activeId, lifeRecordingStop ? 'このページでは生活履歴の計測を停止しています。' : null);
     return true;
   };
@@ -1635,10 +1638,15 @@ async function boot() {
   const showCrabsBtn = () => {
     const n = lineage.recs.length;
     crabsBtn.textContent = n > 1 ? `カニ ${n}` : 'カニ';
-    crabsBtn.style.display = n > 1 || lineage.egg ? '' : 'none';
+    crabsBtn.style.display = n > 1 || lineage.eggs.length ? '' : 'none';
     crabsBtn.classList.toggle('on', crabPanel.isOpen);
   };
   const lostText = (lost: readonly string[]) => (lost.length ? lost.map((id) => LIMB_LABEL[id as keyof typeof LIMB_LABEL]).join('・') : 'なし');
+  /** 特殊能力の一覧（無ければ通常型） */
+  const traitText = (ab: Record<string, boolean> | undefined) => {
+    const on = TRAIT_KEYS.filter((k) => ab?.[k]);
+    return on.length ? on.map((k) => ABILITY_LABEL[k]).join('・') : KIND_LABEL.normal;
+  };
   const stageText = (g: { molts: number; juv?: number }) => ((g.juv ?? 0) > 0 ? `幼体（あと ${g.juv} 回の脱皮で成体）` : `脱皮 ${g.molts} 回`);
   const rowOf = (r: CrabRec): PanelRow => {
     const act = r.id === lineage.activeId;
@@ -1654,15 +1662,15 @@ async function boot() {
       tag: act ? '操作中' : undefined,
       lines: [
         `第 ${r.gen} 世代${par ? `（親：${par}）` : ''}・${stageText(g)}・体 ${size.toFixed(2)} 倍`,
-        `${KIND_LABEL[kindOf(g.abilities)]}・欠損：${lostText(lost)}${g.soft > 0 ? `・殻が柔らかい ${Math.round(g.soft * 100)}%` : ''}`,
+        `${traitText(g.abilities)}・欠損：${lostText(lost)}${g.soft > 0 ? `・殻が柔らかい ${Math.round(g.soft * 100)}%` : ''}${lineage.eggOf(r.id) ? '・卵を抱えている' : ''}`,
         ...(n ? [`いま：${NPC_MODE_LABEL[n.mode]}・ここから ${Math.hypot(n.x - crab.x, n.z - crab.z).toFixed(1)} m`] : []),
       ],
       look: { color: mixColor(c.c, c.k), size, lost, ...(r.colors ? { pal: r.colors.map((x) => mixColor(x, PAL_TUNE.k)) as [number, number, number] } : {}) },
     };
   };
   const listNote = () => {
-    const e = lineage.egg;
-    return `${lineage.recs.length} / ${Math.round(BREED_TUNE.cap)} 匹${e ? `・卵：あと ${Math.ceil(Math.max(0, e.t))} 秒で生まれる` : ''}${lineage.full ? '・上限のため繁殖できません' : ''}`;
+    const eggs = lineage.eggs.map((e) => `${e.carrier === 'mate' ? '野生の相手' : lineage.nameOf(e.carrier) ?? e.carrier}の卵：あと ${Math.ceil(Math.max(0, e.t))} 秒`);
+    return `${lineage.recs.length} / ${Math.round(BREED_TUNE.cap)} 匹${eggs.length ? `・${eggs.join('・')}` : ''}${lineage.full ? '・上限のため繁殖できません' : ''}`;
   };
   /** 切り替えられない理由（できるなら null）：状態の切り替えの途中は待つ */
   const whyNoSwitch = (): string | null => {
@@ -1734,35 +1742,42 @@ async function boot() {
   crabsBtn.addEventListener('click', openCrabList);
   input.onPress('KeyL', openCrabList);
   const breedInfo = () => ({ molts: growth.molts, juv: growth.juv, soft: growth.soft, molting: molt.t >= 0, total: eat.nutrition.total, x: crab.x, z: crab.z, radius: crab.radius });
-  /** 繁殖：子の種類を選ぶ（暫定：通常型 / 砂固化型。ほかの能力は親から受け継ぐ）。force = 条件・距離を無視（開発用設定ボード） */
+  /**
+   * 繁殖（2026-12-11）：そばにいる条件を満たしたカニ（操作していない個体）か野生の繁殖相手と。継がせたい特殊能力を両親の特徴から 1 つ選べる
+   * （おまかせも可）。子の遺伝情報は産卵の時点で確定する（AquaGenetics.conceive）。force = 条件・距離を無視（開発用設定ボード）
+   */
   const openBreed = (force = false) => {
     if (crabPanel.isOpen) return;
     const b = breedInfo();
-    if (!force && !lineage.nearMate(b)) {
-      toast('繁殖相手（青い体のサワガニ）のそばへ行こう');
+    const partner = (force ? lineage.partners(b).find((p) => !lineage.eggOf(p.id)) : null) ?? lineage.nearPartner(b);
+    if (!partner) {
+      toast(force ? '繁殖相手がいません' : '繁殖の相手（ほかのカニか、青い体の野生のサワガニ）のそばへ行こう');
       return;
     }
-    const why = lineage.whyNotBreed(b, force);
+    const why = lineage.whyNotBreed(b, force, partner);
     if (why) {
       toast(`まだ繁殖できない（${why}）`);
       return;
     }
-    const inherit = kindOf(ABILITY);
-    const kinds: CrabKind[] = ['normal', 'sandfix'];
-    const rows: PanelRow[] = kinds.map((k) => ({
+    const self = lineage.sourceOf(lineage.activeId, growth.toSave([])), other = lineage.sourceOf(partner.id);
+    if (!self || !other) return;
+    const offered = TRAIT_KEYS.filter((k) => self.abilities[k] || other.abilities[k]);
+    const owners = (k: AbilityKey) => [self, other].filter((p) => p.abilities[k]).map((p) => p.name).join('と');
+    const rows: PanelRow[] = offered.map((k) => ({
       id: k,
-      name: `${KIND_LABEL[k]}${k === inherit ? '（親と同じ）' : ''}`,
-      lines: [KIND_DESC[k]],
-      look: { color: k === 'sandfix' ? mixColor(KIND_TUNE.sandColor, KIND_TUNE.sandTint) : mixColor(0xffffff, 0), size: JUV_TUNE.size0, lost: [] },
+      name: `${ABILITY_LABEL[k]}を継がせたい`,
+      lines: [TRAITS[k].desc, `${owners(k)}が持つ。選ぶと約 ${Math.round(GENE_TUNE.chosen * 100)}% で受け継ぐ${TRAITS[k].misfit ? `（${TRAITS[k].misfit}ときは働かない）` : ''}`],
+      look: { color: k === 'sandBridge' ? mixColor(KIND_TUNE.sandColor, KIND_TUNE.sandTint) : mixColor(0xffffff, 0), size: JUV_TUNE.size0, lost: [] },
     }));
+    rows.push({ id: 'auto', name: 'おまかせ（選ばない）', lines: [offered.length ? `両親の特徴は 片親だけなら約 ${Math.round(GENE_TUNE.oneParent * 100)}%・両親なら約 ${Math.round(GENE_TUNE.bothParents * 100)}% で受け継ぐ` : '両親とも特殊能力を持っていない。素質・形・体色は両親から受け継ぐ'] });
     rows.push({ id: 'cancel', name: 'やめる', lines: [] });
-    crabPanel.open('生まれる子の種類（暫定）', rows, (id) => {
+    crabPanel.open(`${partner.name}との繁殖`, rows, (id) => {
       if (id === 'cancel') return;
       if (force) dbgStop('繁殖の強制');
-      lineage.breed(breedInfo(), { ...ABILITY, sandBridge: id === 'sandfix' });
-      if (!force) saver.markImportant();
+      const egg = lineage.breed(breedInfo(), partner, growth.toSave([]), id === 'auto' ? null : id, force);
+      if (egg && !egg.test) saver.markImportant();
       showCrabsBtn();
-    }, `親：${lineage.active.name}。卵は相手が腹に抱え、約 ${Math.round(BREED_TUNE.hatch)} 秒で子ガニ 1 匹が生まれます`, kinds.indexOf(inherit));
+    }, `親：${lineage.active.name} × ${partner.name}。卵は${partner.name}が抱え、約 ${Math.round(BREED_TUNE.hatch)} 秒で子ガニ 1 匹が生まれます。子の素質・形・体色・特徴は産卵の時点で決まります`, 0);
   };
   /** 開発用設定ボードのテスト操作で自動保存を止める（dbgCtx は後で作る） */
   let dbgStop: (why: string) => void = () => {};
@@ -1834,9 +1849,8 @@ async function boot() {
     // 生きている個体（近い順）→ 卵の孵化 → 新しいカニ
     const alive = lineage.recs.filter((q) => q.id !== deadId && q.body).sort((a, b) => Math.hypot(a.body!.x - cx, a.body!.z - cz) - Math.hypot(b.body!.x - cx, b.body!.z - cz));
     let next: CrabRec | null = alive[0] ?? null, how: 'alive' | 'egg' | 'new' = 'alive';
-    if (!next && lineage.egg) {
-      lineage.egg.t = 0;
-      next = lineage.hatch();
+    if (!next && lineage.eggs.length) {
+      next = lineage.hatch(lineage.eggs.find((e) => e.carrier !== deadId) ?? lineage.eggs[0]);
       how = 'egg';
     }
     if (!next) {
@@ -1887,23 +1901,24 @@ async function boot() {
   breedBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   breedBtn.addEventListener('click', () => openBreed());
   input.onPress('KeyP', () => openBreed());
-  let nearMateWas = false;
+  let nearMateWas = '';
   /** 毎フレーム：繁殖の印・卵 / 孵化の知らせ・一覧の表示の更新 */
   let panelRefreshT = 0;
   const lineageUi = (dt: number) => {
     for (const ev of lineage.drainEvents()) {
-      if (ev.kind === 'eggs') toast('相手が卵を抱えた。しばらくすると子ガニが生まれる');
+      if (ev.kind === 'eggs') toast(`${ev.carrier === 'mate' ? '野生の相手' : lineage.nameOf(ev.carrier) ?? '相手'}が卵を抱えた。しばらくすると子ガニが生まれる`);
       else {
-        toast(`子ガニ「${ev.rec.name}」が生まれた（${KIND_LABEL[kindOf(ev.rec.body?.growth.abilities)]}）。${touch ? '右上の「カニ」' : 'L キー / 右上の「カニ」'}から操作できる`);
+        const mut = ev.rec.genes?.mutations.length ? `・突然変異：${ev.rec.genes.mutations.map((m) => m.label).join('、')}` : '';
+        toast(`子ガニ「${ev.rec.name}」が生まれた（${traitText(ev.rec.body?.growth.abilities)}${mut}）。${touch ? '右上の「カニ」' : 'L キー / 右上の「カニ」'}から操作できる`);
         if (!ev.rec.test) saver.markImportant();
       }
       showCrabsBtn();
     }
-    const b = breedInfo(), near = lineage.nearMate(b);
-    breedBtn.style.display = near && !crabPanel.isOpen ? '' : 'none';
-    if (near && !nearMateWas) {
-      const why = lineage.whyNotBreed(b);
-      toast(why ? `繁殖相手のサワガニ（${why}）` : `繁殖相手のサワガニ。${touch ? '「繁殖」' : 'P キー / 「繁殖」'}で繁殖できる`);
+    const b = breedInfo(), partner = lineage.nearPartner(b), near = partner?.id ?? '';
+    breedBtn.style.display = partner && !crabPanel.isOpen ? '' : 'none';
+    if (partner && near !== nearMateWas) {
+      const why = lineage.whyNotBreed(b, false, partner);
+      toast(why ? `繁殖の相手：${partner.name}（${why}）` : `繁殖の相手：${partner.name}。${touch ? '「繁殖」' : 'P キー / 「繁殖」'}で繁殖できる`);
     }
     nearMateWas = near;
     if (crabPanel.isOpen && (panelRefreshT -= dt) <= 0 && crabPanel.el.querySelector('.ttl')?.textContent === '操作するカニ') {
@@ -2966,6 +2981,24 @@ async function boot() {
     lodNear: { label: '間引き（2 フレームに 1 回）の距離', cat: BC, min: 1, max: 30, step: 0.5, unit: 'm' },
     lodFar: { label: '間引き（4 フレームに 1 回）の距離', cat: BC, min: 1, max: 60, step: 0.5, unit: 'm' },
   });
+  const GC = '繁殖・遺伝';
+  dev.bind(GENE_TUNE, 'gene', {
+    parentShare: { label: '継承係数：両親の素質', cat: GC, min: 0, max: 1, step: 0.01, desc: '子の素質（0〜1 の尺度）に入る両親の素質の割合。設計書の暫定値 0.80' },
+    trainedShare: { label: '継承係数：親が鍛えた実績', cat: GC, min: 0, max: 0.5, step: 0.01, desc: '両親の獲得値を限界で割った割合（0〜1）の平均。暫定値 0.12' },
+    speciesShare: { label: '継承係数：種の平均', cat: GC, min: 0, max: 0.5, step: 0.01, desc: '種の平均（0.5）へ戻す割合。暫定値 0.08' },
+    weightLo: { label: '両親の比重の下限', cat: GC, min: 0, max: 0.5, step: 0.01, desc: '形質ごとに w × 片親 + (1 − w) × もう片親' },
+    weightHi: { label: '両親の比重の上限', cat: GC, min: 0.5, max: 1, step: 0.01 },
+    shapeNoise: { label: '生まれつきの形の個体差', cat: GC, min: 0, max: 0.08, step: 0.005, unit: '倍' },
+    chosen: { label: '遺伝率：選んだ特徴', cat: GC, min: 0, max: 1, step: 0.05 },
+    oneParent: { label: '遺伝率：片親だけの特徴', cat: GC, min: 0, max: 1, step: 0.05 },
+    bothParents: { label: '遺伝率：両親が持つ特徴', cat: GC, min: 0, max: 1, step: 0.05 },
+    slots: { label: '特殊能力の枠', cat: GC, min: 0, max: 4, step: 1, kind: 'int' },
+    mutation: { label: '突然変異率（体色・模様・形・素質）', cat: GC, min: 0, max: 1, step: 0.01, desc: '孵化 1 匹あたり。暫定値 0.05' },
+    rareMutation: { label: '突然変異率（新しい特殊能力）', cat: GC, min: 0, max: 1, step: 0.005, desc: '孵化 1 匹あたり。暫定値 0.005' },
+    aptitudeStep: { label: '突然変異の素質の変化', cat: GC, min: 0, max: 0.5, step: 0.01, desc: '0〜1 の尺度' },
+    shapeStep: { label: '突然変異の形の変化', cat: GC, min: 0, max: 0.2, step: 0.01, unit: '倍' },
+    colorBlend: { label: '体色の混ざり', cat: GC, min: 0, max: 0.5, step: 0.05 },
+  });
   dev.bind(KIND_TUNE, 'kind', {
     sandTint: { label: '砂固化型の体色の強さ', cat: BC, min: 0, max: 1, step: 0.05 },
     mateTint: { label: '繁殖相手の体色の強さ', cat: BC, min: 0, max: 1, step: 0.05 },
@@ -3334,12 +3367,14 @@ async function boot() {
     el.innerHTML = `<div role="region" aria-label="生活記録">
       <div class="db-bar"><label>生活記録の個体 <select class="db-life-sel"></select></label></div>
       <pre class="db-growth db-life"></pre></div>
-      <p class="db-note">テスト用の個体は保存しません（自動保存は続けます）。強制・段階・能力・削除の操作は自動保存を止めます（元に戻すには「保存せずに読み込み直す」）。調整値は「調整」の「繁殖・個体」。</p><div class="db-bar db-lsel"></div><div class="db-bar db-lbtns1"></div><div class="db-bar db-lbtns2"></div><div class="db-bar db-lbtns3"></div><pre class="db-growth db-lineage"></pre>`;
+      <p class="db-note">テスト用の個体は保存しません（自動保存は続けます）。強制・段階・能力・削除の操作は自動保存を止めます（元に戻すには「保存せずに読み込み直す」）。調整値は「調整」の「繁殖・個体」。</p><div class="db-bar db-lsel"></div><div class="db-bar db-lbtns1"></div><div class="db-bar db-lbtns2"></div><div class="db-bar db-lbtns3"></div><div class="db-bar db-lbtns4"></div><pre class="db-growth db-gene"></pre><pre class="db-growth db-lineage"></pre>`;
     lifeSel = el.querySelector('.db-life-sel');
     lifeRecordInfo = el.querySelector('.db-life');
     lifeOptions = '';
     lineageInfo = el.querySelector('.db-lineage');
     const bar1 = el.querySelector('.db-lbtns1')!, bar2 = el.querySelector('.db-lbtns2')!, bar3 = el.querySelector('.db-lbtns3')!, sb = el.querySelector('.db-lsel')!;
+    const bar4 = el.querySelector('.db-lbtns4')!, geneInfo = el.querySelector<HTMLElement>('.db-gene')!;
+    geneInfo.textContent = '遺伝の比較：操作中の個体と、選んだ個体（操作中を選んだときは野生の繁殖相手）の産卵を試算します。調整は「調整」の「繁殖・遺伝」。';
     lineageSel = document.createElement('select');
     sb.appendChild(lineageSel);
     fillLineageSel();
@@ -3410,7 +3445,7 @@ async function boot() {
     }));
     btn(bar2, '繁殖を強制（条件を無視）', () => openBreed(true));
     btn(bar2, '孵化を強制', lineageTest(() => {
-      if (lineage.egg) lineage.egg.t = 0;
+      if (lineage.eggs.length) for (const e of lineage.eggs) e.t = 0;
       else toast('卵がありません');
     }));
     btn(bar2, '繁殖の間隔を 0 に', lineageTest(() => (lineage.active.breedCd = 0)));
@@ -3445,6 +3480,46 @@ async function boot() {
       const a = lineage.active, i = a.colors ? PALETTES.findIndex((pl) => pl.c[0] === a.colors![0] && pl.c[1] === a.colors![1]) : -1;
       a.colors = i + 1 >= PALETTES.length ? undefined : [...PALETTES[i + 1].c];
       toast(`${a.name}：${a.colors ? PALETTES[i + 1].name : '元の色'}`);
+    }));
+    // 遺伝の比較（卵は作らない・保存に影響しない）：同じ両親で調整値を変えて結果を並べる
+    let lastGene = '';
+    const comparePair = (choice: 'auto' | 'first') => {
+      const r = selRec(), self = lineage.sourceOf(lineage.activeId, growth.toSave([]));
+      const other = lineage.sourceOf(r && r.id !== lineage.activeId ? r.id : 'mate');
+      if (!self || !other) return toast('比べる相手がいません');
+      const first = TRAIT_KEYS.find((k) => self.abilities[k] || other.abilities[k]) ?? null;
+      const text = breedStatsText(compareBreeding(self, other, choice === 'first' ? first : null, 200), [self.name, other.name])
+        + (choice === 'first' ? `\n選んだ特徴：${first ? ABILITY_LABEL[first] : 'なし（両親とも持たない）'}` : '\n選んだ特徴：おまかせ');
+      geneInfo.textContent = `今回\n${text}${lastGene ? `\n\n前回\n${lastGene}` : ''}`;
+      lastGene = text;
+    };
+    btn(bar4, '繁殖結果を比較（おまかせ・200 匹）', () => comparePair('auto'));
+    btn(bar4, '繁殖結果を比較（特徴を選ぶ・200 匹）', () => comparePair('first'));
+    btn(bar4, '選んだ個体を繁殖できる状態に', lineageTest(() => {
+      const r = selRec();
+      if (!r) return;
+      if (r.id === lineage.activeId) {
+        growth.juv = 0;
+        growth.molts = Math.max(growth.molts, Math.round(BREED_TUNE.minMolts));
+        growth.soft = 0;
+        growth.applyMul();
+        setGrowthScale(growth.size);
+        r.breedFrom = eat.nutrition.total - BREED_TUNE.nutrition;
+      } else if (r.body) {
+        const g = r.body.growth;
+        g.juv = 0;
+        g.molts = Math.max(g.molts, Math.round(BREED_TUNE.minMolts));
+        g.soft = 0;
+        r.breedFrom = r.body.nutrition.total - BREED_TUNE.nutrition;
+        lineage.spawn(r);
+      }
+      r.breedCd = 0;
+    }));
+    btn(bar4, '選んだ個体を操作中のカニの前へ', lineageTest(() => {
+      const r = selRec(), n = r && lineage.npcs.get(r.id);
+      if (!n) return toast('操作していない個体を選んでください');
+      const [x, y, z] = front();
+      n.ctrl.teleport(x, z, y);
     }));
   };
   const lineageTabTick = () => {
@@ -3491,8 +3566,8 @@ async function boot() {
     });
     lineageInfo.textContent = [
       ...lines,
-      `繁殖相手：${m ? `(${m.x.toFixed(1)}, ${m.z.toFixed(1)})・${NPC_MODE_LABEL[m.mode]}・距離 ${Math.hypot(m.x - crab.x, m.z - crab.z).toFixed(2)} m${lineage.nearMate(b) ? '（そば）' : ''}` : 'いない'}`,
-      `卵：${lineage.egg ? `あと ${lineage.egg.t.toFixed(1)} 秒（親 ${lineage.egg.parent}・${KIND_LABEL[kindOf(lineage.egg.abilities)]}${lineage.egg.test ? '・テスト' : ''}）` : 'なし'}・繁殖 ${lineage.whyNotBreed(b) ?? 'できる'}・${lineage.recs.length} / ${Math.round(BREED_TUNE.cap)} 匹`,
+      `野生の繁殖相手：${m ? `(${m.x.toFixed(1)}, ${m.z.toFixed(1)})・${NPC_MODE_LABEL[m.mode]}・距離 ${Math.hypot(m.x - crab.x, m.z - crab.z).toFixed(2)} m` : 'いない'}・そばの相手 ${lineage.nearPartner(b)?.name ?? 'なし'}`,
+      `卵：${lineage.eggs.length ? lineage.eggs.map((e) => `${e.id} ${e.carrier} が抱える・あと ${e.t.toFixed(1)} 秒（親 ${e.parents.join(' × ')}・${traitText(e.abilities)}${e.child?.genes.mutations.length ? `・変異 ${e.child.genes.mutations.map((m) => m.label).join('、')}` : ''}${e.child ? '' : '・旧形式'}${e.test ? '・テスト' : ''}）`).join(' / ') : 'なし'}・繁殖 ${lineage.whyNotBreed(b) ?? 'できる'}・${lineage.recs.length} / ${Math.round(BREED_TUNE.cap)} 匹`,
       `これまで：繁殖 ${lineage.stats.breeds} 回・孵化 ${lineage.stats.hatches} 匹・捕食された ${enemy.cf.stats.preys} 回`,
       ...lineage.dead.slice(-8).map((r) => `✝${r.id} ${r.name}${r.test ? '（テスト用）' : ''}：死亡（${DEATH_LABEL[r.why]}・${Math.floor(r.died / 60)} 分）・第 ${r.gen} 世代・親 ${r.parent ?? '—'}・体 ${r.size.toFixed(2)} 倍・欠損 ${lostText(r.lost)}`),
       `${corpses.debugText()}・返している砂 ${sandBack.pending.toFixed(2)}（返した ${sandBack.stats.placed.toFixed(2)} / ${sandBack.stats.given.toFixed(2)}）・次の新しい個体の体色 ${PAL_TUNE.pick >= 0 ? PALETTES[Math.round(PAL_TUNE.pick) % PALETTES.length].name : '自動'}`,

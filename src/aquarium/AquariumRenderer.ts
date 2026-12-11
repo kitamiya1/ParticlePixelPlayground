@@ -86,12 +86,16 @@ export function triGeometry(m: TriMesh): THREE.BufferGeometry {
 export interface PalSpec {
   c: readonly [number, number, number];
   k: number;
+  /** 甲羅の模様（2026-12-11。AquaGenetics.CrabPattern）：種類（1 斑点・2 帯・3 まだら）・細かさ・濃さ・ずれ。無ければ模様なし */
+  p?: readonly [number, number, number, number];
 }
 function palVecs(p: PalSpec | null): THREE.Vector4[] {
-  return [0, 1, 2].map((i) => {
+  const v = [0, 1, 2].map((i) => {
     const c = p ? p.c[i] : 0xffffff;
     return new THREE.Vector4(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, p ? p.k : 0);
   });
+  v.push(p?.p ? new THREE.Vector4(p.p[0], p.p[1], p.p[2], p.p[3]) : new THREE.Vector4(0, 0, 0, 0));
+  return v;
 }
 
 function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[] {
@@ -106,6 +110,7 @@ attribute vec2 aMisc;
 attribute float aBone;
 uniform mat4 uBones[${CRAB_BONE_COUNT}];
 varying float vBone;
+varying vec3 vBind;
 #endif
 #ifdef SHED
 // 抜け殻：x = 甲羅の開き角（rad）、y = 甲羅と胴の切れ目の高さ、z = 前の蝶番の位置（体の座標の z）
@@ -143,6 +148,7 @@ void main() {
 #endif
 #ifdef USE_BONES
   vBone = aBone;
+  vBind = position;
   mat4 bm = uBones[int(aBone + 0.5)];
   p = (bm * vec4(p, 1.0)).xyz;
   n = mat3(bm) * n;
@@ -195,8 +201,10 @@ uniform vec2 uCrabFade;
 // ソフトシェル（脱皮の直後）：rgb = 寄せる色、w = 強さ（硬化につれて 0 へ）
 uniform vec4 uCrabSoft;
 // 個体の体色（2026-12-03）：[0] 甲羅・胴・顎脚、[1] ハサミ、[2] 歩脚。rgb = 寄せる色、w = 強さ（0 = 元の色）
-uniform vec4 uCrabPal[3];
+// [3] 甲羅の模様（2026-12-11）：x = 種類（0 なし・1 斑点・2 帯・3 まだら）、y = 細かさ、z = 濃さ、w = ずれ。体の座標（ボーン前）で描く
+uniform vec4 uCrabPal[4];
 varying float vBone;
+varying vec3 vBind;
 #endif
 #ifdef SHED
 varying float vLid;
@@ -288,6 +296,18 @@ void main() {
   {
     vec4 pal = vBone < 0.5 || vBone > ${CRAB_BONE.mxpL - 0.5} ? uCrabPal[0] : (vBone < ${CRAB_BONE.fingerR + 0.5} ? uCrabPal[1] : uCrabPal[2]);
     if (pal.w > 0.001) base = mix(base, pal.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), pal.w);
+    vec4 pat = uCrabPal[3];
+    if (pat.x > 0.5 && vBone < 0.5 && vBind.y > 0.0) {
+      vec3 q = vBind * pat.y + pat.w;
+      float m;
+      if (pat.x < 1.5) {
+        vec3 f = fract(q) - 0.5;
+        float h = hash13(floor(q));
+        m = step(0.4, h) * (1.0 - step(0.16 + 0.18 * h, length(f.xz)));
+      } else if (pat.x < 2.5) m = step(0.58, fract(q.z * 0.45));
+      else m = step(0.56, 0.6 * hash13(floor(q * 0.6)) + 0.4 * hash13(floor(q * 1.7)));
+      base *= 1.0 - m * pat.z;
+    }
   }
   if (uCrabSoft.w > 0.001) base = mix(base, uCrabSoft.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), uCrabSoft.w);
 #endif
@@ -780,7 +800,7 @@ export class AquariumRenderer {
   /** ソフトシェルの色（rgb）と強さ（w）。main が毎フレーム決める */
   readonly crabSoftU = { value: new THREE.Vector4(1, 1, 1, 0) };
   /** 操作しているカニの体色（甲羅・ハサミ・歩脚。main が個体ごとに書く：setPal） */
-  readonly crabPalU = { value: [new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0)] };
+  readonly crabPalU = { value: palVecs(null) };
   /** ガラスの映り込みを弱める量（ガラス越しのカメラで 1。なめらかに切り替える） */
   private readonly glassClearU = { value: 0 };
   private readonly waterMat: THREE.ShaderMaterial;
@@ -1765,7 +1785,7 @@ export class AquariumRenderer {
   /** 体色（甲羅・ハサミ・歩脚と強さ）を uCrabPal の値へ */
   static setPal(dst: THREE.Vector4[], pal: PalSpec | null) {
     const v = palVecs(pal);
-    for (let i = 0; i < 3; i++) dst[i].copy(v[i]);
+    for (let i = 0; i < v.length; i++) dst[i].copy(v[i]);
   }
 
   setCrabMesh(mesh: TriMesh) {

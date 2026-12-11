@@ -27,13 +27,14 @@ import { CrabRig } from './CrabRig';
 import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import type { CrabShape } from './crabModel';
 import type { AquariumWorld } from './AquariumWorld';
-import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
+import { AquariumRenderer, type PalSpec } from './AquariumRenderer';
 import { growthMultipliers, growthSize, GROWTH_TUNE, JUV_TUNE, type GrowthSave } from './AquaGrowth';
 import { limbMask } from './AquaEnemy';
 import { footIndex, LEG_IDS, LIMB_IDS, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
 import type { NutritionSave } from './AquaSave';
 import type { CorpseSave } from './AquaDeath';
 import { newLifeRecord, type CrabLifeRecord, type TravelMode } from './AquaLifeRecord';
+import { conceive, WILD_MATE, type ChildGenes, type CrabGenes, type CrabPattern, type GeneSource } from './AquaGenetics';
 
 /**
  * 繁殖の調整（開発用設定ボード「繁殖・個体」）
@@ -69,7 +70,12 @@ export const PALETTES: { name: string; c: [number, number, number] }[] = [
 ];
 export const PAL_TUNE = { k: 0.7, pick: -1 };
 export type CrabColors = [number, number, number];
-export const palOf = (c: readonly number[] | undefined): PalSpec | null => (c && c.length === 3 ? { c: [c[0], c[1], c[2]], k: PAL_TUNE.k } : null);
+export const palOf = (c: readonly number[] | undefined, pattern?: CrabPattern): PalSpec | null => {
+  const colored = !!c && c.length === 3;
+  if (!colored && !pattern) return null;
+  return { c: colored ? [c[0], c[1], c[2]] : [0xffffff, 0xffffff, 0xffffff], k: colored ? PAL_TUNE.k : 0,
+    ...(pattern ? { p: [pattern.kind, pattern.scale, pattern.strength, pattern.seed] as const } : {}) };
+};
 
 export type CrabKind = 'normal' | 'sandfix';
 export const KIND_LABEL: Record<CrabKind, string> = { normal: '通常型', sandfix: '砂固化型' };
@@ -110,6 +116,10 @@ export interface CrabRec {
   test: boolean;
   /** 体色（甲羅・ハサミ・歩脚。無ければ元の色） */
   colors?: CrabColors;
+  /** 甲羅の模様（2026-12-11。遺伝・突然変異。無ければ模様なし） */
+  pattern?: CrabPattern;
+  /** 遺伝の記録（2026-12-11。両親・受け継いだ特徴・生まれつきの形・突然変異。初代・旧データは無い） */
+  genes?: CrabGenes;
   /** 体の状態（操作している個体は null：いつもの仕組みが持つ） */
   body: CrabBody | null;
 }
@@ -135,13 +145,25 @@ export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
   test?: boolean;
 }
 
-/** 卵（繁殖相手が抱えている）：残り時間・親・子が受け継ぐ能力 */
+/**
+ * 卵：抱えている個体（carrier：繁殖相手 'mate' か個体の id）・残り時間・親・子の遺伝情報（産卵時に確定）。
+ * x, y, z, h = 抱えている個体の最後の位置・向き（抱えている個体が死んだらそこで孵化する）。child の無い卵は版 17 までの卵
+ */
 export interface EggState {
+  id: string;
   t: number;
+  carrier: string;
   parent: string;
+  parents: string[];
   abilities: Record<string, boolean>;
+  child?: ChildGenes;
+  x?: number;
+  y?: number;
+  z?: number;
+  h?: number;
   test: boolean;
 }
+export type EggSave = Omit<EggState, 'test'>;
 
 export interface LineageSave {
   active: string;
@@ -152,6 +174,8 @@ export interface LineageSave {
   corpses?: CorpseSave[];
   /** 版 8：死んだ個体の砂で、まだ地形へ返していない分（v）と返す場所（x, z） */
   sandBack?: { v: number; x: number; z: number } | null;
+  /** 版 18：卵（抱えている個体ごと。子の遺伝情報を含む）。版 17 までは mate.egg だけ */
+  eggs?: EggSave[];
   mate: { x: number; y: number; z: number; heading: number; egg: { t: number; parent: string; abilities: Record<string, boolean> } | null } | null;
 }
 
@@ -199,6 +223,8 @@ export interface LineageDeps {
   triFor: (size: number, dimensions?: CrabDimensions) => TriMesh;
   /** 遠くで使う粗い形（大きさごと。AquaScale の詳細度。無ければ使わない） */
   lodFor?: (size: number, dimensions?: CrabDimensions) => TriMesh[];
+  /** 操作している個体の体（卵を抱えているときに描く位置。無ければ描かない） */
+  activePose?: () => { root: THREE.Matrix4; size: number; x: number; y: number; z: number; heading: number };
   /** 外敵（ザリガニ）の位置（いなければ null） */
   foe: () => { x: number; z: number } | null;
   onMove: (id: string, mode: TravelMode, distance: number, ascent: number, against: number) => void;
@@ -261,10 +287,7 @@ export class NpcCrab {
 
   private readonly palU: THREE.Vector4[];
   setPal(pal: PalSpec | null) {
-    for (let i = 0; i < 3; i++) {
-      const c = pal ? pal.c[i] : 0xffffff;
-      this.palU[i].set(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, pal ? pal.k : 0);
-    }
+    AquariumRenderer.setPal(this.palU, pal);
   }
 
   /** 遺体を作るための姿勢（ボーン・根・欠損の印・三角形） */
@@ -411,7 +434,16 @@ export interface BreedInfo {
   radius: number;
 }
 
-export type LineageEvent = { kind: 'hatch'; rec: CrabRec } | { kind: 'eggs'; parent: CrabRec };
+/** 繁殖相手の候補（野生の繁殖相手 'mate' か、操作していない個体） */
+export interface Partner {
+  id: string;
+  name: string;
+  npc: NpcCrab;
+  rec: CrabRec | null;
+  dist: number;
+}
+
+export type LineageEvent = { kind: 'hatch'; rec: CrabRec } | { kind: 'eggs'; parent: CrabRec; carrier: string };
 
 export class Lineage {
   readonly recs: CrabRec[] = [];
@@ -421,8 +453,9 @@ export class Lineage {
   private next = 1;
   readonly npcs = new Map<string, NpcCrab>();
   mate: NpcCrab | null = null;
-  egg: EggState | null = null;
-  private eggMesh: THREE.Mesh | null = null;
+  /** 卵（抱えている個体ごとに 1 つ） */
+  readonly eggs: EggState[] = [];
+  private readonly eggMeshes = new Map<string, THREE.Mesh>();
   private eggTri: TriMesh | null = null;
   private readonly eggBones: THREE.Matrix4[] = [];
   private readonly events: LineageEvent[] = [];
@@ -438,17 +471,26 @@ export class Lineage {
     return this.recs.find((r) => r.id === this.activeId)!;
   }
 
+  /** 最初の卵（表示・旧来の呼び出し用） */
+  get egg(): EggState | null {
+    return this.eggs[0] ?? null;
+  }
+
+  eggOf(carrier: string): EggState | undefined {
+    return this.eggs.find((e) => e.carrier === carrier);
+  }
+
   rec(id: string): CrabRec | undefined {
     return this.recs.find((r) => r.id === id);
   }
 
-  /** 生きている・死んだ個体の名前（親の表示） */
+  /** 生きている・死んだ・野生の個体の名前（親の表示） */
   nameOf(id: string): string | undefined {
-    return this.rec(id)?.name ?? this.dead.find((r) => r.id === id)?.name;
+    return this.rec(id)?.name ?? this.dead.find((r) => r.id === id)?.name ?? (id === WILD_MATE.id || id === 'mate' ? WILD_MATE.name : undefined);
   }
 
   get full(): boolean {
-    return this.recs.length + (this.egg ? 1 : 0) >= Math.max(1, Math.round(BREED_TUNE.cap));
+    return this.recs.length + this.eggs.length >= Math.max(1, Math.round(BREED_TUNE.cap));
   }
 
   colorOf(abilities: Record<string, boolean> | undefined): { c: number; k: number } {
@@ -459,6 +501,7 @@ export class Lineage {
   initFirst(breedFrom = 0) {
     this.recs.length = 0;
     this.dead.length = 0;
+    this.clearEggs();
     this.recs.push({ id: 'c1', name: 'はじまりのカニ', parent: null, gen: 1, born: 0, life: newLifeRecord(), breedFrom, breedCd: 0, test: false, body: null });
     this.activeId = 'c1';
     this.next = 2;
@@ -475,9 +518,9 @@ export class Lineage {
     return `子ガニ ${this.recs.length + this.dead.length + 1}`;
   }
 
-  /** 体色（PalSpec）：個体の記録から */
-  palOf(rec: { colors?: readonly number[] } | undefined): PalSpec | null {
-    return palOf(rec?.colors);
+  /** 体色・模様（PalSpec）：個体の記録から */
+  palOf(rec: { colors?: readonly number[]; pattern?: CrabPattern } | undefined): PalSpec | null {
+    return palOf(rec?.colors, rec?.pattern);
   }
 
   /** 新しい個体の体色：開発用設定ボードの指定、無ければ生きている個体・死んだ個体がまだ使っていない組（全部使っていれば少ない組） */
@@ -492,11 +535,14 @@ export class Lineage {
 
   /**
    * 個体の死亡：記録を死亡の一覧へ移す（操作していない個体なら NPC を消す）。操作している個体は、呼ぶ側が先に succeed で
-   * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力
+   * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力。
+   * 卵を抱えていた個体なら、卵はその場で孵化させる（親子関係は卵に確定済み）
    */
   kill(id: string, why: DeathWhy, at: number, info: Pick<DeadRec, 'size' | 'abilities' | 'attributes' | 'appearance' | 'development'> & { lost: readonly string[] }, testDeath = false): DeadRec | null {
     const r = this.rec(id);
     if (!r || r.id === this.activeId) return null;
+    const n = this.npcs.get(id), e = this.eggOf(id);
+    if (e && n) Object.assign(e, { x: n.x, y: n.y, z: n.z, h: n.ctrl.heading });
     this.despawn(id);
     this.recs.splice(this.recs.indexOf(r), 1);
     const { body: _b, test, ...meta } = r;
@@ -505,6 +551,7 @@ export class Lineage {
       ...(info.development ? { development: readCrabDevelopment(info.development) } : {}),
       ...(test || testDeath || why === 'debug' ? { test: true } : {}) };
     this.dead.push(d);
+    if (e) this.hatch(e);
     return d;
   }
 
@@ -608,51 +655,136 @@ export class Lineage {
     return true;
   }
 
-  /** 繁殖できない理由（できるなら null） */
-  whyNotBreed(b: BreedInfo, force = false): string | null {
-    const a = this.active, m = this.mate;
-    if (!m) return '繁殖相手がいない';
+  /** 繁殖相手の候補（体の縁どうしの距離の近い順）：野生の繁殖相手と、操作していない個体（テスト用も含む） */
+  partners(b: BreedInfo): Partner[] {
+    const out: Partner[] = [];
+    const add = (id: string, name: string, npc: NpcCrab, rec: CrabRec | null) => out.push({ id, name, npc, rec, dist: Math.hypot(npc.x - b.x, npc.z - b.z) - npc.radius - b.radius });
+    if (this.mate) add('mate', WILD_MATE.name, this.mate, null);
+    for (const r of this.recs) {
+      const n = this.npcs.get(r.id);
+      if (n && r.id !== this.activeId) add(r.id, r.name, n, r);
+    }
+    return out.sort((p, q) => p.dist - q.dist);
+  }
+
+  /** いちばん近い、そばにいる繁殖相手（体の縁どうしが range 以内）。条件を満たす相手を先に選ぶ */
+  nearPartner(b: BreedInfo): Partner | null {
+    const near = this.partners(b).filter((p) => p.dist < BREED_TUNE.range);
+    return near.find((p) => !this.partnerWhyNot(p)) ?? near[0] ?? null;
+  }
+
+  /** 相手 = 野生の繁殖相手（mate）なら後方互換の名前 */
+  nearMate(b: BreedInfo): boolean {
+    return !!this.nearPartner(b);
+  }
+
+  /** 相手側の条件（できるなら null） */
+  partnerWhyNot(p: Partner): string | null {
+    if (this.eggOf(p.id)) return `${p.name}は卵を抱えている`;
+    const r = p.rec;
+    if (!r || !r.body) return null;
+    const g = r.body.growth;
+    if ((g.juv ?? 0) > 0 || g.molts < BREED_TUNE.minMolts) return `${r.name}は脱皮 ${BREED_TUNE.minMolts} 回目から（いま ${(g.juv ?? 0) > 0 ? '幼体' : `${g.molts} 回`}）`;
+    if (g.soft > 0) return `${r.name}の殻が硬くなってから`;
+    if (r.breedCd > 0) return `${r.name}の次の繁殖まで あと ${Math.ceil(r.breedCd)} 秒`;
+    const gained = r.body.nutrition.total - r.breedFrom;
+    if (gained < BREED_TUNE.nutrition) return `${r.name}の前の繁殖から 栄養 ${Math.floor(Math.max(0, gained))} / ${BREED_TUNE.nutrition}`;
+    return null;
+  }
+
+  /** 繁殖できない理由（できるなら null）。partner = 相手（無ければいちばん近い相手） */
+  whyNotBreed(b: BreedInfo, force = false, partner: Partner | null = this.nearPartner(b)): string | null {
+    const a = this.active;
+    if (!partner) return this.mate || this.npcs.size ? '繁殖相手のそばへ行こう' : '繁殖相手がいない';
     if (this.full) return `操作できるカニが上限（${Math.round(BREED_TUNE.cap)} 匹）です`;
-    if (this.egg) return '相手が卵を抱えている';
+    if (this.eggOf(partner.id)) return `${partner.name}は卵を抱えている`;
     if (force) return null;
     if (b.juv > 0 || b.molts < BREED_TUNE.minMolts) return `脱皮 ${BREED_TUNE.minMolts} 回目から（いま ${b.juv > 0 ? '幼体' : `${b.molts} 回`}）`;
     if (b.molting || b.soft > 0) return '殻が硬くなってから';
     if (a.breedCd > 0) return `次の繁殖まで あと ${Math.ceil(a.breedCd)} 秒`;
     if (b.total - a.breedFrom < BREED_TUNE.nutrition) return `前の繁殖から 栄養 ${Math.floor(Math.max(0, b.total - a.breedFrom))} / ${BREED_TUNE.nutrition}`;
-    return null;
+    return this.partnerWhyNot(partner);
   }
 
-  /** 相手のそば（体の縁どうしが range 以内） */
-  nearMate(b: BreedInfo): boolean {
-    const m = this.mate;
-    return !!m && Math.hypot(m.x - b.x, m.z - b.z) - m.radius - b.radius < BREED_TUNE.range;
+  /** 遺伝の計算に使う親の記録（生存・死亡・野生）。active = 操作している個体の成長（いつもの仕組みが持つ） */
+  sourceOf(id: string, active?: GrowthSave): GeneSource | null {
+    if (id === 'mate' || id === WILD_MATE.id) return WILD_MATE;
+    const r = this.rec(id);
+    if (r) {
+      const g = r.id === this.activeId ? active : r.body?.growth;
+      if (!g) return null;
+      return { id: r.id, name: r.name, gen: r.gen, development: g.development, adultSize: g.adultSize, molts: g.molts, abilities: { ...g.abilities }, colors: r.colors, pattern: r.pattern, genes: r.genes };
+    }
+    const dd = this.dead.find((x) => x.id === id);
+    return dd ? { id: dd.id, name: dd.name, gen: dd.gen, development: dd.development, molts: dd.life.molts, abilities: { ...dd.abilities }, colors: dd.colors, pattern: dd.pattern, genes: dd.genes } : null;
   }
 
-  /** 繁殖する（卵を相手が抱える）。abilities = 子の能力 */
-  breed(b: BreedInfo, abilities: Record<string, boolean>, test = false) {
+  /** 次の卵の ID（保存される数から決まる：保存し直して同じ相手と繁殖しても同じ卵になる） */
+  nextEggId(): string {
+    return `e${this.next}.${this.eggs.length}`;
+  }
+
+  /**
+   * 繁殖する：相手が卵を抱える。両親の素質・形・体色・模様・特殊能力から、子の遺伝情報をこの時点で確定する。
+   * active = 操作している個体の成長・choice = 継がせたい特殊能力（null = おまかせ）
+   */
+  breed(b: BreedInfo, partner: Partner, active: GrowthSave, choice: string | null, test = false): EggState | null {
     const a = this.active;
+    const pa = this.sourceOf(a.id, active), pb = this.sourceOf(partner.id);
+    if (!pa || !pb) return null;
+    const id = this.nextEggId();
+    const child = conceive(pa, pb, id, choice);
     a.breedFrom = b.total;
     a.breedCd = BREED_TUNE.interval;
-    this.egg = { t: BREED_TUNE.hatch, parent: a.id, abilities: { ...abilities }, test };
+    if (partner.rec?.body) {
+      partner.rec.breedFrom = partner.rec.body.nutrition.total;
+      partner.rec.breedCd = BREED_TUNE.interval;
+    }
+    const n = partner.npc;
+    const egg: EggState = { id, t: BREED_TUNE.hatch, carrier: partner.id, parent: a.id, parents: [...child.genes.parents], abilities: { ...child.abilities }, child,
+      x: n.x, y: n.y, z: n.z, h: n.ctrl.heading, test: test || a.test || !!partner.rec?.test };
+    this.eggs.push(egg);
     this.stats.breeds++;
-    this.events.push({ kind: 'eggs', parent: a });
+    this.events.push({ kind: 'eggs', parent: a, carrier: partner.id });
+    return egg;
   }
 
-  /** 子ガニを生む（卵から。相手のそば） */
-  hatch(): CrabRec | null {
-    const e = this.egg, m = this.mate;
-    this.egg = null;
-    if (!e || !m) return null;
+  /** 卵を抱えている個体の位置（体の根・大きさ） */
+  private carrierPose(carrier: string): { root: THREE.Matrix4; size: number; x: number; y: number; z: number; heading: number } | null {
+    if (carrier === this.activeId) return this.d.activePose?.() ?? null;
+    const n = carrier === 'mate' ? this.mate : this.npcs.get(carrier);
+    return n ? { root: n.rig.root, size: n.size, x: n.x, y: n.y, z: n.z, heading: n.ctrl.heading } : null;
+  }
+
+  /** 子ガニを生む（卵から。抱えている個体のそば）。e を省くと最初の卵 */
+  hatch(e: EggState | null = this.eggs[0] ?? null): CrabRec | null {
+    if (!e) return null;
+    const i = this.eggs.indexOf(e);
+    if (i >= 0) this.eggs.splice(i, 1);
+    this.removeEggMesh(e.id);
+    const pose = this.carrierPose(e.carrier);
+    const px = pose?.x ?? e.x, pz = pose?.z ?? e.z, py = pose?.y ?? e.y ?? 0, ph = pose?.heading ?? e.h ?? 0;
+    if (px === undefined || pz === undefined) return null;
+    const parents = e.parents.length ? e.parents : [e.parent];
     const parent = this.rec(e.parent) ?? this.dead.find((r) => r.id === e.parent);
-    const a = m.ctrl.heading + Math.PI * 0.7;
-    const x = m.x + Math.sin(a) * (m.radius + 0.2), z = m.z + Math.cos(a) * (m.radius + 0.2);
+    const gens = parents.map((id) => this.rec(id)?.gen ?? this.dead.find((r) => r.id === id)?.gen ?? 1);
+    const a = ph + Math.PI * 0.7, r0 = (pose?.size ?? 1) * 0.24 + 0.2;
+    const x = px + Math.sin(a) * r0, z = pz + Math.cos(a) * r0;
+    const c = e.child;
+    const life = newLifeRecord(e.parent);
+    life.parentIds = [...new Set(parents)].slice(0, 2);
+    // 版 17 までの卵（遺伝情報なし）：操作側の親の体色と卵の能力を受け継ぐ（従来どおり）
+    const colors = c ? c.colors : parent?.colors;
     const rec: CrabRec = {
-      id: this.newId(), name: this.newName(), parent: e.parent, gen: (parent?.gen ?? 1) + 1, born: this.d.time(), life: newLifeRecord(e.parent), breedFrom: 0, breedCd: 0, test: e.test,
-      ...(parent?.colors ? { colors: [...parent.colors] as CrabColors } : {}),
+      id: this.newId(), name: this.newName(), parent: e.parent, gen: Math.max(...gens) + 1, born: this.d.time(), life, breedFrom: 0, breedCd: 0, test: e.test,
+      ...(colors ? { colors: [...colors] as CrabColors } : {}),
+      ...(c?.pattern ? { pattern: { ...c.pattern } } : {}),
+      ...(c ? { genes: structuredClone(c.genes) } : {}),
       body: {
-        x, y: this.d.world.contactSurfaceBelow(x, m.y + 0.5, z) + 0.02, z, heading: a, sand: 0, tool: 'dig',
+        x, y: this.d.world.contactSurfaceBelow(x, py + 0.5, z) + 0.02, z, heading: a, sand: 0, tool: 'dig',
         nutrition: { total: 0, byKind: {}, eaten: {} },
-        growth: { molts: 0, soft: BREED_TUNE.childSoft, abilities: { ...e.abilities }, sheds: [], juv: Math.max(0, Math.round(JUV_TUNE.stages)) },
+        growth: { molts: 0, soft: BREED_TUNE.childSoft, abilities: { ...(c?.abilities ?? e.abilities) }, sheds: [], juv: Math.max(0, Math.round(JUV_TUNE.stages)),
+          ...(c ? { development: readCrabDevelopment(c.development) } : {}) },
         limbs: { lost: [], regenFrom: 0 },
       },
     };
@@ -674,12 +806,13 @@ export class Lineage {
     return rec;
   }
 
-  /** 個体を消す（操作している個体は消さない） */
+  /** 個体を消す（操作している個体は消さない。抱えていた卵も消す） */
   remove(id: string): boolean {
     const r = this.rec(id);
     if (!r || r.id === this.activeId) return false;
     this.despawn(id);
     this.recs.splice(this.recs.indexOf(r), 1);
+    for (let i = this.eggs.length - 1; i >= 0; i--) if (this.eggs[i].carrier === id) this.removeEggMesh(this.eggs.splice(i, 1)[0].id);
     return true;
   }
 
@@ -694,30 +827,47 @@ export class Lineage {
     const foe = this.d.foe();
     for (const n of this.npcs.values()) n.update(dt, cam, player, foe);
     if (this.mate) this.mate.update(dt, cam, player, foe, true);
-    if (this.egg) {
-      this.egg.t -= dt;
-      if (this.egg.t <= 0) this.hatch();
+    for (const e of [...this.eggs]) {
+      e.t -= dt;
+      if (e.t <= 0) this.hatch(e);
     }
     this.updateEggView();
   }
 
+  private removeEggMesh(id: string) {
+    const m = this.eggMeshes.get(id);
+    if (m) this.d.view.removeBonedMesh(m);
+    this.eggMeshes.delete(id);
+  }
+
+  private clearEggs() {
+    for (const id of [...this.eggMeshes.keys()]) this.removeEggMesh(id);
+    this.eggs.length = 0;
+  }
+
   private updateEggView() {
-    const m = this.mate;
-    if (!this.egg || !m) {
-      if (this.eggMesh) {
-        this.d.view.removeBonedMesh(this.eggMesh);
-        this.eggMesh = null;
+    for (const id of [...this.eggMeshes.keys()]) if (!this.eggs.some((e) => e.id === id)) this.removeEggMesh(id);
+    for (const e of this.eggs) {
+      const pose = this.carrierPose(e.carrier);
+      if (!pose) {
+        this.removeEggMesh(e.id);
+        continue;
       }
-      return;
+      e.x = pose.x;
+      e.y = pose.y;
+      e.z = pose.z;
+      e.h = pose.heading;
+      let mesh = this.eggMeshes.get(e.id);
+      if (!mesh) {
+        this.eggTri ??= buildEggMesh();
+        mesh = this.d.view.addBonedMesh(this.eggTri, this.eggBones);
+        this.eggMeshes.set(e.id, mesh);
+      }
+      // 腹の下（体の中心より少し後ろ・低く）。体の大きさに合わせる
+      const s = pose.size;
+      mesh.matrix.copy(pose.root).multiply(new THREE.Matrix4().makeTranslation(0, -0.06 * s, -0.05 * s).scale(new THREE.Vector3(s, s, s)));
+      mesh.matrixWorld.copy(mesh.matrix);
     }
-    if (!this.eggMesh) {
-      this.eggTri ??= buildEggMesh();
-      this.eggMesh = this.d.view.addBonedMesh(this.eggTri, this.eggBones);
-    }
-    // 腹の下（体の中心より少し後ろ・低く）。体の大きさに合わせる
-    const s = m.size;
-    this.eggMesh.matrix.copy(m.rig.root).multiply(new THREE.Matrix4().makeTranslation(0, -0.06 * s, -0.05 * s).scale(new THREE.Vector3(s, s, s)));
-    this.eggMesh.matrixWorld.copy(this.eggMesh.matrix);
   }
 
   /** 操作していない個体を押しのける・プレイヤーを押し返す量（水平。体どうしが重ならない） */
@@ -749,6 +899,7 @@ export class Lineage {
       playerBody = active.body;
     }
     const m = this.mate;
+    const saved = new Set(this.recs.filter((r) => !r.test).map((r) => r.id));
     return {
       playerBody,
       save: {
@@ -756,10 +907,12 @@ export class Lineage {
         next: this.next,
         crabs: this.recs.filter((r) => !r.test).map((r) => {
           const { body, test: _t, ...fields } = r;
-          const meta = { ...fields, life: structuredClone(fields.life) };
+          const meta = { ...fields, life: structuredClone(fields.life), ...(fields.genes ? { genes: structuredClone(fields.genes) } : {}) };
           return r === active ? meta : { ...meta, ...(body ? { body: { ...body, growth: { ...body.growth, sheds: [] } } } : {}) };
         }),
-        mate: m ? { x: m.x, y: m.y, z: m.z, heading: m.ctrl.heading, egg: this.egg && !this.egg.test ? { t: this.egg.t, parent: this.egg.parent, abilities: { ...this.egg.abilities } } : null } : null,
+        mate: m ? { x: m.x, y: m.y, z: m.z, heading: m.ctrl.heading, egg: null } : null,
+        // テスト用の個体が抱えている卵・テストの卵は保存しない
+        eggs: this.eggs.filter((e) => !e.test && (e.carrier === 'mate' || saved.has(e.carrier))).map(({ test: _t, ...e }) => structuredClone(e)),
         dead: this.dead.filter((r) => !r.test).map(({ test: _t, ...r }) => structuredClone(r)),
       },
     };
@@ -768,6 +921,7 @@ export class Lineage {
   /** 読み込み（保存の検証を通った形）。操作している個体の体はいつもの仕組みが読む */
   restore(s: LineageSave) {
     for (const id of [...this.npcs.keys()]) this.despawn(id);
+    this.clearEggs();
     this.recs.length = 0;
     this.dead.length = 0;
     for (const r of s.dead ?? []) this.dead.push({ ...r });
@@ -778,6 +932,10 @@ export class Lineage {
     this.next = s.next;
     for (const r of this.recs) if (r.body) this.spawn(r);
     this.placeMate(s.mate ?? undefined);
-    this.egg = s.mate?.egg ? { ...s.mate.egg, test: false } : null;
+    const alive = new Set(this.recs.map((r) => r.id));
+    for (const e of s.eggs ?? []) if ((e.carrier === 'mate' ? !!this.mate : alive.has(e.carrier)) && !this.eggOf(e.carrier)) this.eggs.push({ ...e, test: false });
+    // 版 17 までの卵（繁殖相手の腹。遺伝情報なし）
+    const old = s.mate?.egg;
+    if (old && this.mate && !this.eggOf('mate')) this.eggs.push({ id: `e${this.next}.legacy`, t: old.t, carrier: 'mate', parent: old.parent, parents: [old.parent], abilities: { ...old.abilities }, test: false });
   }
 }

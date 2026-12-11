@@ -47,7 +47,9 @@ export function readCrabRemnant(value: unknown): CrabRemnant | undefined {
     || !vector(v.off, 3)) return;
   const pal = v.pal && Array.isArray(v.pal.c) && v.pal.c.length === 3
     && v.pal.c.every(c => Number.isInteger(c) && c >= 0 && c <= 0xffffff)
-    && Number.isFinite(v.pal.k) && v.pal.k >= 0 && v.pal.k <= 1 ? v.pal : undefined;
+    && Number.isFinite(v.pal.k) && v.pal.k >= 0 && v.pal.k <= 1
+    ? { c: v.pal.c, k: v.pal.k, ...(Array.isArray(v.pal.p) && v.pal.p.length === 4 && v.pal.p.every(Number.isFinite) && v.pal.p[0] >= 0 && v.pal.p[0] <= 3
+      ? { p: v.pal.p } : {}) } : undefined;
   return { scale: v.scale, dimensions: readCrabDevelopment({ dimensions: v.dimensions }).dimensions, bones: v.bones, off: v.off,
     lowPoly: remnantLowPoly(v.lowPoly), pal };
 }
