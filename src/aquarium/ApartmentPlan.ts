@@ -23,6 +23,32 @@ export interface Fixture {
   parent?: string;
   lighting?: { room: string; name: string; kind: 'lamp' | 'switch' | 'remote'; dir?: 1 | -1 };
 }
+const WET_WALL = { toiletX: 4.55, bathZ: 5.73 };
+const FLOOR_ROOMS: Record<string, string> = {
+  'home:bedFloor': 'bed', 'home:livingFloor': 'living', 'home:entryFloor': 'entry', 'home:hallFloor': 'hall',
+  'home:fishFloor': 'fish', 'home:wetFloor': 'wet', 'home:animalFloor': 'animal', 'home:balconyFloor': 'balcony',
+};
+export const ROOM_NAMES: Record<string, string> = {
+  bed: '寝室', living: 'LDK', entry: '玄関', hall: '廊下', fish: '水槽部屋', animal: '爬虫類室',
+  wash: '洗面所', bath: '浴室', toilet: 'トイレ', balcony: 'ベランダ',
+};
+
+/** 間取りの床から部屋を判定する。水槽を含む室内の高さを対象にする。 */
+export function apartmentRoomLocator(plan: readonly Fixture[]) {
+  const floors = plan.filter(fixture => FLOOR_ROOMS[fixture.id]);
+  return (x: number, y: number, z: number): string | undefined => {
+    const px = x / METRE + APARTMENT.tankX, pz = z / METRE + APARTMENT.tankZ;
+    for (const fixture of floors) {
+      const p = fixture.pieces[0];
+      if (px < p.x || px >= p.x + p.w || pz < p.z || pz >= p.z + p.d || y < APARTMENT.floor + (p.y + p.h) * METRE - 0.1
+        || y > APARTMENT.floor + APARTMENT.height * METRE) continue;
+      const room = FLOOR_ROOMS[fixture.id];
+      if (room !== 'wet') return room;
+      if (pz >= WET_WALL.bathZ) return 'bath';
+      return px >= WET_WALL.toiletX ? 'toilet' : 'wash';
+    }
+  };
+}
 function piece(x: number, z: number, y: number, w: number, d: number, h: number, finish: Finish, detail = false): Piece {
   return { x, z, y, w, d, h, finish, detail };
 }
@@ -70,8 +96,8 @@ export function apartmentPlan(): Fixture[] {
     [[1.76, 2.58, 0, 2], [3.26, 4.01, 0, 2], [4.69, 5.37, 0, 2], [5.87, 6.69, 0, 2]]);
   wall('wetWest', '水槽部屋と洗面室の壁', false, 3.05, 4.55, 6.73);
   wall('wetEast', 'トイレと爬虫類室の壁', false, 5.5, 4.55, 6.73);
-  wall('wcWall', 'トイレの間仕切り', false, 4.55, 4.55, 5.68);
-  wall('bathWall', '浴室の間仕切り', true, 5.73, 3.10, 5.45, [[3.77, 4.47, 0.002, 1.95]]);
+  wall('wcWall', 'トイレの間仕切り', false, WET_WALL.toiletX, 4.55, 5.68);
+  wall('bathWall', '浴室の間仕切り', true, WET_WALL.bathZ, 3.10, 5.45, [[3.77, 4.47, 0.002, 1.95]]);
   for (const [id, label, x, z, w] of [
     ['bedDoor', '寝室の引戸', 1.50, 3.42, 0.83], ['livingDoor', 'LDKの引戸', 4.67, 3.42, 0.92],
     ['fishDoor', '水槽部屋の引戸', 0.92, 4.57, 0.83], ['washDoor', '洗面室の引戸', 4.02, 4.42, 0.76],

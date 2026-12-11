@@ -553,7 +553,9 @@ export class CrabController {
   }
 
   /** 位置を直接置く（デバッグ・自動検証用） */
+  positionRevision = 0;
   teleport(x: number, z: number, y?: number) {
+    this.positionRevision++;
     this.x = x;
     this.z = z;
     this.y = y ?? this.world.contactSurfaceBelow(x, TANK.topY, z) + 0.02;
@@ -626,6 +628,8 @@ export class CrabController {
     this.dashV = [dx * speed, dz * speed];
     this.dashT = Math.max(0, time);
   }
+
+  onLifeMove: ((mode: 'walk' | 'swim' | 'climb', distance: number) => void) | null = null;
 
   update(dt: number, inp: CrabInput) {
     if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
@@ -1010,12 +1014,15 @@ export class CrabController {
   /**
    * 実測量で精算する。空き容量を越えた格子の差や崩れた砂は、通常砂の堆積に返す。
    */
+  onSandWork: ((kind: 'dug' | 'filled', volume: number) => void) | null = null;
+
   private gainSand(v: number, source = this.world) {
     const gain = Math.min(v, Math.max(0, this.sandCap - this.sandHeld));
     this.sandHeld += gain;
     source.looseSandRemainder += v - gain;
     this.sandStats.gained += gain;
     this.sandStats.lastGain = gain;
+    if (v > 0) this.onSandWork?.('dug', v);
   }
 
   /**
@@ -1026,6 +1033,7 @@ export class CrabController {
     this.sandHeld -= v;
     this.sandStats.spent += v;
     this.sandStats.lastSpend = v;
+    if (v > 0) this.onSandWork?.('filled', v);
   }
 
   /** 砂の見直しを最後に始めた時刻（続けて何度も見直さない） */
@@ -1716,6 +1724,14 @@ export class CrabController {
     }
     else if (this.sinking || (s > 0.5 && this.vy < 0)) this.state = 'sink';
     else this.state = this.vy > 0 ? 'jump' : 'fall';
+    if (this.onLifeMove && dt > 0) {
+      const mode = ride ? null : this.swimming ? 'swim' : this.climbing ? (hasInput || this.mantle ? 'climb' : null)
+        : hasInput && this.nearGround ? 'walk' : null;
+      if (mode) {
+        const distance = Math.hypot(mvx, mvy, mvz) * dt;
+        if (distance > 0) this.onLifeMove(mode, distance);
+      }
+    }
   }
 
   // ---------------- 接地主導：崖・段差を降りる（CrabLedge） ----------------

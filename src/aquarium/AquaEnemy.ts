@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { CRAY_BODY, CRAY_LIMBS, CRAY_TUNE, CrayGrip, Crayfish, crayClawId, findShelter, type CrabPartId, type CrabSense, type CrayEvent } from './AquaCrayfish';
+import type { CombatEvent } from './AquaLifeRecord';
 import { CrayRemains, type CraySave } from './AquaCrayRemains';
 import type { TankPopulation } from './AquaPopulation';
 import { CrayView } from './AquaCrayView';
@@ -51,6 +52,7 @@ export interface EnemyDeps {
   vibrate: (ms: number | number[]) => void;
   /** 捕食された（操作しているカニの死亡。main が遺体を残して次の個体へ） */
   onPrey: () => void;
+  onCombat: (event: CombatEvent, part?: LimbId) => void;
   onCrayChange: (important: boolean) => void;
   /** 操作しているカニの体色（切れた部位の色） */
   pal?: () => PalSpec | null;
@@ -251,7 +253,10 @@ export class EnemySystem {
     for (const L of loads) {
       if (L.id === 'body') continue;
       this.loaded.add(L.id);
-      if (this.limbs.applyLoad(L.id, L.f, dt, c.soft)) this.detach(L.id, 'torn');
+      const before = this.limbs.stress[L.id];
+      const torn = this.limbs.applyLoad(L.id, L.f, dt, c.soft);
+      if (before < 0.25 && this.limbs.stress[L.id] >= 0.25) this.d.onCombat('injured', L.id);
+      if (torn) this.detach(L.id, 'torn');
     }
     this.limbs.update(dt, this.loaded);
     this.onEvents(cf.drainEvents());
@@ -388,6 +393,7 @@ export class EnemySystem {
   private detachCray(id: LimbId, why: 'autotomy' | 'torn') {
     const cf = this.cf, p = this.remains.spawn(cf, id);
     cf.limbs.lose(id, why);
+    this.d.onCombat('enemyLost', id);
     const claw = cf.claws.find((k) => crayClawId(k.side) === id);
     if (claw) {
       cf.release(claw, 'lost');
@@ -426,6 +432,7 @@ export class EnemySystem {
     cf.present = false;
     cf.restraint = 0;
     this.view.update(cf, 0);
+    this.d.onCombat('predation');
     this.d.toast('ザリガニが動かなくなった。ハサミで口元に運んで食べられる');
     this.d.onCrayChange(true);
   }
@@ -498,6 +505,8 @@ export class EnemySystem {
     if (!this.limbs.has(id)) return;
     const pr = this.spawnPiece(id);
     this.limbs.lose(id, why === 'cut' ? 'autotomy' : 'torn');
+    this.d.onCombat('lost', id);
+    if (why === 'cut') this.d.onCombat('autotomy', id);
     // 挟んでいたハサミがその物を持ち帰る
     const k = this.cf.claws.find((x) => x.hold === id);
     this.cf.partGone(id, why);
@@ -582,6 +591,7 @@ export class EnemySystem {
     const pan = clamp((this.cf.x - this.d.crab.x) * 0.3, -0.8, 0.8);
     for (const e of list) {
       if (e.kind === 'grab') {
+        this.d.onCombat('grabbed');
         this.stats.grabs++;
         sound('grab', pan);
         vibrate([40, 30, 60]);
@@ -589,6 +599,7 @@ export class EnemySystem {
         toast(`ザリガニに${what}を挟まれた！ 逆へ引く・岩をつかむ・ハサミを挟み返す${e.part === 'body' ? '' : '・自切'}で逃れる`);
       } else if (e.kind === 'release') {
         if (e.why === 'slip' || e.why === 'pain') {
+          this.d.onCombat('escaped');
           this.stats.escapes++;
           sound('slip', pan);
           toast(e.why === 'pain' ? 'ザリガニが放した' : '振りほどいた！');
