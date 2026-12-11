@@ -3153,9 +3153,9 @@ async function boot() {
   };
   const selRec = () => (lineageSel ? lineage.rec(lineageSel.value) : undefined);
   const mountLineageTab = (el: HTMLElement) => {
-    el.innerHTML = `<section aria-label="生活記録">
+    el.innerHTML = `<div role="region" aria-label="生活記録">
       <div class="db-bar"><label>生活記録の個体 <select class="db-life-sel"></select></label></div>
-      <pre class="db-growth db-life"></pre></section>
+      <pre class="db-growth db-life"></pre></div>
       <p class="db-note">テスト用の個体は保存しません（自動保存は続けます）。強制・段階・能力・削除の操作は自動保存を止めます（元に戻すには「保存せずに読み込み直す」）。調整値は「調整」の「繁殖・個体」。</p><div class="db-bar db-lsel"></div><div class="db-bar db-lbtns1"></div><div class="db-bar db-lbtns2"></div><div class="db-bar db-lbtns3"></div><pre class="db-growth db-lineage"></pre>`;
     lifeSel = el.querySelector('.db-life-sel');
     lifeRecordInfo = el.querySelector('.db-life');
