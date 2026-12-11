@@ -1552,12 +1552,12 @@ export function buildPlanariaMesh(): TriMesh {
     const h = 0.0022 + 0.005 * Math.sqrt(1 - r * r);
     return Math.max(d2, Math.abs(y - Y0) - h);
   };
-  const body = hex('#4a3424'), mott = hex('#6a4c34'), edge = hex('#7c624a'), belly = hex('#8a7058'), headC = hex('#5a4030'), pupil = hex('#070708');
+  const body = hex('#3b2725'), mott = hex('#69403a'), edge = hex('#a77661'), belly = hex('#8a7058'), headC = hex('#815346'), pupil = hex('#070708');
   surfaceNets(sdf, { min: [-0.052, -0.004, -0.17], max: [0.052, 0.02, 0.172] }, 0.004, mb, (x, y, z, nx, ny, nz) => {
     let c: RGB = noise3(x * 70, y * 70, z * 70, 21) > 0.5 ? mott : body;
     const w = PLAN_HALF_W(z);
     if (y < Y0 - 0.002) c = belly;
-    else if (w > 0 && Math.abs(x) > w * 0.78) c = edge;
+    else if (w > 0 && Math.abs(x) > w * 0.7) c = edge;
     else if (z > 0.085) c = headC;
     // 眼点：頭の中ほど（耳の付け根の少し前）に寄った小さな黒い点
     let eye = 0;

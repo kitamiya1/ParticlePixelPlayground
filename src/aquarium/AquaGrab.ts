@@ -1833,7 +1833,9 @@ export class PropSystem {
               if (pr.field.buried[ix] > 0 && p[1] + r[1] > this.world.groundAt(p[0] + r[0], p[2] + r[2]) + 0.04) pr.field.buried[ix] = 0;
               this.bedAllowance = pr.field.buried[ix] + Math.min(0.045, pr.mass * 0.0015);
             }
-            const d = this.contact(p[0] + r[0], p[1] + r[1], p[2] + r[2], n, SKIN);
+            const x = p[0] + r[0], y = p[1] + r[1], z = p[2] + r[2];
+            const d = this.contact(x, y, z, n, SKIN);
+            const allowance = this.bedAllowance;
             this.bedAllowance = 0;
             if (d >= SKIN) continue;
             // 上に載っている箱には押されない（積み重ねは下から順に支える：上の箱は自分で下の箱の上へ押し戻る。
@@ -1844,6 +1846,17 @@ export class PropSystem {
             J.r[0] = r[0]; J.r[1] = r[1]; J.r[2] = r[2];
             J.n[0] = n[0]; J.n[1] = n[1]; J.n[2] = n[2];
             J.d = SKIN - d;
+            // 盛土は一度に剛体の中まで増える。衝突で進んだ分と、めり込みを徐々に解く分だけ戻す。
+            // 底床・ガラス・他の剛体との衝突や、掘削で支えが消えた時の落下には適用しない。
+            if (pr.field && !this.fromBox && J.d > 0.003 && this.world.dig.fillDist(x, y, z) < 0 &&
+                Math.abs(this.world.sandSolid(x, y, z) + allowance - d) < 1e-6) {
+              const vn = n[0] * (v[0] + wv[1] * r[2] - wv[2] * r[1]) +
+                n[1] * (v[1] + wv[2] * r[0] - wv[0] * r[2]) +
+                n[2] * (v[2] + wv[0] * r[1] - wv[1] * r[0]);
+              const approach = it === 0 ? Math.max(0, -vn * h) : 0;
+              const baseDepth = SKIN - (this.world.sandSolid(x, y, z, 'live', false) + allowance);
+              J.d = Math.min(J.d, Math.max(baseDepth, approach + 0.16 * h / PROP_TUNE.boxIter));
+            }
             J.k = k;
           }
           // 近くの（動く）箱の表面の点が、この箱に入っていれば、その点でも押し戻す（支えの縁＝下の箱の角・辺を接点にする：

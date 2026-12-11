@@ -321,7 +321,7 @@ export class FreshLife {
       if (s) this.snails.push(this.placeOn(this.make('snail', 0, 0, 0), s));
     }
     for (let i = 0; i < population.fresh.planN; i++) {
-      const s = this.pickPlanSite(null);
+      const s = this.pickPlanSite(null, i === 0 ? near : undefined);
       if (s) this.planaria.push(this.placeOn(this.make('planaria', 0, 0, 0), s));
     }
   }
@@ -493,11 +493,22 @@ export class FreshLife {
     return c;
   }
 
-  private pickPlanSite(away: { x: number; z: number } | null): Site | null {
+  private pickPlanSite(away: { x: number; z: number } | null, near?: { x: number; z: number }): Site | null {
+    const w = this.world;
     const list = [...this.floorSites, ...this.rockSites.filter((s) => s.n[1] > 0.6)];
-    for (let k = 0; k < 12; k++) {
-      const s = list[Math.floor(this.rng() * list.length)];
-      if (s && (!away || Math.hypot(s.p[0] - away.x, s.p[2] - away.z) > this.population.distance.planaria)) return s;
+    const distance = (s: Site, q: { x: number; z: number }) => Math.hypot(s.p[0] - q.x, s.p[2] - q.z);
+    if (near) list.sort((a, b) => distance(a, near) - distance(b, near));
+    const start = near ? 0 : Math.floor(this.rng() * list.length);
+    for (let k = 0; k < list.length; k++) {
+      const { p } = list[(start + k) % list.length];
+      const [x, y, z] = p;
+      if (away && Math.hypot(x - away.x, z - away.z) <= this.population.distance.planaria) continue;
+      if (this.planaria.some(c => c.alive && Math.hypot(x - c.x, z - c.z) < 0.6)) continue;
+      // 盛土・掘削・岩の移動後も、候補座標の近くに水中の露出した面がある時だけ置く。
+      const top = w.contactSurfaceBelow(x, y + 0.2, z);
+      if (Math.abs(top - y) > 0.16 || !this.okWater([x, top, z]) || w.contactSolid(x, top + 0.12, z) < 0.08) continue;
+      const n = w.contactNormal(x, top, z);
+      if (n[1] > 0.6) return { p: [x, top, z], n };
     }
     return null;
   }

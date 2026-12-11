@@ -567,8 +567,8 @@ export class AquariumWorld {
   looseSandRemainder = 0;
 
   /** 掘った・盛った後の砂（高さ場 − 空洞 + 盛った砂）の距離 */
-  sandSolid(x: number, y: number, z: number, view: DigView = 'live'): number {
-    return this.dig.cut((y - this.groundAt(x, z)) * this.groundNormal(x, z)[1], x, y, z, view);
+  sandSolid(x: number, y: number, z: number, view: DigView = 'live', includeFill = true): number {
+    return this.dig.cut((y - this.groundAt(x, z)) * this.groundNormal(x, z)[1], x, y, z, view, undefined, includeFill);
   }
 
   /**

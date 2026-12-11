@@ -335,6 +335,7 @@ export class CrabController {
   localVZ = 0;
   /** 遊泳の残り（0..1。地上で回復） */
   swimStamina = 1;
+  private swimExhausted = false;
   /** 直前の着地の強さ（0..1。見た目の沈み込み用、時間で減衰） */
   landImpact = 0;
   /** 空中・水中にいる時間 */
@@ -1154,22 +1155,23 @@ export class CrabController {
       this.ledge = null;
       this.wallHoldT = 0;
       this.events.push({ kind: 'jump', x: this.x, y: this.y, z: this.z, power: s });
-    } else if (pressed && inWater && !this.grounded && !this.swimming && this.swimStamina > 0.15) {
-      // 水中で空中にいるときに押し直すと、残りがあれば遊泳を再開
+    } else if (pressed && inWater && !this.grounded && !this.swimming) {
+      // 水中で押し直すと、遊泳できる状態ならすぐ推進を再開。
       this.holdT = 0.3;
     }
     // 水中でジャンプを長押し → 短い遊泳
-    if (!ride && !this.swimming && inWater && inp.jumpHeld && this.holdT > 0.22 && this.swimStamina > 0.15 && !this.grounded) {
+    if (!ride && !this.swimming && inWater && inp.jumpHeld && this.holdT > 0.22 && !this.swimExhausted && this.swimStamina > 0 && !this.grounded) {
       this.swimming = true;
       this.sinking = false;
       this.events.push({ kind: 'swimStart', x: this.x, y: this.y, z: this.z, power: 1 });
     }
+    const propelling = this.swimming && inp.jumpHeld && s >= 0.3;
     if (this.swimming) {
-      this.swimStamina -= dt / this.swimDuration;
-      if (!inp.jumpHeld || this.swimStamina <= 0 || s < 0.3) {
+      if (propelling) this.swimStamina = Math.max(0, this.swimStamina - dt / this.swimDuration);
+      if (this.swimStamina === 0) this.swimExhausted = true;
+      if (!propelling || this.swimExhausted) {
         this.swimming = false;
         this.sinking = s > 0.3;
-        this.swimStamina = Math.max(0, this.swimStamina);
       }
     }
 
@@ -1584,6 +1586,12 @@ export class CrabController {
     // 壁に張り付いている間は面に沿った速さ（上下の動きも含む）
     this.speed = this.climbing ? Math.hypot(mvx, mvy, mvz) : Math.hypot(mvx, mvz);
 
+    // 足場で休むか、水中を推進せずに沈む間に回復する。使い切った後は満タンで再開できる。
+    if (!propelling && (this.grounded || this.climbing || (inWater && !ride && mvy < 0))) {
+      this.swimStamina = Math.min(1, this.swimStamina + dt * 0.9);
+      if (this.swimStamina === 1) this.swimExhausted = false;
+    }
+
     if (this.grounded) {
       if (!wasGrounded) {
         const impact = clamp(-this.vy / 7, 0, 1);
@@ -1596,13 +1604,11 @@ export class CrabController {
       this.sinking = false;
       this.coyote = 0.1;
       this.airTime = 0;
-      this.swimStamina = Math.min(1, this.swimStamina + dt * 0.9);
     } else if (this.climbing) {
       // 壁に張り付いている：体は面の向き（climbN）。跳べる・遊泳の残りも回復する
       this.sinking = false;
       this.coyote = 0.1;
       this.airTime = 0;
-      this.swimStamina = Math.min(1, this.swimStamina + dt * 0.9);
       this.groundN[0] = this.climbN[0];
       this.groundN[1] = this.climbN[1];
       this.groundN[2] = this.climbN[2];
