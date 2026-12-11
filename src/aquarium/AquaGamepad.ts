@@ -35,6 +35,7 @@ export interface PadActions {
   autotomy?: () => void;
   /** 操作するカニの一覧（繁殖・複数の個体） */
   crabList?: () => void;
+  status?: () => boolean;
   /** 繁殖（相手のそばで） */
   breed?: () => void;
 }
@@ -238,6 +239,7 @@ export class AquaGamepad {
       if (fired('toolToggle')) this.act.toggleTool();
       return;
     }
+    if (fired('status') && this.act.status?.()) return;
     if (fired('camReset')) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
     if (fired('autotomy')) this.act.autotomy?.();

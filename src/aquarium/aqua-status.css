@@ -1,0 +1,166 @@
+#menu .menu-btn.status { min-height: 40px; }
+body.aqua.touch #menu .menu-btn.status { min-height: 44px; }
+
+#aqua-status {
+  --status-panel: #0e2228;
+  --status-raised: #173239;
+  --status-line: #31545a;
+  --status-ink: #e8fff8;
+  --status-muted: #abc9c5;
+  --status-accent: #7cd6c4;
+  position: fixed;
+  inset: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  margin: auto;
+  width: min(920px, calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-width: none;
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--status-line);
+  border-radius: 16px;
+  background: var(--status-panel);
+  color: var(--status-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color-scheme: dark;
+}
+#aqua-status[open] { display: flex; flex-direction: column; }
+#aqua-status::backdrop { background: rgba(4, 13, 17, 0.68); }
+#aqua-status .status-head {
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--status-line);
+}
+#aqua-status :is(h2, h3, h4, p, dl, dd, ul) { margin: 0; }
+#aqua-status h2 { font-size: 20px; }
+#aqua-status h3 { font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+#aqua-status h4 { font-size: 14px; }
+#aqua-status button, #aqua-status select {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--status-line);
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  background: var(--status-raised);
+  touch-action: manipulation;
+}
+#aqua-status :is(button, select):hover { border-color: var(--status-accent); }
+#aqua-status :is(button, select, .status-scroll):focus-visible {
+  outline: 2px solid var(--status-accent);
+  outline-offset: -2px;
+}
+#aqua-status .status-close {
+  grid-column: 4;
+  grid-row: 1;
+  min-width: 44px;
+  padding: 0;
+  font-size: 23px;
+  background: transparent;
+}
+#aqua-status select { min-width: 0; width: 100%; color: var(--status-ink); }
+#aqua-status .status-periods { display: grid; grid-template-columns: auto auto; gap: 4px; }
+#aqua-status .status-periods [aria-pressed="true"] {
+  background: var(--status-accent);
+  border-color: var(--status-accent);
+  color: #0e2228;
+  font-weight: 700;
+}
+#aqua-status .status-note { padding: 8px 20px; color: #ffe0a2; border-bottom: 1px solid var(--status-line); }
+#aqua-status .status-scroll {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.3fr);
+  min-height: 0;
+  overflow: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+#aqua-status .status-profile, #aqua-status .status-history { min-width: 0; padding: 20px; overflow-wrap: anywhere; }
+#aqua-status .status-profile { border-right: 1px solid var(--status-line); }
+#aqua-status .status-identity {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 66px;
+  margin-bottom: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--status-line);
+}
+#aqua-status .status-identity canvas {
+  flex: none;
+  width: 72px;
+  height: 54px;
+  background: var(--status-raised);
+  border-radius: 8px;
+}
+#aqua-status .status-identity p { margin-top: 4px; color: var(--status-accent); font-size: 13px; }
+#aqua-status dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 6px 10px; }
+#aqua-status dt { color: var(--status-muted); }
+#aqua-status dd { font-variant-numeric: tabular-nums; }
+#aqua-status .status-profile h4 { margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid var(--status-line); }
+#aqua-status .status-time { margin: 5px 0 12px; color: var(--status-muted); }
+#aqua-status .status-time strong { color: var(--status-ink); font-variant-numeric: tabular-nums; }
+#aqua-status .status-context { margin-bottom: 12px; color: var(--status-muted); font-size: 13px; }
+#aqua-status .status-graphs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 16px; }
+#aqua-status .status-graphs section { min-width: 0; padding: 12px; border-radius: 8px; background: var(--status-raised); }
+#aqua-status .status-graphs ul { padding: 0; list-style: none; }
+#aqua-status .status-graphs li { margin-top: 8px; }
+#aqua-status .status-dwell-caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#aqua-status .status-dwell-caption span + span { color: var(--status-muted); }
+#aqua-status .status-track { height: 6px; overflow: hidden; background: #091b21; border-radius: 5px; }
+#aqua-status .status-track span { display: block; height: 100%; background: var(--status-accent); }
+#aqua-status .status-track span[data-band="bright"] { background: #f9d690; }
+#aqua-status .status-track span[data-band="dim"] { background: #9eb3cf; }
+#aqua-status .status-track span[data-band="dark"] { background: #8891cf; }
+#aqua-status .status-track span[data-band="brackish"] { background: #87b6df; }
+#aqua-status .status-track span[data-band="marine"] { background: #7799ed; }
+#aqua-status .status-track span[data-band="land"] { background: #dba986; }
+#aqua-status .status-activities { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#aqua-status .status-activities section, #aqua-status .status-history > section {
+  min-width: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--status-line);
+}
+#aqua-status .status-activities section:last-child { grid-column: 1 / -1; }
+#aqua-status .status-history > section { margin-top: 12px; }
+#aqua-status :is(.status-activities, .status-history > section) h4 { margin-bottom: 4px; }
+#aqua-status .status-history > section ul { padding-left: 1.3em; }
+#aqua-status .status-pad {
+  display: none;
+  padding: 8px 20px;
+  border-top: 1px solid var(--status-line);
+  color: var(--status-muted);
+  font-size: 12px;
+}
+#aqua-status.has-pad .status-pad { display: block; }
+
+@media (max-width: 650px) {
+  #aqua-status .status-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 12px;
+    gap: 6px 8px;
+  }
+  #aqua-status .status-close { grid-column: 2; grid-row: 1; }
+  #aqua-status select { grid-column: 1 / -1; }
+  #aqua-status .status-periods { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; }
+  #aqua-status .status-scroll { grid-template-columns: minmax(0, 1fr); }
+  #aqua-status .status-profile, #aqua-status .status-history { padding: 14px; }
+  #aqua-status .status-profile { border-right: 0; border-bottom: 1px solid var(--status-line); }
+  #aqua-status .status-note, #aqua-status .status-pad { padding-inline: 12px; }
+}
+@media (max-width: 370px) {
+  #aqua-status .status-activities, #aqua-status .status-graphs { grid-template-columns: minmax(0, 1fr); }
+}

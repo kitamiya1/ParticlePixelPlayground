@@ -88,6 +88,7 @@ export const PAD_DEFAULTS: Record<string, Partial<Record<PadMode, string[]>>> = 
   buddy: { normal: ['View'], focus: ['View'] },
   autotomy: { normal: ['LB+Y'], focus: ['LB+Y'] },
   crabList: { normal: ['LB+X'] },
+  status: { normal: ['LB+Menu'], focus: ['LB+Menu'] },
   breed: { normal: ['LB+A'] },
   help: { normal: ['Menu'], focus: ['Menu'] },
 };
@@ -126,6 +127,7 @@ export const PAD_ACTIONS: PadAction[] = [
   { id: 'buddy', label: '仲間を呼ぶ / 自由に', kind: 'event' },
   { id: 'autotomy', label: '自切（挟まれた脚・ハサミを切り離す）', kind: 'event' },
   { id: 'crabList', label: '操作するカニの一覧', kind: 'event', modes: ['normal'] },
+  { id: 'status', label: '個体記録', kind: 'event' },
   { id: 'breed', label: '繁殖（相手のそばで）', kind: 'event', modes: ['normal'] },
   { id: 'help', label: '操作の説明', kind: 'event' },
 ];

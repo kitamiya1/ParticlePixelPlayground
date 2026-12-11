@@ -116,6 +116,11 @@ export interface CrabRec {
 export type DeathWhy = 'eaten' | 'debug' | 'unknown';
 export const DEATH_LABEL: Record<DeathWhy, string> = { eaten: 'ザリガニに食べられた', debug: 'テストで死亡', unknown: '原因不明' };
 
+export interface CrabAppearance {
+  model: 'legacy' | 'lowPoly';
+  carapaceMm: number;
+}
+
 /** 死んだ個体の記録（履歴：親子・世代・死んだ時刻と理由・そのときの大きさ・欠損・能力） */
 export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
   died: number;
@@ -124,6 +129,7 @@ export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
   lost: string[];
   abilities: Record<string, boolean>;
   attributes?: Record<string, number>;
+  appearance?: CrabAppearance;
   test?: boolean;
 }
 
@@ -484,14 +490,15 @@ export class Lineage {
    * 個体の死亡：記録を死亡の一覧へ移す（操作していない個体なら NPC を消す）。操作している個体は、呼ぶ側が先に succeed で
    * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力
    */
-  kill(id: string, why: DeathWhy, at: number, info: { size: number; lost: readonly string[]; abilities: Record<string, boolean>; attributes?: Record<string, number> }, testDeath = false): DeadRec | null {
+  kill(id: string, why: DeathWhy, at: number, info: Pick<DeadRec, 'size' | 'abilities' | 'attributes' | 'appearance'> & { lost: readonly string[] }, testDeath = false): DeadRec | null {
     const r = this.rec(id);
     if (!r || r.id === this.activeId) return null;
     this.despawn(id);
     this.recs.splice(this.recs.indexOf(r), 1);
     const { body: _b, test, ...meta } = r;
     const d: DeadRec = { ...meta, died: at, why, size: info.size, lost: [...info.lost], abilities: { ...info.abilities },
-      ...(info.attributes ? { attributes: { ...info.attributes } } : {}), ...(test || testDeath || why === 'debug' ? { test: true } : {}) };
+      ...(info.attributes ? { attributes: { ...info.attributes } } : {}), ...(info.appearance ? { appearance: { ...info.appearance } } : {}),
+      ...(test || testDeath || why === 'debug' ? { test: true } : {}) };
     this.dead.push(d);
     return d;
   }

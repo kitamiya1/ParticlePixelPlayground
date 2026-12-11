@@ -11,7 +11,7 @@
 //   書き込みは「current が正常と分かっているときだけ」current を backup へ写してから current を書く（1 つのトランザクション）。
 //   読み込みで current が壊れていたら、current は消さずに隔離し、backup を試す。どちらも読めなければ初期状態で始める
 //   （壊れたデータは隔離に残るので、自動保存が上書きしても失われない）。
-// - 形式：format = 'ppp-aquarium-save'、version（いまは 12。古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
+// - 形式：format = 'ppp-aquarium-save'、version（古い版は migrate で順に新しい版へ直して読む）。読み込みは migrate → validate の順で、validate を通った
 //   データだけをゲームへ渡す。未知の場所・仲間の id は捨てる（警告）。形が合わない・数が有限でない・範囲外は全体を拒否する。
 // - 書き出し・読み込み（ファイル）：JSON。Float64Array は base64（リトルエンディアン）の文字列にする。
 // - 拡張：水槽ごとの tanks[id]（dig：掘った空洞と盛った砂を編集の順に 1 つの並びで持つ。food：食べられた生き物（版 3）。植物・繁殖個体は同じ所へ足す）、
@@ -546,11 +546,15 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
       const value = c.attributes[key];
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0) attributes[key] = lifeNumber(value);
     }
+    const a = c.appearance;
+    const appearance = isObj(a) && (a.model === 'legacy' || a.model === 'lowPoly') && lifeNumber(a.carapaceMm) > 0
+      ? { model: a.model, carapaceMm: lifeNumber(a.carapaceMm) } as const : undefined;
     out.push({
       ...meta, name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id,
       gen: Math.round(n(c.gen, 1, 1000, 1)), breedFrom: n(c.breedFrom, 0, 1e9, 0), breedCd: 0,
       died, life: readLife(c.life, meta, died), why: DEATH_WHYS.includes(c.why as DeathWhy) ? (c.why as DeathWhy) : 'unknown', size: n(c.size, 0.1, 10, 1),
       ...(isObj(c.attributes) ? { attributes } : {}),
+      ...(appearance ? { appearance } : {}),
       lost: Array.isArray(c.lost) ? c.lost.filter((x): x is string => typeof x === 'string' && x.length <= 8).slice(0, 10) : [], abilities, ...readColors(c.colors),
     });
   }
