@@ -1,3 +1,7 @@
+import { Matrix4 } from 'three';
+import { remnantBones, remnantLowPoly, type CrabRemnant } from './AquaCrabRemnant';
+import { mountMoltComparison } from './AquaMoltDevelopmentUi';
+import { moltNutrition, MOLT_DEVELOPMENT, planMolt, type MoltChange } from './AquaMoltDevelopment';
 import { housePoint, MAIN_TANK_FIELD_ID } from './aquaConst';
 import { TankSpace } from './AquaTankSpace';
 import { tankBox, tankPlacements } from './AquaTankPlacement';
@@ -36,7 +40,7 @@ import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, registerFreshTunables, typ
 import { createTankPopulation, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
-import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarget, type Food } from './AquaEat';
+import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type Food } from './AquaEat';
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { AquaGamepad } from './AquaGamepad';
@@ -91,7 +95,7 @@ import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
 import { APARTMENT, planPoint } from './ApartmentPlan';
-import { addTotal, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
+import { addTotal, clawWork, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
 import { lifePeriodText } from './AquaLifeRecordUi';
 import { attrOf, FIELD_STANDARD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
@@ -109,7 +113,7 @@ import { EquipView } from './AquaEquipView';
 import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import { bodyClawShape, crabBodyMesh } from './CrabBodyGeometry';
 import { mountCrabDevelopment } from './AquaCrabDevelopmentUi';
-import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
+import { ABILITY, ABILITY_LABEL, growthSize, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
 import { baseCreatureSize, CREATURE_SCALE, CREATURE_SIZE, registerCreatureSizes, WORLD_PER_MM } from './AquaCreatureSize';
 import { EnemySystem } from './AquaEnemy';
@@ -225,7 +229,8 @@ async function boot() {
     modelDirty = true;
   };
   const effScale = () => model.legacyScale * growthScale;
-  const dimensions = () => growth.development.dimensions;
+  let visualDevelopment: CrabDevelopment | undefined;
+  const dimensions = () => (visualDevelopment ?? growth.development).dimensions;
   const lowPolyScale = () => dimensions().size ?? 1;
   const readShape = () => bodyClawShape(
     model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
@@ -243,6 +248,12 @@ async function boot() {
     return sawaganiMesh.mesh;
   };
   /** モデルごとの三角ポリゴン数（開発用設定ボード：モデルの調整の欄・描画と電力） */
+  const remnantMesh = (pose: CrabRemnant) => crabBodyMesh(pose.lowPoly
+    ? buildSawaganiMesh(pose.lowPoly, sawaganiShape(pose.lowPoly)) : readLegacyMesh(), pose.scale, pose.dimensions);
+  const saveRemnant = (bones: Matrix4[], d: CrabDimensions, scale: number, active: boolean): CrabRemnant => ({
+    bones: bones.map(b => b.toArray()), dimensions: { ...d }, scale, off: [0, 0, 0],
+    lowPoly: active && model.kind === 1 ? remnantLowPoly(sawagani) : undefined,
+  });
   const modelTris = () => {
     const n = (v: number) => v.toLocaleString('ja-JP');
     return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
@@ -522,12 +533,17 @@ async function boot() {
   const sheds: Prop[] = [];
   let shedN = 0;
   const settlingSheds = new Set<Prop>();
-  // （描くのは AquariumRenderer の抜け殻の描画：操作しているカニのメッシュ・脱皮したときの姿勢。読み込んだ殻は立ち止まった姿勢）
-  const addShed = (x: number, y: number, z: number, scale: number, yaw: number, q?: readonly number[], miss = 0): Prop => {
+  const shedAppearance = new WeakMap<Prop, { pose: CrabRemnant; open: number }>();
+  // AquariumRenderer に、抜ける前の個体の寸法と姿勢を渡す。
+  const addShed = (x: number, y: number, z: number, scale: number, yaw: number, q?: readonly number[], miss = 0, pose?: CrabRemnant, open = GROWTH_TUNE.moltOpen): Prop => {
     const pr = props.add(`molt${shedN++}`, 'molt', x, z, y + 0.3, scale, yaw);
     pr.miss = miss;
     if (q) props.place(pr, [x, y, z], q);
     sheds.push(pr);
+    if (pose) {
+      shedAppearance.set(pr, { pose, open });
+      view.setShedPose(pr, { bones: remnantBones(pose), gScale: scale, off: pose.off[1], tri: remnantMesh(pose) }, open, pose.pal);
+    }
     const max = Math.max(1, Math.round(GROWTH_TUNE.shedMax));
     for (let i = 0; i < sheds.length && sheds.length > max; ) {
       const old = sheds[i];
@@ -611,7 +627,7 @@ async function boot() {
     },
     lodFor: npcLodFor,
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
-    onMove: (id, mode, distance) => recordTravel(id, mode, distance),
+    onMove: (id, mode, distance, ascent, against) => recordTravel(id, mode, distance, ascent, against),
     time: () => playTime,
   }, MATE_XZ);
   const recordingLife = () => !lifeRecordingStop && !creative?.mode && !lineage.active.test;
@@ -622,15 +638,25 @@ async function boot() {
     lifeRecordingStop = reason;
   };
   const activeLife = () => recordingLife() && death.t < 0 ? lineage.active.life : undefined;
-  function recordTravel(id: string, mode: TravelMode, distance: number) {
+  function recordTravel(id: string, mode: TravelMode, distance: number, ascent: number, against: number) {
     if (!recordingLife() || (id === lineage.activeId && death.t >= 0)) return;
     const record = id === lineage.activeId ? lineage.active : lineage.rec(id);
     if (!record || record.test) return;
-    addTotal(record.life.lifetime.distance, mode, distance);
-    addTotal(record.life.sinceMolt.distance, mode, distance);
+    eachPeriod(record.life, p => {
+      addTotal(p.distance, mode, distance);
+      if (mode === 'climb') p.ascent = (p.ascent ?? 0) + ascent;
+      if (mode === 'swim') p.againstCurrent = (p.againstCurrent ?? 0) + against;
+    });
+    const controller = id === lineage.activeId ? crab : lineage.npcs.get(id)?.ctrl;
+    if (controller) lifeEnv.work(record.life, controller, distance);
   }
-  crab.onLifeMove = (mode, distance) => recordTravel(lineage.activeId, mode, distance);
-  crab.onSandWork = (kind, volume) => eachPeriod(activeLife(), (p) => { p[kind] += volume; });
+  crab.onLifeMove = (mode, distance, ascent, against) => recordTravel(lineage.activeId, mode, distance, ascent, against);
+  crab.onSandWork = (kind, volume, side, load = 1) => {
+    const record = activeLife();
+    if (!record) return;
+    eachPeriod(record, p => { p[kind] += volume; if (side) addTotal(clawWork(p, side), 'sand', volume * load); });
+    lifeEnv.work(record, crab, volume * load * 4);
+  };
   const lifeEnv = new LifeEnvironment((x, y, z) => {
     const auxiliary = tanks.at(x, y, z);
     const region = world.regionAt(x, y, z);
@@ -642,9 +668,12 @@ async function boot() {
       light: lightBand(lighting.sample(x, y, z)),
       water: tank && y < world.waterLevelAt(x, y, z) ? auxiliary?.placement.habitat ?? population.habitat : 'land',
       room: world.stand.apartment.roomAt(x, y, z), tank, spot: spot?.id, parentSpot: spot?.parent,
+      narrow: region === 'drain' || region === 'return'
+        || (region === 'tank' && y < world.groundAt(x, z) && world.contactSolid(x, y + 0.45, z) < 0.06),
     };
   });
   const lifeTransport = new LifeTransport();
+  let resistanceTime = 0;
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く（起動の後に作る：lodJobs。それまでは元の形）
   function npcLodFor(size: number, d?: CrabDimensions): TriMesh[] {
     if (!legacyLods) return [];
@@ -1188,7 +1217,13 @@ async function boot() {
     if (d.player.growth) {
       growth.restore(d.player.growth);
       modelDirty = true;
-      for (const sh of d.player.growth.sheds) addShed(sh.x, sh.y, sh.z, sh.s, 0, sh.q, sh.miss ?? 0);
+      for (const sh of d.player.growth.sheds) {
+        const shed = addShed(sh.x, sh.y, sh.z, sh.s, 0, sh.q, sh.miss ?? 0, sh.pose, sh.open);
+        if (d.player.growth.soft > 0 && Math.hypot(sh.x - d.player.x, sh.y - d.player.y, sh.z - d.player.z) < sh.s * 0.7) {
+          props.remove(shed);
+          settlingSheds.add(shed);
+        }
+      }
     }
     // 部位欠損（版 6）：失っている歩脚・ハサミ
     limbs.restoreSave(d.player.limbs, eat.nutrition.total);
@@ -1233,8 +1268,9 @@ async function boot() {
     // 繁殖・複数の個体（版 7）：操作していない個体・繁殖相手・卵。死んだ個体の記録・遺体（版 8）
     lineage.restore(d.lineage);
     for (const c of d.lineage.corpses ?? []) {
-      const pose = lineage.restPose(c.s / model.legacyScale, c.x, c.y, c.z);
-      corpses.add({ id: c.id, name: c.name, size: c.s, miss: c.miss, colors: c.colors }, pose, [c.x, c.y, c.z], { q: c.q, eaten: c.eaten, age: c.age });
+      const pose = c.remnant ? { bones: remnantBones(c.remnant), root: new Matrix4(), tri: remnantMesh(c.remnant) }
+        : lineage.restPose(c.s / model.legacyScale, c.x, c.y, c.z);
+      corpses.add({ id: c.id, name: c.name, size: c.s, miss: c.miss, colors: c.colors, remnant: c.remnant }, pose, [c.x, c.y, c.z], { q: c.q, eaten: c.eaten, age: c.age });
     }
     // まだ地形へ返していない死んだ個体の砂（砂の見直しで操作している個体の手持ちへ足さない）
     if (d.lineage.sandBack) sandBack.give(d.lineage.sandBack.x, d.lineage.sandBack.z, d.lineage.sandBack.v);
@@ -1268,8 +1304,8 @@ async function boot() {
     : store.info.orphan ? '使わなかった進捗があります（セーブのメニュー）' : null;
   if (bootToast && !noSave) setTimeout(() => toast(bootToast), 600);
   // 掘った・盛った砂の量を測っている途中なら測り終えてから集める（保存する地形と手持ちの砂が食い違わない）
-  // 脱皮の演出の途中で保存するときは、脱皮を終えた後の状態として書く（抜け殻は置いた所）
-  const growthSave = (): GrowthSave => growth.toSave(sheds.map((p) => ({ x: p.p[0], y: p.p[1], z: p.p[2], q: [p.q[0], p.q[1], p.q[2], p.q[3]] as [number, number, number, number], s: p.scale, ...(p.miss ? { miss: p.miss } : {}) })));
+  // 殻が外れる前は脱皮前、外れた後は成長・再生・抜け殻を確定した状態で保存する。
+  const growthSave = (): GrowthSave => growth.toSave(sheds.map((p) => ({ x: p.p[0], y: p.p[1], z: p.p[2], q: [p.q[0], p.q[1], p.q[2], p.q[3]] as [number, number, number, number], s: p.scale, ...(p.miss ? { miss: p.miss } : {}), ...shedAppearance.get(p) })));
   /** いま操作している個体の体の状態（切り替え・保存） */
   const captureBody = (): CrabBody => ({
     x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, sand: Math.max(0, crab.sandHeld), tool: crab.tool,
@@ -1384,14 +1420,36 @@ async function boot() {
   cutBtn.addEventListener('click', () => enemy.autotomy());
   /** 再生のための脱皮（部位が欠けていて、大きくなる脱皮はまだ・もうできない）ができるか */
   const canRegenMolt = () => limbs.canRegen(eat.nutrition.total) && growth.soft <= 0 && growth.molting < 0;
-  /** 脱皮の演出：進み（0..1、-1 = していない）・前後の大きさ・残した殻・再生だけの脱皮か・戻った部位 */
-  const molt = { t: -1, from: 1, to: 1, shed: null as Prop | null, regenOnly: false, juv: false, regen: [] as string[] };
+  const growthSnapshot = (g: GrowthSave, l: ReturnType<typeof limbs.toSave>, size: number): MoltChange['before'] => ({
+    size, dimensions: { ...g.development?.dimensions }, effective: statusMultipliers(g, l, size), lost: [...l.lost],
+  });
+  const regenCost = () => limbs.anyLost ? LIMB_TUNE.regenNutrition : 0;
+  const moltPlan = (allocate = true) => planMolt(lineage.activeId, growth, lineage.active.life, regenCost(), allocate);
+  const stagedGrowthDone = () => growth.nextAt() === null;
+  let extraCheck = { id: '', number: -1, time: -1, ready: false };
+  const canGrowMolt = (fresh = false) => {
+    if (!stagedGrowthDone()) return growth.canMolt(eat.nutrition.total);
+    if (growth.soft > 0 || growth.molting >= 0 || moltNutrition(lineage.active.life) < MOLT_DEVELOPMENT.additionalNutrition) return false;
+    const { id, life } = lineage.active;
+    if (fresh || extraCheck.id !== id || extraCheck.number !== life.molts || playTime >= extraCheck.time) {
+      extraCheck = { id, number: life.molts, time: playTime + 0.5, ready: moltPlan().changed };
+    }
+    return extraCheck.ready;
+  };
+  const moltNeed = () => stagedGrowthDone()
+    ? `今の脱皮間 ${Math.floor(moltNutrition(lineage.active.life))} / ${MOLT_DEVELOPMENT.additionalNutrition}`
+    : String(growth.nextAt());
+  /** 脱皮は殻を残す瞬間に、成長・再生・材料・生活履歴をまとめて確定する。 */
+  const molt = { t: -1, from: 1, to: 1, shed: null as Prop | null, regenOnly: false, juv: false,
+    regen: [] as string[], plan: undefined as ReturnType<typeof planMolt> | undefined };
   const startMolt = (force = false) => {
-    if (molt.t >= 0) return;
-    const grow = growth.canMolt(eat.nutrition.total) || (force && (growth.juv > 0 || growth.molts < MOLT_AT.length));
+    if (molt.t >= 0 || death.t >= 0) return;
+    const grow = canGrowMolt(true) || (force && !stagedGrowthDone());
     if (!force && !grow && !canRegenMolt()) {
-      const why = growth.whyNot(eat.nutrition.total);
-      if (why) toast(`まだ脱皮できない（${limbs.anyLost && why === 'これ以上は大きくなれない' ? `再生の脱皮には、前の脱皮から栄養 ${Math.floor(eat.nutrition.total - limbs.regenFrom)} / ${LIMB_TUNE.regenNutrition}` : why}）`);
+      const why = growth.soft > 0 ? '殻がまだ柔らかい' : stagedGrowthDone()
+        ? (moltNutrition(lineage.active.life) < MOLT_DEVELOPMENT.additionalNutrition ? moltNeed() : '発達できる部位に向いた生活経験を重ねよう')
+        : growth.whyNot(eat.nutrition.total);
+      if (why) toast(`まだ脱皮できない（${why}）`);
       return;
     }
     if (!grow && !limbs.anyLost && !force) return;
@@ -1411,14 +1469,12 @@ async function boot() {
     molt.from = growth.size;
     molt.regenOnly = !grow;
     molt.juv = grow && growth.juv > 0;
-    // 幼体の脱皮：1 回分の栄養を使う（成体の段階 MOLT_AT の数え方・繁殖・管の条件は変えない）。成体：脱皮した回数 +1
-    if (grow && growth.juv > 0) {
-      growth.juv--;
-      eat.nutrition.total = Math.max(0, eat.nutrition.total - Math.max(0, JUV_TUNE.need));
-    } else if (grow) growth.molts++;
-    molt.to = growth.size;
+    molt.plan = activeLife() ? moltPlan(grow) : undefined;
+    molt.to = molt.from;
     growth.molting = 0;
     growth.soft = 0;
+    resistanceTime = 0;
+    lifeTransport.update(undefined, null, null);
     molt.t = 0;
     molt.shed = null;
     moltBtn.style.display = 'none';
@@ -1443,13 +1499,31 @@ async function boot() {
       // （脱皮の前に失っていた部位は、殻にも無い。新しい体では戻る）
       molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat, view.crabMiss);
       props.remove(molt.shed);
+      const pose = saveRemnant(snap.pose.bones, dimensions(), model.kind === 1 ? lowPolyScale() : scale, true);
+      pose.off[1] = snap.pose.off;
+      pose.pal = lineage.palOf(lineage.active) ?? undefined;
+      shedAppearance.set(molt.shed, { pose, open: GROWTH_TUNE.moltOpen });
+      view.setShedPose(molt.shed, snap.pose, 0, pose.pal);
+      const before = growthSnapshot(growth.toSave([]), limbs.toSave(), molt.from);
+      if (molt.juv) {
+        growth.juv--;
+        eat.nutrition.total = Math.max(0, eat.nutrition.total - Math.max(0, JUV_TUNE.need));
+      } else if (!molt.regenOnly && !stagedGrowthDone()) growth.molts++;
+      const plan = molt.plan;
+      if (plan && !molt.regenOnly) {
+        visualDevelopment = growth.development;
+        growth.development = plan.development;
+        growth.adultSize = plan.adultSize;
+      }
+      molt.to = growth.size;
       molt.regen = enemy.regenerate(eat.nutrition.total);
+      growth.soft = 1;
       const record = activeLife();
-      recordMolt(record);
+      recordMolt(record, { before, after: growthSnapshot(growth.toSave([]), limbs.toSave(), molt.to),
+        reasons: plan?.reasons ?? [], regenerated: [...molt.regen] }, plan?.carry);
       lifeEnv.resample(crab);
       for (const id of molt.regen) recordCombat(record, 'regenerated', id);
-      view.setShedPose(molt.shed, snap.pose, 0);
-      growth.soft = 1;
+      saver.markImportant();
     }
     // 3. 甲羅と腹の境目が後ろから開き、甲羅が前を軸に持ち上がる
     if (molt.shed) view.setShedOpen(molt.shed, GROWTH_TUNE.moltOpen * smoothstep(0.18, 0.4, p));
@@ -1457,7 +1531,8 @@ async function boot() {
     if (p > 0.34 && p < 0.84) crab.landImpact = Math.max(crab.landImpact, 0.22 + 0.06 * Math.sin(tw * 6));
     // 7. 抜け出してから、新しい体が大きくなる（形の作り直しは 0.02 刻み）
     const k = smoothstep(0.84, 1, p);
-    setGrowthScale(p >= 1 ? molt.to : Math.round((molt.from + (molt.to - molt.from) * k) * 50) / 50);
+    if (p >= 0.84 && visualDevelopment) { visualDevelopment = undefined; modelDirty = true; }
+    if (k > 0) setGrowthScale(p >= 1 ? molt.to : Math.max(molt.from, Math.round((molt.from + (molt.to - molt.from) * k) * 50) / 50));
     if (p >= 1) {
       molt.t = -1;
       growth.molting = -1;
@@ -1468,7 +1543,8 @@ async function boot() {
       const back = molt.regen.length ? `失っていた${molt.regen.map((id) => LIMB_LABEL[id as keyof typeof LIMB_LABEL]).join('・')}が戻った。` : '';
       toast(molt.regenOnly ? `脱皮した。${back}殻が柔らかい間は抵抗が弱い`
         : molt.juv ? (growth.juv > 0 ? `脱皮して大きくなった（幼体 あと ${growth.juv} 回）。${back}` : `脱皮して、ふつうのカニの大きさになった。${back}ここからは成体の脱皮で育つ`)
-        : `脱皮して大きくなった（${growth.molts} 回目）。${back}殻が柔らかい間は、狭い所を通れる`);
+        : `脱皮した。${molt.plan?.changed ? '暮らしに応じた変化は個体記録で見られる。' : ''}${back}殻が柔らかい間は、狭い所を通れる`);
+      molt.plan = undefined;
       molt.regen = [];
     }
     return true;
@@ -1520,10 +1596,23 @@ async function boot() {
       const active = r.id === lineage.activeId;
       const { growth: g, limbs: l } = active ? captureBody() : r.body!;
       const size = active ? growth.size : bodySize(g);
-      return statusIndividual(r, active ? 'active' : 'alive', {
-        size, lost: l.lost, abilities: g.abilities, juvenile: (g.juv ?? 0) > 0,
+      const row = statusIndividual(r, active ? 'active' : 'alive', {
+        size, lost: l.lost, abilities: g.abilities, juvenile: (g.juv ?? 0) > 0, development: g.development,
         appearance: crabAppearance(active ? growthScale : size, active), attributes: statusMultipliers(g, l, size),
       }, lineage.colorOf(g.abilities));
+      if (!active || molt.t < 0) {
+        const plan = planMolt(r.id, g, r.life, l.lost.length ? LIMB_TUNE.regenNutrition : 0);
+        const next = { ...g, juv: Math.max(0, (g.juv ?? 0) - 1), soft: 1, adultSize: plan.adultSize, development: plan.development };
+        const nutrition = active ? eat.nutrition.total : r.body!.nutrition.total;
+        const need = g.juv ? JUV_TUNE.need : MOLT_AT[g.molts];
+        const balance = need === undefined ? moltNutrition(r.life) : nutrition;
+        row.forecast = { reasons: plan.reasons, ready: g.soft > 0 ? '殻が硬くなるまで待ちます。'
+          : balance < (need ?? MOLT_DEVELOPMENT.additionalNutrition) ? `栄養 ${Math.floor(balance)} / ${need ?? MOLT_DEVELOPMENT.additionalNutrition}`
+          : need === undefined && !plan.changed ? '発達する部位に向いた生活経験を重ねよう。' : '栄養がたまりました。足場が安定した場所で脱皮できます。',
+          changes: { number: r.life.molts + 1, before: growthSnapshot(g, l, size),
+            after: growthSnapshot(next, { ...l, lost: [] }, growthSize(next)), reasons: plan.reasons, regenerated: [...l.lost] } };
+      }
+      return row;
     });
     const dead = lineage.dead.filter(r => !r.test).slice().reverse()
       .map(r => statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)));
@@ -1588,12 +1677,14 @@ async function boot() {
   };
   /** 選んだ個体の体の状態を、いつもの 1 匹ぶんの仕組みへ入れる */
   const applyBody = (b: CrabBody) => {
+    resistanceTime = 0;
     lifeTransport.update(undefined, null, null);
     crab.teleport(b.x, b.z, b.y + 0.02);
     crab.heading = b.heading;
     crab.sandHeld = b.sand;
     crab.tool = b.tool;
     eat.nutrition.restore(b.nutrition);
+    visualDevelopment = undefined;
     growth.restore({ ...b.growth, sheds: [] });
     modelDirty = true;
     limbs.restoreSave(b.limbs, eat.nutrition.total);
@@ -1696,6 +1787,7 @@ async function boot() {
       if (molt.shed && sheds.includes(molt.shed)) settlingSheds.add(molt.shed);
       molt.shed = null;
       molt.regen = [];
+      molt.plan = undefined;
     }
     setFocus(false);
     eat.reset();
@@ -1708,7 +1800,9 @@ async function boot() {
     if (enemy.cf.claws.some((k) => k.hold)) enemy.cf.releaseAll(why === 'eaten' ? 'prey' : 'debug');
     // 遺体：いまの姿勢・大きさ・欠損・体色（体の中心に置く）
     const pose = view.crabPose();
-    corpses.add({ id: r.id, name: r.name, size: growth.size * model.legacyScale, miss: view.crabMiss, colors: r.colors }, pose, [crab.x, crab.y + crab.radius * 0.8, crab.z]);
+    const remnant = saveRemnant(pose.bones, dimensions(), model.kind === 1 ? lowPolyScale() : effScale(), true);
+    remnant.pal = lineage.palOf(r) ?? undefined;
+    corpses.add({ id: r.id, name: r.name, size: effScale(), miss: view.crabMiss, colors: r.colors, remnant }, pose, [crab.x, crab.y + crab.radius * 0.8, crab.z]);
     // 持っていた砂は地形へ返す
     sandBack.give(crab.x, crab.z, Math.max(0, crab.sandHeld));
     crab.sandHeld = 0;
@@ -1722,8 +1816,8 @@ async function boot() {
     death.at = playTime;
     const g = growth.toSave([]);
     death.info = {
-      size: growth.size, lost: [...limbs.lost], abilities: g.abilities, appearance: crabAppearance(growthScale, true),
-      development: g.development, attributes: statusMultipliers(g, limbs.toSave(), growth.size),
+      size: growthScale, lost: [...limbs.lost], abilities: g.abilities, appearance: crabAppearance(growthScale, true),
+      development: visualDevelopment ?? g.development, attributes: statusMultipliers(g, limbs.toSave(), growth.size),
     };
     audio.bubble(undefined, 0.5);
     vibrate([120, 60, 200]);
@@ -1779,7 +1873,9 @@ async function boot() {
     const r = lineage.rec(id), n = lineage.npcs.get(id);
     if (!r || !r.body || !n || id === lineage.activeId) return false;
     const p = n.pose();
-    corpses.add({ id: r.id, name: r.name, size: n.size * model.legacyScale, miss: p.miss, colors: r.colors }, p, [n.x, n.y + n.radius * 0.8, n.z]);
+    const remnant = saveRemnant(p.bones, n.dimensions ?? {}, n.size * model.legacyScale, false);
+    remnant.pal = lineage.palOf(r) ?? undefined;
+    corpses.add({ id: r.id, name: r.name, size: n.size * model.legacyScale, miss: p.miss, colors: r.colors, remnant }, p, [n.x, n.y + n.radius * 0.8, n.z]);
     sandBack.give(n.x, n.z, Math.max(0, r.body.sand));
     const { growth: g, limbs: l } = r.body;
     lineage.kill(id, why, playTime, {
@@ -2187,7 +2283,9 @@ async function boot() {
   const graze = (nutrition: number) => {
     eat.nutrition.add('algae', nutrition);
     // 既存のついばみは栄養だけを計算する。食べ物1個に対する割合は未計測。
-    recordFood(activeLife(), 'algae', 0, nutrition);
+    const record = activeLife();
+    recordFood(record, 'algae', 0, nutrition);
+    if (record) lifeEnv.work(record, crab, nutrition, true, 'algae');
   };
   const onEatEvents = () => {
     for (const e of eat.drainEvents()) {
@@ -2199,7 +2297,8 @@ async function boot() {
         }
       } else if (e.kind === 'bite') {
         const record = activeLife();
-        recordFood(record, e.food.kind, e.amount, e.gain);
+        recordFood(record, e.food.kind, e.amount, e.gain, 0, e.side, e.work, e.helper && limbs.has(e.helper === 'L' ? 'clawL' : 'clawR') ? e.helper : undefined);
+        if (record) lifeEnv.work(record, crab, e.gain, true, e.food.kind);
         if (e.first && e.food.kind !== 'algae' && e.food.kind !== 'plant' && e.food.kind !== 'pellet' && e.food.kind !== 'crayfish') recordCombat(record, 'predation');
         audio.munch(FOOD_KIND[e.food.kind].sound, e.amount);
         eatFx(2 + Math.round(e.amount * 14), e.food.kind);
@@ -3006,6 +3105,7 @@ async function boot() {
   };
   const setMolts = (n: number) => {
     growth.molts = clamp(Math.round(n), 0, MOLT_AT.length);
+    growth.adultSize = undefined;
     growth.applyMul();
     setGrowthScale(growth.size);
   };
@@ -3023,6 +3123,7 @@ async function boot() {
         modelDirty = true;
       })();
     });
+    mountMoltComparison(panel, () => ({ id: lineage.activeId, body: growth.toSave([]), life: lineage.active.life }));
     const bar = el.querySelector('.db-gbtns')!;
     const btn = (label: string, fn: () => void) => {
       const b = document.createElement('button');
@@ -3069,7 +3170,7 @@ async function boot() {
     const M = GROWTH_MUL;
     growthInfo.textContent = [
       `段階 ${growth.molts} / ${MOLT_AT.length}・体 ${growth.size.toFixed(3)} 倍（半径 ${crab.radius.toFixed(3)} m）・管を通る半径 ${growth.passRadius(crab.radius).toFixed(3)}（入り口 ${world.stand.drain.inner} ${growth.passRadius(crab.radius) < world.stand.drain.inner ? '通れる' : '通れない'}・帰り道 ${world.stand.fall.inner} ${growth.passRadius(crab.radius) < world.stand.fall.inner ? '通れる' : '通れない'}）`,
-      `栄養 ${eat.nutrition.total.toFixed(1)}・次の脱皮 ${growth.nextAt() ?? '—'}・${growth.whyNot(eat.nutrition.total) ?? '脱皮できる'}`,
+      `栄養 ${eat.nutrition.total.toFixed(1)}・次の脱皮 ${moltNeed()}${canGrowMolt() ? '（できる）' : ''}`,
       `ソフトシェル ${(growth.soft * 100).toFixed(0)}%${growth.paused ? '（硬化停止中）' : ''}${molt.t >= 0 ? `・脱皮中 ${(molt.t * 100).toFixed(0)}%` : ''}`,
       `倍率：速さ ${M.speed.toFixed(2)}・握る力 ${M.grip.toFixed(2)}・掘る距離 ${M.dig.toFixed(2)}・段 ${M.step.toFixed(2)}`,
       `右／左：腕力 ${M.armR.toFixed(2)}／${M.armL.toFixed(2)}・把持補正 ${M.gripR.toFixed(2)}／${M.gripL.toFixed(2)}・開閉 ${M.clawSpeedR.toFixed(2)}／${M.clawSpeedL.toFixed(2)}`,
@@ -3847,6 +3948,13 @@ async function boot() {
       view.shedCapture = molt.t < 0;
       crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       enemy.after(dt);
+      if (enemy.tug.force <= 0) resistanceTime = 0;
+      const fighting = activeLife();
+      if (fighting && enemy.testOn === null && enemy.tug.force > 0 && (Math.hypot(mv.x, mv.y) > 0.2 || input.isRunning())) {
+        const impulse = enemy.tug.force * Math.min(dt, Math.max(0, 5 - resistanceTime));
+        resistanceTime += dt;
+        eachPeriod(fighting, p => { p.resistance = (p.resistance ?? 0) + impulse; });
+      }
       // 繁殖・複数の個体：操作していない個体・繁殖相手・卵（体どうしは重ならない：操作している個体を押し返す）
       lineage.update(dt, camera.pose.pos, { x: crab.x, z: crab.z, speed: crab.speed });
       {
@@ -3888,12 +3996,13 @@ async function boot() {
         else view.crabSoftU.value.set(((kc.c >> 16) & 255) / 255, ((kc.c >> 8) & 255) / 255, (kc.c & 255) / 255, kc.k);
         fitCamera();
         world.dig.radiusScale = growth.juv > 0 ? Math.pow(growth.size, JUV_TUNE.holePow) : 1;
-        const can = growth.canMolt(eat.nutrition.total) || canRegenMolt();
+        const canGrow = canGrowMolt();
+        const can = canGrow || canRegenMolt();
         moltBtn.style.display = can && molt.t < 0 ? '' : 'none';
-        moltBtn.textContent = growth.canMolt(eat.nutrition.total) ? '脱皮する' : '再生の脱皮';
+        moltBtn.textContent = canGrow ? '脱皮する' : '再生の脱皮';
         cutBtn.style.display = enemy.heldLimb() ? '' : 'none';
-        if (can && growth.notified < growth.stage) {
-          growth.notified = growth.stage;
+        if (can && growth.notified < lineage.active.life.molts) {
+          growth.notified = lineage.active.life.molts;
           toast(`体がむずむずする…脱皮できそうだ（${touch ? '右上の「脱皮する」' : 'N キー / 右上の「脱皮する」'}）`);
         }
         // 砂の所持上限：いっぱいで掘ろうとしたら、ときどき知らせる
@@ -3946,7 +4055,7 @@ async function boot() {
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
-      lifeTransport.update(activeLife(), grab.holding, grabL.holding);
+      lifeTransport.update(activeLife(), grab.holding, grabL.holding, dt, grab, grabL, crab);
       enemy.stepCrayBody(dt);
       // 抜けた・ちぎれた水草のかけらを、その鋏に挟ませる
       plantGrabR.flush();
@@ -4085,7 +4194,7 @@ async function boot() {
       if (dt > 0 && recordingLife()) {
         for (const r of lineage.recs) {
           if (r.test) continue;
-          const controller = r.id === lineage.activeId ? (death.t < 0 ? crab : undefined) : lineage.npcs.get(r.id)?.ctrl;
+          const controller = r.id === lineage.activeId ? (death.t < 0 && (molt.t < 0 || molt.shed) ? crab : undefined) : lineage.npcs.get(r.id)?.ctrl;
           if (controller) lifeEnv.observe(r.life, controller, playTime, dt);
         }
         saver.markMoved();
@@ -4209,8 +4318,9 @@ async function boot() {
       const nutrition = {
         total: NU.total,
         show: NU.total > 0 || eat.stats.starts > 0,
-        bar: growth.juv > 0 ? clamp(NU.total / Math.max(1, JUV_TUNE.need), 0, 1) : NU.progress,
-        detail: `${NU.total.toFixed(1)}（${growth.juv > 0 ? `幼体 あと ${growth.juv} 回` : `脱皮 ${growth.molts} 回`}・体 ${growth.size.toFixed(2)} 倍${growth.soft > 0 ? `・殻が柔らかい ${Math.round(growth.soft * 100)}%${growth.paused ? '（硬化が止まっている）' : ''}` : ''}・次の脱皮 ${growth.nextAt() ?? '—'}${growth.canMolt(NU.total) ? '（できる）' : ''}）　${(['algae', 'plant', 'shrimp', 'fish', 'worm'] as const).map((k) => `${FOOD_KIND[k].name} ${NU.byKind[k].toFixed(1)}（${NU.eaten[k]}）`).join('・')}`,
+        bar: stagedGrowthDone() ? clamp(moltNutrition(lineage.active.life) / MOLT_DEVELOPMENT.additionalNutrition, 0, 1)
+          : growth.juv > 0 ? clamp(NU.total / Math.max(1, JUV_TUNE.need), 0, 1) : NU.progress,
+        detail: `${NU.total.toFixed(1)}（${growth.juv > 0 ? `幼体 あと ${growth.juv} 回` : `脱皮 ${lineage.active.life.molts} 回`}・体 ${growth.size.toFixed(2)} 倍${growth.soft > 0 ? `・殻が柔らかい ${Math.round(growth.soft * 100)}%${growth.paused ? '（硬化が止まっている）' : ''}` : ''}・次の脱皮 ${moltNeed()}${canGrowMolt() ? '（できる）' : ''}）　${(['algae', 'plant', 'shrimp', 'fish', 'worm'] as const).map((k) => `${FOOD_KIND[k].name} ${NU.byKind[k].toFixed(1)}（${NU.eaten[k]}）`).join('・')}`,
       };
       // 手持ちの砂（1 杯 = SAND.unit）
       // （2026-12-02：所持上限あり。成長で増える：crab.sandCap）

@@ -12,7 +12,8 @@ function clawSize(d: CrabDimensions | undefined, side: ClawSide): number {
 
 export function bodyClawShape(base: CrabShape, d?: CrabDimensions): CrabShape {
   const L = clawSize(d, 'L'), R = clawSize(d, 'R');
-  if (L === 1 && R === 1 && armLength(d, 'L') === 1 && armLength(d, 'R') === 1) return base;
+  const leg = d?.legLength ?? 1, shell = d?.shellThickness ?? 1;
+  if (L === 1 && R === 1 && armLength(d, 'L') === 1 && armLength(d, 'R') === 1 && leg === 1 && shell === 1) return base;
   const claw = (side: ClawSide, size: number) => ({
     armLength: base.armLength * armLength(d, side),
     fingerHinge: base.fingerHinge.map(n => n * size) as CrabShape['fingerHinge'],
@@ -21,7 +22,12 @@ export function bodyClawShape(base: CrabShape, d?: CrabDimensions): CrabShape {
     gripContact: base.gripContact * size,
   });
   return {
-    ...base, claws: { L: claw('L', L), R: claw('R', R) },
+    ...base,
+    bodyHeight: base.bodyHeight * shell,
+    radius: base.radius * (1 + (shell - 1) * 0.25),
+    legs: leg === 1 ? base.legs : base.legs.map(l => ({ ...l, l1: l.l1 * leg, a: l.a * leg, b: l.b * leg,
+      rest: { out: l.hip[0] + (l.rest.out - l.hip[0]) * leg, fwd: l.hip[2] + (l.rest.fwd - l.hip[2]) * leg } })),
+    claws: { L: claw('L', L), R: claw('R', R) },
     pressRadius: { L: base.pressRadius.L * L, R: base.pressRadius.R * R },
   };
 }
@@ -31,28 +37,31 @@ export function crabBodyMesh(mesh: TriMesh, scale: number, d?: CrabDimensions): 
   const thicknessL = d?.armThicknessL ?? 1, thicknessR = d?.armThicknessR ?? 1;
   const lengthL = armLength(d, 'L'), lengthR = armLength(d, 'R');
   const sizeL = clawSize(d, 'L'), sizeR = clawSize(d, 'R');
+  const leg = d?.legLength ?? 1, legThickness = d?.legThickness ?? 1, shell = d?.shellThickness ?? 1;
   const bones = mesh.bone;
-  if (!bones || [thicknessL, thicknessR, lengthL, lengthR, sizeL, sizeR].every(n => n === 1)) {
+  if (!bones || [thicknessL, thicknessR, lengthL, lengthR, sizeL, sizeR, leg, legThickness, shell].every(n => n === 1)) {
     return scale === 1 ? mesh : { ...mesh, pos: mesh.pos.map(v => v * scale) };
   }
   const pos = mesh.pos.map(v => v * scale);
   const nrm = mesh.nrm.slice();
   for (let v = 0; v < mesh.vertexCount; v++) {
     const bone = bones[v];
-    if (bone < CRAB_BONE.armL || bone > CRAB_BONE.fingerR) continue;
     const left = bone <= CRAB_BONE.fingerL;
     const arm = bone === CRAB_BONE.armL || bone === CRAB_BONE.armR;
-    const xy = arm ? (left ? thicknessL : thicknessR) : (left ? sizeL : sizeR);
-    const z = arm ? (left ? lengthL : lengthR) : xy;
+    const claw = arm ? (left ? thicknessL : thicknessR) : (left ? sizeL : sizeR);
+    let x = 1, y = 1, z = 1;
+    if (bone === CRAB_BONE.body) y = shell;
+    else if (bone <= CRAB_BONE.fingerR) { x = y = claw; z = arm ? (left ? lengthL : lengthR) : claw; }
+    else if (bone < CRAB_BONE.mxpL) { x = leg; y = bone % 2 === 0 ? leg : legThickness; z = legThickness; }
     const i = v * 3;
-    pos[i] *= xy;
-    pos[i + 1] *= xy;
+    pos[i] *= x;
+    pos[i + 1] *= y;
     pos[i + 2] *= z;
-    if (xy !== z) {
-      const x = nrm[i] / xy, y = nrm[i + 1] / xy, nz = nrm[i + 2] / z;
-      const len = Math.hypot(x, y, nz) || 1;
-      nrm[i] = x / len;
-      nrm[i + 1] = y / len;
+    if (x !== y || y !== z) {
+      const nx = nrm[i] / x, ny = nrm[i + 1] / y, nz = nrm[i + 2] / z;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nrm[i] = nx / len;
+      nrm[i + 1] = ny / len;
       nrm[i + 2] = nz / len;
     }
   }

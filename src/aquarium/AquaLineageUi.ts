@@ -1,13 +1,15 @@
 // 操作するカニの一覧・繁殖の種類の選択（2026-12-03）。PC（クリック・↑↓・Enter・Esc）・スマホ（タップ）・ゲームパッド（十字キー / 左スティック・A・B）。
 // 外見は 2D の小さな絵（体色・体の大きさ・失った脚 / ハサミ）。開いている間、main はカニの操作とパッドの通常の割り当てを止める。
 
+import type { CrabDimensions } from './AquaCrabBody';
+
 export interface PanelRow {
   id: string;
   name: string;
   /** 2 行目以降（世代・成長段階・能力・欠損・状態） */
   lines: string[];
   /** 外見：体色（0xRRGGBB）・体の大きさ（初期のカニ = 1）・失った部位の id（L0..R3・clawL・clawR）。無ければ絵を出さない */
-  look?: { color: number; size: number; lost: readonly string[]; pal?: [number, number, number] };
+  look?: { color: number; size: number; lost: readonly string[]; pal?: [number, number, number]; dimensions?: CrabDimensions };
   /** 操作中などの印 */
   tag?: string;
   disabled?: boolean;
@@ -26,21 +28,23 @@ export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look
   if (!g) return;
   const W = cv.width, H = cv.height;
   g.clearRect(0, 0, W, H);
-  const s = Math.max(0.3, Math.min(1.25, look.size)) * 0.95;
+  const s = Math.max(0.3, Math.min(W / 52, look.size)) * 0.95;
+  const d = look.dimensions;
   const cx = W / 2, cy = H * 0.58, rx = 13 * s, ry = 9.5 * s;
   const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
   // （個体の体色：甲羅・ハサミ・歩脚。無ければ 1 色）
   const col = hex(look.pal ? look.pal[0] : look.color), colC = hex(look.pal ? look.pal[1] : look.color), colL = hex(look.pal ? look.pal[2] : look.color);
   g.strokeStyle = colL;
   g.lineCap = 'round';
-  g.lineWidth = Math.max(1.5, 2.6 * s);
+  g.lineWidth = Math.max(1.5, 2.6 * s * (d?.legThickness ?? 1));
   // 歩脚（左 L0..L3・右 R0..R3。前から後ろへ）
   for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
     const id = `${side < 0 ? 'L' : 'R'}${i}`;
     if (look.lost.includes(id)) continue;
     const a = (-0.55 + i * 0.42) * Math.PI * 0.5;
     const x0 = cx + side * rx * 0.85, y0 = cy + Math.sin(a) * ry * 0.7;
-    const x1 = x0 + side * 9 * s, y1 = y0 - 3 * s + i * 1.2 * s, x2 = x1 + side * 4 * s, y2 = y1 + 7 * s;
+    const leg = s * (d?.legLength ?? 1);
+    const x1 = x0 + side * 9 * leg, y1 = y0 - 3 * leg + i * 1.2 * leg, x2 = x1 + side * 4 * leg, y2 = y1 + 7 * leg;
     g.beginPath();
     g.moveTo(x0, y0);
     g.lineTo(x1, y1);
@@ -51,14 +55,18 @@ export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look
   for (const side of [-1, 1]) {
     if (look.lost.includes(side < 0 ? 'clawL' : 'clawR')) continue;
     g.strokeStyle = colC;
-    const x0 = cx + side * rx * 0.6, y0 = cy - ry * 0.7, x1 = x0 + side * 5 * s, y1 = y0 - 7 * s;
+    const hand = side < 0 ? 'L' : 'R';
+    const arm = s * (d?.[`armLength${hand}`] ?? 1);
+    const claw = s * (d?.[`clawSize${hand}`] ?? 1);
+    g.lineWidth = Math.max(1.5, 2.6 * s * (d?.[`armThickness${hand}`] ?? 1));
+    const x0 = cx + side * rx * 0.6, y0 = cy - ry * 0.7, x1 = x0 + side * 5 * arm, y1 = y0 - 7 * arm;
     g.beginPath();
     g.moveTo(x0, y0);
     g.lineTo(x1, y1);
     g.stroke();
     g.fillStyle = colC;
     g.beginPath();
-    g.ellipse(x1 + side * 1.5 * s, y1 - 2.5 * s, 3.4 * s, 4.2 * s, side * 0.4, 0, Math.PI * 2);
+    g.ellipse(x1 + side * 1.5 * claw, y1 - 2.5 * claw, 3.4 * claw, 4.2 * claw, side * 0.4, 0, Math.PI * 2);
     g.fill();
   }
   // 甲羅

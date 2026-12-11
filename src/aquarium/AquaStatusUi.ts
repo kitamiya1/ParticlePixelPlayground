@@ -1,3 +1,6 @@
+import { CRAB_DIMENSIONS } from './AquaCrabBody';
+import type { MoltChange } from './AquaMoltDevelopment';
+import { LIMB_LABEL, type LimbId } from './AquaLimbs';
 import { STATUS_LABEL, statusNumber, type StatusIndividual } from './AquaCrabStatus';
 import { DEATH_LABEL } from './AquaLineage';
 import { drawCrab } from './AquaLineageUi';
@@ -19,6 +22,28 @@ function facts(parent: HTMLElement, rows: readonly [string, string][]) {
     append(list, 'dt', label);
     append(list, 'dd', value);
   }
+}
+
+const EFFECTIVE_LABELS: Record<string, string> = {
+  armL: '左腕の実効腕力', armR: '右腕の実効腕力', gripL: '左の把持補正', gripR: '右の把持補正',
+  clawSpeedL: '左の開閉速度', clawSpeedR: '右の開閉速度', shellHardness: '甲羅の硬さ', bulk: '部位の質量補正',
+  speed: '移動速度', legStrength: '脚力', climb: '登攀力', swim: '遊泳力', step: '段差越え', dig: '掘削範囲', chewRate: '咀嚼速度', biteSize: '一口量',
+  bright: '明所への順応', dim: '薄暗さへの順応', dark: '暗所への順応', fresh: '淡水への順応', brackish: '汽水への順応', marine: '海水への順応', land: '陸上への順応',
+};
+
+function moltDifference(change: MoltChange): [string, string][] {
+  const { before, after } = change;
+  const rows: [string, string][] = [];
+  const row = (label: string, a: number, b: number) => {
+    if (Math.abs(b - a) < .0005) return;
+    rows.push([label, `${statusNumber(a, 3)} → ${statusNumber(b, 3)} 倍（${b > a ? '+' : ''}${statusNumber(b - a, 3)}）`]);
+  };
+  row('体格', before.size, after.size);
+  for (const key of Object.keys(CRAB_DIMENSIONS) as (keyof typeof CRAB_DIMENSIONS)[]) {
+    if (key !== 'size') row(CRAB_DIMENSIONS[key].label, before.dimensions[key] ?? 1, after.dimensions[key] ?? 1);
+  }
+  for (const [key, label] of Object.entries(EFFECTIVE_LABELS)) row(label, before.effective[key] ?? 1, after.effective[key] ?? 1);
+  return rows;
 }
 
 function elapsed(seconds: number) {
@@ -177,8 +202,49 @@ export class StatusPanel {
     append(title, 'h3', row.name);
     append(title, 'p', STATUS_LABEL[row.state] + (row.death ? ` · ${DEATH_LABEL[row.death]}` : ''));
     facts(this.profile, row.profile);
+    this.renderMolt(row);
     append(this.profile, 'h4', row.state === 'dead' ? '死亡時の能力' : '現在の能力');
     facts(this.profile, row.abilities);
+  }
+
+  private renderMolt(row: StatusIndividual) {
+    const forecast = row.forecast;
+    if (forecast) {
+      append(this.profile, 'h4', '次の脱皮の傾向');
+      append(this.profile, 'p', forecast.ready).className = 'status-context';
+      if (forecast.reasons.length) append(this.profile, 'p', forecast.reasons.join('。') + '。');
+      const trends = moltDifference(forecast.changes);
+      if (trends.length) facts(this.profile, trends.slice(0, 6));
+      else append(this.profile, 'p', '材料と生活経験がたまると、発達する部位が見えてきます。');
+    }
+    const changes = row.life.growthChanges ?? [];
+    if (!changes.length) return;
+    append(this.profile, 'h4', '脱皮の変化');
+    for (const change of changes.slice().reverse()) {
+      const details = append(this.profile, 'details');
+      details.className = 'status-molt';
+      append(details, 'summary', `${change.number} 回目の脱皮`);
+      details.open = change === changes.at(-1);
+      if (row.look) {
+        const look = row.look;
+        const pair = append(details, 'div');
+        pair.className = 'status-molt-pair';
+        for (const [label, shape] of [['脱皮前', change.before], ['脱皮後', change.after]] as const) {
+          const cell = append(pair, 'div');
+          const portrait = append(cell, 'canvas');
+          portrait.width = 108;
+          portrait.height = 88;
+          portrait.setAttribute('aria-hidden', 'true');
+          drawCrab(portrait, { ...look, ...shape });
+          append(cell, 'p', `${label}　${statusNumber(shape.size, 3)} 倍`);
+        }
+      }
+      for (const reason of change.reasons) append(details, 'p', reason);
+      if (change.regenerated.length) append(details, 'p', `再生　${change.regenerated.map(id => LIMB_LABEL[id as LimbId] ?? id).join('、')}`);
+      const differences = moltDifference(change);
+      if (differences.length) facts(details, differences);
+      else append(details, 'p', '体格と能力の変化はありません。');
+    }
   }
 
   private renderHistory(row: StatusIndividual | undefined) {

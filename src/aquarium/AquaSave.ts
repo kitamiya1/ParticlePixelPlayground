@@ -1,4 +1,6 @@
 import { readCrabDevelopment } from './AquaCrabBody';
+import { readCrabRemnant } from './AquaCrabRemnant';
+import type { Materials, MoltChange } from './AquaMoltDevelopment';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
 // - 保存先：IndexedDB（データベース ppp-aquarium・ストア saves）。掘った空洞は Float64Array のまま構造化複製で入れる
 //   （空洞 1 個 = 7 個の数、上限 6000 個でも 336 KB。JSON にしないので書き込みも読み込みも軽い。
@@ -30,8 +32,8 @@ import { FROG_STATES, type FrogSave } from './AquaFrog';
 import { NEWT_STATES, type NewtSave } from './AquaNewt';
 import { BOTTOM_STATES, type BottomSave } from './AquaBottomFish';
 import { CRAY_BONE_COUNT } from './crayfishModel';
-import { FOOD_KINDS } from './AquaEat';
-import { COMBAT_EVENTS, LIGHT_BANDS, MAX_VISITS, newLifeRecord, TRAVEL_MODES, WATER_BANDS, type CrabLifeRecord, type LifePeriod } from './AquaLifeRecord';
+import { FOOD_KINDS, type FoodKind } from './AquaEat';
+import { CLAW_WORK, COMBAT_EVENTS, LIGHT_BANDS, MAX_MOLT_CHANGES, MAX_VISITS, newLifeRecord, TRAVEL_MODES, WATER_BANDS, type CrabLifeRecord, type LifePeriod } from './AquaLifeRecord';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
@@ -55,7 +57,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 14：自然配置の底魚の位置・向き・行動を引き継ぐ。
 // 版 15：水槽 ID ごとの地形・底床・生き物と、別水槽の可動物のローカル座標。
 // 版 16：生存・死亡個体に、個体 ID ごとの生活記録を追加する。
-export const SAVE_VERSION = 16;
+// 版 17：脱皮間の作業・材料・成長の前後、抜け殻と遺体の個別形状と姿勢を保存する。
+export const SAVE_VERSION = 17;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -355,6 +358,7 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 13) d = { ...d, version: 14 };
   if (d.version === 14) d = { ...d, version: 15 };
   if (d.version === 15) d = { ...d, version: 16 };
+  if (d.version === 16) d = { ...d, version: 17 };
   return d;
 }
 
@@ -494,7 +498,16 @@ function readLifePeriod(v: Record<string, unknown>): LifePeriod {
     const totals = lifeTotals(v.parts[kind], LIMB_IDS);
     if (Object.keys(totals).length) parts[kind] = totals;
   }
+  const claw: LifePeriod['claw'] = {};
+  if (isObj(v.claw)) for (const side of ['L', 'R'] as const) {
+    const work = v.claw[side];
+    if (isObj(work)) claw[side] = { ...lifeTotals(work, CLAW_WORK), food: lifeTotals(work.food, FOOD_KINDS) };
+  }
+  const bands = [...LIGHT_BANDS, ...WATER_BANDS];
   return {
+    claw, dietMax: lifeTotals(v.dietMax, FOOD_KINDS), localWork: lifeTotals(v.localWork, bands), localFood: lifeTotals(v.localFood, bands),
+    chewWork: lifeNumber(v.chewWork), underwaterFish: lifeNumber(v.underwaterFish), narrow: lifeNumber(v.narrow),
+    ascent: lifeNumber(v.ascent), againstCurrent: lifeNumber(v.againstCurrent), resistance: lifeNumber(v.resistance),
     seconds: lifeNumber(v.seconds), food, light: lifeTotals(v.light, LIGHT_BANDS), water: lifeTotals(v.water, WATER_BANDS),
     distance: lifeTotals(v.distance, TRAVEL_MODES), dug: lifeNumber(v.dug), filled: lifeNumber(v.filled),
     carried: Math.floor(lifeNumber(v.carried)), carryDistance: lifeNumber(v.carryDistance), maxCarryKg: lifeNumber(v.maxCarryKg),
@@ -503,11 +516,35 @@ function readLifePeriod(v: Record<string, unknown>): LifePeriod {
   };
 }
 
+function readMoltChanges(value: unknown, count: number): MoltChange[] {
+  if (!Array.isArray(value)) return [];
+  const changes: MoltChange[] = [];
+  const snapshot = (v: unknown): MoltChange['before'] | undefined => {
+    if (!isObj(v) || lifeNumber(v.size) <= 0) return;
+    const effective: Record<string, number> = Object.create(null);
+    if (isObj(v.effective)) for (const [key, value] of Object.entries(v.effective).slice(0, 64)) {
+      if (/^[a-zA-Z]{1,24}$/.test(key) && typeof value === 'number' && Number.isFinite(value)) effective[key] = Math.min(1e4, Math.max(0, value));
+    }
+    return { size: Math.min(8, lifeNumber(v.size)), dimensions: readCrabDevelopment(v).dimensions, effective,
+      lost: lifeIds(v.lost, LIMB_IDS.length, 16).filter(id => LIMB_IDS.some(limb => limb === id)) };
+  };
+  for (const v of value.slice(-MAX_MOLT_CHANGES)) {
+    if (!isObj(v) || typeof v.number !== 'number' || !Number.isInteger(v.number) || v.number < 1 || v.number > count) continue;
+    const before = snapshot(v.before), after = snapshot(v.after);
+    if (before && after) changes.push({ number: v.number, before, after,
+      reasons: lifeIds(v.reasons, 2, 100), regenerated: lifeIds(v.regenerated, LIMB_IDS.length, 16) });
+  }
+  return changes;
+}
+
 function readLife(v: unknown, crab: { id: string; parent: string | null; born: number }, at: number, nutrition?: NutritionSave, growth?: GrowthSave): CrabLifeRecord {
   if (isObj(v) && isObj(v.lifetime) && isObj(v.sinceMolt)) {
     return {
       parentIds: Array.isArray(v.parentIds) ? lifeIds(v.parentIds, 2, 16).filter(id => id !== crab.id) : newLifeRecord(crab.parent).parentIds,
       molts: Math.floor(lifeNumber(v.molts)), lifetime: readLifePeriod(v.lifetime), sinceMolt: readLifePeriod(v.sinceMolt),
+      ...(Array.isArray(v.materials) && v.materials.length === 4 ? { materials: v.materials.map(lifeNumber) as Materials } : {}),
+      ...(isObj(v.diet) && FOOD_KINDS.includes(v.diet.kind as FoodKind) ? { diet: { kind: v.diet.kind as FoodKind, amount: lifeNumber(v.diet.amount) } } : {}),
+      growthChanges: readMoltChanges(v.growthChanges, lifeNumber(v.molts)),
       ...(isObj(v.legacy) ? { legacy: {
         ...(typeof v.legacy.seconds === 'number' ? { seconds: lifeNumber(v.legacy.seconds) } : {}),
         ...(typeof v.legacy.nutrition === 'number' ? { nutrition: lifeNumber(v.legacy.nutrition) } : {}),
@@ -577,7 +614,7 @@ function readCorpses(v: unknown, ctx: SaveContext): CorpseSave[] {
       id: typeof c.id === 'string' ? c.id.slice(0, 16) : '', name: typeof c.name === 'string' ? c.name.slice(0, 24) : '',
       x: c.x as number, y: c.y as number, z: c.z as number, q: [q[0] / ql, q[1] / ql, q[2] / ql, q[3] / ql],
       s: Math.min(5, Math.max(0.1, c.s as number)), miss: Math.max(0, Math.round(c.miss as number)) & 0x1ffffff,
-      eaten: Math.min(1, Math.max(0, c.eaten as number)), age: Math.min(1e7, Math.max(0, c.age as number)), ...readColors(c.colors),
+      eaten: Math.min(1, Math.max(0, c.eaten as number)), age: Math.min(1e7, Math.max(0, c.age as number)), remnant: readCrabRemnant(c.remnant), ...readColors(c.colors),
     });
   }
   return out;
@@ -698,10 +735,13 @@ function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
     const q = sh.q.map((c, i) => num(c, `shed.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail('抜け殻の向きが正しくありません');
     const miss = sh.miss === undefined ? 0 : num(sh.miss, 'shed.miss', 0, 2 ** 25);
-    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 5), ...(miss ? { miss: Math.floor(miss) } : {}) });
+    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 5), pose: readCrabRemnant(sh.pose),
+      open: typeof sh.open === 'number' && Number.isFinite(sh.open) ? Math.max(0, Math.min(1.2, sh.open)) : undefined,
+      ...(miss ? { miss: Math.floor(miss) } : {}) });
   }
   const juv = v.juv === undefined ? 0 : num(v.juv, 'player.growth.juv', 0, 10);
-  return { molts, soft, abilities, sheds, ...(v.development !== undefined ? { development: readCrabDevelopment(v.development) } : {}), ...(juv >= 1 ? { juv: Math.round(juv) } : {}) };
+  const adultSize = typeof v.adultSize === 'number' && Number.isFinite(v.adultSize) ? Math.max(.1, Math.min(8, v.adultSize)) : undefined;
+  return { molts, soft, abilities, sheds, adultSize, ...(v.development !== undefined ? { development: readCrabDevelopment(v.development) } : {}), ...(juv >= 1 ? { juv: Math.round(juv) } : {}) };
 }
 
 /** 部位欠損の検証（知らない部位の名前は捨てる・重複はまとめる。基準の栄養は 0 以上） */
