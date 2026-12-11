@@ -683,6 +683,7 @@ body:has(#focus-touch.four.show) #hud { z-index: 4; }
 #crab-panel .crab-row .nm { font-weight: 700; font-size: 13px; }
 #crab-panel .crab-row .tag { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #7cd6c4; color: #0a161c; font-size: 11px; }
 #menu .menu-btn.crabs.on { background: rgba(46, 128, 121, 0.85); }
+#dev-board .db-life { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; line-height: 1.5; }
 
 /* フィールドの確認・編集（AquaFieldEditor）：ゲームの HUD・操作ボタン・案内を隠す */
 body.aq-field #hud, body.aq-field #hud-detail, body.aq-field #menu, body.aq-field #spot-labels, body.aq-field #crab-marker, body.aq-field #act-prompt,
