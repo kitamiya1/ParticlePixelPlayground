@@ -150,6 +150,7 @@ export class ViewportGuard {
   private handedOff = false;
   private pinnedNow = false;
   private noticeTimer = 0;
+  private fieldNumberBlurTimer = 0;
   private touchesDown = 0;
   private readonly notice: HTMLElement;
   private readonly msg: HTMLElement;
@@ -243,6 +244,21 @@ export class ViewportGuard {
       vv.addEventListener('scroll', () => this.check());
     }
     window.addEventListener('resize', () => this.check());
+    document.addEventListener('focusin', (e) => {
+      if (!isFieldNumber(e.target)) return;
+      clearTimeout(this.fieldNumberBlurTimer);
+      this.fieldNumberBlurTimer = 0;
+      this.check();
+    });
+    document.addEventListener('focusout', (e) => {
+      if (!isFieldNumber(e.target)) return;
+      clearTimeout(this.fieldNumberBlurTimer);
+      // Safari のキーボードが閉じる間も、ずれを強制的に戻さない。
+      this.fieldNumberBlurTimer = window.setTimeout(() => {
+        this.fieldNumberBlurTimer = 0;
+        this.check();
+      }, NOTICE_DELAY);
+    });
     const later = (why: string) => {
       this.d.input.releaseAll();
       for (const ms of [0, 250, 700]) setTimeout(() => this.relayout(), ms);
@@ -331,6 +347,12 @@ export class ViewportGuard {
     const m = this.measure();
     this.scale = m.scale;
     this.eff = m.eff;
+    // キーボードに合わせた Safari のスクロール・拡大中は、入力欄を覆ったり body を動かしたりしない。
+    if (isFieldNumber(document.activeElement) || this.fieldNumberBlurTimer) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = 0;
+      return;
+    }
     this.stats.maxScale = Math.max(this.stats.maxScale, m.eff);
     const zoomed = m.eff > ZOOMED;
     // 見失わない：拡大されている間は、ゲームの画面を見えている範囲へ置き直す
@@ -346,7 +368,8 @@ export class ViewportGuard {
         this.noticeTimer = window.setTimeout(() => {
           this.noticeTimer = 0;
           // ピンチの途中なら、指が離れたときにもう一度調べる
-          if (this.measure().eff > ZOOMED && this.touchesDown === 0 && !this.dismissed) this.showNotice();
+          if (this.measure().eff > ZOOMED && this.touchesDown === 0 && !this.dismissed &&
+              !isFieldNumber(document.activeElement) && !this.fieldNumberBlurTimer) this.showNotice();
         }, NOTICE_DELAY);
       }
       if (this.dismissed) this.chip.textContent = `画面が拡大中（×${m.eff.toFixed(2)}）— 直す`;
@@ -831,6 +854,10 @@ function onGameSurface(t: EventTarget | null): boolean {
 /** 押せる物・欄の上か（ダブルタップを止めると押せなくなる所） */
 function isInteractive(t: EventTarget | null): boolean {
   return t instanceof Element && !!t.closest('button, a, input, select, textarea, label, [role="dialog"], [role="alertdialog"], #menu, #save-panel, #save-alert');
+}
+
+function isFieldNumber(t: EventTarget | null): boolean {
+  return t instanceof HTMLInputElement && t.matches('#dev-board .fe input[type="number"]');
 }
 
 function describe(t: EventTarget | null): string {

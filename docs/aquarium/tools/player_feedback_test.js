@@ -1,6 +1,7 @@
 // PC の aquarium.html?nosave で実行。淡水の標準配置と LOD の準備完了を待つ。
 // await (await import('/docs/aquarium/tools/player_feedback_test.js')).testPlayerFeedback()
 import { EatSystem, foodNutrition } from '/src/aquarium/AquaEat.ts';
+import { baseCreatureSize } from '/src/aquarium/AquaCreatureSize.ts';
 import { addFieldBodies } from '/src/aquarium/AquaFieldBodies.ts';
 import { PropSystem } from '/src/aquarium/AquaGrab.ts';
 import { SandFlow, sandFillEnv } from '/src/aquarium/AquaSand.ts';
@@ -53,21 +54,53 @@ export function testMound() {
   return result;
 }
 
-function meals() {
-  const result = {};
-  for (const [kind, size] of [['pellet', 0.65], ['bug', 0.52], ['shrimp', 1], ['fish', 1], ['worm', 1], ['crayfish', 1]]) {
+export function testMeals() {
+  // 通常の生成範囲。生き物は描画モデル原寸から求める栄養量もそのまま検証する。
+  const cases = [
+    ['algae', 'algae', undefined, 0.5, 2, 3, 5],
+    ['plant', 'plant', undefined, 0.4, 2.5, 3, 9],
+    ['shrimp', 'shrimp', 'shrimp', 1, 1, 6, 6],
+    ['fish', 'fish', 'fish', 1, 1, 7, 7],
+    ['worm', 'worm', 'gokai', (0.72 / 0.87) * 0.85, (1.02 / 0.87) * 1.15, 6, 9],
+    ['caddis', 'bug', 'caddis', 1, 1, 5, 5],
+    ['mayfly', 'bug', 'mayfly', 1, 1, 5, 5],
+    ['snail', 'snail', 'snail', 1, 1, 6, 6],
+    ['planaria', 'planaria', 'planaria', 0.8, 1, 4, 5],
+    ['pellet', 'pellet', undefined, 0.85, 1.15, 4, 4],
+    ['crayfishClaw', 'crayfish', 'crayfish', 0.28, 0.28, 5, 5],
+    ['crayfishTail', 'crayfish', 'crayfish', 0.13, 0.13, 4, 4],
+    ['crayfish', 'crayfish', 'crayfish', 1, 1, 11, 11],
+  ];
+  const measure = (kind, species, chewSize, eater = { size: 1 }, editedScale = 1, pause = false) => {
     const eat = new EatSystem();
-    const food = { id: kind, kind, name: kind, size, left: 1, begin() {}, setLeft(v) { this.left = v; }, finish() {}, at: () => [0, 0, 0] };
+    const size = species ? chewSize * (baseCreatureSize(species) * editedScale) ** 2 : chewSize;
+    let began = 0;
+    const food = { id: kind, kind, name: kind, size, chewSize: chewSize * editedScale ** 2, left: 1,
+      begin() { began++; }, setLeft(v) { this.left = v; }, finish() {}, at: () => [0, 0, 0] };
     const claws = [{ side: 'R', target: { kind: 'food', food } }];
     let frames = 0;
-    while (!eat.stats.finished && frames++ < 600) eat.update(dt, true, claws);
-    check(food.left === 0 && Math.abs(eat.nutrition.total - foodNutrition(kind, size)) < 1e-6, '栄養を保って完食', kind);
-    result[kind] = { bites: eat.stats.bites, time: round(frames * dt) };
-  }
-  const bites = kind => result[kind].bites;
-  check(bites('pellet') === 3 && bites('bug') === 4 && bites('shrimp') === 8 && bites('fish') === 9 &&
-    bites('worm') === 11 && bites('crayfish') === 11, '短い食事と長い食事の咀嚼数', result);
-  return result;
+    while (!eat.stats.finished && frames++ < 1500) {
+      const want = !pause || eat.stats.bites !== 1 || eat.stats.resumes > 0 || eat.phase === 'idle';
+      eat.update(dt, want, claws, eater);
+    }
+    check(began === 1 && food.left === 0 && Math.abs(eat.nutrition.total - foodNutrition(kind, size)) < 1e-6, '栄養を保って完食', kind);
+    if (pause) check(eat.stats.resumes === 1, '食べかけから再開', kind);
+    return { bites: eat.stats.bites, time: round(frames * dt) };
+  };
+  const result = Object.fromEntries(cases.map(([name, kind, species, small, large, min, max]) => {
+    const lo = measure(kind, species, small).bites, hi = measure(kind, species, large).bites;
+    check(lo === min && hi === max, '標準の食材の咀嚼数', { name, lo, hi });
+    return [name, lo === hi ? lo : [lo, hi]];
+  }));
+  const adult = measure('snail', 'snail', 1);
+  const grown = measure('snail', 'snail', 1, { size: 1.5 });
+  const young = measure('snail', 'snail', 1, { size: 0.45 });
+  const faster = measure('snail', 'snail', 1, { size: 1, chewRate: 2 });
+  const larger = measure('snail', 'snail', 1, undefined, 1.2);
+  const resumed = measure('snail', 'snail', 1, undefined, 1, true);
+  check(grown.bites < adult.bites && young.bites > adult.bites && larger.bites > adult.bites && faster.bites === adult.bites &&
+    faster.time < adult.time && resumed.bites === adult.bites, '体格・咀嚼速度・中断の効果', { adult, grown, young, faster, larger, resumed });
+  return { ...result, snailGrown: grown.bites, snailYoung: young.bites, snailLarger: larger.bites };
 }
 
 function swim() {
@@ -142,7 +175,7 @@ async function planaria(a) {
 export async function testPlayerFeedback(a = window.__aqua) {
   const frozen = a.freeze;
   try {
-    return { mound: testMound(), meals: meals(), swim: swim(), planaria: await planaria(a) };
+    return { mound: testMound(), meals: testMeals(), swim: swim(), planaria: await planaria(a) };
   } finally {
     a.freeze = frozen;
   }

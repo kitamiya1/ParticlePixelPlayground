@@ -3,6 +3,8 @@
 export async function testGripBalance(a = window.__aqua) {
   const { AquariumWorld } = await import('/src/aquarium/AquariumWorld.ts');
   const { boxSd, PropSystem, GRIP_FORCE } = await import('/src/aquarium/AquaGrab.ts');
+  const { CREATURE_SIZE } = await import('/src/aquarium/AquaCreatureSize.ts');
+  const { foodNutrition } = await import('/src/aquarium/AquaEat.ts');
   const { GROWTH_MUL, GROWTH_TUNE } = await import('/src/aquarium/AquaGrowth.ts');
   const { addFieldBodies } = await import('/src/aquarium/AquaFieldBodies.ts');
   const check = (ok, message, data) => {
@@ -51,6 +53,10 @@ export async function testGripBalance(a = window.__aqua) {
       c.home.n.splice(0, 3, ...up);
       c.out = 1;
       fresh.syncInCase(c);
+      const head = prey.point(c), from = add(head, up, .06 * CREATURE_SIZE.caddis);
+      const aim = prey.nearest(from);
+      check(aim && aim.d < .005 && Math.hypot(...aim.p.map((v, i) => v - head[i])) < 1e-6,
+        'トビケラの頭の少し上から狙える', aim);
     }
     const p = catchPrey(c);
     const popDir = c.home ? [...c.home.axis] : up;
@@ -62,6 +68,8 @@ export async function testGripBalance(a = window.__aqua) {
       check(prey.held === c, `${kind} を抜く途中で滑った`, [pull, grab.over, grab.stretch]);
     }
     check(!prey.anchored, `${kind} が剥がれる／抜ける`, [pull, grab.over, grab.stretch]);
+    check(grab.bodyTow && Math.hypot(grab.bodyTow.ax, grab.bodyTow.ay, grab.bodyTow.az) > .01,
+      `${kind} を引く反作用を体が受ける`);
     // 30 fps 相当の長い刻みでも抜けた直後の反動を受け止める。
     const end = add(p, popDir, Math.min(kind === 'snail' ? .052 : .29, pull * .0018));
     for (let i = 0; i < 36; i++) step(end, 1 / 30);
@@ -71,6 +79,29 @@ export async function testGripBalance(a = window.__aqua) {
     // 異なる位置で同じ持ち方を試せるよう、保持を続けたまま実際の鋏の構えに合わせる。
     const contact = [...prey.gripPoint()], at = a.rig.anchor;
     c.x += at[0] - contact[0]; c.y += at[1] - contact[1]; c.z += at[2] - contact[2];
+    if (kind === 'caddis') {
+      // 口元へ運ぶ側の体のすぐ前に岩の面があるときの目標と反作用。
+      const w = a.world, contactSolid = w.contactSolid, wallX = crab.x + crab.radius + .03;
+      w.contactSolid = function (x, y, z, reach) { return Math.min(wallX - x, contactSolid.call(this, x, y, z, reach)); };
+      grab.feeding = prey.subdued = true;
+      try {
+        const blocked = [wallX + .06, crab.y + crab.radius, crab.z];
+        for (let i = 0; i < 30; i++) step(blocked);
+        check(grab.holdingCreature === prey && grab.anchorNow[0] < wallX && crab.x < wallX &&
+          w.contactSolid(...prey.gripPoint()) > 0 && !grab.bodyTow,
+          '食事中は岩へばねを伸ばさず、把持を保ったまま体を引かない', { at: grab.anchorNow, prey: prey.gripPoint() });
+        const x = crab.x;
+        for (let i = 0; i < 30; i++) {
+          crab.update(dt, { move: { x: -1, y: 0 }, cameraYaw: 0, run: false, jumpHeld: false, tow: grab.bodyTow });
+          step(blocked);
+        }
+        check(crab.x < x - .05 && grab.holdingCreature === prey, '岩際で食事中も離れる方向へ歩ける', [x, crab.x]);
+      } finally {
+        w.contactSolid = contactSolid;
+        grab.feeding = prey.subdued = false;
+      }
+    }
+    const biteStart = a.eat.stats.bites;
     const nutrition = a.eat.nutrition.total, shells = fresh.shells.length;
     a.hold = a.input.touchEat = true;
     a.freeze = false;
@@ -80,7 +111,12 @@ export async function testGripBalance(a = window.__aqua) {
     a.freeze = true;
     check(c.eat?.gone && a.eat.nutrition.total > nutrition, `${kind} を口へ運んで完食`, [a.eat.phase, c.eat?.left, grab.state]);
     if (kind === 'snail') check(fresh.shells.length === shells + 1, 'カワニナの空殻が残る');
-    results[kind] = { framesToDetach: pull, eaten: true };
+    const bites = a.eat.stats.bites - biteStart;
+    const gain = a.eat.nutrition.total - nutrition;
+    check(bites === (kind === 'snail' ? 6 : 5) &&
+      Math.abs(gain - foodNutrition(kind === 'snail' ? 'snail' : 'bug', CREATURE_SIZE[kind] ** 2 * c.size)) < 1e-6,
+      `${kind} の実際の給餌で咀嚼数と栄養を確認`, { bites, gain });
+    results[kind] = { framesToDetach: pull, bites, gain };
   }
 
   // 逃げる力は残る。カゲロウを弱く挟み、自然な抵抗だけで滑ることを確認する。

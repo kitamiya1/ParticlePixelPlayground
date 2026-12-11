@@ -1100,7 +1100,7 @@ export class FreshLife {
   }
 
   /**
-   * プラナリアを切る：挟んでいる側（頭の側）が半分の大きさで残り、尾の側が新しい個体になる。上限を越えたら切れ端は溶けて消える
+   * プラナリアを切る：挟んでいる側（頭の側）と尾の側が、元の 0.8 倍の大きさの切れ端になる。上限を越えたら切れ端は溶けて消える
    */
   cut(c: Critter): Critter | null {
     // （再生しきっていない切れ端は切れない）
@@ -1217,6 +1217,14 @@ export class FreshLife {
 // ---------------- 鋏で挟む（左右の鋏に 1 つずつ） ----------------
 
 /** 挟む部位の幅、質量、握る力の上限、暴れる間隔と長さ。 */
+// AquariumBuild の頭の中心。巣の中でも抜いた後も同じ所を挟む。
+const CADDIS_HEAD_Y = 0.004, CADDIS_HEAD_Z = 0.047;
+const CADDIS_PICK_RADIUS = 0.062;
+
+export function freshEatenScale(c: Critter): number {
+  return c.eat?.gone ? 0 : c.eat && c.kind !== 'snail' ? Math.max(0.2, Math.cbrt(c.eat.left)) : 1;
+}
+
 const HELD: Record<FreshKind, { name: string; width: number; mass: number; grip: number; every: readonly [number, number]; kickT: number }> = {
   caddis: { name: SPECIES.caddis.name, width: 0.034, mass: 0.04, grip: GRIP_FORCE * 0.6, every: [0.6, 1.2], kickT: 0.1 },
   mayfly: { name: SPECIES.mayfly.name, width: 0.025, mass: 0.04, grip: GRIP_FORCE * 0.45, every: [0.3, 0.7], kickT: 0.08 },
@@ -1289,15 +1297,21 @@ export class FreshGrab implements GrabCreature {
     return true;
   }
 
-  /** 挟む所（トビケラは頭、カワニナは殻の細い側）。 */
+  private caseGripBase(cs: CaddisCase): V3 {
+    const m = this.sys.mouth(cs), lift = CADDIS_HEAD_Y * CREATURE_SIZE.caddis;
+    return [m[0] + cs.n[0] * lift, m[1] + cs.n[1] * lift, m[2] + cs.n[2] * lift];
+  }
+
+  /** 挟む所（トビケラは巣の口から見える頭、カワニナは殻の細い側）。 */
   private point(c: Critter): V3 {
+    const size = CREATURE_SIZE[c.kind] * c.size * freshEatenScale(c);
     if (c.kind === 'caddis' && c.home && c.state === 'case') {
-      const m = this.sys.mouth(c.home), k = CADDIS_TUG.peekLen * CREATURE_SIZE.caddis;
-      return [m[0] + c.home.axis[0] * k, m[1] + c.home.axis[1] * k, m[2] + c.home.axis[2] * k];
+      const cs = c.home, m = this.caseGripBase(cs);
+      const k = Math.max(0, (c.x - m[0]) * cs.axis[0] + (c.y - m[1]) * cs.axis[1] + (c.z - m[2]) * cs.axis[2] + CADDIS_HEAD_Z * size);
+      return [m[0] + cs.axis[0] * k, m[1] + cs.axis[1] * k, m[2] + cs.axis[2] * k];
     }
-    const size = CREATURE_SIZE[c.kind] * c.size;
-    const lift = (c.kind === 'snail' ? 0.074 : c.kind === 'caddis' ? 0.004 : 0.015) * size;
-    const along = (c.kind === 'snail' ? -0.128 : c.kind === 'caddis' ? 0.047 : 0) * size;
+    const lift = (c.kind === 'snail' ? 0.074 : c.kind === 'caddis' ? CADDIS_HEAD_Y : 0.015) * size;
+    const along = (c.kind === 'snail' ? -0.128 : c.kind === 'caddis' ? CADDIS_HEAD_Z : 0) * size;
     return [c.x + c.n[0] * lift + c.f[0] * along, c.y + c.n[1] * lift + c.f[1] * along, c.z + c.n[2] * lift + c.f[2] * along];
   }
 
@@ -1308,14 +1322,17 @@ export class FreshGrab implements GrabCreature {
       if (!S.active(c) || S.caught.has(c) || c.eat?.gone || c.state === 'hidden') continue;
       if (Math.abs(c.x - from[0]) > 0.6 || Math.abs(c.z - from[2]) > 0.6) continue;
       const p = this.point(c);
-      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - freshRadius(c);
+      const caddis = c.kind === 'caddis';
+      if (caddis && (c.state === 'case' && c.out * FRESH_TUNE.caddisPeek < 0.1 || S.world.contactSolid(...p) < -0.008)) continue;
+      const radius = caddis ? CADDIS_PICK_RADIUS * CREATURE_SIZE.caddis * c.size * freshEatenScale(c) : freshRadius(c);
+      const d = Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) - radius;
       if (d > 0.35 || (best && d >= best.d)) continue;
-      best = { p, d: Math.max(0, d), c };
+      best = { p, d, c };
     }
     if (!best) return null;
     this.cand = best.c;
     if (!this.held) this.name = HELD[best.c.kind].name;
-    return { p: best.p, d: best.d };
+    return { p: best.p, d: Math.max(0, best.d) };
   }
 
   gripPoint(): readonly number[] {
@@ -1358,8 +1375,10 @@ export class FreshGrab implements GrabCreature {
     if (c.kind === 'caddis' && c.home && c.state === 'case') {
       // 巣から引き抜く：スナモグリの引き抜き（BurrowTug）を軽く・短くした手応え
       const cs = c.home;
+      const m = this.caseGripBase(cs), p = this.point(c);
       const spec = caddisSpec();
-      const T = new BurrowTug(this.sys.mouth(cs), spec, this.rng, CREATURE_SIZE.caddis);
+      spec.peekLen = Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]);
+      const T = new BurrowTug(m, spec, this.rng, CREATURE_SIZE.caddis);
       T.dir[0] = cs.axis[0]; T.dir[1] = cs.axis[1]; T.dir[2] = cs.axis[2];
       T.peek = 1;
       T.u = spec.peekLen;
@@ -1400,12 +1419,12 @@ export class FreshGrab implements GrabCreature {
   /** 巣の中の幼虫を BurrowTug の体の軸に合わせる（頭 = つかみ点） */
   private syncTug(c: Critter) {
     const T = this.tug!, m = T.mouth, d = T.dir;
-    const k = T.u - 0.05 * CREATURE_SIZE.caddis;
-    c.x = m[0] + d[0] * k;
-    c.y = m[1] + d[1] * k;
-    c.z = m[2] + d[2] * k;
     c.f[0] = d[0]; c.f[1] = d[1]; c.f[2] = d[2];
     tangent(c.n, c.f);
+    const k = T.u - CADDIS_HEAD_Z * CREATURE_SIZE.caddis, lift = CADDIS_HEAD_Y * CREATURE_SIZE.caddis;
+    c.x = m[0] + d[0] * k - c.n[0] * lift;
+    c.y = m[1] + d[1] * k - c.n[1] * lift;
+    c.z = m[2] + d[2] * k - c.n[2] * lift;
     c.out = 1;
     c.act = 0.4 + 0.6 * T.env;
     c.phase += 0.3;
@@ -1417,7 +1436,7 @@ export class FreshGrab implements GrabCreature {
     this.tt += dt;
     if (this.tug) {
       const T = this.tug;
-      if (c.home) T.mouth.splice(0, 3, ...this.sys.mouth(c.home));
+      if (c.home) T.mouth.splice(0, 3, ...this.caseGripBase(c.home));
       const r = T.stepHeld(dt, a0, a1);
       this.syncTug(c);
       if (r.done) {
@@ -1457,7 +1476,7 @@ export class FreshGrab implements GrabCreature {
       return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
     }
     const H = HELD[c.kind];
-    const size = CREATURE_SIZE[c.kind] * c.size, physicsSize = preyPhysicsSize(c.kind) * c.size;
+    const size = CREATURE_SIZE[c.kind] * c.size * freshEatenScale(c), physicsSize = preyPhysicsSize(c.kind) * c.size;
     // 暴れる（食べられ始めた・口元へ運ばれている間は動かない）
     const dead = !!c.eat || this.subdued;
     this.nextT -= dt;
@@ -1490,7 +1509,7 @@ export class FreshGrab implements GrabCreature {
     const offset: V3 = [gp[0] - c.x, gp[1] - c.y, gp[2] - c.z];
     const resistance: V3 = [(this.kd[0] * kick + this.kd[2] * wig) * area, this.kd[1] * kick * area, (this.kd[2] * kick - this.kd[0] * wig) * area];
     const r = stepPreySpring(dt, a0, a1, c, this.v, offset, resistance, this.sys.world, {
-      mass: H.mass * physicsSize ** 3, grip: this.grip, radius, lift: c.kind === 'snail' ? radius : 0.02,
+      mass: H.mass * physicsSize ** 3, grip: this.grip, radius, lift: c.kind === 'snail' ? radius : c.kind === 'caddis' ? 0.02 * size : 0.02,
     });
     // 体の向き：体を起こし、暴れる向きへ少しずつ
     c.n[0] += (0 - c.n[0]) * 0.1; c.n[1] += (1 - c.n[1]) * 0.1; c.n[2] += (0 - c.n[2]) * 0.1;
