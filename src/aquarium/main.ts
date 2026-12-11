@@ -88,6 +88,8 @@ import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
 import { FIELD } from './AquaField';
 import { APARTMENT, planPoint } from './ApartmentPlan';
+import { addTotal, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
+import { lifePeriodText } from './AquaLifeRecordUi';
 import { attrOf, FIELD_STANDARD } from './AquaField';
 import { applyFieldLive, FieldEditor } from './AquaFieldEditor';
 import { FallErosion } from './AquaFall';
@@ -105,7 +107,7 @@ import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
 import { baseCreatureSize, CREATURE_SIZE, registerCreatureSizes } from './AquaCreatureSize';
 import { EnemySystem } from './AquaEnemy';
-import { LIMB_IDS, LIMB_LABEL, LIMB_TUNE } from './AquaLimbs';
+import { LIMB_IDS, LIMB_LABEL, LIMB_MUL, LIMB_TUNE } from './AquaLimbs';
 import { BREED_TUNE, bodySize, DEATH_LABEL, KIND_DESC, KIND_LABEL, KIND_TUNE, kindOf, Lineage, NPC_MODE_LABEL, NPC_TUNE, PAL_TUNE, PALETTES, type CrabBody, type CrabKind, type CrabRec, type DeathWhy } from './AquaLineage';
 import { Corpses, DEATH_TUNE, SandReturn } from './AquaDeath';
 import { LineagePanel, mixColor, type PanelRow } from './AquaLineageUi';
@@ -200,6 +202,8 @@ async function boot() {
   const settings = gameSettings();
 
   const devOn = devModeFromUrl();
+  // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
+  let lifeRecordingStop: string | null = null;
   const dev = new DevParams('aquarium', { enabled: devOn, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
@@ -566,6 +570,9 @@ async function boot() {
     },
     vibrate: (ms) => vibrate(ms),
     onPrey: () => onPrey(),
+    onCombat: (event, part) => {
+      if (enemy.testOn === null) recordCombat(activeLife(), event, part);
+    },
     onCrayChange: (important) => important ? saver.markImportant() : saver.markMoved(),
     pal: () => lineage.palOf(lineage.active),
   }, [
@@ -594,7 +601,40 @@ async function boot() {
     },
     lodFor: (size) => npcLodFor(size),
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
+    onMove: (id, mode, distance) => recordTravel(id, mode, distance),
+    time: () => playTime,
   }, MATE_XZ);
+  const recordingLife = () => !lifeRecordingStop && !creative?.mode && !lineage.active.test;
+  const stopLifeRecording = (reason: string) => {
+    if (lifeRecordingStop) return;
+    world.dig.measureStep(Infinity);
+    tanks.finishMeasures();
+    lifeRecordingStop = reason;
+  };
+  const activeLife = () => recordingLife() && death.t < 0 ? lineage.active.life : undefined;
+  function recordTravel(id: string, mode: TravelMode, distance: number) {
+    if (!recordingLife() || (id === lineage.activeId && death.t >= 0)) return;
+    const record = id === lineage.activeId ? lineage.active : lineage.rec(id);
+    if (!record || record.test) return;
+    addTotal(record.life.lifetime.distance, mode, distance);
+    addTotal(record.life.sinceMolt.distance, mode, distance);
+  }
+  crab.onLifeMove = (mode, distance) => recordTravel(lineage.activeId, mode, distance);
+  crab.onSandWork = (kind, volume) => eachPeriod(activeLife(), (p) => { p[kind] += volume; });
+  const lifeEnv = new LifeEnvironment((x, y, z) => {
+    const auxiliary = tanks.at(x, y, z);
+    const region = world.regionAt(x, y, z);
+    const tank = auxiliary?.placement.id ?? (
+      (region === 'tank' && y <= TANK.topY) || region === 'sump' || region === 'drain' || region === 'return' ? HOME_TANK : undefined
+    );
+    const spot = tracker.locate(x, y, z);
+    return {
+      light: lightBand(lighting.sample(x, y, z)),
+      water: tank && y < world.waterLevelAt(x, y, z) ? auxiliary?.placement.habitat ?? population.habitat : 'land',
+      room: world.stand.apartment.roomAt(x, y, z), tank, spot: spot?.id, parentSpot: spot?.parent,
+    };
+  });
+  const lifeTransport = new LifeTransport();
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く（起動の後に作る：lodJobs。それまでは元の形）
   function npcLodFor(size: number): TriMesh[] {
     if (!legacyLods) return [];
@@ -944,6 +984,7 @@ async function boot() {
   const goto = (name: string) => {
     const p = places[name];
     if (p) {
+      stopLifeRecording('テスト用の地点移動');
       setFocus(false);
       eat.reset();
       grab.release();
@@ -1228,7 +1269,7 @@ async function boot() {
     // 操作しているのがテスト用の個体なら、保存する操作対象は通常の個体（テスト用の個体は保存しない）
     if (L.playerBody) {
       const B = L.playerBody;
-      d.player = { ...d.player, x: B.x, y: B.y, z: B.z, heading: B.heading, sand: B.sand, tool: B.tool, nutrition: B.nutrition, growth: { ...B.growth, sheds: d.player.growth.sheds }, limbs: B.limbs };
+      d.player = { ...d.player, tank: tanks.idAt(B.x, B.y, B.z), x: B.x, y: B.y, z: B.z, heading: B.heading, sand: B.sand, tool: B.tool, nutrition: B.nutrition, growth: { ...B.growth, sheds: d.player.growth.sheds }, limbs: B.limbs };
     }
     d.lineage = { ...L.save, corpses: corpses.toSave(), sandBack: sandBack.toSave() };
     return d;
@@ -1342,6 +1383,9 @@ async function boot() {
       toast('足元の落ち着いた所で脱皮しよう');
       return;
     }
+    world.dig.measureStep(Infinity);
+    tanks.finishMeasures();
+    if (force) stopLifeRecording('脱皮の強制');
     setFocus(false);
     eat.reset();
     grab.release();
@@ -1384,6 +1428,10 @@ async function boot() {
       molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat, view.crabMiss);
       props.remove(molt.shed);
       molt.regen = enemy.regenerate(eat.nutrition.total);
+      const record = activeLife();
+      recordMolt(record);
+      lifeEnv.resample(crab);
+      for (const id of molt.regen) recordCombat(record, 'regenerated', id);
       view.setShedPose(molt.shed, snap.pose, 0);
       growth.soft = 1;
     }
@@ -1482,6 +1530,7 @@ async function boot() {
   };
   /** 選んだ個体の体の状態を、いつもの 1 匹ぶんの仕組みへ入れる */
   const applyBody = (b: CrabBody) => {
+    lifeTransport.update(undefined, null, null);
     crab.teleport(b.x, b.z, b.y + 0.02);
     crab.heading = b.heading;
     crab.sandHeld = b.sand;
@@ -1504,6 +1553,7 @@ async function boot() {
     }
     // 入力・把持・食事・集中モードを切り替える前の状態へ戻す（挟んでいた物はその場に落とす）。砂の量を測っている途中なら測り終える
     world.dig.measureStep(Infinity);
+    tanks.finishMeasures();
     setFocus(false);
     eat.reset();
     grab.release();
@@ -1571,13 +1621,16 @@ async function boot() {
   // 操作しているカニが死んだ：遺体を残して見せる（DEATH_TUNE.show 秒。その間は動かない・描かない）→ 生きている個体へ引き継いで一覧を開く。
   // 生きている個体がいなければ、卵があれば孵化させて子ガニへ、無ければ新しいカニ（第 1 世代・初期の体・別の体色）をスタート地点に。
   // 地形・物・探索の記録・ほかの個体の状態はそのまま。保存は演出の途中でも引き継いだ後の状態で書く（gather → finishDeath）
-  const death = { t: -1, id: '', name: '', why: 'eaten' as DeathWhy, info: { size: 1, lost: [] as string[], abilities: {} as Record<string, boolean> }, test: false };
+  const death = { t: -1, id: '', name: '', why: 'eaten' as DeathWhy, info: { size: 1, lost: [] as string[], abilities: {} as Record<string, boolean>, attributes: {} as Record<string, number> }, test: false, at: 0 };
   /** 操作しているカニを死なせる（why = 理由） */
   const killActive = (why: DeathWhy) => {
     if (death.t >= 0) return;
     const r = lineage.active;
     // 掘った・盛った砂の量を測っている途中なら測り終える（手持ちの砂を確定してから返す）
     world.dig.measureStep(Infinity);
+    tanks.finishMeasures();
+    const record = why === 'eaten' && enemy.testOn === null ? activeLife() : undefined;
+    if (record) recordCombat(record, 'preyedOn');
     // 脱皮の途中なら止める（抜け殻はその場に残す）
     if (molt.t >= 0) {
       molt.t = -1;
@@ -1606,8 +1659,13 @@ async function boot() {
     death.id = r.id;
     death.name = r.name;
     death.why = why;
-    death.test = r.test;
-    death.info = { size: growth.size, lost: [...limbs.lost], abilities: { ...ABILITY } };
+    death.test = !record;
+    death.at = playTime;
+    const { size, ...attributes } = GROWTH_MUL;
+    death.info = { size, lost: [...limbs.lost], abilities: { ...ABILITY }, attributes: {
+      ...attributes, speed: attributes.speed * LIMB_MUL.speed, step: attributes.step * LIMB_MUL.step,
+      climb: LIMB_MUL.climb, pull: LIMB_MUL.pull, canClimb: Number(LIMB_MUL.canClimb),
+    } };
     audio.bubble(undefined, 0.5);
     vibrate([120, 60, 200]);
     toast(why === 'eaten' ? `${r.name}は ザリガニに食べられてしまった…` : `${r.name}は 動かなくなった（テスト）`);
@@ -1635,7 +1693,7 @@ async function boot() {
     }
     const ok = lineage.succeed(next.id, (_r, b) => applyBody(b));
     if (!ok || !dead) return;
-    lineage.kill(deadId, death.why, playTime, death.info);
+    lineage.kill(deadId, death.why, death.at, death.info, death.test);
     if (!death.test && death.why !== 'debug') saver.markImportant();
     showCrabsBtn();
     if (how === 'new') {
@@ -2062,6 +2120,11 @@ async function boot() {
     rooted: (n) => `${n}は根が付いている（ちぎる・抜くと食べられる）`,
     nothing: () => 'ここには食べられる藻が無い（苔の付いた水中の岩・流木をつかむ）',
   };
+  const graze = (nutrition: number) => {
+    eat.nutrition.add('algae', nutrition);
+    // 既存のついばみは栄養だけを計算する。食べ物1個に対する割合は未計測。
+    recordFood(activeLife(), 'algae', 0, nutrition);
+  };
   const onEatEvents = () => {
     for (const e of eat.drainEvents()) {
       if (e.kind === 'start') {
@@ -2071,12 +2134,16 @@ async function boot() {
           view.tugFx('bubble', p[0], p[1], p[2], 2);
         }
       } else if (e.kind === 'bite') {
+        const record = activeLife();
+        recordFood(record, e.food.kind, e.amount, e.gain);
+        if (e.first && e.food.kind !== 'algae' && e.food.kind !== 'plant' && e.food.kind !== 'pellet' && e.food.kind !== 'crayfish') recordCombat(record, 'predation');
         audio.munch(FOOD_KIND[e.food.kind].sound, e.amount);
         eatFx(2 + Math.round(e.amount * 14), e.food.kind);
         if (Math.random() < 0.5) view.tugFx('bubble', mouthAt[0], mouthAt[1], mouthAt[2], 1);
         if (e.first && (e.food.kind === 'crayfish' || e.food.kind === 'shrimp' || e.food.kind === 'fish' || e.food.kind === 'worm')) saver.markImportant();
         else saver.markDirty();
       } else if (e.kind === 'finish') {
+        recordFood(activeLife(), e.food.kind, 0, 0, 1);
         audio.gulp();
         eatFx(5, e.food.kind);
         view.tugFx('bubble', mouthAt[0], mouthAt[1], mouthAt[2], 3);
@@ -2836,24 +2903,29 @@ async function boot() {
     },
     // （一時停止中に n 刻みだけ進める。最後の刻みだけ描く）
     step: (n) => {
+      stopLifeRecording('テストのコマ送り');
       debug.freeze = false;
       for (let i = 0; i < n; i++) tick(1 / 60, i === n - 1);
       debug.freeze = dbgPaused;
     },
     resetCrab: () => {
+      stopLifeRecording('テスト用の地点移動');
       crab.teleport(world.spawn.x, world.spawn.z);
       camera.placeBehind(crab);
     },
     resetProps: () => {
+      stopLifeRecording('テスト用の物体リセット');
       for (const G of [grab, grabL]) if (G.holding) G.consume();
       const gen = new Set(dbgTools?.spawned.map((s) => s.prop));
       for (const pr of props.props) if (!pr.fixed && pr.kind !== 'weed' && !gen.has(pr)) props.reset(pr);
       saver.markDirty();
     },
     stopSave: (why) => {
+      stopLifeRecording(why);
       dbgSaveStop = why;
       saver.suspended = true;
     },
+    stopLifeRecording,
     saveStopped: () => dbgSaveStop,
     reloadNoSave: () => {
       saver.suspended = true;
@@ -2865,8 +2937,8 @@ async function boot() {
   // （通常のセーブデータを変えない。戻すには「保存せずに読み込み直す」）
   let growthInfo: HTMLElement | null = null;
   const growthTest = (fn: () => void) => () => {
-    fn();
     dbgCtx.stopSave('成長のテスト操作');
+    fn();
   };
   const setMolts = (n: number) => {
     growth.molts = clamp(Math.round(n), 0, MOLT_AT.length);
@@ -2931,8 +3003,8 @@ async function boot() {
   // 開発用設定ボードの「外敵」の欄：ザリガニの出す / 消す・住処へ戻す・近くへ移す・空腹、部位の欠損 / 再生のテスト、状態の表示
   let enemyInfo: HTMLElement | null = null;
   const enemyTest = (fn: () => void) => () => {
-    fn();
     dbgCtx.stopSave('外敵・部位欠損のテスト操作');
+    fn();
   };
   const mountEnemyTab = (el: HTMLElement) => {
     el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます。調整値は「調整」の「外敵：…」「部位欠損と再生」、図は「デバッグ表示」の「外敵（ザリガニ）…」。一時停止・コマ送りは「テスト」の欄。</p><pre class="db-growth"></pre><div class="db-bar db-ebtns"></div><div class="db-bar db-lbtns"></div>`;
@@ -2974,8 +3046,8 @@ async function boot() {
   // 開発用設定ボードの「設備」の欄：電源の入 / 切・袋を戻す・確かめる場所へ移す・脱皮の回数（テストの操作は自動保存を止める）
   let equipInfo: HTMLElement | null = null;
   const equipTest = (fn: () => void) => () => {
-    fn();
     dbgCtx.stopSave('設備のテスト操作');
+    fn();
   };
   const lightActions = [
     { label: '水槽照明の電源タップ', isOn: () => equip.lightOn, toggle: equipTest(() => equip.setPower('light', !equip.lightOn)) },
@@ -3060,9 +3132,12 @@ async function boot() {
   // テスト用の個体は保存しない（自動保存は続ける）。それ以外のテスト操作（強制・段階・能力・削除）は自動保存を止める
   let lineageInfo: HTMLElement | null = null;
   let lineageSel: HTMLSelectElement | null = null;
+  let lifeSel: HTMLSelectElement | null = null;
+  let lifeRecordInfo: HTMLElement | null = null;
+  let lifeOptions = '';
   const lineageTest = (fn: () => void) => () => {
-    fn();
     dbgCtx.stopSave('繁殖・個体のテスト操作');
+    fn();
   };
   const fillLineageSel = () => {
     if (!lineageSel) return;
@@ -3078,8 +3153,14 @@ async function boot() {
   };
   const selRec = () => (lineageSel ? lineage.rec(lineageSel.value) : undefined);
   const mountLineageTab = (el: HTMLElement) => {
-    el.innerHTML = `<p class="db-note">テスト用の個体は保存しません（自動保存は続けます）。強制・段階・能力・削除の操作は自動保存を止めます（元に戻すには「保存せずに読み込み直す」）。調整値は「調整」の「繁殖・個体」。</p><div class="db-bar db-lsel"></div><div class="db-bar db-lbtns1"></div><div class="db-bar db-lbtns2"></div><div class="db-bar db-lbtns3"></div><pre class="db-growth"></pre>`;
-    lineageInfo = el.querySelector('.db-growth');
+    el.innerHTML = `<div role="region" aria-label="生活記録">
+      <div class="db-bar"><label>生活記録の個体 <select class="db-life-sel"></select></label></div>
+      <pre class="db-growth db-life"></pre></div>
+      <p class="db-note">テスト用の個体は保存しません（自動保存は続けます）。強制・段階・能力・削除の操作は自動保存を止めます（元に戻すには「保存せずに読み込み直す」）。調整値は「調整」の「繁殖・個体」。</p><div class="db-bar db-lsel"></div><div class="db-bar db-lbtns1"></div><div class="db-bar db-lbtns2"></div><div class="db-bar db-lbtns3"></div><pre class="db-growth db-lineage"></pre>`;
+    lifeSel = el.querySelector('.db-life-sel');
+    lifeRecordInfo = el.querySelector('.db-life');
+    lifeOptions = '';
+    lineageInfo = el.querySelector('.db-lineage');
     const bar1 = el.querySelector('.db-lbtns1')!, bar2 = el.querySelector('.db-lbtns2')!, bar3 = el.querySelector('.db-lbtns3')!, sb = el.querySelector('.db-lsel')!;
     lineageSel = document.createElement('select');
     sb.appendChild(lineageSel);
@@ -3120,14 +3201,17 @@ async function boot() {
     };
     btn(bar1, 'テスト用の子ガニ（通常型）', () => {
       if (lineage.full) return toast('上限です');
+      stopLifeRecording('テスト用の個体の生成');
       lineage.addTest(...front(), { ...ABILITY, sandBridge: false });
     });
     btn(bar1, 'テスト用の子ガニ（砂固化型）', () => {
       if (lineage.full) return toast('上限です');
+      stopLifeRecording('テスト用の個体の生成');
       lineage.addTest(...front(), { ...ABILITY, sandBridge: true });
     });
     btn(bar1, 'テスト用の成体（砂固化型）', () => {
       if (lineage.full) return toast('上限です');
+      stopLifeRecording('テスト用の個体の生成');
       lineage.addTest(...front(), { ...ABILITY, sandBridge: true }, 0);
     });
     btn(bar1, '幼体の段階 −1（成長）', lineageTest(() => {
@@ -3187,6 +3271,39 @@ async function boot() {
   };
   const lineageTabTick = () => {
     if (!lineageInfo) return;
+    if (lifeSel && lifeRecordInfo) {
+      const records = [...lineage.recs, ...lineage.dead].filter(r => !r.test);
+      const key = JSON.stringify([lineage.activeId, ...records.map(r => [r.id, r.name, 'died' in r])]);
+      if (key !== lifeOptions) {
+        const previous = lifeSel.value || lineage.activeId;
+        lifeSel.replaceChildren(...records.map(r => new Option(
+          `${r.name}（${r.id}・${'died' in r ? '死亡' : r.id === lineage.activeId ? '操作中' : '生存'}）`, r.id)));
+        if (records.some(r => r.id === previous)) lifeSel.value = previous;
+        lifeOptions = key;
+      }
+      const r = records.find(r => r.id === lifeSel!.value);
+      if (r) {
+        const { legacy, lifetime, sinceMolt, parentIds, molts } = r.life;
+        const tankName = (id: string) => id === HOME_TANK ? 'メイン水槽' : tanks.instances.get(id)?.placement.label ?? id;
+        const spotName = (id: string) => tracker.spots.find(s => s.id === id)?.name ?? id;
+        const born = legacy && !r.born && r.id !== 'c1' ? '不明' : `プレイ開始から ${r.born.toFixed(1)} 秒`;
+        const detail = [
+          `第 ${r.gen} 世代・誕生 ${born}・親ID ${parentIds.join('、') || '—'}`,
+          `生存時間 ${((legacy?.seconds ?? 0) + lifetime.seconds).toFixed(1)} 秒${legacy && legacy.seconds === undefined ? '（記録分）' : ''} / 脱皮 ${molts} 回${legacy ? '（保存済みの回数を含む確認分）' : ''}`,
+          ...('died' in r ? [
+            `死亡 ${DEATH_LABEL[r.why]} / プレイ開始から ${r.died.toFixed(1)} 秒 / 体格 ${r.size.toFixed(2)} 倍 / 欠損 ${lostText(r.lost)}`,
+            `死亡時の能力 ${Object.entries(r.abilities).map(([k, v]) => `${k} ${v ? '入' : '切'}`).join(' / ') || '—'}`,
+            ...(r.attributes ? [`死亡時の数値 ${Object.entries(r.attributes).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(' / ')}`] : []),
+          ] : []),
+          ...(legacy ? ['旧版の保存済み情報を含みます。滞在割合・摂取量・前回の脱皮からの内訳は観測分です。'] : []),
+          ...(legacy?.nutrition !== undefined ? [`移行時の栄養残高 ${legacy.nutrition.toFixed(1)}`] : []),
+          ...(lifeRecordingStop ? [`記録停止中（${lifeRecordingStop}）。再開するときはページを開き直してください。`] : []),
+          '', '生涯', lifePeriodText(lifetime, tankName, spotName),
+          '', '前回の脱皮から', lifePeriodText(sinceMolt, tankName, spotName),
+        ].join('\n');
+        if (detail !== lifeRecordInfo.textContent) lifeRecordInfo.textContent = detail;
+      } else lifeRecordInfo.textContent = '通常プレイの記録がありません';
+    }
     if (lineageSel && lineageSel.options.length !== lineage.recs.length) fillLineageSel();
     const b = breedInfo(), m = lineage.mate;
     const lines = lineage.recs.map((r) => {
@@ -3570,9 +3687,9 @@ async function boot() {
       syncFeed();
       // 両方のハサミが無い：掘るボタンを押している間、口で底・岩の表面の餌をついばむ（少しずつ栄養。詰まない）
       // 幼体：立ち止まっている間、底・岩の表面の小さな餌をついばむ（小さな体でも育てる。成体の段階には効かない量）
-      if (growth.juv > 0 && crab.grounded && crab.speed < 0.05 && crab.region === 'tank' && molt.t < 0 && eat.phase === 'idle' && dt > 0) eat.nutrition.add('algae', JUV_TUNE.graze * dt);
+      if (growth.juv > 0 && crab.grounded && crab.speed < 0.05 && crab.region === 'tank' && molt.t < 0 && eat.phase === 'idle' && dt > 0) graze(JUV_TUNE.graze * dt);
       if (enemy.clawless && (digNow || eatNow) && crab.grounded && crab.region === 'tank' && molt.t < 0 && dt > 0) {
-        eat.nutrition.add('algae', LIMB_TUNE.grazeRate * dt);
+        graze(LIMB_TUNE.grazeRate * dt);
         rig.feed.mouth = 0.5 + 0.5 * Math.sin(time * 9);
         rig.feed.palp = 1;
       }
@@ -3752,6 +3869,7 @@ async function boot() {
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
+      lifeTransport.update(activeLife(), grab.holding, grabL.holding);
       enemy.stepCrayBody(dt);
       // 抜けた・ちぎれた水草のかけらを、その鋏に挟ませる
       plantGrabR.flush();
@@ -3887,13 +4005,25 @@ async function boot() {
       fresh.update(dt, { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, tips: [rig.pinch, rig.pinchL] });
       onFreshEvents();
       stirSources(dt);
-      tracker.update(dt, crab.x, crab.y + crab.radius, crab.z);
+      if (dt > 0 && recordingLife()) {
+        for (const r of lineage.recs) {
+          if (r.test) continue;
+          const controller = r.id === lineage.activeId ? (death.t < 0 ? crab : undefined) : lineage.npcs.get(r.id)?.ctrl;
+          if (controller) lifeEnv.observe(r.life, controller, playTime, dt);
+        }
+        saver.markMoved();
+      }
+      if (activeLife()) tracker.update(dt, crab.x, crab.y + crab.radius, crab.z);
       // 探索目標：滝の頂上に着いた
       if (!flags[FLAG_SUMMIT] && tracker.visited.has('overlook')) {
         flags[FLAG_SUMMIT] = true;
         saver.markImportant();
       }
       for (const e of tracker.drainEvents()) {
+        eachPeriod(activeLife(), (p) => {
+          recordVisit(p, 'spots', e.spot.id);
+          recordVisit(p, 'spots', e.spot.parent);
+        });
         showBanner(e.spot, e.first, e.parentFirst);
         if (e.first) saver.markImportant();
       }
@@ -4163,6 +4293,7 @@ async function boot() {
   // 自動検証（アプリ版：環境変数 AQUA_SELFTEST、ブラウザ版：?selftest=）。gpu = 起動の 4 秒後にその場で 2.5 秒掘って保存し、
   // 状態を記録する（CI が外から GPU 処理を止め、復旧の後も穴・手持ちの砂が残るかを記録で確かめる）
   if (selftest.mode === 'gpu') {
+    stopLifeRecording('GPUの自動テスト');
     setTimeout(() => {
       debug.dig = true;
       debug.digAim = { x: 0, y: -0.55 };

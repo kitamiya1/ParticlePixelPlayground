@@ -32,6 +32,7 @@ import { limbMask } from './AquaEnemy';
 import { footIndex, LEG_IDS, LIMB_IDS, type LimbId, type LimbSave } from './AquaLimbs';
 import type { NutritionSave } from './AquaSave';
 import type { CorpseSave } from './AquaDeath';
+import { newLifeRecord, type CrabLifeRecord, type TravelMode } from './AquaLifeRecord';
 
 /**
  * 繁殖の調整（開発用設定ボード「繁殖・個体」）
@@ -100,6 +101,7 @@ export interface CrabRec {
   gen: number;
   /** 生まれた時刻（遊んだ時間の秒） */
   born: number;
+  life: CrabLifeRecord;
   /** 前に繁殖したときの栄養の合計・次に繁殖できるまでの残り（秒） */
   breedFrom: number;
   breedCd: number;
@@ -111,8 +113,8 @@ export interface CrabRec {
   body: CrabBody | null;
 }
 
-export type DeathWhy = 'eaten' | 'debug';
-export const DEATH_LABEL: Record<DeathWhy, string> = { eaten: 'ザリガニに食べられた', debug: 'テストで死亡' };
+export type DeathWhy = 'eaten' | 'debug' | 'unknown';
+export const DEATH_LABEL: Record<DeathWhy, string> = { eaten: 'ザリガニに食べられた', debug: 'テストで死亡', unknown: '原因不明' };
 
 /** 死んだ個体の記録（履歴：親子・世代・死んだ時刻と理由・そのときの大きさ・欠損・能力） */
 export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
@@ -121,6 +123,7 @@ export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
   size: number;
   lost: string[];
   abilities: Record<string, boolean>;
+  attributes?: Record<string, number>;
   test?: boolean;
 }
 
@@ -192,6 +195,8 @@ export interface LineageDeps {
   lodFor?: (size: number) => TriMesh[];
   /** 外敵（ザリガニ）の位置（いなければ null） */
   foe: () => { x: number; z: number } | null;
+  onMove: (id: string, mode: TravelMode, distance: number) => void;
+  time: () => number;
 }
 
 /** 操作していない個体（地形の移動・脚の IK・描画） */
@@ -444,7 +449,7 @@ export class Lineage {
   initFirst(breedFrom = 0) {
     this.recs.length = 0;
     this.dead.length = 0;
-    this.recs.push({ id: 'c1', name: 'はじまりのカニ', parent: null, gen: 1, born: 0, breedFrom, breedCd: 0, test: false, body: null });
+    this.recs.push({ id: 'c1', name: 'はじまりのカニ', parent: null, gen: 1, born: 0, life: newLifeRecord(), breedFrom, breedCd: 0, test: false, body: null });
     this.activeId = 'c1';
     this.next = 2;
   }
@@ -479,16 +484,15 @@ export class Lineage {
    * 個体の死亡：記録を死亡の一覧へ移す（操作していない個体なら NPC を消す）。操作している個体は、呼ぶ側が先に succeed で
    * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力
    */
-  kill(id: string, why: DeathWhy, at: number, info: { size: number; lost: readonly string[]; abilities: Record<string, boolean> }): DeadRec | null {
+  kill(id: string, why: DeathWhy, at: number, info: { size: number; lost: readonly string[]; abilities: Record<string, boolean>; attributes?: Record<string, number> }, testDeath = false): DeadRec | null {
     const r = this.rec(id);
     if (!r || r.id === this.activeId) return null;
     this.despawn(id);
     this.recs.splice(this.recs.indexOf(r), 1);
     const { body: _b, test, ...meta } = r;
-    const d: DeadRec = { ...meta, died: at, why, size: info.size, lost: [...info.lost], abilities: { ...info.abilities }, ...(test ? { test } : {}) };
+    const d: DeadRec = { ...meta, died: at, why, size: info.size, lost: [...info.lost], abilities: { ...info.abilities },
+      ...(info.attributes ? { attributes: { ...info.attributes } } : {}), ...(test || testDeath || why === 'debug' ? { test: true } : {}) };
     this.dead.push(d);
-    // （履歴は 40 匹まで。古い順に捨てる）
-    while (this.dead.length > 40) this.dead.shift();
     return d;
   }
 
@@ -511,7 +515,7 @@ export class Lineage {
   /** 新しい個体（全部の個体が死んだ後）：第 1 世代・初期の体・別の体色。操作していない個体として作る（呼ぶ側が succeed する） */
   addFounder(x: number, y: number, z: number, heading: number, at: number): CrabRec {
     const rec: CrabRec = {
-      id: this.newId(), name: this.newName(), parent: null, gen: 1, born: at, breedFrom: 0, breedCd: 0, test: false, colors: this.pickColors(),
+      id: this.newId(), name: this.newName(), parent: null, gen: 1, born: at, life: newLifeRecord(), breedFrom: 0, breedCd: 0, test: false, colors: this.pickColors(),
       body: {
         x, y, z, heading, sand: 0, tool: 'dig', nutrition: { total: 0, byKind: {}, eaten: {} },
         growth: { molts: 0, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
@@ -554,7 +558,9 @@ export class Lineage {
   spawn(rec: CrabRec) {
     this.npcs.get(rec.id)?.dispose();
     if (!rec.body) return;
-    this.npcs.set(rec.id, new NpcCrab(this.d, rec.body, rec.id, this.colorOf(rec.body.growth.abilities), 1, this.palOf(rec)));
+    const npc = new NpcCrab(this.d, rec.body, rec.id, this.colorOf(rec.body.growth.abilities), 1, this.palOf(rec));
+    if (!rec.test) npc.ctrl.onLifeMove = (mode, distance) => this.d.onMove(rec.id, mode, distance);
+    this.npcs.set(rec.id, npc);
   }
 
   despawn(id: string) {
@@ -630,7 +636,7 @@ export class Lineage {
     const a = m.ctrl.heading + Math.PI * 0.7;
     const x = m.x + Math.sin(a) * (m.radius + 0.2), z = m.z + Math.cos(a) * (m.radius + 0.2);
     const rec: CrabRec = {
-      id: this.newId(), name: this.newName(), parent: e.parent, gen: (parent?.gen ?? 1) + 1, born: 0, breedFrom: 0, breedCd: 0, test: e.test,
+      id: this.newId(), name: this.newName(), parent: e.parent, gen: (parent?.gen ?? 1) + 1, born: this.d.time(), life: newLifeRecord(e.parent), breedFrom: 0, breedCd: 0, test: e.test,
       ...(parent?.colors ? { colors: [...parent.colors] as CrabColors } : {}),
       body: {
         x, y: this.d.world.contactSurfaceBelow(x, m.y + 0.5, z) + 0.02, z, heading: a, sand: 0, tool: 'dig',
@@ -649,7 +655,7 @@ export class Lineage {
   /** テスト用の子ガニ（保存しない）を (x, z) に作る */
   addTest(x: number, y: number, z: number, abilities: Record<string, boolean>, juv = Math.round(JUV_TUNE.stages)): CrabRec {
     const rec: CrabRec = {
-      id: this.newId(), name: `テスト ${this.recs.filter((r) => r.test).length + 1}`, parent: this.activeId, gen: this.active.gen + 1, born: 0, breedFrom: 0, breedCd: 0, test: true,
+      id: this.newId(), name: `テスト ${this.recs.filter((r) => r.test).length + 1}`, parent: this.activeId, gen: this.active.gen + 1, born: this.d.time(), life: newLifeRecord(this.activeId), breedFrom: 0, breedCd: 0, test: true,
       body: { x, y, z, heading: 0, sand: 0, tool: 'dig', nutrition: { total: 0, byKind: {}, eaten: {} }, growth: { molts: 0, soft: 0, abilities: { ...abilities }, sheds: [], juv }, limbs: { lost: [], regenFrom: 0 } },
     };
     this.recs.push(rec);
@@ -738,11 +744,12 @@ export class Lineage {
         active: active.id,
         next: this.next,
         crabs: this.recs.filter((r) => !r.test).map((r) => {
-          const { body, test: _t, ...meta } = r;
+          const { body, test: _t, ...fields } = r;
+          const meta = { ...fields, life: structuredClone(fields.life) };
           return r === active ? meta : { ...meta, ...(body ? { body: { ...body, growth: { ...body.growth, sheds: [] } } } : {}) };
         }),
         mate: m ? { x: m.x, y: m.y, z: m.z, heading: m.ctrl.heading, egg: this.egg && !this.egg.test ? { t: this.egg.t, parent: this.egg.parent, abilities: { ...this.egg.abilities } } : null } : null,
-        dead: this.dead.filter((r) => !r.test).map(({ test: _t, ...r }) => ({ ...r, lost: [...r.lost], abilities: { ...r.abilities } })),
+        dead: this.dead.filter((r) => !r.test).map(({ test: _t, ...r }) => structuredClone(r)),
       },
     };
   }

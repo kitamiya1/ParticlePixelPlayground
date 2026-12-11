@@ -1,5 +1,5 @@
 import { applyLayoutTo, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
-import { apartmentPlan, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
+import { apartmentPlan, apartmentRoomLocator, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
 import { apartmentLightingFixtures } from './ApartmentLightingPlan';
 import { HOUSE_TO_MAIN, HOUSE_FROM_MAIN, housePoint, sdBox } from './aquaConst';
 import type { Box } from './AquariumStand';
@@ -106,6 +106,7 @@ function blocked(n: Branch<{ box: Box }>, s: Segment): boolean {
 
 export class ApartmentField {
   readonly shapes: Shape[];
+  private readonly locateRoom: ReturnType<typeof apartmentRoomLocator>;
   private readonly root: Branch<Shape>;
   private readonly climbRoot: Branch<Shape>;
   private readonly lightObstacles: Branch<{ box: Box }>;
@@ -118,6 +119,7 @@ export class ApartmentField {
       return out;
     };
     const plan = apartmentPlan();
+    this.locateRoom = apartmentRoomLocator(plan);
     this.shapes = [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
     applyLayoutTo(this.shapes, s => s.id, (s, id) => registerField({
       id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static',
@@ -143,6 +145,10 @@ export class ApartmentField {
   }
   distance(x: number, y: number, z: number, limit: number) {
     return nearest(this.root, x, y, z, limit);
+  }
+
+  roomAt(x: number, y: number, z: number) {
+    return this.locateRoom(...mapPoint(HOUSE_FROM_MAIN, x, y, z));
   }
 
   climbDistance(x: number, y: number, z: number) {

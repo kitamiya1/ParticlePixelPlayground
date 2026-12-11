@@ -90,6 +90,7 @@ export interface DebugCtx {
   resetProps: () => void;
   /** 自動保存を止める（理由）・止めているか・保存せずに読み込み直す */
   stopSave: (why: string) => void;
+  stopLifeRecording: (why: string) => void;
   saveStopped: () => string | null;
   reloadNoSave: () => void;
   toast: (msg: string) => void;
@@ -364,6 +365,7 @@ export class DebugTools {
       this.spawned.push(s);
       made++;
     }
+    if (made) C.stopLifeRecording('テスト用の生き物・物体の生成');
     this.syncProps();
     this.log.event(this.time(), `spawn ${def.id} ×${made} size ${size}`);
     this.render();

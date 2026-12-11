@@ -59,14 +59,14 @@ export class TankPopulation {
 
   get preySlots() { return this.stock.preySlots; }
   get distance() { return this.stock.distance; }
+  get habitat(): Habitat { return HABITATS[this.environment.env] ?? this.stock.habitat; }
 
   count(id: SpeciesId): number {
     return id === 'fish' || id === 'shrimp' ? this.preySlots[id].length : this.stock.counts[id] ?? 0;
   }
 
   allows(id: SpeciesId): boolean {
-    const habitat = HABITATS[this.environment.env] ?? this.stock.habitat;
-    return this.count(id) > 0 && (SPECIES[id].habitat as readonly Habitat[]).includes(habitat);
+    return this.count(id) > 0 && (SPECIES[id].habitat as readonly Habitat[]).includes(this.habitat);
   }
 }
 

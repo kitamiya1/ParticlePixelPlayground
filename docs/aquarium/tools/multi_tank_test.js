@@ -1,6 +1,6 @@
 // 比較用のブラウザプロファイルで Vite の aquarium.html?dev=1 を開いて実行。
 export async function testTankPhysics(a = window.__aqua) {
-  const { validateSave, encodeSaveFile, decodeSaveFile } = await import('/src/aquarium/AquaSave.ts');
+  const { validateSave, encodeSaveFile, decodeSaveFile, SAVE_VERSION } = await import('/src/aquarium/AquaSave.ts');
   const check = (value, message) => { if (!value) throw Error(message); };
   const { crab: c, tanks, world, view } = a;
   const t = tanks.comparison;
@@ -57,7 +57,7 @@ export async function testTankPhysics(a = window.__aqua) {
   const portable = validateSave(decodeSaveFile(encodeSaveFile(saved)), a.save.ctx);
   check(portable.ok, portable.error);
   const old = validateSave({ ...saved, version: 14, player: { ...saved.player, tank: 'home' }, tanks: { home: saved.tanks.home } }, a.save.ctx);
-  check(old.ok && old.data.version === 15, '版14からの移行');
+  check(old.ok && old.data.version === SAVE_VERSION, '版14からの移行');
   check(await a.save.saver.flush(), 'ブラウザに保存');
   return { home: original / 8, comparison: saved.tanks.comparison.dig.prims.length / 8,
     residents: saved.tanks.comparison.residents.length, nearWork, distant, saveVersion: saved.version };

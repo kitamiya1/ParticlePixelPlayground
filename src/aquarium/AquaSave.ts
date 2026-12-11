@@ -29,6 +29,8 @@ import { FROG_STATES, type FrogSave } from './AquaFrog';
 import { NEWT_STATES, type NewtSave } from './AquaNewt';
 import { BOTTOM_STATES, type BottomSave } from './AquaBottomFish';
 import { CRAY_BONE_COUNT } from './crayfishModel';
+import { FOOD_KINDS } from './AquaEat';
+import { COMBAT_EVENTS, LIGHT_BANDS, MAX_VISITS, newLifeRecord, TRAVEL_MODES, WATER_BANDS, type CrabLifeRecord, type LifePeriod } from './AquaLifeRecord';
 
 export const SAVE_FORMAT = 'ppp-aquarium-save';
 /**
@@ -51,7 +53,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 12：ザリガニの欠損・脱皮・死亡・再出現と、残った部位・殻・遺体を tanks[id].crayfish に追加。
 // 版 14：自然配置の底魚の位置・向き・行動を引き継ぐ。
 // 版 15：水槽 ID ごとの地形・底床・生き物と、別水槽の可動物のローカル座標。
-export const SAVE_VERSION = 15;
+// 版 16：生存・死亡個体に、個体 ID ごとの生活記録を追加する。
+export const SAVE_VERSION = 16;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -350,6 +353,7 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 12) d = { ...d, version: 13 };
   if (d.version === 13) d = { ...d, version: 14 };
   if (d.version === 14) d = { ...d, version: 15 };
+  if (d.version === 15) d = { ...d, version: 16 };
   return d;
 }
 
@@ -459,21 +463,94 @@ function readColors(v: unknown): { colors?: [number, number, number] } {
   return { colors: [v[0], v[1], v[2]] };
 }
 
-const DEATH_WHYS: DeathWhy[] = ['eaten', 'debug'];
+const DEATH_WHYS: DeathWhy[] = ['eaten', 'debug', 'unknown'];
 
-/** 死んだ個体の記録（40 匹まで。形の違う記録は捨てる） */
+function lifeNumber(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(1e12, Math.max(0, v)) : 0;
+}
+
+function lifeTotals<K extends string>(v: unknown, keys: readonly K[]): Partial<Record<K, number>> {
+  const totals: Partial<Record<K, number>> = {};
+  if (isObj(v)) for (const key of keys) {
+    const value = lifeNumber(v[key]);
+    if (value > 0) totals[key] = value;
+  }
+  return totals;
+}
+
+function lifeIds(v: unknown, limit: number, length: number): string[] {
+  return Array.isArray(v) ? [...new Set(v.slice(0, limit).filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= length))] : [];
+}
+
+function readLifePeriod(v: Record<string, unknown>): LifePeriod {
+  const food: LifePeriod['food'] = {};
+  const parts: LifePeriod['parts'] = {};
+  if (isObj(v.food)) for (const kind of FOOD_KINDS) {
+    const f = v.food[kind];
+    if (isObj(f)) food[kind] = { amount: lifeNumber(f.amount), nutrition: lifeNumber(f.nutrition), finished: Math.floor(lifeNumber(f.finished)) };
+  }
+  if (isObj(v.parts)) for (const kind of ['injured', 'lost', 'autotomy', 'regenerated', 'enemyLost'] as const) {
+    const totals = lifeTotals(v.parts[kind], LIMB_IDS);
+    if (Object.keys(totals).length) parts[kind] = totals;
+  }
+  return {
+    seconds: lifeNumber(v.seconds), food, light: lifeTotals(v.light, LIGHT_BANDS), water: lifeTotals(v.water, WATER_BANDS),
+    distance: lifeTotals(v.distance, TRAVEL_MODES), dug: lifeNumber(v.dug), filled: lifeNumber(v.filled),
+    carried: Math.floor(lifeNumber(v.carried)), carryDistance: lifeNumber(v.carryDistance), maxCarryKg: lifeNumber(v.maxCarryKg),
+    rooms: lifeIds(v.rooms, MAX_VISITS, 96), tanks: lifeIds(v.tanks, MAX_VISITS, 96), spots: lifeIds(v.spots, MAX_VISITS, 96),
+    combat: lifeTotals(v.combat, COMBAT_EVENTS), parts,
+  };
+}
+
+function readLife(v: unknown, crab: { id: string; parent: string | null; born: number }, at: number, nutrition?: NutritionSave, growth?: GrowthSave): CrabLifeRecord {
+  if (isObj(v) && isObj(v.lifetime) && isObj(v.sinceMolt)) {
+    return {
+      parentIds: Array.isArray(v.parentIds) ? lifeIds(v.parentIds, 2, 16).filter(id => id !== crab.id) : newLifeRecord(crab.parent).parentIds,
+      molts: Math.floor(lifeNumber(v.molts)), lifetime: readLifePeriod(v.lifetime), sinceMolt: readLifePeriod(v.sinceMolt),
+      ...(isObj(v.legacy) ? { legacy: {
+        ...(typeof v.legacy.seconds === 'number' ? { seconds: lifeNumber(v.legacy.seconds) } : {}),
+        ...(typeof v.legacy.nutrition === 'number' ? { nutrition: lifeNumber(v.legacy.nutrition) } : {}),
+      } } : {}),
+    };
+  }
+  const record = newLifeRecord(crab.parent);
+  record.molts = growth?.molts ?? 0;
+  record.legacy = {};
+  // 旧版では孵化時刻を0で保存していたため、初代以外の0は誕生時刻が分からない。
+  if ((crab.id === 'c1' || crab.born > 0) && at >= crab.born) record.legacy.seconds = at - crab.born;
+  if (nutrition) {
+    record.legacy.nutrition = nutrition.total;
+    for (const kind of FOOD_KINDS) {
+      const points = nutrition.byKind[kind] ?? 0, finished = nutrition.eaten[kind] ?? 0;
+      if (points || finished) record.lifetime.food[kind] = { amount: 0, nutrition: points, finished };
+    }
+  }
+  return record;
+}
+
+/** 死んだ個体を世代をまたいで保持する。重複IDと不正な項目は除く。 */
 function readDead(v: unknown): NonNullable<LineageSave['dead']> {
   if (!Array.isArray(v)) return [];
   const out: NonNullable<LineageSave['dead']> = [];
-  for (const c of v.slice(-40)) {
-    if (!isObj(c) || typeof c.id !== 'string' || c.id.length > 16 || out.some((q) => q.id === c.id)) continue;
+  const seen = new Set<string>();
+  for (const c of v) {
+    if (!isObj(c) || typeof c.id !== 'string' || !c.id || c.id.length > 16 || seen.has(c.id) || c.why === 'debug') continue;
+    seen.add(c.id);
     const n = (x: unknown, lo: number, hi: number, def: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : def);
     const abilities: Record<string, boolean> = {};
     if (isObj(c.abilities)) for (const [k, b] of Object.entries(c.abilities).slice(0, 16)) if (typeof b === 'boolean' && k.length <= 32) abilities[k] = b;
+    const meta = { id: c.id, parent: typeof c.parent === 'string' ? c.parent.slice(0, 16) : null, born: n(c.born, 0, 1e9, 0) };
+    const died = n(c.died, 0, 1e9, 0);
+    const attributes: Record<string, number> = {};
+    if (isObj(c.attributes)) for (const key of ['speed', 'grip', 'dig', 'step', 'sandCap', 'soft', 'squeeze', 'climb', 'pull', 'canClimb']) {
+      const value = c.attributes[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) attributes[key] = lifeNumber(value);
+    }
     out.push({
-      id: c.id, name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id, parent: typeof c.parent === 'string' ? c.parent.slice(0, 16) : null,
-      gen: Math.round(n(c.gen, 1, 1000, 1)), born: n(c.born, 0, 1e9, 0), breedFrom: n(c.breedFrom, 0, 1e9, 0), breedCd: 0,
-      died: n(c.died, 0, 1e9, 0), why: DEATH_WHYS.includes(c.why as DeathWhy) ? (c.why as DeathWhy) : 'eaten', size: n(c.size, 0.1, 10, 1),
+      ...meta, name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id,
+      gen: Math.round(n(c.gen, 1, 1000, 1)), breedFrom: n(c.breedFrom, 0, 1e9, 0), breedCd: 0,
+      died, life: readLife(c.life, meta, died), why: DEATH_WHYS.includes(c.why as DeathWhy) ? (c.why as DeathWhy) : 'unknown', size: n(c.size, 0.1, 10, 1),
+      ...(isObj(c.attributes) ? { attributes } : {}),
       lost: Array.isArray(c.lost) ? c.lost.filter((x): x is string => typeof x === 'string' && x.length <= 8).slice(0, 10) : [], abilities, ...readColors(c.colors),
     });
   }
@@ -501,7 +578,7 @@ function readCorpses(v: unknown, ctx: SaveContext): CorpseSave[] {
 }
 
 /** 繁殖・複数の個体の検証（id は 16 文字まで・重複は拒否・20 匹まで。操作している個体が一覧に無ければ拒否） */
-function readLineage(v: unknown, ctx: SaveContext): LineageSave {
+function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: NutritionSave, growth: GrowthSave): LineageSave {
   if (!isObj(v) || !Array.isArray(v.crabs)) fail('個体の一覧の形が違います');
   if (v.crabs.length < 1 || v.crabs.length > 20) fail('個体の数が範囲外です');
   const active = str(v.active, 'lineage.active');
@@ -514,10 +591,13 @@ function readLineage(v: unknown, ctx: SaveContext): LineageSave {
     const name = typeof c.name === 'string' ? c.name.slice(0, 24) : id;
     const parent = c.parent === null || c.parent === undefined ? null : str(c.parent, 'crab.parent');
     const gen = num(c.gen, 'crab.gen', 1, 1000);
+    const born = num(c.born ?? 0, 'crab.born', 0, 1e9);
+    const body = id !== active ? readBody(c.body, ctx) : undefined;
     crabs.push({
-      id, name, parent, gen: Math.round(gen), born: num(c.born ?? 0, 'crab.born', 0, 1e9), breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
+      id, name, parent, gen: Math.round(gen), born, breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
+      life: readLife(c.life, { id, parent, born }, playTime, id === active ? nutrition : body?.nutrition, id === active ? growth : body?.growth),
       ...readColors(c.colors),
-      ...(id !== active ? { body: readBody(c.body, ctx) } : {}),
+      ...(body ? { body } : {}),
     });
   }
   if (!crabs.some((c) => c.id === active)) fail('操作している個体が一覧にありません');
@@ -791,7 +871,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
       buddies.push({ id, species: str(b.species, 'buddy.species'), found: b.found, mode: b.mode === 'follow' ? 'follow' : 'free', tank: btank, x: bx, y: by, z: bz, home, traits });
     }
 
-    const lineage = readLineage(raw.lineage, ctx);
+    const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
     return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
