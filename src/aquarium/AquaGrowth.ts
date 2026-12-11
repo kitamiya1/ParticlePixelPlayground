@@ -93,6 +93,21 @@ export interface GrowthSave {
   juv?: number;
 }
 
+/** 保存済みの体からも、操作中と同じ成長倍率を読めるようにする。 */
+export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft'>, size: number, out = { ...GROWTH_MUL }) {
+  const T = GROWTH_TUNE, J = JUV_TUNE;
+  const juvenile = (g.juv ?? 0) > 0;
+  out.size = size;
+  out.soft = g.soft;
+  out.squeeze = g.soft * T.squeeze;
+  out.speed = juvenile ? Math.pow(size, J.speedPow) : Math.pow(T.speedRate, g.molts);
+  out.grip = juvenile ? Math.pow(size, J.gripPow) : Math.pow(T.gripRate, g.molts);
+  out.dig = juvenile ? Math.pow(size, J.digPow) : Math.pow(T.digRate, g.molts);
+  out.step = juvenile ? 1 : Math.pow(T.stepRate, g.molts);
+  out.sandCap = T.sandCap0 * (juvenile ? Math.pow(size, J.sandPow) : Math.pow(T.sandRate, g.molts));
+  return out;
+}
+
 export class Growth {
   /** 脱皮した回数（成長段階。成体になってからの回数：幼体の脱皮は数えない＝繁殖・管の条件は変わらない） */
   molts = 0;
@@ -141,27 +156,7 @@ export class Growth {
 
   /** 倍率を GROWTH_MUL へ書く */
   applyMul() {
-    const T = GROWTH_TUNE, m = this.molts, M = GROWTH_MUL;
-    M.size = this.size;
-    M.soft = this.soft;
-    M.squeeze = this.soft * T.squeeze;
-    if (this.juv > 0) {
-      // 幼体：体の大きさに応じて弱く・遅く・少なく（形そのものの縮小に加えて）
-      const s = M.size, J = JUV_TUNE;
-      M.speed = Math.pow(s, J.speedPow);
-      M.grip = Math.pow(s, J.gripPow);
-      M.dig = Math.pow(s, J.digPow);
-      M.step = 1;
-      M.sandCap = T.sandCap0 * Math.pow(s, J.sandPow);
-      return;
-    }
-    M.speed = Math.pow(T.speedRate, m);
-    M.grip = Math.pow(T.gripRate, m);
-    M.dig = Math.pow(T.digRate, m);
-    M.step = Math.pow(T.stepRate, m);
-    M.sandCap = T.sandCap0 * Math.pow(T.sandRate, m);
-    M.soft = this.soft;
-    M.squeeze = this.soft * T.squeeze;
+    growthMultipliers(this, this.size, GROWTH_MUL);
   }
 
   /** 管を通るときの体の半径（柔らかいほど小さい） */

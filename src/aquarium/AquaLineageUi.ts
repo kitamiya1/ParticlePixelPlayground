@@ -21,7 +21,7 @@ export function mixColor(c: number, k: number): number {
   return (Math.max(0, Math.min(255, m(16))) << 16) | (Math.max(0, Math.min(255, m(8))) << 8) | Math.max(0, Math.min(255, m(0)));
 }
 
-function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look']>) {
+export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look']>) {
   const g = cv.getContext('2d');
   if (!g) return;
   const W = cv.width, H = cv.height;
