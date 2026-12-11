@@ -21,7 +21,7 @@ import { clamp, lerp, smoothstep } from '../core/math';
 import { ROOM } from './AquariumStand';
 import { TANK, type AquariumWorld, type FieldBodyPhysics, type SurfaceMaterial } from './AquariumWorld';
 import type { CrabController } from './CrabController';
-import { LEGACY_SHAPE, type CrabShape } from './crabModel';
+import { clawReach, clawShape, LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { GROWTH_MUL } from './AquaGrowth';
 import type { Sdf } from '../visual/sdf/sdf';
 import { anyCurrent, currentAt } from './AquaCurrent';
@@ -165,8 +165,8 @@ export const CLAW_TUNE = {
 export const PROP_TUNE = { gAir: 24, sink: 1, drag: 1, mu: 1, bounce: 1, mass: 1, restSpeed: 0.04, restSpin: 0.15, restT: 0.5, boxIter: 2, maxStep: 0.04 };
 
 /** 片腕の上限。軽い物を挟んで跳んだときは、ばねを受け止める余裕を持たせる。 */
-function propArmForce(mass: number): number {
-  return GRIP_FORCE * CLAW_TUNE.arm * GROWTH_MUL.grip * (1 + 1.5 * Math.max(0, 1 - mass / 0.8));
+function propArmForce(mass: number, muscle = GROWTH_MUL.grip): number {
+  return GRIP_FORCE * CLAW_TUNE.arm * muscle * (1 + 1.5 * Math.max(0, 1 - mass / 0.8));
 }
 
 /** 地面の近くで調べる支点の向き（真下・横 4 方向・斜め下 4 方向） */
@@ -590,6 +590,8 @@ export interface HoldReq {
   a0: V3;
   a1: V3;
   grip?: number;
+  armStrength?: number;
+  gripCapacity?: number;
   qc?: readonly number[] | null;
   rel?: readonly number[] | null;
 }
@@ -1206,10 +1208,10 @@ export class PropSystem {
     const ex = a[0] - gx, ey = a[1] - gy, ez = a[2] - gz;
     // 腕の力：軽い物（小石・貝殻）は小さく持てるので余裕がある（跳んだ瞬間に引っ張られても落とさない）。重い石（0.8 以上）は GRIP_FORCE のまま
     // （成長：握る力・運ぶ力の倍率 GROWTH_MUL.grip）
-    const arm = propArmForce(pr.mass);
+    const arm = propArmForce(pr.mass, h.req.armStrength);
     clawSpring(ex, ey, ez, h.av[0] - vp[0], h.av[1] - vp[1], h.av[2] - vp[2], mEff, arm, f);
     const fl = Math.hypot(f[0], f[1], f[2]);
-    const cap = arm * Math.min(1.6, gripFriction(h.req.grip ?? 1) * CLAW_TUNE.grip);
+    const cap = arm * Math.min(1.6, gripFriction(h.req.grip ?? 1) * CLAW_TUNE.grip * (h.req.gripCapacity ?? 1));
     if (fl > cap && fl > 1e-6) {
       const k = cap / fl;
       f[0] *= k; f[1] *= k; f[2] *= k;
@@ -2756,10 +2758,17 @@ export class GrabSystem {
   private gripLever = LEGACY_SHAPE.gripLever * LEGACY_SHAPE.palm.R;
   private gripContact = LEGACY_SHAPE.gripContact * LEGACY_SHAPE.palm.R;
 
+  private side: 'L' | 'R' = 'R';
+  private armStrength = 1;
+  private gripCapacity = 1;
+  private clawSpeed = 1;
+
   setClawShape(shape: CrabShape, side: 'L' | 'R') {
-    const length = (shape.armLength + shape.pinchZ) * shape.palm[side];
-    const legacyLength = (LEGACY_SHAPE.armLength + LEGACY_SHAPE.pinchZ) * LEGACY_SHAPE.palm.R;
-    const lever = shape.gripLever * shape.palm[side], contact = shape.gripContact * shape.palm[side];
+    this.side = side;
+    const length = clawReach(shape, side);
+    const legacyLength = clawReach(LEGACY_SHAPE, 'R');
+    const claw = clawShape(shape, side);
+    const lever = claw.gripLever * shape.palm[side], contact = claw.gripContact * shape.palm[side];
     this.armReach = ARM_REACH * length / legacyLength;
     this.prevAnchor = this.fAnchor = null;
     if (this.gripLever === lever && this.gripContact === contact) return;
@@ -2775,6 +2784,10 @@ export class GrabSystem {
    * 2 本の鋏で 1 回だけ PropSystem.updateMany を呼ぶため）
    */
   pre(dt: number, held: boolean, crab: CrabController, claw: ClawView): HoldReq | null {
+    const growth = crab.bodyGrowth ?? GROWTH_MUL;
+    this.armStrength = growth[this.side === 'L' ? 'armL' : 'armR'];
+    this.gripCapacity = growth[this.side === 'L' ? 'gripL' : 'gripR'];
+    this.clawSpeed = growth[this.side === 'L' ? 'clawSpeedL' : 'clawSpeedR'];
     const anchor: V3 = [...claw.anchor] as V3;
     if (this.feeding && this.holdingCreature) this.clearFeedingAnchor(crab, anchor);
     this.anchorNow = anchor;
@@ -2828,7 +2841,7 @@ export class GrabSystem {
     }
     if (this.state === 'closing') {
       this.closeT += dt;
-      const CT = CLAW_TUNE.closeT;
+      const CT = CLAW_TUNE.closeT / this.clawSpeed;
       this.close = clamp(this.closeT / CT, 0, 1);
       if (this.closeT >= CT) {
         const pr = this.target, cr = this.creature;
@@ -2853,9 +2866,9 @@ export class GrabSystem {
     } else if (this.state === 'empty') {
       // 空のまま閉じきった瞬間：カチッ（空振り）
       const was = this.close;
-      this.close = Math.min(1, this.close + dt / CLAW_TUNE.closeT);
+      this.close = Math.min(1, this.close + dt * this.clawSpeed / CLAW_TUNE.closeT);
       if (was < 0.97 && this.close >= 0.97) this.events.push({ kind: 'shut', prop: null });
-    } else if (this.state === 'idle') this.close = Math.max(0, this.close - dt / CLAW_TUNE.openT);
+    } else if (this.state === 'idle') this.close = Math.max(0, this.close - dt * this.clawSpeed / CLAW_TUNE.openT);
 
     return this.holdReq(anchor, claw);
   }
@@ -2894,9 +2907,9 @@ export class GrabSystem {
     // 集中モード：挟んだ物は挟んだときの世界の向きのまま（積む・並べるときに傾かない）。手首のひねり（twist）で縦の軸まわりに回す
     if (this.focus && this.qGrab) {
       const t = (this.twist - this.twistAtGrab) * 0.5;
-      return { prop: pr, local: this.local, a0, a1: anchor, grip: this.gripNow, qc: [0, Math.sin(t), 0, Math.cos(t)], rel: this.qGrab };
+      return { prop: pr, local: this.local, a0, a1: anchor, grip: this.gripNow, armStrength: this.armStrength, gripCapacity: this.gripCapacity, qc: [0, Math.sin(t), 0, Math.cos(t)], rel: this.qGrab };
     }
-    return { prop: pr, local: this.local, a0, a1: anchor, grip: this.gripNow, qc: claw.handQ ?? null, rel: this.rel };
+    return { prop: pr, local: this.local, a0, a1: anchor, grip: this.gripNow, armStrength: this.armStrength, gripCapacity: this.gripCapacity, qc: claw.handQ ?? null, rel: this.rel };
   }
 
   /** 手首のひねり（集中モード。AquaClawFocus が書く。rad）と、挟んだときの値・物の世界の向き */
@@ -2918,7 +2931,7 @@ export class GrabSystem {
     }
     // （開くのは閉じるより少し速く：通常のモードの開く時間の 2/3）
     const sq0 = this.sq;
-    this.sq += clamp(raw - this.sq, -dt / (CLAW_TUNE.openT * 0.67), dt / CLAW_TUNE.closeT);
+    this.sq += clamp(raw - this.sq, -dt * this.clawSpeed / (CLAW_TUNE.openT * 0.67), dt * this.clawSpeed / CLAW_TUNE.closeT);
     // 何も挟まずに閉じきった：カチッ（空振り）
     if (this.state === 'idle' && sq0 < 0.97 && this.sq >= 0.97) this.events.push({ kind: 'shut', prop: null });
     const s = this.sq;
@@ -2985,10 +2998,10 @@ export class GrabSystem {
       const F = r.force;
       const fl = Math.hypot(F[0], F[1], F[2]);
       // 重さ：握る力に対して物がどれだけ重いか（引きずっている・持ち上げている）
-      const strain = clamp(fl / propArmForce(pr.mass), 0, 1);
+      const strain = clamp(fl / propArmForce(pr.mass, this.armStrength), 0, 1);
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.4));
       // （第 5 段階：重さによる歩きの遅れを弱めた。以前は 1 − 0.45 × strain²）
-      const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3;
+      const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3 * (crab.bodyGrowth?.bulk ?? 1);
       this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain };
       // 滑り落ちる：伸びすぎ・鋏が届かない状態が続いた
       // （鋏が大きく届かない = 鋏と物が離れて見える、ときは早めに滑らせる）
@@ -3022,7 +3035,7 @@ export class GrabSystem {
       const F = t.force;
       const fl = Math.hypot(F[0], F[1], F[2]);
       // 握る強さ：弱く握るほど、同じ引きでも握る力を越えやすい（滑りやすい）。強く握る（1）と従来どおり
-      const gm = this.gripNow >= 0.999 ? 1 : Math.min(1, gripFriction(this.gripNow));
+      const gm = (this.gripNow >= 0.999 ? 1 : Math.min(1, gripFriction(this.gripNow))) * this.gripCapacity;
       t.over /= gm;
       t.tugOver /= gm;
       const strain = clamp(fl / (cr.grip * gm), 0, 1);
@@ -3031,7 +3044,7 @@ export class GrabSystem {
       this.stats.maxOver = Math.max(this.stats.maxOver, this.over);
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.25));
       // 反作用：生き物が引く力でカニが穴の方へ引き戻され、強く張っているほど下がる速さが落ちる
-      this.tow = { ax: -F[0] / CRAB_MASS_TUG, ay: -F[1] / CRAB_MASS_TUG, az: -F[2] / CRAB_MASS_TUG, slow: 1 - (cr.slow ?? TUG_SLOW) * strain * strain };
+      this.tow = { ax: -F[0] / (CRAB_MASS_TUG * (crab.bodyGrowth?.bulk ?? 1)), ay: -F[1] / (CRAB_MASS_TUG * (crab.bodyGrowth?.bulk ?? 1)), az: -F[2] / (CRAB_MASS_TUG * (crab.bodyGrowth?.bulk ?? 1)), slow: 1 - (cr.slow ?? TUG_SLOW) * strain * strain };
       if (t.done) this.release('pop');
       else {
         // 滑る：握る力を越えて引いている時間が続いた・鋏が届かない。越え方は 2 通り：急に強く引いた（over：越えた量が

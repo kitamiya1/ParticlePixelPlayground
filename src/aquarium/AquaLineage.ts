@@ -24,12 +24,13 @@ import { noise3 } from '../core/math';
 import { brightResponse, type LightSampler } from './AquaLighting';
 import { CrabController } from './CrabController';
 import { CrabRig } from './CrabRig';
+import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import type { CrabShape } from './crabModel';
 import type { AquariumWorld } from './AquariumWorld';
 import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
-import { GROWTH_MUL, GROWTH_TUNE, juvSize, JUV_TUNE, type GrowthSave } from './AquaGrowth';
+import { growthMultipliers, growthSize, GROWTH_TUNE, JUV_TUNE, type GrowthSave } from './AquaGrowth';
 import { limbMask } from './AquaEnemy';
-import { footIndex, LEG_IDS, LIMB_IDS, type LimbId, type LimbSave } from './AquaLimbs';
+import { footIndex, LEG_IDS, LIMB_IDS, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
 import type { NutritionSave } from './AquaSave';
 import type { CorpseSave } from './AquaDeath';
 import { newLifeRecord, type CrabLifeRecord, type TravelMode } from './AquaLifeRecord';
@@ -130,6 +131,7 @@ export interface DeadRec extends Omit<CrabRec, 'body' | 'test'> {
   abilities: Record<string, boolean>;
   attributes?: Record<string, number>;
   appearance?: CrabAppearance;
+  development?: CrabDevelopment;
   test?: boolean;
 }
 
@@ -157,9 +159,7 @@ export type NpcMode = 'rest' | 'idle' | 'walk' | 'shy' | 'home';
 export const NPC_MODE_LABEL: Record<NpcMode, string> = { rest: '休息', idle: '待機', walk: '散歩', shy: '離れる', home: '住みかへ戻る' };
 
 /** 体の状態から体の大きさ（初期のカニに対する倍率） */
-export function bodySize(g: GrowthSave): number {
-  return (g.juv ?? 0) > 0 ? juvSize(g.juv!) : Math.pow(1 + GROWTH_TUNE.sizeStep, g.molts);
-}
+export { growthSize as bodySize };
 
 /** 欠損 → 描画のボーンの印 */
 export function missMask(lost: readonly string[]): number {
@@ -195,10 +195,10 @@ export interface LineageDeps {
   view: AquariumRenderer;
   light?: LightSampler;
   /** 体の大きさ（初期のカニに対する倍率）の形・メッシュ（正式採用の従来モデルを縮める） */
-  shapeFor: (size: number) => CrabShape;
-  triFor: (size: number) => TriMesh;
+  shapeFor: (size: number, dimensions?: CrabDimensions) => CrabShape;
+  triFor: (size: number, dimensions?: CrabDimensions) => TriMesh;
   /** 遠くで使う粗い形（大きさごと。AquaScale の詳細度。無ければ使わない） */
-  lodFor?: (size: number) => TriMesh[];
+  lodFor?: (size: number, dimensions?: CrabDimensions) => TriMesh[];
   /** 外敵（ザリガニ）の位置（いなければ null） */
   foe: () => { x: number; z: number } | null;
   onMove: (id: string, mode: TravelMode, distance: number) => void;
@@ -211,6 +211,7 @@ export class NpcCrab {
   readonly rig: CrabRig;
   readonly mesh: THREE.Mesh;
   readonly size: number;
+  readonly dimensions?: CrabDimensions;
   mode: NpcMode = 'idle';
   t = 1 + Math.random() * 2;
   readonly target: [number, number] = [0, 0];
@@ -229,10 +230,15 @@ export class NpcCrab {
   private readonly tint: THREE.Vector4;
 
   constructor(private readonly d: LineageDeps, body: CrabBody, readonly id: string, color: { c: number; k: number }, readonly wanderK = 1, pal: PalSpec | null = null) {
-    this.size = bodySize(body.growth);
-    const shape = d.shapeFor(this.size);
+    this.size = growthSize(body.growth);
+    this.dimensions = body.growth.development?.dimensions;
+    const shape = d.shapeFor(this.size, this.dimensions);
     this.ctrl = new CrabController(d.world, shape);
     this.ctrl.npc = true;
+    this.ctrl.bodyGrowth = growthMultipliers(body.growth, this.size);
+    const limbs = new Limbs();
+    limbs.restoreSave(body.limbs, body.nutrition.total);
+    this.ctrl.limbGrowth = limbs.mul;
     this.ctrl.teleport(body.x, body.z, body.y);
     this.ctrl.heading = body.heading;
     this.home = [body.x, body.z];
@@ -241,10 +247,10 @@ export class NpcCrab {
     this.rig = new CrabRig(shape);
     this.rig.attachFeet(d.world);
     this.miss = missMask(body.limbs.lost);
-    // （接地 IK の脚の欠損。Limbs.restoreSave は操作している個体の倍率 LIMB_MUL を書き換えるので使わない）
+    // 接地 IK も NPC の欠損を使う。
     if (this.rig.feet) for (const id of LEG_IDS) this.rig.feet.missing[footIndex(id)] = body.limbs.lost.includes(id);
     this.bones = this.rig.bones.map((m) => m.clone());
-    this.mesh = d.view.addBonedMesh(d.triFor(this.size), this.bones, d.lodFor?.(this.size) ?? []);
+    this.mesh = d.view.addBonedMesh(d.triFor(this.size, this.dimensions), this.bones, d.lodFor?.(this.size, this.dimensions) ?? []);
     this.tint = ((this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabSoft.value as THREE.Vector4);
     this.setTint(color, body.growth.soft);
     this.palU = (this.mesh.material as THREE.ShaderMaterial).uniforms.uCrabPal.value as THREE.Vector4[];
@@ -365,9 +371,7 @@ export class NpcCrab {
       const dx = this.target[0] - c.x, dz = this.target[1] - c.z, l = Math.hypot(dx, dz);
       if (l < 0.12 * Math.max(0.5, this.size)) this.t = 0;
       else {
-        // 体の大きさに合わせた速さ（CrabController の速さは操作している個体の倍率なので、入力の大きさで合わせる）
-        const own = this.size < 1 ? Math.pow(this.size, JUV_TUNE.speedPow) : Math.pow(GROWTH_TUNE.speedRate, Math.log(this.size) / Math.log(1 + GROWTH_TUNE.sizeStep));
-        const k = Math.min(1, (this.mode === 'shy' ? 0.9 : NPC_TUNE.pace) * own / Math.max(0.2, GROWTH_MUL.speed));
+        const k = this.mode === 'shy' ? 0.9 : NPC_TUNE.pace;
         move = { x: (dx / l) * k, y: -(dz / l) * k };
       }
       // 進まない（岩・壁の前）：別の行き先へ
@@ -490,7 +494,7 @@ export class Lineage {
    * 個体の死亡：記録を死亡の一覧へ移す（操作していない個体なら NPC を消す）。操作している個体は、呼ぶ側が先に succeed で
    * 引き継いでから呼ぶ（いつも操作している個体がいる）。info = 死んだときの大きさ・欠損・能力
    */
-  kill(id: string, why: DeathWhy, at: number, info: Pick<DeadRec, 'size' | 'abilities' | 'attributes' | 'appearance'> & { lost: readonly string[] }, testDeath = false): DeadRec | null {
+  kill(id: string, why: DeathWhy, at: number, info: Pick<DeadRec, 'size' | 'abilities' | 'attributes' | 'appearance' | 'development'> & { lost: readonly string[] }, testDeath = false): DeadRec | null {
     const r = this.rec(id);
     if (!r || r.id === this.activeId) return null;
     this.despawn(id);
@@ -498,6 +502,7 @@ export class Lineage {
     const { body: _b, test, ...meta } = r;
     const d: DeadRec = { ...meta, died: at, why, size: info.size, lost: [...info.lost], abilities: { ...info.abilities },
       ...(info.attributes ? { attributes: { ...info.attributes } } : {}), ...(info.appearance ? { appearance: { ...info.appearance } } : {}),
+      ...(info.development ? { development: readCrabDevelopment(info.development) } : {}),
       ...(test || testDeath || why === 'debug' ? { test: true } : {}) };
     this.dead.push(d);
     return d;

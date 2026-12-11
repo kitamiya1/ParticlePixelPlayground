@@ -29,7 +29,7 @@ export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: num
   const { mul } = parts;
   return {
     ...attributes, speed: speed * mul.speed, step: step * mul.step,
-    climb: mul.climb, pull: mul.pull, canClimb: Number(mul.canClimb),
+    climb: attributes.climb * mul.climb, pull: mul.pull, canClimb: Number(mul.canClimb),
   };
 }
 
@@ -67,6 +67,9 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
         [key === 'landJump' ? '地上の強化ジャンプ' : label, abilities[key] === undefined ? UNKNOWN : abilities[key] ? 'あり' : 'なし']),
       ['移動速度の補正', ratio('speed')],
       ['握力の成長補正', ratio('grip')],
+      ['右／左の腕力', [lost.includes('clawR') ? '欠損' : ratio('armR'), lost.includes('clawL') ? '欠損' : ratio('armL')].join(' ／ ')],
+      ['右／左の把持補正', [lost.includes('clawR') ? '欠損' : ratio('gripR'), lost.includes('clawL') ? '欠損' : ratio('gripL')].join(' ／ ')],
+      ['咀嚼速度／一口量の補正', [ratio('chewRate'), ratio('biteSize')].join(' ／ ')],
       ['砂仕事の範囲補正', ratio('dig')],
       ['段差越えの補正', ratio('step')],
       ['壁・天井に張り付く', attributes?.canClimb === undefined ? UNKNOWN : attributes.canClimb ? '可能' : '不可'],

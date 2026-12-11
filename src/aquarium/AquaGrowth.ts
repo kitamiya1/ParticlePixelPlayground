@@ -1,8 +1,9 @@
-// 脱皮・成長・能力（ゲームロジック側。Three.js に依存しない）。2026-12-02。
+// 脱皮・成長・能力（ゲームロジック側。Three.js に依存しない）。
+import { limbBulk, readCrabDevelopment, type CrabDevelopment } from './AquaCrabBody';
 //
 // - 脱皮による成長（既存の能力が上がる）と、世代交代による進化（新しい能力を得る）を分ける。
-//   脱皮で変わるのは体の大きさと、その大きさに応じた倍率（GROWTH_MUL：速さ・握る力・掘れる距離・段を越える高さ・砂の所持上限）だけ。
-//   地上のジャンプ・砂の固化（盛った砂を宙へ伸ばして橋にする）は ABILITY の能力で、脱皮では増えない。
+//   既存の脱皮段階に、個体ごとの身体寸法と獲得した能力の倍率を重ねる。
+//   地上ジャンプの強化と砂の固化（盛った砂を宙へ伸ばして橋にする）は ABILITY の能力で、脱皮では増えない。
 //   ABILITY は操作している個体の能力（2026-12-03：繁殖で生まれる砂固化型が sandBridge を持つ。切り替えで個体ごとに入れ替える。AquaLineage）。
 // - 栄養（AquaEat の蓄積型の栄養）が GROWTH.moltAt の段階に届くと脱皮できる（控えめに知らせ、プレイヤーが好きなときに脱皮する）。
 //   空腹による栄養の減少・死亡は無い。
@@ -80,11 +81,16 @@ export function juvSize(j: number): number {
 export const MOLT_AT = [40, 100, 180, 300, 460] as const;
 
 /** 体の大きさに応じた倍率（main が毎フレーム Growth から決める。各機能はここを読む） */
-export const GROWTH_MUL = { size: 1, speed: 1, grip: 1, dig: 1, step: 1, sandCap: GROWTH_TUNE.sandCap0, soft: 0, squeeze: 0 };
+export const GROWTH_MUL = {
+  size: 1, speed: 1, grip: 1, dig: 1, step: 1, sandCap: GROWTH_TUNE.sandCap0, soft: 0, squeeze: 0,
+  armL: 1, armR: 1, gripL: 1, gripR: 1, clawSpeedL: 1, clawSpeedR: 1,
+  shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, climb: 1, chewRate: 1, biteSize: 1,
+};
 
 export interface GrowthSave {
   molts: number;
   soft: number;
+  development?: CrabDevelopment;
   abilities: Record<string, boolean>;
   /** 抜け殻（位置・向き・大きさ） */
   /** 抜け殻（miss = 脱皮の前に失っていた部位のボーンの印。版 6 から。無ければ全部そろった殻） */
@@ -93,22 +99,47 @@ export interface GrowthSave {
   juv?: number;
 }
 
-/** 保存済みの体からも、操作中と同じ成長倍率を読めるようにする。 */
-export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft'>, size: number, out = { ...GROWTH_MUL }) {
+export function growthSize(g: Pick<GrowthSave, 'molts' | 'juv' | 'development'>): number {
+  const base = g.juv ? juvSize(g.juv) : Math.pow(1 + GROWTH_TUNE.sizeStep, g.molts);
+  return base * (g.development?.dimensions.size ?? 1);
+}
+
+/** 段階・寸法・獲得済みの能力から物理に渡す値。操作中は出力先を再利用する。 */
+export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development'>, size: number, out = { ...GROWTH_MUL }) {
   const T = GROWTH_TUNE, J = JUV_TUNE;
   const juvenile = (g.juv ?? 0) > 0;
   out.size = size;
   out.soft = g.soft;
-  out.squeeze = g.soft * T.squeeze;
+  const a = g.development?.acquired, d = g.development?.dimensions;
+  out.shellHardness = a?.shellHardness ?? 1;
+  out.squeeze = g.soft * T.squeeze / out.shellHardness;
+  out.bulk = limbBulk(d);
   out.speed = juvenile ? Math.pow(size, J.speedPow) : Math.pow(T.speedRate, g.molts);
   out.grip = juvenile ? Math.pow(size, J.gripPow) : Math.pow(T.gripRate, g.molts);
   out.dig = juvenile ? Math.pow(size, J.digPow) : Math.pow(T.digRate, g.molts);
   out.step = juvenile ? 1 : Math.pow(T.stepRate, g.molts);
   out.sandCap = T.sandCap0 * (juvenile ? Math.pow(size, J.sandPow) : Math.pow(T.sandRate, g.molts));
+
+  for (const side of ['L', 'R'] as const) {
+    const thickness = d?.[`armThickness${side}`] ?? 1;
+    const length = d?.[`armLength${side}`];
+    const claw = d?.[`clawSize${side}`] ?? 1;
+    out[`arm${side}`] = out.grip * (a?.[`armStrength${side}`] ?? 1) * thickness ** 2 / (length ?? 1);
+    out[`grip${side}`] = (a?.[`grip${side}`] ?? 1) * Math.sqrt(a?.[`clawHardness${side}`] ?? 1) * claw;
+    out[`clawSpeed${side}`] = (a?.[`clawSpeed${side}`] ?? 1) / Math.sqrt(claw);
+  }
+  out.legStrength = a?.legStrength ?? 1;
+  out.step *= out.legStrength;
+  out.climb = a?.climb ?? 1;
+  out.swim = a?.swim ?? 1;
+  out.dig *= a?.dig ?? 1;
+  out.chewRate = a?.chewRate ?? 1;
+  out.biteSize = a?.biteSize ?? 1;
   return out;
 }
 
 export class Growth {
+  development = readCrabDevelopment();
   /** 脱皮した回数（成長段階。成体になってからの回数：幼体の脱皮は数えない＝繁殖・管の条件は変わらない） */
   molts = 0;
   /** 幼体の残りの脱皮の段階（0 = 成体。JUV_TUNE） */
@@ -129,7 +160,7 @@ export class Growth {
 
   /** 体の大きさ（倍率） */
   get size(): number {
-    return this.juv > 0 ? juvSize(this.juv) : Math.pow(1 + GROWTH_TUNE.sizeStep, this.molts);
+    return growthSize(this);
   }
 
   /** 次の脱皮に要る栄養（もう脱皮できない段階なら null。幼体は 1 回分の栄養 JUV_TUNE.need：脱皮で使う） */
@@ -161,7 +192,7 @@ export class Growth {
 
   /** 管を通るときの体の半径（柔らかいほど小さい） */
   passRadius(radius: number): number {
-    return radius * (1 - this.soft * GROWTH_TUNE.squeeze);
+    return radius * (1 - this.soft * GROWTH_TUNE.squeeze / (this.development.acquired.shellHardness ?? 1));
   }
 
   /** 時間を進める：硬化（止まっていなければ） */
@@ -170,7 +201,7 @@ export class Growth {
   }
 
   toSave(sheds: GrowthSave['sheds']): GrowthSave {
-    return { molts: this.molts, soft: this.soft, abilities: { ...ABILITY }, sheds, ...(this.juv > 0 ? { juv: this.juv } : {}) };
+    return { molts: this.molts, soft: this.soft, abilities: { ...ABILITY }, development: readCrabDevelopment(this.development), sheds, ...(this.juv > 0 ? { juv: this.juv } : {}) };
   }
 
   restore(s: GrowthSave) {
@@ -179,6 +210,7 @@ export class Growth {
     this.juv = Math.max(0, Math.min(10, Math.round(s.juv ?? 0)));
     this.molting = -1;
     this.notified = -99;
+    this.development = readCrabDevelopment(s.development);
     for (const k of Object.keys(ABILITY) as AbilityKey[]) ABILITY[k] = !!s.abilities[k];
     this.applyMul();
   }
