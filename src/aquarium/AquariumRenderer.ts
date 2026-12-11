@@ -1780,7 +1780,7 @@ export class AquariumRenderer {
   // ---------------- 抜け殻（2026-12-03） ----------------
   // 操作しているカニのメッシュ（三角形・色・ボーン番号）を、脱皮したときの姿勢（ボーンの行列の写し）で描く。
   // 甲羅は前を軸に後ろが開き（SHED）、裏面は暗い内壁＝中が空。色は古い殻の色を残して淡い琥珀色へ寄せる（新しい白っぽい体と見分ける）。
-  // 位置・向きは挟める物（Prop：当たり判定は簡単な楕円体）に従う。保存から読み込んだ殻は、カニが立ち止まっていたときの姿勢で描く
+  // 位置・向きは挟める物（Prop：当たり判定は簡単な楕円体）に従う。姿勢のない旧セーブの殻は立ち止まった姿勢で描く。
 
   /**
    * いまのカニの姿勢を抜け殻用に写す（脱皮の開始で main が呼ぶ）。feetY = 足元の高さ、scale = いまのメッシュの大きさ（Prop.scale と同じ単位）。
@@ -1799,7 +1799,7 @@ export class AquariumRenderer {
   }
 
   /** 抜け殻の描画を作る（同じ殻があれば作り直す）。open = 甲羅の開き角 */
-  setShedPose(prop: Prop, pose: { bones: THREE.Matrix4[]; gScale: number; off: number; tri: TriMesh }, open = GROWTH_TUNE.moltOpen) {
+  setShedPose(prop: Prop, pose: { bones: THREE.Matrix4[]; gScale: number; off: number; tri: TriMesh }, open = GROWTH_TUNE.moltOpen, pal: PalSpec | null = null) {
     this.dropShedView(prop);
     const mat = this.meshMaterial(true, { SHED: '' });
     mat.side = THREE.DoubleSide;
@@ -1812,7 +1812,7 @@ export class AquariumRenderer {
     mat.uniforms.uBones = { value: prop.miss ? maskBones(pose.bones, prop.miss) : pose.bones };
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, GROWTH_TUNE.shedTint) };
-    mat.uniforms.uCrabPal = { value: palVecs(null) };
+    mat.uniforms.uCrabPal = { value: palVecs(pal) };
     const open4 = new THREE.Vector4(open, 0, 0, 0);
     // 切れ目の高さ・蝶番：胴のボーンの頂点の高さの範囲の 52% の所・前後の長さの前寄り
     let y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;

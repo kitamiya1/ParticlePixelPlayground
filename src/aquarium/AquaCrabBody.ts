@@ -3,6 +3,9 @@ type Parameter = { label: string; min: number; max: number };
 
 export const CRAB_DIMENSIONS = {
   size: { label: '全身の大きさ', min: 0.55, max: 1.35 },
+  shellThickness: { label: '甲羅の厚さ', min: 1, max: 1.24 },
+  legLength: { label: '歩脚の長さ', min: 1, max: 1.24 },
+  legThickness: { label: '歩脚の太さ', min: 1, max: 1.28 },
   armLengthL: { label: '左腕の長さ', min: 0.75, max: 1.35 },
   armLengthR: { label: '右腕の長さ', min: 0.75, max: 1.35 },
   armThicknessL: { label: '左腕の太さ', min: 0.8, max: 1.45 },
@@ -27,6 +30,13 @@ export const CRAB_ABILITIES = {
   shellHardness: { label: '甲羅の硬さ', min: 1, max: 1.8 },
   chewRate: { label: '咀嚼速度', min: 1, max: 1.8 },
   biteSize: { label: '一口量', min: 1, max: 1.8 },
+  bright: { label: '明所への順応', min: 1, max: 1.3 },
+  dim: { label: '薄暗さへの順応', min: 1, max: 1.3 },
+  dark: { label: '暗所への順応', min: 1, max: 1.3 },
+  fresh: { label: '淡水への順応', min: 1, max: 1.3 },
+  brackish: { label: '汽水への順応', min: 1, max: 1.3 },
+  marine: { label: '海水への順応', min: 1, max: 1.3 },
+  land: { label: '陸上への順応', min: 1, max: 1.3 },
 } satisfies Record<string, Parameter>;
 
 type Dimension = keyof typeof CRAB_DIMENSIONS;
@@ -76,5 +86,7 @@ export function readCrabDevelopment(value?: unknown): CrabDevelopment {
 export function limbBulk(d?: CrabDimensions): number {
   const arm = (side: ClawSide) => (d?.[`armLength${side}`] ?? 1) * (d?.[`armThickness${side}`] ?? 1) ** 2;
   const claw = (side: ClawSide) => (d?.[`clawSize${side}`] ?? 1) ** 3;
-  return 1 + 0.04 * (arm('L') + arm('R') - 2) + 0.05 * (claw('L') - 1) + 0.07 * (claw('R') - 1);
+  return 1 + 0.04 * (arm('L') + arm('R') - 2) + 0.05 * (claw('L') - 1) + 0.07 * (claw('R') - 1)
+    + 0.35 * ((d?.shellThickness ?? 1) - 1)
+    + 0.15 * ((d?.legLength ?? 1) * (d?.legThickness ?? 1) ** 2 - 1);
 }

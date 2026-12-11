@@ -22,6 +22,8 @@ import { FOAM_TUNE } from './AquaFoam';
 import { STIR_TUNE } from './AquaStir';
 import { CLING_TUNE, CRAB_TUNE, GAIT_TUNE, SLOW_TUNE, STEP_TUNE } from './CrabController';
 import { GROWTH_TUNE } from './AquaGrowth';
+import { MOLT_DEVELOPMENT, FOOD_MATERIALS } from './AquaMoltDevelopment';
+import { FOOD_KIND, FOOD_KINDS } from './AquaEat';
 import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { LIGHT_TUNE } from './AquaLighting';
@@ -204,6 +206,30 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 初期能力・成長・脱皮（AquaGrowth。2026-12-02） ----------------
   // （地上ジャンプ・砂の固化の能力の入 / 切、脱皮・ソフトシェルのテスト、身体の段階は「成長」の欄）
   const AB = '初期能力', GW = '成長・脱皮';
+  const lifeGrowth = '生活履歴による成長';
+  P.bind(MOLT_DEVELOPMENT, 'moltDevelopment', {
+    sizeRate: { label: '全身の成長係数', cat: lifeGrowth, min: 0, max: 0.03, step: 0.001 },
+    developmentRate: { label: '部位・能力の発達係数', cat: lifeGrowth, min: 0, max: 0.1, step: 0.001 },
+    adultLimit: { label: '成体の体格上限', cat: lifeGrowth, min: 1, max: 2.5, step: 0.01 },
+    compactLimit: { label: '狭所生活での体格上限', cat: lifeGrowth, min: 1, max: 1.5, step: 0.01 },
+    compactWork: { label: '狭所生活の基準時間', cat: lifeGrowth, min: 1, max: 120 },
+    traitLimit: { label: '部位・能力の伸びしろ', cat: lifeGrowth, min: 0, max: 1.5, step: 0.01 },
+    additionalNutrition: { label: '追加の脱皮に必要な栄養', cat: lifeGrowth, min: 1, max: 160 },
+    activityForBurst: { label: '大きな発達に必要な活動量', cat: lifeGrowth, min: 0.1, max: 1, step: 0.01 },
+    burst: { label: '大きな発達の上限倍率', cat: lifeGrowth, min: 1, max: 1.5, step: 0.01 },
+    dietPenalty: { label: '偏食による効率低下の上限', cat: lifeGrowth, min: 0, max: 0.5, step: 0.01 },
+    dietLength: { label: '偏食の基準となる連続摂取量', cat: lifeGrowth, min: 1, max: 160 },
+    effect: { label: '食材の固有効果', cat: lifeGrowth, min: 0, max: 1, step: 0.01 },
+    waterMinerals: { label: '水から得られる殻の材料', cat: lifeGrowth, min: 0, max: 0.02, step: 0.001 },
+  });
+  const materialNames = ['筋の材料', 'エネルギー', '殻の材料', '順応の補助'];
+  for (const kind of FOOD_KINDS) {
+    const profile = FOOD_MATERIALS[kind];
+    materialNames.forEach((label, i) => P.add(`foodMaterials.${kind}.${i}`, {
+      label, cat: '食材の栄養特性', group: FOOD_KIND[kind].name, min: 0, max: 1, step: 0.01,
+      desc: '4項目の重みを合計1に換算します。',
+    }, () => profile[i], n => { profile[i] = n; }));
+  }
   P.bind(GROWTH_TUNE, 'growth', {
     landJumpBase: { label: '基本の地上ジャンプ', cat: AB, min: 1, max: 4, unit: 'm/秒' },
     landJumpBoost: { label: '地上ジャンプ能力の追加初速', cat: AB, min: 0, max: 7, unit: 'm/秒' },
@@ -212,7 +238,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     swimSpeed: { label: '泳ぐ速さ', cat: AB, min: 0.4, max: 1.3, desc: '従来に対する割合' },
     sandCap0: { label: '砂の所持上限（初期）', cat: AB, min: 0.5, max: 10, step: 0.1, desc: '体積（1 杯 = 0.05。2.5 で 50 杯）。上限に届くと掘れない' },
     sandRate: { label: '砂の所持上限の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 2.5, step: 0.01, unit: '倍' },
-    sizeStep: { label: '体の大きさの増加率', cat: GW, min: 0, max: 0.4, step: 0.01, desc: '脱皮 1 回あたり（0.12 = 12%）。当たり判定・脚・ハサミ・IK・接地・カメラが追従する' },
+    sizeStep: { label: '体の大きさの増加率', cat: GW, min: 0, max: 0.4, step: 0.01, desc: '旧セーブと段階テストに使う倍率。生活履歴から計算する成長は「生活履歴による成長」で調整' },
     speedRate: { label: '移動の速さの成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 0.9, max: 1.3, step: 0.01, unit: '倍' },
     gripRate: { label: '握る力・運ぶ力の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 1.6, step: 0.01, unit: '倍' },
     digRate: { label: '掘る・盛る届く距離の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 1.4, step: 0.01, unit: '倍' },

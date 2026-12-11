@@ -201,7 +201,7 @@ export interface LineageDeps {
   lodFor?: (size: number, dimensions?: CrabDimensions) => TriMesh[];
   /** 外敵（ザリガニ）の位置（いなければ null） */
   foe: () => { x: number; z: number } | null;
-  onMove: (id: string, mode: TravelMode, distance: number) => void;
+  onMove: (id: string, mode: TravelMode, distance: number, ascent: number, against: number) => void;
   time: () => number;
 }
 
@@ -542,10 +542,9 @@ export class Lineage {
    * 読み込んだ遺体の姿勢：その大きさ（初期のカニに対する倍率）の NPC のカニを (x, y, z) に置いて、立った姿勢を写す（すぐ消す）
    */
   restPose(size: number, x: number, y: number, z: number): { bones: THREE.Matrix4[]; root: THREE.Matrix4; tri: TriMesh } {
-    const molts = Math.log(Math.max(0.1, size)) / Math.log(1 + GROWTH_TUNE.sizeStep);
     const body: CrabBody = {
       x, y: y - 0.1 * size, z, heading: 0, sand: 0, tool: 'dig', nutrition: { total: 0, byKind: {}, eaten: {} },
-      growth: { molts, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
+      growth: { molts: 0, adultSize: size, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
     };
     const n = new NpcCrab(this.d, body, 'pose', { c: 0xffffff, k: 0 });
     const p = n.pose();
@@ -571,7 +570,7 @@ export class Lineage {
     this.npcs.get(rec.id)?.dispose();
     if (!rec.body) return;
     const npc = new NpcCrab(this.d, rec.body, rec.id, this.colorOf(rec.body.growth.abilities), 1, this.palOf(rec));
-    if (!rec.test) npc.ctrl.onLifeMove = (mode, distance) => this.d.onMove(rec.id, mode, distance);
+    if (!rec.test) npc.ctrl.onLifeMove = (mode, distance, ascent, against) => this.d.onMove(rec.id, mode, distance, ascent, against);
     this.npcs.set(rec.id, npc);
   }
 

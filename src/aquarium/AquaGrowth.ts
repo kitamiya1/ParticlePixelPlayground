@@ -1,5 +1,6 @@
 // 脱皮・成長・能力（ゲームロジック側。Three.js に依存しない）。
 import { limbBulk, readCrabDevelopment, type CrabDevelopment } from './AquaCrabBody';
+import type { CrabRemnant } from './AquaCrabRemnant';
 //
 // - 脱皮による成長（既存の能力が上がる）と、世代交代による進化（新しい能力を得る）を分ける。
 //   既存の脱皮段階に、個体ごとの身体寸法と獲得した能力の倍率を重ねる。
@@ -85,40 +86,44 @@ export const GROWTH_MUL = {
   size: 1, speed: 1, grip: 1, dig: 1, step: 1, sandCap: GROWTH_TUNE.sandCap0, soft: 0, squeeze: 0,
   armL: 1, armR: 1, gripL: 1, gripR: 1, clawSpeedL: 1, clawSpeedR: 1,
   shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, climb: 1, chewRate: 1, biteSize: 1,
+  bright: 1, dim: 1, dark: 1, fresh: 1, brackish: 1, marine: 1, land: 1,
 };
 
 export interface GrowthSave {
   molts: number;
   soft: number;
   development?: CrabDevelopment;
+  /** 成体の全身倍率。導入前の個体は従来の段階倍率を使う。 */
+  adultSize?: number;
   abilities: Record<string, boolean>;
   /** 抜け殻（位置・向き・大きさ） */
   /** 抜け殻（miss = 脱皮の前に失っていた部位のボーンの印。版 6 から。無ければ全部そろった殻） */
-  sheds: { x: number; y: number; z: number; q: [number, number, number, number]; s: number; miss?: number }[];
+  sheds: { x: number; y: number; z: number; q: [number, number, number, number]; s: number; miss?: number; pose?: CrabRemnant; open?: number }[];
   /** 幼体の残りの脱皮の段階（版 7 から。無い・0 = 成体） */
   juv?: number;
 }
 
-export function growthSize(g: Pick<GrowthSave, 'molts' | 'juv' | 'development'>): number {
-  const base = g.juv ? juvSize(g.juv) : Math.pow(1 + GROWTH_TUNE.sizeStep, g.molts);
+export function growthSize(g: Pick<GrowthSave, 'molts' | 'juv' | 'development' | 'adultSize'>): number {
+  const base = g.juv ? juvSize(g.juv) : g.adultSize ?? Math.pow(1 + GROWTH_TUNE.sizeStep, g.molts);
   return base * (g.development?.dimensions.size ?? 1);
 }
 
 /** 段階・寸法・獲得済みの能力から物理に渡す値。操作中は出力先を再利用する。 */
-export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development'>, size: number, out = { ...GROWTH_MUL }) {
+export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development' | 'adultSize'>, size: number, out = { ...GROWTH_MUL }) {
   const T = GROWTH_TUNE, J = JUV_TUNE;
   const juvenile = (g.juv ?? 0) > 0;
   out.size = size;
   out.soft = g.soft;
   const a = g.development?.acquired, d = g.development?.dimensions;
-  out.shellHardness = a?.shellHardness ?? 1;
+  out.shellHardness = (a?.shellHardness ?? 1) * Math.sqrt(d?.shellThickness ?? 1);
   out.squeeze = g.soft * T.squeeze / out.shellHardness;
   out.bulk = limbBulk(d);
-  out.speed = juvenile ? Math.pow(size, J.speedPow) : Math.pow(T.speedRate, g.molts);
-  out.grip = juvenile ? Math.pow(size, J.gripPow) : Math.pow(T.gripRate, g.molts);
-  out.dig = juvenile ? Math.pow(size, J.digPow) : Math.pow(T.digRate, g.molts);
-  out.step = juvenile ? 1 : Math.pow(T.stepRate, g.molts);
-  out.sandCap = T.sandCap0 * (juvenile ? Math.pow(size, J.sandPow) : Math.pow(T.sandRate, g.molts));
+  const step = g.adultSize === undefined ? g.molts : Math.log(Math.max(1, size)) / Math.log(1.12);
+  out.speed = juvenile ? Math.pow(size, J.speedPow) : Math.pow(T.speedRate, step);
+  out.grip = juvenile ? Math.pow(size, J.gripPow) : Math.pow(T.gripRate, step);
+  out.dig = juvenile ? Math.pow(size, J.digPow) : Math.pow(T.digRate, step);
+  out.step = juvenile ? 1 : Math.pow(T.stepRate, step);
+  out.sandCap = T.sandCap0 * (juvenile ? Math.pow(size, J.sandPow) : Math.pow(T.sandRate, step));
 
   for (const side of ['L', 'R'] as const) {
     const thickness = d?.[`armThickness${side}`] ?? 1;
@@ -128,18 +133,20 @@ export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' |
     out[`grip${side}`] = (a?.[`grip${side}`] ?? 1) * Math.sqrt(a?.[`clawHardness${side}`] ?? 1) * claw;
     out[`clawSpeed${side}`] = (a?.[`clawSpeed${side}`] ?? 1) / Math.sqrt(claw);
   }
-  out.legStrength = a?.legStrength ?? 1;
-  out.step *= out.legStrength;
+  out.legStrength = (a?.legStrength ?? 1) * Math.sqrt(d?.legThickness ?? 1);
+  out.step *= out.legStrength * (d?.legLength ?? 1);
   out.climb = a?.climb ?? 1;
   out.swim = a?.swim ?? 1;
   out.dig *= a?.dig ?? 1;
   out.chewRate = a?.chewRate ?? 1;
   out.biteSize = a?.biteSize ?? 1;
+  for (const band of ['bright', 'dim', 'dark', 'fresh', 'brackish', 'marine', 'land'] as const) out[band] = a?.[band] ?? 1;
   return out;
 }
 
 export class Growth {
   development = readCrabDevelopment();
+  adultSize?: number;
   /** 脱皮した回数（成長段階。成体になってからの回数：幼体の脱皮は数えない＝繁殖・管の条件は変わらない） */
   molts = 0;
   /** 幼体の残りの脱皮の段階（0 = 成体。JUV_TUNE） */
@@ -163,7 +170,7 @@ export class Growth {
     return growthSize(this);
   }
 
-  /** 次の脱皮に要る栄養（もう脱皮できない段階なら null。幼体は 1 回分の栄養 JUV_TUNE.need：脱皮で使う） */
+  /** 既存の段階に必要な栄養。この段階を終えた後の脱皮は生活履歴と発達余地で判定する。 */
   nextAt(): number | null {
     if (this.juv > 0) return Math.max(0, JUV_TUNE.need);
     return this.molts < MOLT_AT.length ? MOLT_AT[this.molts] : null;
@@ -192,7 +199,7 @@ export class Growth {
 
   /** 管を通るときの体の半径（柔らかいほど小さい） */
   passRadius(radius: number): number {
-    return radius * (1 - this.soft * GROWTH_TUNE.squeeze / (this.development.acquired.shellHardness ?? 1));
+    return radius * (1 - this.soft * GROWTH_TUNE.squeeze / ((this.development.acquired.shellHardness ?? 1) * Math.sqrt(this.development.dimensions.shellThickness ?? 1)));
   }
 
   /** 時間を進める：硬化（止まっていなければ） */
@@ -201,7 +208,7 @@ export class Growth {
   }
 
   toSave(sheds: GrowthSave['sheds']): GrowthSave {
-    return { molts: this.molts, soft: this.soft, abilities: { ...ABILITY }, development: readCrabDevelopment(this.development), sheds, ...(this.juv > 0 ? { juv: this.juv } : {}) };
+    return { molts: this.molts, soft: this.soft, abilities: { ...ABILITY }, development: readCrabDevelopment(this.development), ...(this.adultSize !== undefined ? { adultSize: this.adultSize } : {}), sheds, ...(this.juv > 0 ? { juv: this.juv } : {}) };
   }
 
   restore(s: GrowthSave) {
@@ -211,6 +218,7 @@ export class Growth {
     this.molting = -1;
     this.notified = -99;
     this.development = readCrabDevelopment(s.development);
+    this.adultSize = s.adultSize;
     for (const k of Object.keys(ABILITY) as AbilityKey[]) ABILITY[k] = !!s.abilities[k];
     this.applyMul();
   }

@@ -1,3 +1,5 @@
+import { type CrabDevelopment } from './AquaCrabBody';
+import { type MoltChange } from './AquaMoltDevelopment';
 import { ABILITY_LABEL, growthMultipliers, type GrowthSave } from './AquaGrowth';
 import { PAL_TUNE, PALETTES, type CrabAppearance, type CrabRec, type DeadRec } from './AquaLineage';
 import { LIMB_LABEL, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
@@ -20,6 +22,7 @@ export interface StatusIndividual {
   profile: [string, string][];
   abilities: [string, string][];
   death?: DeadRec['why'];
+  forecast?: { reasons: string[]; changes: MoltChange; ready: string };
 }
 
 export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: number) {
@@ -27,6 +30,9 @@ export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: num
   parts.restoreSave(limbs, limbs.regenFrom);
   const { speed, step, ...attributes } = growthMultipliers(growth, size);
   const { mul } = parts;
+  for (const side of ['L', 'R'] as const) if (!parts.has(`claw${side}`)) {
+    attributes[`arm${side}`] = attributes[`grip${side}`] = attributes[`clawSpeed${side}`] = 0;
+  }
   return {
     ...attributes, speed: speed * mul.speed, step: step * mul.step,
     climb: attributes.climb * mul.climb, pull: mul.pull, canClimb: Number(mul.canClimb),
@@ -40,6 +46,7 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
   abilities: Record<string, boolean>;
   appearance?: CrabAppearance;
   juvenile?: boolean;
+  development?: CrabDevelopment;
 }, tint: { c: number; k: number }): StatusIndividual {
   const { size, lost, appearance, attributes, abilities, juvenile } = body;
   const { life, colors } = rec;
@@ -52,7 +59,7 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
   return {
     id: rec.id, name: rec.name, state, generation: rec.gen, parentIds: life.parentIds, life,
     ...('why' in rec ? { death: rec.why } : {}),
-    ...(colorName === UNKNOWN ? {} : { look: { color: mixColor(tint.c, tint.k), size, lost, pal } }),
+    ...(colorName === UNKNOWN ? {} : { look: { color: mixColor(tint.c, tint.k), size, lost, pal, dimensions: body.development?.dimensions } }),
     profile: [
       ['モデル', appearance ? MODEL_LABEL[appearance.model] : UNKNOWN],
       ['体色', colorName],
@@ -71,6 +78,8 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
       ['右／左の把持補正', [lost.includes('clawR') ? '欠損' : ratio('gripR'), lost.includes('clawL') ? '欠損' : ratio('gripL')].join(' ／ ')],
       ['咀嚼速度／一口量の補正', [ratio('chewRate'), ratio('biteSize')].join(' ／ ')],
       ['砂仕事の範囲補正', ratio('dig')],
+      ['脚力／登攀力／遊泳力', [ratio('legStrength'), ratio('climb'), ratio('swim')].join(' ／ ')],
+      ['甲羅の硬さ／質量の部位補正', [ratio('shellHardness'), ratio('bulk')].join(' ／ ')],
       ['段差越えの補正', ratio('step')],
       ['壁・天井に張り付く', attributes?.canClimb === undefined ? UNKNOWN : attributes.canClimb ? '可能' : '不可'],
       ['砂の所持上限', attributes?.sandCap === undefined ? UNKNOWN : statusNumber(attributes.sandCap) + ' wu³'],

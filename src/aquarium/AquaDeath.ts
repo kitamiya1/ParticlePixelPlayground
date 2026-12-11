@@ -3,7 +3,7 @@
 // - 遺体（Corpses）：死んだカニの、死んだときの姿勢・大きさ・欠損・体色のメッシュを、挟める物（Prop 'corpse'）として残す。
 //   描画は切り離した部位と同じ（AquariumRenderer.setLimbPose：全部のボーン − 欠損 − 食べられた部位）。色はくすませる（DEATH_TUNE.tint）。
 //   ザリガニが食べに来て（Crayfish.meal）、食べている間に脚 → ハサミ → 体の順に減って消える。数の上限・寿命（挟んでいない古い物から消える）。
-//   保存する（位置・向き・大きさ・欠損・体色・食べられた割合・経過）。読み込んだ遺体の姿勢は、その大きさの NPC のカニの立った姿勢。
+//   保存する（位置・向き・大きさ・欠損・体色・食べられた割合・経過）。個体の寸法と姿勢も保存し、姿勢のない旧セーブは立った姿勢で読む。
 // - 砂の返却（SandReturn）：死んだカニが持っていた砂を、遺体のそばの砂の上へ少しずつ盛る（滝の侵食の砂と同じ置き方：AquaFall）。
 //   置けない間は持ち越す（CrabController.sandElsewhere に数える＝砂の見直しで別の個体の手持ちへ足さない）。まだ置いていない分は
 //   保存する（版 8：lineage.sandBack）。読み込み直した後も遺体のそばへ返し続ける（操作している個体の手持ちへは足さない）。
@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
+import type { CrabRemnant } from './AquaCrabRemnant';
 import type { Crayfish } from './AquaCrayfish';
 import { limbMask } from './AquaEnemy';
 import type { Prop, PropSystem, V3 } from './AquaGrab';
@@ -44,6 +45,7 @@ export interface CorpseSave {
   q: [number, number, number, number];
   s: number;
   miss: number;
+  remnant?: CrabRemnant;
   colors?: [number, number, number];
   eaten: number;
   age: number;
@@ -61,6 +63,7 @@ interface Corpse {
   name: string;
   size: number;
   miss: number;
+  remnant?: CrabRemnant;
   colors?: [number, number, number];
   eaten: number;
   age: number;
@@ -88,14 +91,14 @@ export class Corpses {
    * 遺体を置く。pose = 死んだときの姿勢（根は世界）、center = 体の中心（世界）、size = 体の大きさ（倍率）
    * at = 読み込んだ遺体の位置・向き（無ければ姿勢の根から）
    */
-  add(info: { id: string; name: string; size: number; miss: number; colors?: [number, number, number] }, pose: CorpsePose, center: readonly number[], at?: { q: readonly number[]; eaten: number; age: number }): Prop {
+  add(info: { id: string; name: string; size: number; miss: number; colors?: [number, number, number]; remnant?: CrabRemnant }, pose: CorpsePose, center: readonly number[], at?: { q: readonly number[]; eaten: number; age: number }): Prop {
     const off = this.v.set(center[0], center[1], center[2]).applyMatrix4(this.m.copy(pose.root).invert());
-    const offA = [off.x, off.y, off.z];
+    const offA: [number, number, number] = at && info.remnant ? info.remnant.off : [off.x, off.y, off.z];
     pose.root.decompose(this.v, this.q, new THREE.Vector3());
     const pr = this.props.add(`corpse${this.n++}`, 'corpse', center[0], center[2], center[1] + 0.3, info.size, 0);
     const q = at?.q ?? [this.q.x, this.q.y, this.q.z, this.q.w];
     this.props.place(pr, center as V3, [q[0], q[1], q[2], q[3]]);
-    const c: Corpse = { prop: pr, id: info.id, name: info.name, size: info.size, miss: info.miss, colors: info.colors, eaten: at?.eaten ?? 0, age: at?.age ?? 0, shown: -1, pose, off: offA };
+    const c: Corpse = { prop: pr, id: info.id, name: info.name, size: info.size, miss: info.miss, colors: info.colors, remnant: info.remnant && { ...info.remnant, off: offA }, eaten: at?.eaten ?? 0, age: at?.age ?? 0, shown: -1, pose, off: offA };
     this.list.push(c);
     this.stats.made++;
     this.draw(c);
@@ -110,7 +113,7 @@ export class Corpses {
     c.shown = k;
     let keep = ALL_BONES & ~c.miss;
     for (let i = 0; i < k; i++) keep &= ~limbMask(EAT_ORDER[i]);
-    const pal: PalSpec | null = c.colors ? { c: c.colors, k: 0.7 } : null;
+    const pal: PalSpec | null = c.remnant ? c.remnant.pal ?? null : c.colors ? { c: c.colors, k: 0.7 } : null;
     this.view.setLimbPose(c.prop, c.pose.bones, keep, c.off, c.pose.tri, { pal, tint: [DEATH_TUNE.tint, DEATH_TUNE.tintK] });
   }
 
@@ -191,7 +194,7 @@ export class Corpses {
   toSave(): CorpseSave[] {
     return this.list.map((c) => ({
       id: c.id, name: c.name, x: c.prop.p[0], y: c.prop.p[1], z: c.prop.p[2], q: [c.prop.q[0], c.prop.q[1], c.prop.q[2], c.prop.q[3]], s: c.size, miss: c.miss,
-      ...(c.colors ? { colors: [...c.colors] as [number, number, number] } : {}), eaten: c.eaten, age: c.age,
+      ...(c.colors ? { colors: [...c.colors] as [number, number, number] } : {}), remnant: c.remnant, eaten: c.eaten, age: c.age,
     }));
   }
 

@@ -115,7 +115,7 @@ export interface EatClaw {
 export type EatEvent =
   | { kind: 'start'; side: EatSide; food: Food; resume: boolean }
   /** 1 口：amount = 減った割合、gain = 得た栄養 */
-  | { kind: 'bite'; side: EatSide; food: Food; amount: number; gain: number; left: number; first: boolean }
+  | { kind: 'bite'; side: EatSide; food: Food; amount: number; gain: number; left: number; first: boolean; work: number; helper?: EatSide }
   | { kind: 'finish'; side: EatSide; food: Food }
   /** 中断した（ボタンを離した・落とした・滑った） */
   | { kind: 'stop'; side: EatSide; food: Food; left: number; why: 'release' | 'lost' }
@@ -264,7 +264,7 @@ export class EatSystem {
           break;
         }
         const cycle = Math.floor(this.bitePh);
-        this.chew(dt, eater);
+        this.chew(dt, eater, claws.find(c => c.side !== this.side && c.target === null)?.side);
         if (!want && this.food && Math.floor(this.bitePh) > cycle) this.stop('release');
         break;
       }
@@ -311,7 +311,7 @@ export class EatSystem {
   }
 
   /** 1 口：押し込む（顎脚が開く）→ 噛み取る（閉じる）→ 引き離してちぎる */
-  private chew(dt: number, eater: EatingAbility) {
+  private chew(dt: number, eater: EatingAbility, helper?: EatSide) {
     const f = this.food!;
     const S = FOOD_KIND[f.kind];
     const prev = this.bitePh;
@@ -346,7 +346,7 @@ export class EatSystem {
       this.nutrition.add(f.kind, gain);
       this.stats.bites++;
       f.setLeft(done ? 0 : left);
-      this.events.push({ kind: 'bite', side: this.side!, food: f, amount: frac, gain, left: done ? 0 : left, first });
+      this.events.push({ kind: 'bite', side: this.side!, food: f, amount: frac, gain, left: done ? 0 : left, first, work: work * frac, helper });
       if (done) {
         this.nutrition.eaten[f.kind]++;
         this.stats.finished++;

@@ -348,10 +348,10 @@ export class CrabController {
   npc = false;
   // （成長：脱皮した回数に応じた速さの倍率 GROWTH_MUL.speed）
   get walkSpeed(): number {
-    return CRAB_TUNE.walk * this.bodyGrowth.speed * this.limbGrowth.speed;
+    return CRAB_TUNE.walk * this.bodyGrowth.speed * this.limbGrowth.speed * this.localSpeed;
   }
   get runSpeed(): number {
-    return CRAB_TUNE.run * this.bodyGrowth.speed * this.limbGrowth.speed;
+    return CRAB_TUNE.run * this.bodyGrowth.speed * this.limbGrowth.speed * this.localSpeed;
   }
   /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
   get swimDuration(): number {
@@ -633,7 +633,10 @@ export class CrabController {
     this.dashT = Math.max(0, time);
   }
 
-  onLifeMove: ((mode: 'walk' | 'swim' | 'climb', distance: number) => void) | null = null;
+  lifeLight: import('./AquaLifeRecord').LightBand = 'bright';
+  lifeWater: import('./AquaLifeRecord').WaterBand = 'land';
+  private get localSpeed() { return 1 + (this.bodyGrowth[this.lifeLight] - 1) * 0.25 + (this.bodyGrowth[this.lifeWater] - 1) * 0.5; }
+  onLifeMove: ((mode: 'walk' | 'swim' | 'climb', distance: number, ascent: number, against: number) => void) | null = null;
 
   update(dt: number, inp: CrabInput) {
     if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
@@ -931,6 +934,8 @@ export class CrabController {
     if (this.digT > 0) return;
     this.digT = Math.max(this.digT + this.digInterval, 0.02);
     this.digStrokes++;
+    const workSide = this.digLeft && (!this.digRight || this.digStrokes % 2 === 1) ? 'L' : 'R';
+    const sandLoad = pr.material === 'soil' ? 1.4 : 1;
     if (!A.face) this.digWhiffs++;
     if (fillMode && maxR) {
       // 盛る：盛れるときだけ。足した砂の量（測った体積）だけ手持ちから減らす
@@ -951,7 +956,7 @@ export class CrabController {
           const vol = Math.min(budget, fillVolume(r, 0) * FILL.aboveK);
           if (vol >= SAND.minPlace) {
             this.lastPlaceT = this.clock;
-            this.spendSand(vol);
+            this.spendSand(vol, workSide, sandLoad);
             flow!.launch([o[0] + A.n[0] * r * 0.5, o[1] + Math.max(0, A.n[1]) * r * 0.5, o[2] + A.n[2] * r * 0.5], [dir[0] * 0.5 + A.n[0] * 0.4, 0.1, dir[2] * 0.5 + A.n[2] * 0.4], vol, r);
             this.sandStats.places++;
             this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.25, dir, material: 'sand' });
@@ -967,7 +972,7 @@ export class CrabController {
       // 通常の砂が照準の所から転がって離れた所に止まった：こぼれる砂粒を照準の所にも少し出す
       if (res.changed && Math.hypot(res.at[0] - pr.p[0], res.at[2] - pr.p[2]) > 0.35) this.events.push({ kind: 'fill', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.15, dir, material: 'sand' });
       // 足した砂の量は、測り終えたとき（数フレーム後）に手持ちから減らす（次に盛る・掘る前には必ず測り終える＝beginEdit）
-      if (res.changed) w.startMeasureEdit((v) => this.spendSand(Math.max(0, v)));
+      if (res.changed) w.startMeasureEdit((v) => this.spendSand(Math.max(0, v), workSide, sandLoad * (env.fixed ? 1.5 : 1) * (1 + 0.3 * Math.max(0, dir[1]))));
       else w.dig.endEdit();
       if (res.changed) {
         this.sandStats.places++;
@@ -1002,7 +1007,7 @@ export class CrabController {
       if (res.changed && diggable(material) && !this.npc && flow) fell += flow.slump(res.at, res.r);
       // 実際に取り除いた砂の量（測った体積）だけ手持ちに足す（空振り・掘った穴の中を太らせただけ・岩なら 0）
       // （測り終えたとき＝数フレーム後に足す）。崩れた砂が掘った穴へ落ちて地形の砂が増えた分は、手持ちから減らす（砂は増えない）
-      if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v), w)));
+      if (res.changed) w.startMeasureEdit((v) => (fell > 0 && v > 0 ? this.spendSand(v) : this.gainSand(Math.max(0, -v), w, workSide, sandLoad)));
       else w.dig.endEdit();
       if (res.changed) {
         const at = diggable(material) ? pr.p : res.at;
@@ -1021,26 +1026,26 @@ export class CrabController {
   /**
    * 実測量で精算する。空き容量を越えた格子の差や崩れた砂は、通常砂の堆積に返す。
    */
-  onSandWork: ((kind: 'dug' | 'filled', volume: number) => void) | null = null;
+  onSandWork: ((kind: 'dug' | 'filled', volume: number, side?: 'L' | 'R', load?: number) => void) | null = null;
 
-  private gainSand(v: number, source = this.world) {
+  private gainSand(v: number, source = this.world, side?: 'L' | 'R', load = 1) {
     const gain = Math.min(v, Math.max(0, this.sandCap - this.sandHeld));
     this.sandHeld += gain;
     source.looseSandRemainder += v - gain;
     this.sandStats.gained += gain;
     this.sandStats.lastGain = gain;
-    if (v > 0) this.onSandWork?.('dug', v);
+    if (v > 0) this.onSandWork?.('dug', v, side, load);
   }
 
   /**
    * 盛って足した砂の分（測った体積）を手持ちから減らす。第 10 段階：手持ちより多く盛れた（見積もりより地面の上へ多く出た）ときも
    * 測った分だけ減らす（少しだけ負になり、次に掘った分で埋まる。表示は 0。以前は手持ちまでしか減らさず、砂が増えていた）
    */
-  private spendSand(v: number) {
+  private spendSand(v: number, side?: 'L' | 'R', load = 1) {
     this.sandHeld -= v;
     this.sandStats.spent += v;
     this.sandStats.lastSpend = v;
-    if (v > 0) this.onSandWork?.('filled', v);
+    if (v > 0) if (side) this.onSandWork?.('filled', v, side, load);
   }
 
   /** 砂の見直しを最後に始めた時刻（続けて何度も見直さない） */
@@ -1196,7 +1201,7 @@ export class CrabController {
       let maxSpeed = (inp.run ? this.runSpeed : this.walkSpeed) * lerp(1, 0.72, s);
       let accel = this.grounded ? CRAB_TUNE.accel * this.bodyGrowth.legStrength / this.bodyGrowth.bulk : lerp(3.0, 4.0, s);
       if (this.swimming) {
-        maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * this.bodyGrowth.speed * this.bodyGrowth.swim;
+        maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * this.bodyGrowth.speed * this.bodyGrowth.swim * this.localSpeed;
         accel = 5.5;
       }
       if (ride) {
@@ -1737,11 +1742,15 @@ export class CrabController {
     else if (this.sinking || (s > 0.5 && this.vy < 0)) this.state = 'sink';
     else this.state = this.vy > 0 ? 'jump' : 'fall';
     if (this.onLifeMove && dt > 0) {
-      const mode = ride ? null : this.swimming ? 'swim' : this.climbing ? (hasInput || this.mantle ? 'climb' : null)
-        : hasInput && this.nearGround ? 'walk' : null;
+      const mode = ride ? null : this.swimming && propelling ? 'swim' : this.climbing ? (hasInput || this.mantle ? 'climb' : null)
+        : hasInput && this.nearGround && (this.grounded || wasGrounded) ? 'walk' : null;
       if (mode) {
-        const distance = Math.hypot(mvx, mvy, mvz) * dt;
-        if (distance > 0) this.onLifeMove(mode, distance);
+        const inputLength = Math.hypot(dx, dz) || 1;
+        const current = fl.k > 0 ? (fl.vx * dx + fl.vz * dz) / inputLength : 0;
+        const forward = Math.max(0, (mvx * dx + mvz * dz) / inputLength - Math.max(0, current));
+        const ascent = Math.max(0, mvy - (mode === 'swim' && fl.k > 0 ? Math.max(0, fl.vy) : 0));
+        const distance = (mode === 'climb' ? Math.hypot(mvx, mvy, mvz) : Math.hypot(forward, mode === 'swim' ? ascent : 0)) * dt;
+        if (distance > 0) this.onLifeMove(mode, distance, ascent * dt, Math.max(0, -current) * distance);
       }
     }
   }

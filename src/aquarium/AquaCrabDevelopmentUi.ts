@@ -20,7 +20,7 @@ export function mountCrabDevelopment(
   root.append(title);
   const note = document.createElement('p');
   note.className = 'db-note';
-  note.textContent = '1 倍が標準です。素質は将来の成長計算に使う値です。';
+  note.textContent = '1 倍が標準です。素質は脱皮での発達率と限界に反映されます。';
   root.append(note);
   for (const layer of Object.keys(LAYERS) as DevelopmentLayer[]) {
     const group = document.createElement('details');
