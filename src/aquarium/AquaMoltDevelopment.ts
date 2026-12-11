@@ -4,7 +4,7 @@ import { GROWTH_TUNE, type GrowthSave } from './AquaGrowth';
 import { LIGHT_BANDS, WATER_BANDS, type CrabLifeRecord } from './AquaLifeRecord';
 
 export type Materials = [number, number, number, number];
-type Trait = keyof typeof CRAB_ABILITIES | keyof typeof CRAB_DIMENSIONS;
+export type Trait = keyof typeof CRAB_ABILITIES | keyof typeof CRAB_DIMENSIONS;
 type GrowthBody = Pick<GrowthSave, 'development' | 'juv' | 'molts' | 'adultSize'>;
 type Development = NonNullable<GrowthBody['development']>;
 
@@ -53,6 +53,11 @@ function variation(id: string, number: number, key: Trait) {
   let hash = 2166136261;
   for (const c of `${id}/${number}/${key}`) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
   return 0.95 + 0.10 * ((hash >>> 0) / 0xffffffff);
+}
+
+/** 保存された素質。素質のない旧個体は個体IDから決まる従来の個体差を使う。 */
+export function aptitudeOf(id: string, development: Pick<Development, 'aptitude'>, key: Trait): number {
+  return development.aptitude[key] ?? 1 + (variation(id, 0, key) - 1) * 2;
 }
 
 export function planMolt(id: string, body: GrowthBody, life: CrabLifeRecord, regenCost = 0, allocate = true): MoltPlan {
@@ -143,7 +148,7 @@ export function planMolt(id: string, body: GrowthBody, life: CrabLifeRecord, reg
     const dimension = key in CRAB_DIMENSIONS;
     const values: Partial<Record<Trait, number>> = dimension ? development.dimensions : development.acquired;
     const spec = dimension ? CRAB_DIMENSIONS[key as keyof typeof CRAB_DIMENSIONS] : CRAB_ABILITIES[key as keyof typeof CRAB_ABILITIES];
-    const aptitude = development.aptitude[key] ?? 1 + (variation(id, 0, key) - 1) * 2;
+    const aptitude = aptitudeOf(id, development, key);
     const current = key === 'size' ? startSize * individualSize : values[key] ?? 1;
     const sizeLimit = T.adultLimit + (Math.min(T.adultLimit, T.compactLimit) - T.adultLimit) * compact;
     const side = key.endsWith('L') ? 'L' : 'R';

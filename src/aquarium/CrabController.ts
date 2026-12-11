@@ -355,7 +355,7 @@ export class CrabController {
   }
   /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
   get swimDuration(): number {
-    return Math.max(0.3, GROWTH_TUNE.swimTime);
+    return Math.max(0.3, GROWTH_TUNE.swimTime * (this.bodyGrowth.swimTime ?? 1));
   }
   readonly events: CrabEvent[] = [];
   /** 穴掘り：照準・かき出しの位相（1 回で π 進む。左右の鋏が交互にかく）・掘る向きの仰角・かき出した回数 */

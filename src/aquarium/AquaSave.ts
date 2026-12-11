@@ -1,5 +1,6 @@
 import { readCrabDevelopment } from './AquaCrabBody';
 import { readCrabRemnant } from './AquaCrabRemnant';
+import { readChild, readGenes, readPattern } from './AquaGenetics';
 import type { Materials, MoltChange } from './AquaMoltDevelopment';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
 // - 保存先：IndexedDB（データベース ppp-aquarium・ストア saves）。掘った空洞は Float64Array のまま構造化複製で入れる
@@ -22,7 +23,7 @@ import type { Materials, MoltChange } from './AquaMoltDevelopment';
 //   progress.flags（イベントの進み具合）。足すときは version を上げて migrate に変換を書く。
 
 import type { GrowthSave } from './AquaGrowth';
-import type { CrabBody, DeathWhy, LineageSave } from './AquaLineage';
+import type { CrabBody, DeathWhy, EggSave, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import type { AirSave, EquipSave } from './AquaEquip';
@@ -58,7 +59,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 15：水槽 ID ごとの地形・底床・生き物と、別水槽の可動物のローカル座標。
 // 版 16：生存・死亡個体に、個体 ID ごとの生活記録を追加する。
 // 版 17：脱皮間の作業・材料・成長の前後、抜け殻と遺体の個別形状と姿勢を保存する。
-export const SAVE_VERSION = 17;
+// 版 18：遺伝（個体の genes・pattern、産卵時に確定した子の遺伝情報を持つ卵 lineage.eggs）。版 17 の mate.egg は遺伝情報なしの卵として読む。
+export const SAVE_VERSION = 18;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -359,6 +361,7 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 14) d = { ...d, version: 15 };
   if (d.version === 15) d = { ...d, version: 16 };
   if (d.version === 16) d = { ...d, version: 17 };
+  if (d.version === 17) d = { ...d, version: 18 };
   return d;
 }
 
@@ -469,6 +472,12 @@ function readColors(v: unknown): { colors?: [number, number, number] } {
 }
 
 const DEATH_WHYS: DeathWhy[] = ['eaten', 'debug', 'unknown'];
+
+/** 版 18：個体の遺伝の記録と甲羅の模様（無い・形が違えば無し） */
+function readHeredity(c: Record<string, unknown>): { genes?: NonNullable<ReturnType<typeof readGenes>>; pattern?: NonNullable<ReturnType<typeof readPattern>> } {
+  const genes = readGenes(c.genes), pattern = readPattern(c.pattern);
+  return { ...(genes ? { genes } : {}), ...(pattern ? { pattern } : {}) };
+}
 
 function lifeNumber(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(1e12, Math.max(0, v)) : 0;
@@ -595,6 +604,7 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
       ...(c.development !== undefined ? { development: readCrabDevelopment(c.development) } : {}),
       ...(appearance ? { appearance } : {}),
       lost: Array.isArray(c.lost) ? c.lost.filter((x): x is string => typeof x === 'string' && x.length <= 8).slice(0, 10) : [], abilities, ...readColors(c.colors),
+      ...readHeredity(c),
     });
   }
   return out;
@@ -640,6 +650,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
       id, name, parent, gen: Math.round(gen), born, breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
       life: readLife(c.life, { id, parent, born }, playTime, id === active ? nutrition : body?.nutrition, id === active ? growth : body?.growth),
       ...readColors(c.colors),
+      ...readHeredity(c),
       ...(body ? { body } : {}),
     });
   }
@@ -656,13 +667,28 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
     }
     if (inBox(x, y, z, ctx.tankBox)) mate = { x, y, z, heading: num(M.heading, 'mate.heading', -100, 100), egg };
   }
+  // 版 18：卵（抱えている個体ごとに 1 つ。抱えている個体が居なければ捨てる）
+  const eggs: EggSave[] = [];
+  if (Array.isArray(v.eggs)) for (const e of v.eggs.slice(0, 20)) {
+    if (!isObj(e) || typeof e.carrier !== 'string' || typeof e.parent !== 'string' || typeof e.id !== 'string') continue;
+    const carrier = e.carrier.slice(0, 16);
+    if (eggs.some((x) => x.carrier === carrier) || (carrier !== 'mate' && !crabs.some((c) => c.id === carrier))) continue;
+    const abilities: Record<string, boolean> = {};
+    if (isObj(e.abilities)) for (const [k, b] of Object.entries(e.abilities).slice(0, 16)) if (typeof b === 'boolean' && k.length <= 32) abilities[k] = b;
+    const parents = Array.isArray(e.parents) ? e.parents.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 16).slice(0, 2) : [];
+    const child = readChild(e.child, readColors);
+    const pos = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
+    const [x, y, z, h] = [pos(e.x), pos(e.y), pos(e.z), pos(e.h)];
+    eggs.push({ id: e.id.slice(0, 32), t: num(e.t, 'egg.t', -10, 1e6), carrier, parent: e.parent.slice(0, 16), parents: parents.length ? parents : [e.parent.slice(0, 16)], abilities,
+      ...(child ? { child } : {}), ...(x !== undefined && y !== undefined && z !== undefined && inBox(x, y, z, ctx.tankBox) ? { x, y, z, ...(h !== undefined ? { h } : {}) } : {}) });
+  }
   // （生きている個体と同じ id の死亡の記録は捨てる：死んだ個体が戻る・重複しない）
   const dead = readDead(v.dead).filter((r) => !crabs.some((c) => c.id === r.id));
   // （死んだ個体の砂で、まだ地形へ返していない分。形が違えば無し）
   const B = v.sandBack;
   const sandBack = isObj(B) && [B.v, B.x, B.z].every((x) => typeof x === 'number' && Number.isFinite(x)) && (B.v as number) > 0 && inBox(B.x as number, (ctx.tankBox.min[1] + ctx.tankBox.max[1]) / 2, B.z as number, ctx.tankBox)
     ? { v: Math.min(1e3, B.v as number), x: B.x as number, z: B.z as number } : null;
-  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack };
+  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs };
 }
 
 /** 動かせる物の一覧の検証（id は文字列 64 文字まで・重複は拒否・位置は水槽の中・向きは有限で長さ 0 でない。600 個まで） */

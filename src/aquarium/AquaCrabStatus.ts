@@ -1,5 +1,6 @@
 import { type CrabDevelopment } from './AquaCrabBody';
 import { type MoltChange } from './AquaMoltDevelopment';
+import { RARE_PALETTES } from './AquaGenetics';
 import { ABILITY_LABEL, growthMultipliers, type GrowthSave } from './AquaGrowth';
 import { PAL_TUNE, PALETTES, type CrabAppearance, type CrabRec, type DeadRec } from './AquaLineage';
 import { LIMB_LABEL, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
@@ -22,6 +23,8 @@ export interface StatusIndividual {
   profile: [string, string][];
   abilities: [string, string][];
   death?: DeadRec['why'];
+  /** 遺伝（両親・特殊能力・素質・生まれつきの形・模様・突然変異。AquaGenetics.heredityRows） */
+  heredity?: [string, string][];
   forecast?: { reasons: string[]; changes: MoltChange; ready: string };
 }
 
@@ -50,7 +53,7 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
 }, tint: { c: number; k: number }): StatusIndividual {
   const { size, lost, appearance, attributes, abilities, juvenile } = body;
   const { life, colors } = rec;
-  const colorName = colors ? PALETTES.find(p => p.c.every((c, i) => c === colors[i]))?.name ?? '個体固有の色'
+  const colorName = colors ? [...PALETTES, ...RARE_PALETTES].find(p => p.c.every((c, i) => c === colors[i]))?.name ?? '両親の色が混ざった個体固有の色'
     : abilities.sandBridge ? '砂色' : abilities.sandBridge === false || state !== 'dead' ? '赤褐色' : UNKNOWN;
   const pal = colors?.map(c => mixColor(c, PAL_TUNE.k)) as [number, number, number] | undefined;
   const shell = attributes?.soft === undefined ? '甲羅の状態は不明' : attributes.soft > 0 ? '柔らかい甲羅' : '硬い甲羅';
