@@ -61,7 +61,7 @@ import type { TankInstance } from './AquaTankSpace';
 //   - 床 / 壁 / 天井（surf）は足先の組の面の向きを平滑化し、ヒステリシスを付けて決める（歩きへ戻るのも足先の面が床になってから）。
 
 import { clamp, lerp, smoothstep } from '../core/math';
-import { LEGACY_SHAPE, type CrabShape } from './crabModel';
+import { clawReach, LEGACY_SHAPE, type CrabShape } from './crabModel';
 import { ABILITY, GROWTH_MUL, GROWTH_TUNE } from './AquaGrowth';
 import { collapseLoose, sandFillEnv, sandFlowOn, sandFlowRef, SAND_PHYS } from './AquaSand';
 import { stir } from './AquaStir';
@@ -340,15 +340,18 @@ export class CrabController {
   landImpact = 0;
   /** 空中・水中にいる時間 */
   airTime = 0;
+  bodyGrowth = GROWTH_MUL;
+  limbGrowth = LIMB_MUL;
+
   get radius(): number { return this.shape.radius; }
   /** 操作していない個体（AquaLineage.NpcCrab）：砂の測定・見直しを進めない */
   npc = false;
   // （成長：脱皮した回数に応じた速さの倍率 GROWTH_MUL.speed）
   get walkSpeed(): number {
-    return CRAB_TUNE.walk * GROWTH_MUL.speed * LIMB_MUL.speed;
+    return CRAB_TUNE.walk * this.bodyGrowth.speed * this.limbGrowth.speed;
   }
   get runSpeed(): number {
-    return CRAB_TUNE.run * GROWTH_MUL.speed * LIMB_MUL.speed;
+    return CRAB_TUNE.run * this.bodyGrowth.speed * this.limbGrowth.speed;
   }
   /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
   get swimDuration(): number {
@@ -367,7 +370,7 @@ export class CrabController {
    * 旧セーブの超過分は盛土で使える。
    */
   get sandCap(): number {
-    return GROWTH_MUL.sandCap;
+    return this.bodyGrowth.sandCap;
   }
   get sandFull(): boolean {
     return this.sandHeld >= this.sandCap - 1e-6;
@@ -748,7 +751,7 @@ export class CrabController {
       ux = Math.sin(this.heading);
       uz = Math.cos(this.heading);
     }
-    const stepH = STEP_TUNE.height * r * GROWTH_MUL.step * LIMB_MUL.step;
+    const stepH = STEP_TUNE.height * r * this.bodyGrowth.step * this.limbGrowth.step;
     const ax = this.x + ux * r * 0.25, az = this.z + uz * r * 0.25;
     const fx = this.x + ux * (r + 0.15), fz = this.z + uz * (r + 0.15);
     const rise = w.contactSurfaceBelow(fx, this.y + 1.2, fz) - this.y;
@@ -841,11 +844,14 @@ export class CrabController {
     const dir: [number, number, number] = [cp * Math.sin(yaw), Math.sin(this.digPitch), cp * Math.cos(yaw)];
     const o: [number, number, number] = [x, y + this.radius, z];
     // 上へ掘るときは天井・掘り口までが遠くなるので、届く距離を延ばす（盛るときは FILL.reach）
-    const reachDelta = (this.shape.armLength + this.shape.pinchZ) * Math.max(this.shape.palm.R, this.shape.palm.L)
-      - (LEGACY_SHAPE.armLength + LEGACY_SHAPE.pinchZ) * LEGACY_SHAPE.palm.R;
+    const rightReach = clawReach(this.shape, 'R'), leftReach = clawReach(this.shape, 'L');
+    const workingReach = this.shape.claws && (this.digRight || this.digLeft)
+      ? Math.max(this.digRight ? rightReach : 0, this.digLeft ? leftReach : 0)
+      : Math.max(rightReach, leftReach);
+    const reachDelta = workingReach - clawReach(LEGACY_SHAPE, 'R');
     const digReach = DIG.reach + reachDelta;
     // （成長：掘る / 盛る届く距離の倍率 GROWTH_MUL.dig）
-    const reach = (fillMode ? FILL.reach + reachDelta : digReach + 0.45 * Math.max(0, this.digPitch)) * GROWTH_MUL.dig;
+    const reach = (fillMode ? FILL.reach + reachDelta : digReach + 0.45 * Math.max(0, this.digPitch)) * this.bodyGrowth.dig;
     // 届く距離の少し先（FACE_AHEAD）まで探る：届く距離の中で当たればかき出す。その先で当たった（掘り進めた穴の突き当たりが
     // 少し先にある）なら、かき出さずに照準だけ出す（掘りながら進むと交互に起こるので、空振りの動きにはしない）
     let pr = w.digProbe(o[0], o[1], o[2], dir, reach + (fillMode ? 0 : FACE_AHEAD));
@@ -1188,9 +1194,9 @@ export class CrabController {
     } else {
       // 水平方向の速さと加速
       let maxSpeed = (inp.run ? this.runSpeed : this.walkSpeed) * lerp(1, 0.72, s);
-      let accel = this.grounded ? CRAB_TUNE.accel : lerp(3.0, 4.0, s);
+      let accel = this.grounded ? CRAB_TUNE.accel * this.bodyGrowth.legStrength / this.bodyGrowth.bulk : lerp(3.0, 4.0, s);
       if (this.swimming) {
-        maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * GROWTH_MUL.speed;
+        maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * this.bodyGrowth.speed * this.bodyGrowth.swim;
         accel = 5.5;
       }
       if (ride) {
@@ -1375,7 +1381,7 @@ export class CrabController {
       // 越えられる段の高さ（STEP_TUNE.height）より上でも切り立っているなら（越えられない段・壁）、壁へは水平にだけ押し戻す
       // （越えられる低い段・坂は従来どおり斜めに押し上げる）。越えられない段に当たったら、震えずにその場で止まる
       const wallWalk = wasGrounded && vyIn <= 0.5 && !this.swimming && !ride && !stepped;
-      const stepH = ST.height * this.radius * GROWTH_MUL.step * LIMB_MUL.step;
+      const stepH = ST.height * this.radius * this.bodyGrowth.step * this.limbGrowth.step;
       const reach = this.radius + 0.08;
       for (let it = 0; it < 4; it++) {
         const d = w.contactSolid(px, py, pz, reach);
@@ -1394,7 +1400,7 @@ export class CrabController {
         // （体全体を小さくするのではなく、狭い所を通る許容の幅を広げる）
         // （管の中を水に乗って運ばれている間は、下の内壁へも縮める：横向きの管で床側だけ縮めないと、上下から押し合って震えた）
         // （縦の管の口の上：輪の縁に全周で触れると押し戻しは真上を向くが、体の真下は穴＝床ではない。そこへも縮めて口へ入れる）
-        const R = GROWTH_MUL.squeeze > 0 && (n[1] < 0.5 || ride || w.contactSolid(px, py - this.radius * 0.9, pz) > 0.06) ? this.radius * (1 - GROWTH_MUL.squeeze) : this.radius;
+        const R = this.bodyGrowth.squeeze > 0 && (n[1] < 0.5 || ride || w.contactSolid(px, py - this.radius * 0.9, pz) > 0.06) ? this.radius * (1 - this.bodyGrowth.squeeze) : this.radius;
         if (d >= R) break;
         const push = R - d;
         const md = this.md;
@@ -1970,7 +1976,7 @@ export class CrabController {
     const hn = Math.hypot(n[0], n[2]);
     // （前から当たっている：床に載っているだけ・横をかすっているだけは越えない）
     if (hn < 0.2 || -(n[0] * ux + n[2] * uz) / hn < 0.5) return 0;
-    const feet = py - r, H = ST.height * r * GROWTH_MUL.step * LIMB_MUL.step;
+    const feet = py - r, H = ST.height * r * this.bodyGrowth.step * this.limbGrowth.step;
     // 段の上面：進む向きへ前から順に見て、上面が急に上がる所（坂ではなく段の角）。当たった所を法線から求めると、
     // 段の角と足元の砂が同じくらいの距離のとき（石の床の縁など）法線が混ざって砂の上を見てしまい、越えられなかった
     const at = (s: number) => w.contactSurfaceBelow(px + ux * s, feet + H + 0.01, pz + uz * s);
@@ -2150,7 +2156,7 @@ export class CrabController {
     this.grabT = 0;
     this.climbAge = 0;
     // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
-    if (!LIMB_MUL.canClimb) return;
+    if (!this.limbGrowth.canClimb) return;
     if (CLING_TUNE.on && this.clingLeft <= 1e-6 && n[1] < Math.cos(CLING_TUNE.angle * Math.PI / 180) &&
         !this.world.ceilingAllowed(this.x - n[0]*this.radius, this.y + this.radius - n[1]*this.radius, this.z - n[2]*this.radius)) return;
     this.stuckT = 0;
@@ -2626,7 +2632,7 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * LIMB_MUL.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);
     this.vx += (Dx * sp - this.vx) * k;
     this.vy += (Dy * sp - this.vy) * k;

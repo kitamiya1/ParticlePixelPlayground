@@ -55,6 +55,8 @@ export interface EatingAbility {
   readonly size: number;
   /** 咀嚼の速さ。一口の間隔にだけ効く。 */
   readonly chewRate?: number;
+  /** 体格とは独立した一口量。 */
+  readonly biteSize?: number;
 }
 
 const ADULT_EATING: EatingAbility = { size: 1 };
@@ -333,7 +335,7 @@ export class EatSystem {
     const crossed = Math.floor(this.bitePh - BITE_AT) - Math.floor(prev - BITE_AT);
     if (crossed === 0) return;
     const work = S.bites * Math.pow(Math.max(0.2, f.chewSize ?? f.size), 0.7);
-    const portion = 1 / Math.max(3, work / Math.sqrt(eater.size));
+    const portion = 1 / Math.max(3, work / (Math.sqrt(eater.size) * (eater.biteSize ?? 1)));
     for (let i = 0; i < crossed; i++) {
       const done = f.left <= portion + 1e-8;
       const frac = done ? f.left : portion;

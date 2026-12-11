@@ -1,3 +1,4 @@
+import { readCrabDevelopment } from './AquaCrabBody';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
 // - 保存先：IndexedDB（データベース ppp-aquarium・ストア saves）。掘った空洞は Float64Array のまま構造化複製で入れる
 //   （空洞 1 個 = 7 個の数、上限 6000 個でも 336 KB。JSON にしないので書き込みも読み込みも軽い。
@@ -542,7 +543,7 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
     const meta = { id: c.id, parent: typeof c.parent === 'string' ? c.parent.slice(0, 16) : null, born: n(c.born, 0, 1e9, 0) };
     const died = n(c.died, 0, 1e9, 0);
     const attributes: Record<string, number> = {};
-    if (isObj(c.attributes)) for (const key of ['speed', 'grip', 'dig', 'step', 'sandCap', 'soft', 'squeeze', 'climb', 'pull', 'canClimb']) {
+    if (isObj(c.attributes)) for (const key of ['speed', 'grip', 'dig', 'step', 'sandCap', 'soft', 'squeeze', 'climb', 'pull', 'canClimb', 'armL', 'armR', 'gripL', 'gripR', 'clawSpeedL', 'clawSpeedR', 'shellHardness', 'bulk', 'legStrength', 'swim', 'chewRate', 'biteSize']) {
       const value = c.attributes[key];
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0) attributes[key] = lifeNumber(value);
     }
@@ -554,6 +555,7 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
       gen: Math.round(n(c.gen, 1, 1000, 1)), breedFrom: n(c.breedFrom, 0, 1e9, 0), breedCd: 0,
       died, life: readLife(c.life, meta, died), why: DEATH_WHYS.includes(c.why as DeathWhy) ? (c.why as DeathWhy) : 'unknown', size: n(c.size, 0.1, 10, 1),
       ...(isObj(c.attributes) ? { attributes } : {}),
+      ...(c.development !== undefined ? { development: readCrabDevelopment(c.development) } : {}),
       ...(appearance ? { appearance } : {}),
       lost: Array.isArray(c.lost) ? c.lost.filter((x): x is string => typeof x === 'string' && x.length <= 8).slice(0, 10) : [], abilities, ...readColors(c.colors),
     });
@@ -699,7 +701,7 @@ function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
     sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 5), ...(miss ? { miss: Math.floor(miss) } : {}) });
   }
   const juv = v.juv === undefined ? 0 : num(v.juv, 'player.growth.juv', 0, 10);
-  return { molts, soft, abilities, sheds, ...(juv >= 1 ? { juv: Math.round(juv) } : {}) };
+  return { molts, soft, abilities, sheds, ...(v.development !== undefined ? { development: readCrabDevelopment(v.development) } : {}), ...(juv >= 1 ? { juv: Math.round(juv) } : {}) };
 }
 
 /** 部位欠損の検証（知らない部位の名前は捨てる・重複はまとめる。基準の栄養は 0 以上） */

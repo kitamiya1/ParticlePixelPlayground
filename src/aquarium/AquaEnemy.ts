@@ -97,9 +97,9 @@ export class EnemySystem {
     this.view = new CrayView(d.view);
     this.view.sync();
     this.remains = new CrayRemains(d.props, d.view, this.view);
-    const strength = () => GROWTH_MUL.grip * (1 - d.soft() * CRAY_TUNE.softBonus);
-    this.gripR = new CrayGrip(this.cf, strength, () => d.grabR.gripNow);
-    this.gripL = new CrayGrip(this.cf, strength, () => d.grabL.gripNow);
+    const softGrip = () => 1 - d.soft() * CRAY_TUNE.softBonus / GROWTH_MUL.shellHardness;
+    this.gripR = new CrayGrip(this.cf, () => GROWTH_MUL.armR * softGrip(), () => d.grabR.gripNow);
+    this.gripL = new CrayGrip(this.cf, () => GROWTH_MUL.armL * softGrip(), () => d.grabL.gripNow);
     d.grabR.creatures.push(this.gripR);
     d.grabL.creatures.push(this.gripL);
     this.pieces = new LimbPieces<Prop>((p) => d.props.remove(p));
@@ -173,7 +173,7 @@ export class EnemySystem {
   escapeTow(grab: GrabSystem): Tow | null {
     const held = grab.holdingCreature, t = grab.tow;
     if (this.cf.state !== 'flee' || !t || (held !== this.gripR && held !== this.gripL)) return null;
-    const mass = CRAB_MASS * this.d.size() ** 2;
+    const mass = CRAB_MASS * this.d.size() ** 2 * GROWTH_MUL.bulk;
     return { ax: t.ax / mass, ay: t.ay / mass, az: t.az / mass, slow: t.slow };
   }
 
@@ -215,10 +215,10 @@ export class EnemySystem {
       if (p) parts.push({ id, p, r: (id === 'clawL' || id === 'clawR' ? 0.05 : 0.025) * size });
     });
     const T = CRAY_TUNE;
-    const pull = T.crabPull * GROWTH_MUL.grip * LIMB_MUL.pull * (1 - soft * T.softBonus) * (run ? T.runPull : 1);
+    const pull = T.crabPull * GROWTH_MUL.grip * GROWTH_MUL.legStrength * LIMB_MUL.pull * (1 - soft * T.softBonus / GROWTH_MUL.shellHardness) * (run ? T.runPull : 1);
     return {
       x: crab.x, y: crab.y, z: crab.z, cy: crab.y + crab.radius, r: crab.radius, speed: crab.speed,
-      inTank: crab.region === 'tank', size, soft, parts, pull, mass: CRAB_MASS * size * size,
+      inTank: crab.region === 'tank', size, soft, parts, pull, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
       grippingCray: this.gripR.held || this.gripL.held,
     };
   }

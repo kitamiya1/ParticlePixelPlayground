@@ -65,7 +65,19 @@ export const CLAWS = {
 type Point3 = [number, number, number];
 
 /** メッシュ・IK・物理で共有する、ボーンの付け根と接触位置。寸法は m、角度は rad。 */
+type ClawShape = Pick<CrabShape, 'armLength' | 'fingerHinge' | 'pinchZ' | 'gripLever' | 'gripContact'>;
+
+export function clawShape(shape: CrabShape, side: 'L' | 'R'): ClawShape {
+  return shape.claws?.[side] ?? shape;
+}
+
+export function clawReach(shape: CrabShape, side: 'L' | 'R'): number {
+  const claw = clawShape(shape, side);
+  return (claw.armLength + claw.pinchZ) * shape.palm[side];
+}
+
 export interface CrabShape {
+  claws?: Record<'L' | 'R', ClawShape>;
   radius: number;
   bodyHeight: number;
   legs: readonly LegSpec[];
@@ -94,7 +106,10 @@ export const LEGACY_SHAPE: CrabShape = {
 };
 
 export function scaledLegacyShape(scale: number): CrabShape {
-  const s = LEGACY_SHAPE;
+  return scaleCrabShape(LEGACY_SHAPE, scale);
+}
+
+export function scaleCrabShape(s: CrabShape, scale: number): CrabShape {
   if (scale === 1) return s;
   const point = ([x, y, z]: Point3): Point3 => [x * scale, y * scale, z * scale];
   const { x, y, z0, dz } = s.mouth;

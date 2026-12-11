@@ -40,7 +40,7 @@ import { EatSystem, FOOD_KIND, foodNutrition, GROWTH, type EatClaw, type EatTarg
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { AquaGamepad } from './AquaGamepad';
-import { LEGACY_SHAPE, scaledLegacyShape } from './crabModel';
+import { LEGACY_SHAPE, scaleCrabShape, scaledLegacyShape } from './crabModel';
 import { buildSawaganiMesh, sawaganiSettings, sawaganiShape } from './SawaganiModel';
 import { DecorProps, type DecorItemDef } from './AquaDecor';
 import type { PebbleInfo } from './AquariumBuild';
@@ -106,6 +106,9 @@ import { TankFixtures } from './AquaTankFixtures';
 import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
+import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
+import { bodyClawShape, crabBodyMesh } from './CrabBodyGeometry';
+import { mountCrabDevelopment } from './AquaCrabDevelopmentUi';
 import { ABILITY, ABILITY_LABEL, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
 import { CRAY_TUNE, registerCrayTunables } from './AquaCrayfish';
 import { baseCreatureSize, CREATURE_SCALE, CREATURE_SIZE, registerCreatureSizes, WORLD_PER_MM } from './AquaCreatureSize';
@@ -222,16 +225,21 @@ async function boot() {
     modelDirty = true;
   };
   const effScale = () => model.legacyScale * growthScale;
-  const readShape = () => model.kind === 1 ? sawaganiShape(sawagani) : scaledLegacyShape(effScale());
+  const dimensions = () => growth.development.dimensions;
+  const lowPolyScale = () => dimensions().size ?? 1;
+  const readShape = () => bodyClawShape(
+    model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
+    dimensions(),
+  );
   const sawaganiKey = () => JSON.stringify(sawagani);
-  const meshKey = () => model.kind === 1 ? sawaganiKey() : String(effScale());
+  const meshKey = () => JSON.stringify([model.kind === 1 ? sawaganiKey() : effScale(), dimensions()]);
   let shape = readShape();
   let legacyMesh: ReturnType<typeof buildCrabMesh> | null = null;
   let sawaganiMesh: { key: string; mesh: ReturnType<typeof buildSawaganiMesh> } | null = null;
   const readLegacyMesh = () => legacyMesh ??= buildCrabMesh();
-  const readSawaganiMesh = (spec = sawaganiShape(sawagani)) => {
+  const readSawaganiMesh = () => {
     const key = sawaganiKey();
-    if (sawaganiMesh?.key !== key) sawaganiMesh = { key, mesh: buildSawaganiMesh(sawagani, spec) };
+    if (sawaganiMesh?.key !== key) sawaganiMesh = { key, mesh: buildSawaganiMesh(sawagani, sawaganiShape(sawagani)) };
     return sawaganiMesh.mesh;
   };
   /** モデルごとの三角ポリゴン数（開発用設定ボード：モデルの調整の欄・描画と電力） */
@@ -240,10 +248,9 @@ async function boot() {
     return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
   };
   const meshForModel = () => {
-    if (model.kind === 1) return readSawaganiMesh(shape);
-    const mesh = readLegacyMesh();
-    const scale = effScale();
-    return scale === 1 ? mesh : { ...mesh, pos: mesh.pos.map((v) => v * scale) };
+    return model.kind === 1
+      ? crabBodyMesh(readSawaganiMesh(), lowPolyScale(), dimensions())
+      : crabBodyMesh(readLegacyMesh(), effScale(), dimensions());
   };
 
   const world = new AquariumWorld();
@@ -592,17 +599,17 @@ async function boot() {
   let legacyLods: TriMesh[] | null = null;
   const lineage = new Lineage({
     world, view, light: lighting.sample,
-    shapeFor: (size) => scaledLegacyShape(model.legacyScale * size),
-    triFor: (size) => {
+    shapeFor: (size, d) => bodyClawShape(scaledLegacyShape(model.legacyScale * size), d),
+    triFor: (size, d) => {
       const k = (model.legacyScale * size).toFixed(3);
       let t = npcTris.get(k);
       if (!t) {
         const m = readLegacyMesh(), sc = Number(k);
         npcTris.set(k, (t = { ...m, pos: m.pos.map((v) => v * sc) }));
       }
-      return t;
+      return crabBodyMesh(t, 1, d);
     },
-    lodFor: (size) => npcLodFor(size),
+    lodFor: npcLodFor,
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
     onMove: (id, mode, distance) => recordTravel(id, mode, distance),
     time: () => playTime,
@@ -639,7 +646,7 @@ async function boot() {
   });
   const lifeTransport = new LifeTransport();
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く（起動の後に作る：lodJobs。それまでは元の形）
-  function npcLodFor(size: number): TriMesh[] {
+  function npcLodFor(size: number, d?: CrabDimensions): TriMesh[] {
     if (!legacyLods) return [];
     const k = (model.legacyScale * size).toFixed(3);
     let t = npcLods.get(k);
@@ -647,7 +654,7 @@ async function boot() {
       const sc = Number(k);
       npcLods.set(k, (t = legacyLods.map((m) => ({ ...m, pos: m.pos.map((v) => v * sc) }))));
     }
-    return t;
+    return t.map(m => crabBodyMesh(m, 1, d));
   }
   lodJobs.push(
     () => (legacyLods = keepCoarse(readLegacyMesh(), [withCellScale(2, buildCrabMesh), withCellScale(3.5, buildCrabMesh)])),
@@ -1180,6 +1187,7 @@ async function boot() {
     // 脱皮・成長（版 5）：段階・ソフトシェル・能力・抜け殻
     if (d.player.growth) {
       growth.restore(d.player.growth);
+      modelDirty = true;
       for (const sh of d.player.growth.sheds) addShed(sh.x, sh.y, sh.z, sh.s, 0, sh.q, sh.miss ?? 0);
     }
     // 部位欠損（版 6）：失っている歩脚・ハサミ
@@ -1496,7 +1504,7 @@ async function boot() {
   const spotName = (id: string) => tracker.spots.find(s => s.id === id)?.name ?? id;
   const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName });
   const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
-    ? { model: 'lowPoly', carapaceMm: sawagani.shell.width / WORLD_PER_MM }
+    ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale };
   const toggleStatus = () => {
     if (statusPanel.isOpen) {
@@ -1587,7 +1595,7 @@ async function boot() {
     crab.tool = b.tool;
     eat.nutrition.restore(b.nutrition);
     growth.restore({ ...b.growth, sheds: [] });
-    growth.applyMul();
+    modelDirty = true;
     limbs.restoreSave(b.limbs, eat.nutrition.total);
     enemy.applyLimbs();
     setGrowthScale(growth.size);
@@ -1671,7 +1679,7 @@ async function boot() {
   // 操作しているカニが死んだ：遺体を残して見せる（DEATH_TUNE.show 秒。その間は動かない・描かない）→ 生きている個体へ引き継いで一覧を開く。
   // 生きている個体がいなければ、卵があれば孵化させて子ガニへ、無ければ新しいカニ（第 1 世代・初期の体・別の体色）をスタート地点に。
   // 地形・物・探索の記録・ほかの個体の状態はそのまま。保存は演出の途中でも引き継いだ後の状態で書く（gather → finishDeath）
-  const death = { t: -1, id: '', name: '', why: 'eaten' as DeathWhy, info: { size: 1, lost: [] as string[], abilities: {} as Record<string, boolean>, attributes: {} as Record<string, number>, appearance: undefined as CrabAppearance | undefined }, test: false, at: 0 };
+  const death = { t: -1, id: '', name: '', why: 'eaten' as DeathWhy, info: { size: 1, lost: [] as string[], abilities: {} as Record<string, boolean>, attributes: {} as Record<string, number>, appearance: undefined as CrabAppearance | undefined, development: undefined as CrabDevelopment | undefined }, test: false, at: 0 };
   /** 操作しているカニを死なせる（why = 理由） */
   const killActive = (why: DeathWhy) => {
     if (death.t >= 0) return;
@@ -1712,11 +1720,11 @@ async function boot() {
     death.why = why;
     death.test = !record;
     death.at = playTime;
-    const { size, ...attributes } = GROWTH_MUL;
-    death.info = { size, lost: [...limbs.lost], abilities: { ...ABILITY }, appearance: crabAppearance(growthScale, true), attributes: {
-      ...attributes, speed: attributes.speed * LIMB_MUL.speed, step: attributes.step * LIMB_MUL.step,
-      climb: LIMB_MUL.climb, pull: LIMB_MUL.pull, canClimb: Number(LIMB_MUL.canClimb),
-    } };
+    const g = growth.toSave([]);
+    death.info = {
+      size: growth.size, lost: [...limbs.lost], abilities: g.abilities, appearance: crabAppearance(growthScale, true),
+      development: g.development, attributes: statusMultipliers(g, limbs.toSave(), growth.size),
+    };
     audio.bubble(undefined, 0.5);
     vibrate([120, 60, 200]);
     toast(why === 'eaten' ? `${r.name}は ザリガニに食べられてしまった…` : `${r.name}は 動かなくなった（テスト）`);
@@ -1773,7 +1781,11 @@ async function boot() {
     const p = n.pose();
     corpses.add({ id: r.id, name: r.name, size: n.size * model.legacyScale, miss: p.miss, colors: r.colors }, p, [n.x, n.y + n.radius * 0.8, n.z]);
     sandBack.give(n.x, n.z, Math.max(0, r.body.sand));
-    lineage.kill(id, why, playTime, { size: n.size, lost: r.body.limbs.lost, abilities: r.body.growth.abilities });
+    const { growth: g, limbs: l } = r.body;
+    lineage.kill(id, why, playTime, {
+      size: n.size, lost: l.lost, abilities: g.abilities, development: g.development,
+      appearance: crabAppearance(n.size, false), attributes: statusMultipliers(g, l, n.size),
+    });
     return true;
   };
   breedBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -2997,9 +3009,20 @@ async function boot() {
     growth.applyMul();
     setGrowthScale(growth.size);
   };
+  let refreshDevelopment: (() => void) | undefined;
   const mountGrowthTab = (el: HTMLElement) => {
-    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます（通常のセーブデータは変わりません）。元に戻すには「保存せずに読み込み直す」。</p><pre class="db-growth"></pre><div class="db-bar db-gbtns"></div>`;
+    el.innerHTML = `<p class="db-note">テストの操作をすると自動保存を止めます（通常のセーブデータは変わりません）。元に戻すには「保存せずに読み込み直す」。</p><pre class="db-perf db-growth"></pre><div class="db-bar db-gbtns"></div>`;
     growthInfo = el.querySelector('.db-growth');
+    const panel = document.createElement('div');
+    el.insertBefore(panel, el.querySelector('.db-gbtns'));
+    refreshDevelopment = mountCrabDevelopment(panel, () => growth.development, () => molt.t < 0 && death.t < 0, next => {
+      growthTest(() => {
+        growth.development = readCrabDevelopment(next);
+        growth.applyMul();
+        setGrowthScale(growth.size);
+        modelDirty = true;
+      })();
+    });
     const bar = el.querySelector('.db-gbtns')!;
     const btn = (label: string, fn: () => void) => {
       const b = document.createElement('button');
@@ -3042,12 +3065,14 @@ async function boot() {
   };
   const growthTabTick = () => {
     if (!growthInfo) return;
+    refreshDevelopment?.();
     const M = GROWTH_MUL;
     growthInfo.textContent = [
       `段階 ${growth.molts} / ${MOLT_AT.length}・体 ${growth.size.toFixed(3)} 倍（半径 ${crab.radius.toFixed(3)} m）・管を通る半径 ${growth.passRadius(crab.radius).toFixed(3)}（入り口 ${world.stand.drain.inner} ${growth.passRadius(crab.radius) < world.stand.drain.inner ? '通れる' : '通れない'}・帰り道 ${world.stand.fall.inner} ${growth.passRadius(crab.radius) < world.stand.fall.inner ? '通れる' : '通れない'}）`,
       `栄養 ${eat.nutrition.total.toFixed(1)}・次の脱皮 ${growth.nextAt() ?? '—'}・${growth.whyNot(eat.nutrition.total) ?? '脱皮できる'}`,
       `ソフトシェル ${(growth.soft * 100).toFixed(0)}%${growth.paused ? '（硬化停止中）' : ''}${molt.t >= 0 ? `・脱皮中 ${(molt.t * 100).toFixed(0)}%` : ''}`,
       `倍率：速さ ${M.speed.toFixed(2)}・握る力 ${M.grip.toFixed(2)}・掘る距離 ${M.dig.toFixed(2)}・段 ${M.step.toFixed(2)}`,
+      `右／左：腕力 ${M.armR.toFixed(2)}／${M.armL.toFixed(2)}・把持補正 ${M.gripR.toFixed(2)}／${M.gripL.toFixed(2)}・開閉 ${M.clawSpeedR.toFixed(2)}／${M.clawSpeedL.toFixed(2)}`,
       `砂 ${crab.sandHeld.toFixed(2)} / ${crab.sandCap.toFixed(2)}（${Math.floor(crab.sandHeld / SAND.unit)} / ${Math.floor(crab.sandCap / SAND.unit)} 杯）`,
       `能力：${(Object.keys(ABILITY) as AbilityKey[]).map((k) => `${ABILITY_LABEL[k]} ${ABILITY[k] ? '有' : '無'}`).join('・')}・抜け殻 ${sheds.length}・頂上 ${flags[FLAG_SUMMIT] ? '到達' : '未到達'}`,
     ].join(String.fromCharCode(10));
@@ -4290,7 +4315,7 @@ async function boot() {
       lodJobs.shift()!();
       if (!lodJobs.length) {
         view.attachInstLods(lodInst);
-        for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size));
+        for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions));
       }
       lodMs += performance.now() - tj;
       if (!lodJobs.length) diag(`lod meshes ${lodMs.toFixed(0)}ms (after boot, 1 job/frame, max ${lodMax.toFixed(0)}ms)`);
