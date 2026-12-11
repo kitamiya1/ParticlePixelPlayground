@@ -634,7 +634,7 @@ export class CrabRig {
     const tiltR = handTilt + (F.side === GRIP_SX ? F.twist * 0.32 * F.w : 0) + (this.grip.tilt ?? 0);
     this.toWorld(anchorL, this.anchor);
     this.toWorld([GRIP_SX * this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulder);
-    this.braceR = c.clinging && c.digRight && !this.grip.on && this.focusR.w < 0.001 && this.feed.w < 0.001 && this.braceClaw(anchorL, 0, this.braceR);
+    this.braceR = c.clinging && c.digRight && !this.grip.on && this.focusR.w < 0.001 && this.braceClaw(anchorL, 0, this.braceR);
     this.gw += (((this.grip.on && !freePoseR) || this.braceR ? 1 : 0) - this.gw) * (1 - Math.exp(-dt * 16));
     if (this.gw > 0.001) {
       if (this.gw < 0.05) {
@@ -661,7 +661,7 @@ export class CrabRig {
     const tiltL = handTilt + (F.side === 1 ? F.twist * 0.32 * F.w : 0) + (this.gripL.tilt ?? 0);
     this.toWorld(anchorLL, this.anchorL);
     this.toWorld([this.shape.shoulder[0], this.shape.shoulder[1], this.shape.shoulder[2]], this.shoulderL);
-    this.braceL = c.clinging && c.digLeft && !this.gripL.on && this.focusL.w < 0.001 && this.feed.w < 0.001 && this.braceClaw(anchorLL, 1, this.braceL);
+    this.braceL = c.clinging && c.digLeft && !this.gripL.on && this.focusL.w < 0.001 && this.braceClaw(anchorLL, 1, this.braceL);
     this.gwL += (((this.gripL.on && !freePoseL) || this.braceL ? 1 : 0) - this.gwL) * (1 - Math.exp(-dt * 16));
     if (this.gwL > 0.001) {
       if (this.gwL < 0.05) {

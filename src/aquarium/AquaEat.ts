@@ -21,8 +21,8 @@ export interface FoodKindSpec {
   name: string;
   /** 大きさ 1 の 1 個を食べ切ったときの栄養 */
   nutrition: number;
-  /** 大きさ 1 の 1 個を食べ切る基準時間（秒。長い食事は foodTime で補正） */
-  time: number;
+  /** 標準の成体が大きさ 1 の 1 個を食べ切る基準の口数 */
+  bites: number;
   /** 1 口の間隔（秒）：押し込む → 噛み取る → ちぎる */
   bite: number;
   sound: MunchKind;
@@ -31,32 +31,33 @@ export interface FoodKindSpec {
 }
 
 /**
- * 食べ物の種類ごとの値。栄養は大きさ（Food.size）に比例し、咀嚼時間の基準は size^0.7 で増える。
+ * 食べ物の種類ごとの値。栄養は大きさ（Food.size）に比例する。咀嚼量は種の標準個体（Food.chewSize = 1）を基準とし、^0.7 で増える。
  * 藻（大きさ = むしった量）・水草（かけらの重さ）・エビ・小魚・ゴカイ（体長 × 太さ）
  */
 export const FOOD_KIND: Record<FoodKind, FoodKindSpec> = {
-  algae: { name: '藻', nutrition: 2, time: 2.4, bite: 0.48, sound: 'leaf', crumbs: ['#2f5a2a', '#4f7d38', '#3d6b30'] },
-  plant: { name: '水草', nutrition: 5, time: 4.0, bite: 0.52, sound: 'leaf', crumbs: ['#4f8a36', '#6a9e3e', '#3e6e2c'] },
-  shrimp: { name: 'エビ', nutrition: 12, time: 6.0, bite: 0.6, sound: 'crunch', crumbs: ['#d9a78a', '#c98a6a', '#efd2bc'] },
-  fish: { name: '小魚', nutrition: 15, time: 7.0, bite: 0.6, sound: 'soft', crumbs: ['#c9d3d6', '#9fb0b8', '#e6ecee'] },
-  worm: { name: 'ゴカイ', nutrition: 20, time: 8.0, bite: 0.55, sound: 'squish', crumbs: ['#b0584a', '#d58a7c', '#8e3f36'] },
+  algae: { name: '藻', nutrition: 2, bites: 3, bite: 0.48, sound: 'leaf', crumbs: ['#2f5a2a', '#4f7d38', '#3d6b30'] },
+  plant: { name: '水草', nutrition: 5, bites: 4.5, bite: 0.52, sound: 'leaf', crumbs: ['#4f8a36', '#6a9e3e', '#3e6e2c'] },
+  shrimp: { name: 'エビ', nutrition: 12, bites: 6, bite: 0.6, sound: 'crunch', crumbs: ['#d9a78a', '#c98a6a', '#efd2bc'] },
+  fish: { name: '小魚', nutrition: 15, bites: 7, bite: 0.6, sound: 'soft', crumbs: ['#c9d3d6', '#9fb0b8', '#e6ecee'] },
+  worm: { name: 'ゴカイ', nutrition: 20, bites: 6.5, bite: 0.55, sound: 'squish', crumbs: ['#b0584a', '#d58a7c', '#8e3f36'] },
   // 淡水の小さな生き物（AquaFresh。2026-12-02）：水生昆虫の幼虫（トビケラ・カゲロウ）は小さく早く食べ終わる（テンポよく捕って食べる）。
-  // カワニナは殻ごと噛み砕く（固い音・長め）。プラナリアは柔らかい（切ると大きさが半分）
-  bug: { name: '水生昆虫の幼虫', nutrition: 4, time: 2.2, bite: 0.45, sound: 'crunch', crumbs: ['#e9dfb4', '#5a3a1c', '#b8996a'] },
-  snail: { name: 'カワニナ', nutrition: 7, time: 4.5, bite: 0.6, sound: 'crunch', crumbs: ['#3b3424', '#6b5e3e', '#5c5852'] },
-  planaria: { name: 'プラナリア', nutrition: 5, time: 3.0, bite: 0.5, sound: 'squish', crumbs: ['#4b3526', '#6e5038', '#8a7058'] },
+  // カワニナは硬い音で中身を食べ、空殻を残す。プラナリアは切れ端から食べられる。
+  bug: { name: '水生昆虫の幼虫', nutrition: 4, bites: 4.2, bite: 0.45, sound: 'crunch', crumbs: ['#e9dfb4', '#5a3a1c', '#b8996a'] },
+  snail: { name: 'カワニナ', nutrition: 7, bites: 6, bite: 0.6, sound: 'crunch', crumbs: ['#3b3424', '#6b5e3e', '#5c5852'] },
+  planaria: { name: 'プラナリア', nutrition: 5, bites: 4.6, bite: 0.5, sound: 'squish', crumbs: ['#4b3526', '#6e5038', '#8a7058'] },
   // エサの袋の粒の餌（2026-12-03。AquaEquip）：小さく、すぐ食べ終わる。栄養は開発用設定ボードの「設備・エサの袋」で変える
-  pellet: { name: '粒の餌', nutrition: 3, time: 1.6, bite: 0.42, sound: 'crunch', crumbs: ['#8a4a24', '#b8743a', '#5e3018'] },
-  crayfish: { name: 'ザリガニ', nutrition: 24, time: 9, bite: 0.6, sound: 'crunch', crumbs: ['#7a2418', '#b02c1a', '#c9795a'] },
+  pellet: { name: '粒の餌', nutrition: 3, bites: 3.6, bite: 0.42, sound: 'crunch', crumbs: ['#8a4a24', '#b8743a', '#5e3018'] },
+  crayfish: { name: 'ザリガニ', nutrition: 24, bites: 11, bite: 0.6, sound: 'crunch', crumbs: ['#7a2418', '#b02c1a', '#c9795a'] },
 };
 
-/** 食べ切るまでの時間（秒） */
-export function foodTime(kind: FoodKind, size: number): number {
-  const spec = FOOD_KIND[kind];
-  const time = spec.time * Math.pow(Math.max(0.2, size), 0.7);
-  // 短い食事のテンポを保ち、6 口を越える長さは半分に圧縮する。
-  return time - Math.max(0, time - 6 * spec.bite) * 0.5;
+export interface EatingAbility {
+  /** 初期の成体に対する体格の倍率。平方根を一口量に掛ける。 */
+  readonly size: number;
+  /** 咀嚼の速さ。一口の間隔にだけ効く。 */
+  readonly chewRate?: number;
 }
+
+const ADULT_EATING: EatingAbility = { size: 1 };
 
 /** 食べ切ったときの栄養 */
 export function foodNutrition(kind: FoodKind, size: number): number {
@@ -75,8 +76,10 @@ export interface Food {
   readonly id: string;
   readonly kind: FoodKind;
   readonly name: string;
-  /** 大きさ（栄養・時間の倍率） */
+  /** 大きさ（栄養の倍率） */
   readonly size: number;
+  /** 種の標準個体を 1 とした咀嚼量の倍率。物の餌は size を共用できる。 */
+  readonly chewSize?: number;
   /** 残り（0..1） */
   readonly left: number;
   /** 1 口目の直前：生き物は動かなくなる（暴れない・逃げない） */
@@ -216,7 +219,7 @@ export class EatSystem {
     return 1 - 0.45 * this.feedW;
   }
 
-  update(dt: number, want: boolean, claws: readonly EatClaw[]) {
+  update(dt: number, want: boolean, claws: readonly EatClaw[], eater: EatingAbility = ADULT_EATING) {
     if (dt <= 0) return;
     if (!want) this.latched = false;
     const claw = (s: EatSide | null) => claws.find((c) => c.side === s) ?? null;
@@ -259,7 +262,7 @@ export class EatSystem {
           break;
         }
         const cycle = Math.floor(this.bitePh);
-        this.chewOne(dt);
+        this.chew(dt, eater);
         if (!want && this.food && Math.floor(this.bitePh) > cycle) this.stop('release');
         break;
       }
@@ -306,11 +309,11 @@ export class EatSystem {
   }
 
   /** 1 口：押し込む（顎脚が開く）→ 噛み取る（閉じる）→ 引き離してちぎる */
-  private chewOne(dt: number) {
+  private chew(dt: number, eater: EatingAbility) {
     const f = this.food!;
     const S = FOOD_KIND[f.kind];
     const prev = this.bitePh;
-    this.bitePh += dt / S.bite;
+    this.bitePh += (dt * (eater.chewRate ?? 1)) / S.bite;
     this.chewT += dt;
     const ph = this.bitePh % 1;
     if (ph < 0.45) {
@@ -327,17 +330,19 @@ export class EatSystem {
     this.twist = ph > 0.55 ? Math.sin(((ph - 0.55) / 0.45) * Math.PI) * (this.bitePh % 2 < 1 ? 1 : -1) : 0;
     this.palp = 0.65 + 0.35 * Math.abs(Math.sin(this.chewT * 7));
     // 噛み取る瞬間（位相 BITE_AT を越えた）
-    const crossed = Math.floor(prev - BITE_AT) !== Math.floor(this.bitePh - BITE_AT);
-    if (crossed) {
-      const total = foodTime(f.kind, f.size);
-      const frac = Math.min(f.left, S.bite / total);
+    const crossed = Math.floor(this.bitePh - BITE_AT) - Math.floor(prev - BITE_AT);
+    if (crossed === 0) return;
+    const work = S.bites * Math.pow(Math.max(0.2, f.chewSize ?? f.size), 0.7);
+    const portion = 1 / Math.max(3, work / Math.sqrt(eater.size));
+    for (let i = 0; i < crossed; i++) {
+      const done = f.left <= portion + 1e-8;
+      const frac = done ? f.left : portion;
       const first = f.left >= 0.999;
       if (first) f.begin();
       const left = Math.max(0, f.left - frac);
       const gain = frac * foodNutrition(f.kind, f.size);
       this.nutrition.add(f.kind, gain);
       this.stats.bites++;
-      const done = left <= 1e-4;
       f.setLeft(done ? 0 : left);
       this.events.push({ kind: 'bite', side: this.side!, food: f, amount: frac, gain, left: done ? 0 : left, first });
       if (done) {
@@ -347,7 +352,7 @@ export class EatSystem {
         f.finish();
         this.phase = 'back';
         this.food = null;
-
+        break;
       }
     }
   }

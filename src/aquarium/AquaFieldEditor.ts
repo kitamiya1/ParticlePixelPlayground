@@ -378,17 +378,17 @@ export class FieldEditor {
   }
 
   /** 操作の区切り：下書きを保存し、表示を整える */
-  private commit() {
+  private commit(keepInputs = false) {
     saveDraft(this.draft);
     this.buildCollWire();
-    this.renderPanel();
+    this.renderPanel(keepInputs);
   }
 
-  private change(fn: () => void) {
+  private change(fn: () => void, keepInputs = false) {
     this.pushUndo();
     fn();
     this.refreshAll();
-    this.commit();
+    this.commit(keepInputs);
   }
 
   undo() {
@@ -1192,7 +1192,7 @@ export class FieldEditor {
       n[field][k] = v;
       if (o.e.ops.uniformXZ && field === 's' && k === 0) n.s[2] = v;
       this.setXf(o, n);
-    });
+    }, true);
   }
 
   // ---------------- 表示の欄 ----------------
@@ -1270,7 +1270,7 @@ export class FieldEditor {
     return rows.join(String.fromCharCode(10));
   }
 
-  private renderPanel() {
+  private renderPanel(keepInputs = false) {
     const el = this.el;
     if (!el) return;
     const on = this.active, o = this.sel;
@@ -1324,6 +1324,20 @@ export class FieldEditor {
       <div class="db-bar"><label>成長の段階 <select data-a="molts"><option value="">今のまま</option>${Array.from({ length: MOLT_AT.length + 1 }, (_, i) => `<option value="${i}"${st.molts === i ? ' selected' : ''}>${i}</option>`).join('')}</select></label><label><input type="checkbox" data-a="soft"${st.soft ? ' checked' : ''}> ソフトシェル（脱皮直後）</label></div>
       <div class="db-bar">${b('play', '反映してプレイ（読み込み直す）', 'fe-main')}${FIELD.test ? b('normal', '通常のプレイへ戻る（標準・自動保存あり）') : ''}</div></details>`;
     h += `<details><summary>配置データ（JSON）</summary><div class="db-bar">${b('export', '書き出す')}${b('import', '読み込む')}${b('copy', 'コピー')}${b('std', 'すべて標準へ戻す')}</div><input type="file" accept=".json,application/json" class="fe-file" hidden><p class="db-note">書き出した JSON をエージェントに渡すと、同じ配置を正式なフィールド（AquaField の FIELD_STANDARD）として組み込めます。</p></details>`;
+    if (keepInputs) {
+      // change はフォーカス移動前にも起きる。欄を作り直すと入力中のキーボードや次にタップした欄を失う。
+      const next = document.createElement('template');
+      next.innerHTML = h;
+      const sel = 'input:is([type="number"], [type="range"])[data-a]';
+      const key = (input: HTMLInputElement) => `${input.type}:${input.dataset.a}`;
+      const values = new Map(Array.from(next.content.querySelectorAll<HTMLInputElement>(sel), (input) => [key(input), input.value]));
+      for (const input of el.querySelectorAll<HTMLInputElement>(sel)) {
+        const value = values.get(key(input));
+        if (value !== undefined) input.defaultValue = input.value = value;
+      }
+      el.querySelector('.fe-pend')!.textContent = `未反映の変更 ${pend} 件`;
+      return;
+    }
     el.innerHTML = h;
     const snap = el.querySelector<HTMLSelectElement>('select[data-a="snap"]');
     if (snap) snap.value = String(this.snapT);
@@ -1561,14 +1575,23 @@ export class FieldEditor {
       return;
     }
     if (!o) return;
-    const num = Number(t.value);
+    const numberInput = t instanceof HTMLInputElement && t.type === 'number';
+    const num = numberInput ? t.valueAsNumber : Number(t.value);
+    if (numberInput && !Number.isFinite(num)) {
+      t.value = t.defaultValue;
+      return;
+    }
     if (a.startsWith('n:')) {
       const [, f, k] = a.split(':');
-      return this.setNum(o, f as 't', Number(k), num);
+      return this.setNum(o, f as 't' | 'r' | 's', Number(k), num);
     }
-    if (a === 'inner' && Number.isFinite(num) && num > 0.05) {
+    if (a === 'inner') {
+      if (!Number.isFinite(num) || num <= 0.05) {
+        if (numberInput) t.value = t.defaultValue;
+        return;
+      }
       const name = o.id.slice(5);
-      this.change(() => (this.draft.pipes[name] = { ...this.draft.pipes[name], inner: num }));
+      this.change(() => (this.draft.pipes[name] = { ...this.draft.pipes[name], inner: num }), numberInput);
       return;
     }
     if (a.startsWith('pp:') && Number.isFinite(num)) {
@@ -1578,7 +1601,7 @@ export class FieldEditor {
         const pts = this.pipePts(name).map((p) => [...p] as V3);
         pts[i][k] = num;
         this.draft.pipes[name] = { ...this.draft.pipes[name], pts };
-      });
+      }, numberInput);
       return;
     }
     if (a.startsWith('at:')) {
@@ -1599,7 +1622,7 @@ export class FieldEditor {
         if (!Number.isFinite(num)) return;
         v = clamp(d.kind === 'int' || d.kind === 'enum' ? Math.round(num) : num, d.kind === 'enum' ? -Infinity : d.min, d.kind === 'enum' ? Infinity : d.max);
       }
-      this.change(() => this.setAttr(o, key, v));
+      this.change(() => this.setAttr(o, key, v), numberInput);
     }
   }
 

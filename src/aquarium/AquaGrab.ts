@@ -2280,6 +2280,10 @@ export class GrabSystem {
   private fAnchor: [number, number, number] | null = null;
   /** 挟んでいる物の手応え（次のフレームのカニの入力） */
   tow: Tow | null = null;
+  /** 口へ運ぶ獲物が岩に当たっても、腕のばねが体まで引き戻し続けない。 */
+  get bodyTow(): Tow | null {
+    return this.feeding && this.holdingCreature ? null : this.tow;
+  }
   /** ばねの伸び・力（表示・自動検証用） */
   stretch = 0;
   /** 重さの手応え（ばねの力 / 握る力 を約 0.4 秒でならした値。表示用：歩き出し・跳んだ瞬間の引っ張りでは跳ねない） */
@@ -2771,7 +2775,8 @@ export class GrabSystem {
    * 2 本の鋏で 1 回だけ PropSystem.updateMany を呼ぶため）
    */
   pre(dt: number, held: boolean, crab: CrabController, claw: ClawView): HoldReq | null {
-    const anchor: [number, number, number] = [claw.anchor[0], claw.anchor[1], claw.anchor[2]];
+    const anchor: V3 = [...claw.anchor] as V3;
+    if (this.feeding && this.holdingCreature) this.clearFeedingAnchor(crab, anchor);
     this.anchorNow = anchor;
     // 瞬間移動した（スタート地点へ戻る・自動検証の移動）：離す
     const jump = Math.hypot(crab.x - this.prevCrab[0], crab.y - this.prevCrab[1], crab.z - this.prevCrab[2]);
@@ -2853,6 +2858,26 @@ export class GrabSystem {
     } else if (this.state === 'idle') this.close = Math.max(0, this.close - dt / CLAW_TUNE.openT);
 
     return this.holdReq(anchor, claw);
+  }
+
+  /** 体から口元の構えまでをたどり、岩側へ向いたときも鋏のばねを固体の手前で止める。 */
+  private clearFeedingAnchor(crab: CrabController, anchor: V3) {
+    const x = crab.x, y = crab.y + crab.radius, z = crab.z;
+    const dx = anchor[0] - x, dy = anchor[1] - y, dz = anchor[2] - z;
+    const length = Math.hypot(dx, dy, dz);
+    const clearance = Math.min(0.025, crab.radius * 0.12);
+    if (length <= clearance) return;
+    let t = 0;
+    for (let i = 0; i < 40 && t < 1; i++) {
+      const d = this.world.contactSolid(x + dx * t, y + dy * t, z + dz * t) - clearance;
+      if (d <= 0.002) break;
+      t += (0.8 * d) / length;
+    }
+    if (t < 1) {
+      anchor[0] = x + dx * t;
+      anchor[1] = y + dy * t;
+      anchor[2] = z + dz * t;
+    }
   }
 
   /** 物・生き物を、もう 1 本の鋏が先に挟んでしまったか（物は 2 本まで。生き物は 1 本だけ。岩・流木は両方でつかめる） */

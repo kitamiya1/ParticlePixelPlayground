@@ -686,6 +686,7 @@ async function boot() {
       kind: pr.food!.kind,
       name: pr.food!.kind === 'algae' ? '藻' : pr.name,
       size: pr.food!.size,
+      chewSize: pr.food!.kind === 'crayfish' ? pr.food!.size / baseCreatureSize('crayfish') ** 2 : undefined,
       get left() {
         return pr.left;
       },
@@ -710,6 +711,7 @@ async function boot() {
       kind,
       name: FOOD_KIND[kind].name,
       get size() { return CREATURE_SIZE[kind] ** 2; },
+      get chewSize() { return this.size / baseCreatureSize(kind) ** 2; },
       get left() {
         return b.eat?.left ?? 1;
       },
@@ -739,6 +741,7 @@ async function boot() {
       kind: 'worm',
       name: WORM_NAME,
       get size() { return (w.traits.len / 0.87) * w.traits.thick * w.size ** 2; },
+      get chewSize() { return this.size / baseCreatureSize('gokai') ** 2; },
       get left() {
         return w.left;
       },
@@ -767,6 +770,7 @@ async function boot() {
         get size() {
           return c.size * CREATURE_SIZE[c.kind] ** 2;
         },
+        get chewSize() { return this.size / baseCreatureSize(c.kind) ** 2; },
         get left() {
           return c.eat?.left ?? 1;
         },
@@ -2130,7 +2134,7 @@ async function boot() {
    */
   const applyAssist = () => {
     const k = eat.assist;
-    if (k < 0.02 || !eat.food) return;
+    if (k < 0.02 || !eat.food || crab.clinging) return;
     const free = eat.side === 'R' ? { G: grabL, rg: rig.gripL, sx: 1 } : { G: grab, rg: rig.grip, sx: -1 };
     if (free.G.state !== 'idle') return;
     const fp = eat.food.at();
@@ -3801,7 +3805,7 @@ async function boot() {
       if (moveLatch && (Math.hypot(mv.x, mv.y) < 0.2 || Math.abs(Math.atan2(Math.sin(Math.atan2(mv.x, mv.y) - moveLatch.ang), Math.cos(Math.atan2(mv.x, mv.y) - moveLatch.ang))) > 1.0)) moveLatch = null;
         // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const escapeR = enemy.escapeTow(grab), escapeL = enemy.escapeTow(grabL);
-      const towAll = mergeTow(mergeTow(escapeR ? null : grab.tow, escapeL ? null : grabL.tow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
+      const towAll = mergeTow(mergeTow(escapeR ? null : grab.bodyTow, escapeL ? null : grabL.bodyTow), eat.feedW > 0 ? { ax: 0, ay: 0, az: 0, slow: eat.slow } : null);
       const tow0 = inFocus && towAll ? { ax: 0, ay: towAll.ay, az: 0, slow: towAll.slow } : towAll;
       // 外敵に挟まれている：その力は集中モードでも横へ効く（踏ん張れるのはカニの引く力まで：driveCap）
       const foe = enemy.step(dt, !inFocus && input.isRunning(), Math.hypot(mv.x, mv.y) > 0.2);
@@ -3970,7 +3974,7 @@ async function boot() {
       fxLoad.silt += (AquaStirMod.STIR_STATS.lastMs - fxLoad.silt) * 0.05;
       // 食べる：挟んだまま「食べる」を押している間（根の付いた水草を挟んでいる・抜いた直後の押し下げを除く）。
       // 口元へ運ぶ・噛み取る・ちぎる・確かめて押し戻す（AquaEat）。食べ終えた物は鋏を空にして世界から消える
-      eat.update(dt, !moltOn && eatNow && !twistLatch, eatClaws());
+      eat.update(dt, !moltOn && eatNow && !twistLatch, eatClaws(), GROWTH_MUL);
       onEatEvents();
       algae.update(dt);
       Object.assign(rig.grip, grab.rigGrip());

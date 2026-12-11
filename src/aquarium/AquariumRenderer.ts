@@ -46,7 +46,7 @@ import type { AquaLife } from './AquaLife';
 import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
 import { WormView } from './AquaWormView';
-import type { FreshLife, Critter } from './AquaFresh';
+import { freshEatenScale, type FreshLife, type Critter } from './AquaFresh';
 import { PROP_KIND, type Prop, type PropKind, type PropSystem, type V3 } from './AquaGrab';
 import { GROWTH_TUNE } from './AquaGrowth';
 import type { AquariumMeshes, LightGrid } from './AquariumBuild';
@@ -1398,7 +1398,6 @@ export class AquariumRenderer {
     const F = this.fresh;
     if (!F) return;
     const S = F.sys;
-    const eatS = (c: Critter) => (!c.eat ? 1 : c.eat.gone ? 0 : Math.max(0.2, Math.cbrt(c.eat.left)));
     let n = 0;
     for (const cs of S.cases) if (S.caseActive(cs) && n < F.caseM.instanceMatrix.count) this.putBasis(F.caseM, n++, cs.c[0], cs.c[1], cs.c[2], cs.n, cs.axis, CREATURE_SIZE.caddis, 0, 1);
     F.caseM.count = n;
@@ -1407,7 +1406,7 @@ export class AquariumRenderer {
       for (const c of list) {
         if (!S.active(c) || k >= m.instanceMatrix.count) continue;
         // （カワニナは中身だけ食べる：殻は小さくならない。食べ終えたら空の殻が物として出る）
-        const s = (m === F.snail ? (c.eat?.gone ? 0 : 1) : eatS(c)) * scale(c) * CREATURE_SIZE[c.kind];
+        const s = freshEatenScale(c) * scale(c) * CREATURE_SIZE[c.kind];
         if (s <= 0) continue;
         this.putBasis(m, k++, c.x, c.y, c.z, c.n, c.f, s, c.phase, act(c));
       }
@@ -1428,7 +1427,7 @@ export class AquariumRenderer {
     const rgA = F.plan.geometry.getAttribute('iRegen') as THREE.InstancedBufferAttribute;
     let k = 0;
     for (const c of S.planaria) {
-      if (!S.active(c) || k >= F.plan.instanceMatrix.count || eatS(c) * c.size <= 0) continue;
+      if (!S.active(c) || k >= F.plan.instanceMatrix.count || freshEatenScale(c) * c.size <= 0) continue;
       rgA.setXY(k++, c.lost === 'head' ? 1 : c.lost === 'tail' ? -1 : 0, c.regen ?? 1);
     }
     rgA.needsUpdate = true;
