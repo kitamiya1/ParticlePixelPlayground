@@ -21,7 +21,7 @@ export interface FoodKindSpec {
   name: string;
   /** 大きさ 1 の 1 個を食べ切ったときの栄養 */
   nutrition: number;
-  /** 大きさ 1 の 1 個を食べ切るまでの時間（秒。1 口の間隔 bite ごとに少しずつ減る） */
+  /** 大きさ 1 の 1 個を食べ切る基準時間（秒。長い食事は foodTime で補正） */
   time: number;
   /** 1 口の間隔（秒）：押し込む → 噛み取る → ちぎる */
   bite: number;
@@ -31,7 +31,7 @@ export interface FoodKindSpec {
 }
 
 /**
- * 食べ物の種類ごとの値。大きさ（Food.size）で栄養は比例、時間は size^0.7 で増える（大きいほど 1 口が大きい）。
+ * 食べ物の種類ごとの値。栄養は大きさ（Food.size）に比例し、咀嚼時間の基準は size^0.7 で増える。
  * 藻（大きさ = むしった量）・水草（かけらの重さ）・エビ・小魚・ゴカイ（体長 × 太さ）
  */
 export const FOOD_KIND: Record<FoodKind, FoodKindSpec> = {
@@ -52,7 +52,10 @@ export const FOOD_KIND: Record<FoodKind, FoodKindSpec> = {
 
 /** 食べ切るまでの時間（秒） */
 export function foodTime(kind: FoodKind, size: number): number {
-  return FOOD_KIND[kind].time * Math.pow(Math.max(0.2, size), 0.7);
+  const spec = FOOD_KIND[kind];
+  const time = spec.time * Math.pow(Math.max(0.2, size), 0.7);
+  // 短い食事のテンポを保ち、6 口を越える長さは半分に圧縮する。
+  return time - Math.max(0, time - 6 * spec.bite) * 0.5;
 }
 
 /** 食べ切ったときの栄養 */

@@ -208,7 +208,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     landJumpBase: { label: '基本の地上ジャンプ', cat: AB, min: 1, max: 4, unit: 'm/秒' },
     landJumpBoost: { label: '地上ジャンプ能力の追加初速', cat: AB, min: 0, max: 7, unit: 'm/秒' },
     waterJump: { label: '水中ジャンプの強さ', cat: AB, min: 0.3, max: 1.2, desc: '従来（1）に対する割合。跳ぶ高さ・届く距離が短くなる' },
-    swimTime: { label: '泳げる時間', cat: AB, min: 0.5, max: 4, unit: '秒', desc: '長押しの遊泳を続けられる時間（従来 2.6）。地上で回復' },
+    swimTime: { label: '泳げる時間', cat: AB, min: 0.5, max: 4, unit: '秒', desc: '長押しで泳ぎ続けられる時間。接地・張り付き・水中での落下中に回復し、使い切ると満タンで再開' },
     swimSpeed: { label: '泳ぐ速さ', cat: AB, min: 0.4, max: 1.3, desc: '従来に対する割合' },
     sandCap0: { label: '砂の所持上限（初期）', cat: AB, min: 0.5, max: 10, step: 0.1, desc: '体積（1 杯 = 0.05。2.5 で 50 杯）。上限に届くと掘れない' },
     sandRate: { label: '砂の所持上限の成長倍率', cat: GW, group: '成長倍率（脱皮 1 回あたり）', min: 1, max: 2.5, step: 0.01, unit: '倍' },

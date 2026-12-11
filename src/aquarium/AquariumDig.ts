@@ -523,7 +523,7 @@ export class DigField {
     let f = PAD;
     for (const k of this.cells[id]) {
       const p = V[k];
-      if (!p || !p.fill) continue;
+      if (!p || !p.fill || p.gone) continue;
       const b2 = boxDist2(p.min, p.max, x, y, z);
       if (b2 > 0.09) {
         if (f > 0 && b2 < f * f) f = Math.sqrt(b2);
@@ -543,7 +543,7 @@ export class DigField {
    * exactFill = false（三角形にするとき）：盛った層も外接箱から 0.3 より遠い砂山は箱までの距離で済ませる（地表から 0.08 以内の値は
    * exactFill = true と同じ＝見た目の面は当たり判定と同じ。それより上の値の続き方は当たり判定（cut）だけが要る）
    */
-  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true, loose?: (id: number) => boolean, fit?: { limit: number; clipLimit: number }): number {
+  private compose(d: number, x: number, y: number, z: number, view: DigView, list: readonly number[], exactFill = true, loose?: (id: number) => boolean, fit?: { limit: number; clipLimit: number }, includeFill = true): number {
     const V = this.arr(view), P = this.prims;
     const e = Math.min(x - this.tank.minX, this.tank.maxX - x, z - this.tank.minZ, this.tank.maxZ - z);
     const nearGlass = e < GLASS_ROW;
@@ -568,7 +568,7 @@ export class DigField {
         const p = V[list[i]];
         if (!p || p.gone) continue;
         const b2 = boxDist2(p.min, p.max, px, y, pz);
-        if (fill && !p.fixed && loose && !loose(list[i])) continue;
+        if (fill && (!includeFill || (!p.fixed && loose && !loose(list[i])))) continue;
         any = true;
         // 外接箱から離れていれば箱までの距離（下限）で十分（つなぎの丸みが届かない）。今の u 以上なら何も変わらない
         if (b2 > far2) {
@@ -596,11 +596,11 @@ export class DigField {
   }
 
   /** 砂（底床）の距離 d を編集（掘った空洞・盛った砂）で変える。近くに編集が無ければ d のまま */
-  cut(d: number, x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean): number {
+  cut(d: number, x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, includeFill = true): number {
     if (this.prims.length === 0) return d;
     const list = this.cells[this.cj(z) * this.ncx + this.ci(x)];
     if (list.length === 0) return d;
-    return this.compose(d, x, y, z, view, list, true, loose);
+    return this.compose(d, x, y, z, view, list, true, loose, undefined, includeFill);
   }
 
   /** 同じ計量格子で、砂が空き格子点を埋める半径の境界を求める。試し置きによる再描画は発生しない。 */
