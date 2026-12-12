@@ -41,16 +41,16 @@ function registerDesk() {
 
 export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
-  const id=FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+  const id=FIELD_TRIAL==='nursery'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
   const row=studyById('home','home:'+id)!;
-  const m=row.morph!;
-  const profile:CrabDimensions=m.dimensions;
+  const m=row.morph;
+  const profile:CrabDimensions=m?.dimensions??{};
   const keys=Object.keys(profile) as (keyof CrabDimensions)[];
   return {
     label:row.label,
     mm:row.mm,
     scale:row.scale,
-    mesh:withCellScale(1,()=>studyCrab(m,false).tri),
+    mesh:m?withCellScale(1,()=>studyCrab(m,false).tri):undefined,
     dimensions(base:CrabDimensions): CrabDimensions {
       const d={...base};
       for(const key of keys)d[key]=(base[key]??1)*profile[key]!;

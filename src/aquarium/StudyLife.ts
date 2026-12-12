@@ -2,13 +2,13 @@ import { buildCrabMesh, buildFishMesh, buildShrimpMesh } from './AquariumBuild';
 import { StudyParts, bytes, type Point } from './StudyParts';
 
 // 既存の尾の重みと眼を保ち、品種ごとに帯・発色を変える。
-export function shrimpVariety(bee: boolean, band = 1) {
+export function shrimpVariety(bee: boolean, band = 1, red = 1) {
   const tri = buildShrimpMesh();
   for (let i=0; i<tri.vertexCount; i++) {
     const [x,y,z] = tri.pos.subarray(3*i,3*i+3);
     if (tri.col[i*3]<20) continue;
     const stripe = Math.cos((z+y*.14)*58+1) > 1-.96*band;
-    const color = bee && stripe ? 0xfffae4 : y<.022 ? 0xf38a5f : bee ? 0xe91e1c :
+    const color = bee && stripe ? 0xfffae4 : y<.022 ? 0xf38a5f : bee ? red>.8?0xe91e1c:red>.6?0xd84736:0xb65042 :
       Math.abs(x)<.013 && y>.074 ? 0xffaf7d : Math.sin((z+y*.2)*120)>0 ? 0xcb2926 : 0xee4b37;
     tri.col.set(bytes(color),i*3);
   }

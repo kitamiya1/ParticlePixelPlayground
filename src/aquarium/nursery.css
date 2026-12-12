@@ -1,0 +1,53 @@
+.care-open, #aqua-care button, #aqua-care select, #aqua-care input {
+  color: #e6f4e8;
+  font: inherit;
+  border: 1px solid #68a59f;
+  background: #183e43;
+  border-radius: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+.care-open {
+  position: fixed;
+  z-index: 15;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  cursor: pointer;
+  font: bold 14px system-ui, sans-serif;
+  box-shadow: 0 3px #061e24;
+}
+#aqua-care {
+  color: #d9eee0;
+  background: #0d282f;
+  width: min(388px, 88vw);
+  padding: 16px;
+  box-sizing: border-box;
+  max-height: 85dvh;
+  border: 2px solid #7db9ab;
+  box-shadow: 0 0 0 4px #142028;
+  font: 14px/1.65 system-ui, sans-serif;
+  overscroll-behavior: contain;
+  margin: auto 5vw auto auto;
+}
+#aqua-care::backdrop { background: rgb(5 19 26 / 28%); }
+#aqua-care header, #aqua-care nav, #aqua-care div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
+}
+#aqua-care header { justify-content: space-between; }
+#aqua-care strong { font-size: 18px; color: #ffd490; }
+#aqua-care p { margin: 9px 0; white-space: pre-line; }
+#aqua-care hr { border: 0; border-top: 1px solid #4c756d; }
+#aqua-care label { min-width: 0; flex: 1; display: block; }
+#aqua-care input,#aqua-care select { display: block; width: 100%; box-sizing: border-box; margin-bottom: 5px; }
+#aqua-care nav button { flex: 1; }
+#aqua-care button { cursor: pointer; }
+#aqua-care button[aria-pressed=true],#aqua-care button:enabled:hover,.care-open:hover { background: #ffd28c; color: #183139; }
+#aqua-care button:disabled { opacity: .48; cursor: default; }
+#aqua-care output { display: block; color: #ffd28c; margin-top: 5px; }
+#aqua-care small { color: #97cabe; }
+@media(max-width: 600px) {#aqua-care{margin:auto;padding:12px;} .care-open{bottom:auto;top:76px;}}

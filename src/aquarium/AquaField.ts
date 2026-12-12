@@ -61,7 +61,7 @@ export interface FieldLayout {
 
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const trial = new URLSearchParams(globalThis.location?.search).get('trial');
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' ? trial : null;
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' ? trial : null;
 const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
@@ -83,10 +83,10 @@ export function baseLayout(): FieldLayout {
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
   if (FIELD_TRIAL !== 'desk') {
     // 既存の比較用架台だけを使う。新しい生物の標準配置や同居条件は決めない。
-    const tide = FIELD_TRIAL === 'tide';
+    const tide = FIELD_TRIAL === 'tide', nursery = FIELD_TRIAL === 'nursery';
     layout.objects['tank:comparison'] = { a: {
-      habitat: tide ? 1 : 2, width: tide ? 14 : 15.7, depth: 9.7, height: tide ? 7 : 10,
-      water: tide ? 2.35 : 8.4, substrate: tide ? 1.65 : 1.2, circulation: tide ? .18 : .85, lampOn: true,
+      habitat: nursery ? 0 : tide ? 1 : 2, width: tide ? 14 : 15.7, depth: 9.7, height: tide ? 7 : 10,
+      water: tide ? 2.35 : 8.4, substrate: tide ? 1.65 : 1.2, circulation: nursery ? .4 : tide ? .18 : .85, lampOn: true,
     } };
   }
   return layout;

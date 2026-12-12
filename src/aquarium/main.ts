@@ -3733,7 +3733,7 @@ async function boot() {
       if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
       camera.placeBehind(crab);
     }
-    if (!FIELD.test) setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
+    if (!FIELD.test && FIELD_TRIAL !== 'nursery') setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
   }
   // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
   if (FIELD.test) {
@@ -3759,9 +3759,13 @@ async function boot() {
       // 大きな個体の背から脚先まで見えるよう、比較槽内では斜め上から開始。
       camera.adventure.pitch = FIELD_TRIAL === 'reef' ? .94 : .58;
       camera.adventure.zoom = Math.min(7.8, 3.2 * trial.scale);
-      LIGHT_TUNE.ambient = Math.max(.45, LIGHT_TUNE.ambient);
+      LIGHT_TUNE.ambient = Math.max(FIELD_TRIAL === 'nursery' ? .94 : .45, LIGHT_TUNE.ambient);
     }
   }
+  const nursery = trial && FIELD_TRIAL === 'nursery' && tanks.comparison
+    ? (await import('./AquaNurseryView')).mountNursery(tanks.comparison, view,
+      FIELD.test || params.has('nosave') || params.has('dev'), () => { input.releaseAll(); pad.clear(); })
+    : null;
   const board = devOn
     ? new DevBoard(dev, perf, {
         temporary: !!trial,
@@ -4366,6 +4370,7 @@ async function boot() {
     vistaTag.classList.toggle('show', camera.viewing);
     input.consume();
     if (!draw) return;
+    nursery?.(time, !!fieldEd?.active);
     // 一人称：自分の胴体・脚を描かない・近い切り取り面を小さく
     view.hideBody = !creative?.mode && camera.fpW > 0.5;
     // （幼体はカメラが近いので、近い切り取り面も体に合わせて近く：fitCamera の camScale）

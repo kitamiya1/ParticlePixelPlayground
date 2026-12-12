@@ -12,6 +12,31 @@ const weathered = new THREE.MeshBasicMaterial({ color: 0x6d5846 });
 const frame = new THREE.MeshBasicMaterial({ color: 0x4c5759 });
 const litPanel = new THREE.MeshBasicMaterial({ color: 0xffefcf });
 const bed = new THREE.MeshBasicMaterial({ color: 0x887352 });
+
+/** 飼育用の粒と明暗は面上で作り、底床の接触・掘削は他の槽と共通にする。 */
+function nurseryBed(lit:boolean) {
+  return new THREE.ShaderMaterial({
+    uniforms:{light:{value:lit?1:.42}},
+    vertexShader:`varying vec2 grain;
+      void main(){
+        vec4 p=modelMatrix*vec4(position,1.);
+        grain=p.xz;
+        gl_Position=projectionMatrix*viewMatrix*p;
+      }`,
+    fragmentShader:`varying vec2 grain; uniform float light;
+      float hash(vec2 v){return fract(sin(dot(v,vec2(63.23,19.59)))*3568.41);}
+      void main(){
+        vec2 p=grain*14.;
+        p.x+=step(.5,fract(floor(p.y)*.5))*.5;
+        float n=hash(floor(p));
+        float ridge=length(fract(p)-vec2(.47,.43));
+        float patchiness=sin(grain.x*2.65+1.37*cos(grain.y*3.))+cos(grain.y*3.+grain.x);
+        vec3 sand=mix(vec3(.29,.34,.31),vec3(.49,.46,.34),.48+patchiness*.13);
+        sand*=.94+n*.12-.105*smoothstep(.35,.55,ridge);
+        gl_FragColor=vec4(sand*light,1.);
+      }`,
+  });
+}
 const glass = new THREE.MeshBasicMaterial({ color: 0x88b6b8, transparent: true, opacity: .12, depthWrite: false });
 const water = new THREE.MeshBasicMaterial({ color: 0x55898d, transparent: true, opacity: .26, depthWrite: false, side: THREE.DoubleSide });
 
@@ -58,8 +83,8 @@ class TankDrawing {
       addBox(this.solid, { min: [box.min[0], box.min[1]-.015, box.min[2]], max: box.max }, litPanel);
     }
     const { dig, bounds: b } = world;
-    const floor = bed.clone();
-    floor.color.multiplyScalar(.55 + tank.lightSample(0, placement.substrate, 0) * .6);
+    const floor = tank.divider===undefined?bed.clone():nurseryBed(tank.lamp.gain>0);
+    if(floor instanceof THREE.MeshBasicMaterial) floor.color.multiplyScalar(.55 + tank.lightSample(0, placement.substrate, 0) * .6);
     this.terrain = Array.from({ length: dig.ncx*dig.ncz }, (_, i) => {
       const x = b.minX+(i%dig.ncx)*DIG.chunk, z = b.minZ+Math.floor(i/dig.ncx)*DIG.chunk;
       return addBox(this.solid, { min: [x, -.02, z],
