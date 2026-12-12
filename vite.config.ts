@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-// 2 ページ構成：index.html = 描画方式の比較（浮き島）、aquarium.html = 水槽探検ゲーム
+// ブラウザ版は浮き島・水槽探検・保存しない観察窓の比較ページ
 // `vite build --mode app`（npm run build:app）はアプリ版（Tauri）用：ゲームの aquarium.html だけを dist-app/ へ出す
 export default defineConfig(({ mode }) => {
   const app = mode === 'app';
@@ -16,7 +16,9 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 1200,
       outDir: app ? 'dist-app' : 'dist',
       rollupOptions: {
-        input: app ? { aquarium: page('./aquarium.html') } : { main: page('./index.html'), aquarium: page('./aquarium.html') },
+        input: app ? { aquarium: page('./aquarium.html') } : {
+          main: page('./index.html'), aquarium: page('./aquarium.html'), meshUi: page('./mesh-ui.html'),
+        },
       },
     },
   };

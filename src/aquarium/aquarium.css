@@ -2,6 +2,12 @@
 body.aqua #app { inset: 0; }
 body.aqua #loading { color: #9fc7c0; }
 
+/* 観察中は通常操作の表示を退避。窓そのものは本編の WebGL キャンバスに描く。 */
+body.aqua.observing :is(#hud, #hud-detail, #menu, #touch-ui, #help, #place-banner, #aqua-toast,
+  #spot-labels, #crab-marker, #vista-tag, #act-prompt, #tug-cue, #grab-hint, #grab-cursor,
+  #climb-cue, #focus-tag, #pop-word) { visibility: hidden; }
+body.aqua.observing #view { cursor: default; }
+
 /* 蟾ｦ荳翫・蟆上＆縺ｪ陦ｨ遉ｺ・・quaHud.ts・会ｼ・ 陦檎岼 = 蝣ｴ謇繝ｻ遐ゅ・・育屁繧九・縺ｨ縺搾ｼ蛾％蜈ｷ繝ｻ縲瑚ｩｳ邏ｰ縲阪・ 陦檎岼 = 蠢・ｦ√↑縺ｨ縺阪□縺代・迥ｶ諷九・隴ｦ蜻・*/
 #hud { position: fixed; left: calc(10px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top)); display: flex; flex-direction: column;
   align-items: flex-start; gap: 4px; pointer-events: none; z-index: 2; font-variant-numeric: tabular-nums; font-size: 12px; line-height: 1.4;

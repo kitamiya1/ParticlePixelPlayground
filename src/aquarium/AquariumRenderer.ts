@@ -1320,6 +1320,22 @@ export class AquariumRenderer {
     ], u);
   }
 
+  /** 観察窓も本編と同じ照明・材質。水槽内の霧、光の筋、足元の影、カメラの透かしだけ外す。 */
+  observationMesh(frame?: THREE.BufferGeometry) {
+    const portrait = !frame;
+    const material = this.meshMaterial(portrait);
+    delete material.defines.PPP_WATER;
+    delete material.defines.PPP_HOME;
+    material.uniforms.uReceiveBlob.value = 0;
+    if (portrait) {
+      material.uniforms.uCrabFade = { value: new THREE.Vector2() };
+      material.uniforms.uBones = { value: this.crabMiss ? this.masked() : this.rig.bones };
+    }
+    const mesh = new THREE.Mesh(frame ?? this.crabMesh.geometry, material);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
   private meshMaterial(bones: boolean, extra: Record<string, string> = {}): THREE.ShaderMaterial {
     // 共有ユニフォームは同じオブジェクトを参照させる（方式 A〜F のマテリアルと同じ作り）
     const uniforms: Record<string, THREE.IUniform> = { ...this.uniforms, ...this.lift, ...this.cutU, uReceiveBlob: { value: bones ? 0 : 1 } };
@@ -2416,7 +2432,7 @@ export class AquariumRenderer {
   }
 
   /** 後処理へ渡す値（見た目の調整の入 / 切をかけた後。毎フレーム作らない） */
-  private readonly postS = { palette: '', outline: 0, outlineThresh: 0, outlineDarken: 0, dither: 0, ditherMatrix: 4, colorLevels: 6 };
+  readonly postS = { palette: '', outline: 0, outlineThresh: 0, outlineDarken: 0, dither: 0, ditherMatrix: 4, colorLevels: 6 };
 
   /** 設備の見た目（AquaEquipView）：動く部品のメッシュを置く場面と材質（ふつうの面・自ら光る面） */
   equipHost(): { scene: THREE.Scene; solid: THREE.Material; glow: THREE.Material } {

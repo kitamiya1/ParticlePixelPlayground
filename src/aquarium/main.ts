@@ -206,13 +206,15 @@ async function boot() {
   const selftestP = selftestMode();
   // 保存先は重い生成と並行して開く（IndexedDB を開くのは非同期）
   // ?nosave：保存せず、保存データも読まない（自動検証が同じブラウザの中で前のページの穴を持ち込まないように）
-  const noSave = new URLSearchParams(location.search).has('nosave');
+  const params = new URLSearchParams(location.search);
+  const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
+  const noSave = meshUi || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
   const settings = gameSettings();
 
-  const devOn = devModeFromUrl();
+  const devOn = !meshUi && devModeFromUrl();
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
   let lifeRecordingStop: string | null = null;
   const dev = new DevParams('aquarium', { enabled: devOn, migrate: migrateLightingParams });
@@ -1119,8 +1121,10 @@ async function boot() {
   crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + sandFlow.owed + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
 
   // （レイアウトの大きさで測る：ページが拡大されたまま画面を見えている範囲へ置き直している間も、描画の大きさは変えない）
+  let observation: import('./AquaObservationWindow').ObservationWindow | undefined;
   const resize = () => {
     view.setSize(Math.max(1, Math.floor(canvas.clientWidth)), Math.max(1, Math.floor(canvas.clientHeight)));
+    observation?.setInsets(readInsets());
   };
   window.addEventListener('resize', resize);
   new ResizeObserver(resize).observe(canvas);
@@ -1357,8 +1361,13 @@ async function boot() {
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
+  if (meshUi) {
+    saver.suspended = true;
+    saveMenu.button.style.display = 'none';
+  }
   // 右上の「？」（セーブの後ろ）と説明の欄
   help = new HelpPanel(menu, { touch, brief: helpBrief, full: helpFull });
+  if (meshUi) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
     input,
@@ -3799,6 +3808,13 @@ async function boot() {
       perfHud.textContent = `${s.fps.toFixed(0)} FPS ${s.frameAvg.toFixed(1)}ms CPU ${cpu.toFixed(1)}ms${s.gpuAvg !== null ? ` GPU ${s.gpuAvg.toFixed(1)}ms` : ''}${autoQ.level ? ` 自動${autoQ.level}（${autoItems().at(-1)}）` : ''}`;
     }
   };
+  if (meshUi) {
+    const { ObservationWindow } = await import('./AquaObservationWindow');
+    observation = new ObservationWindow(view, () => ({
+      name: lineage.active.name, generation: lineage.active.gen, molts: growth.molts,
+      hardness: Math.round(100 * (1 - growth.soft)), nutrition: eat.nutrition.total, next: growth.nextAt(),
+    }), () => { input.releaseAll(); pad.clear(); }, () => statusPanel.isOpen || crabPanel.isOpen || death.t >= 0 || picker.isOpen);
+  }
   let grabHeldLNow = false;
   let time = 0;
   let last = performance.now();
@@ -4326,6 +4342,7 @@ async function boot() {
     lighting.refresh();
     roomLightsView.update();
     view.render(settings, camera, crab, time, renderDt);
+    observation?.draw();
     perf.gpuTimer?.end();
     drawStats.calls = R.info.render.calls;
     drawStats.tris = R.info.render.triangles;
@@ -4455,10 +4472,16 @@ async function boot() {
   // 刻みが進まないフレーム（120 Hz の画面など）は描かない（同じ絵を描き直さない）
   const STEP = 1 / 60;
   let lastDraw = 0, stepAcc = 0, stepT = performance.now();
+  const drawPausedWorld = () => view.render(settings, camera, crab, time, 0);
   const loop = (now: number) => {
     requestAnimationFrame(loop);
     if (!gpu.canRender) {
       last = stepT = Math.max(last, now);
+      return;
+    }
+    if (observation?.paused()) {
+      last = stepT = Math.max(last, now);
+      observation.redrawPaused(drawPausedWorld);
       return;
     }
     const cap = effectiveFpsCap();
@@ -4536,13 +4559,18 @@ async function boot() {
   const bootMs = performance.now() - t0;
   diag(`boot done ${bootMs.toFixed(0)}ms gpu=${gpu.state}`);
   // 画面の大きさ・安全領域・操作ボタンの位置（iOS の画面の下の帯・ホームインジケーターとボタンの重なりを記録で確かめる）
-  requestAnimationFrame(() => {
+  function readInsets() {
     const probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
     document.body.appendChild(probe);
     const cs = getComputedStyle(probe);
     const safe = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map((v) => parseFloat(v) || 0);
     probe.remove();
+    return safe;
+  }
+  requestAnimationFrame(() => {
+    const safe = readInsets();
+    observation?.setInsets(safe);
     const cr = canvas.getBoundingClientRect();
     let low = 0, lowName = '-';
     for (const el of document.querySelectorAll<HTMLElement>('#touch-ui .stick, #touch-ui button')) {

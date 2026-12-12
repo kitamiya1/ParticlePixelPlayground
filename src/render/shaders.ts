@@ -510,6 +510,12 @@ void main() {
   vec2 uv = (pix + 0.5) / uLowRes;
   float d = texture2D(tDepth, uv).r;
   bool sky = d >= 0.99999;
+#ifdef TRANSPARENT_SKY
+  if (sky) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+#endif
   if (uMaskOut > 0.5) {
     // 隙間の評価用：物体（深度あり）= 白、背景 = 黒
     gl_FragColor = vec4(vec3(sky ? 0.0 : 1.0), 1.0);
