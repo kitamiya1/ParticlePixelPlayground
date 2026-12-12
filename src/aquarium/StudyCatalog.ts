@@ -7,6 +7,8 @@ import { shrimpVariety, medaka, mudskipper, hermit, waterPlant, leviathan } from
 import { furnishings, furnishing, item, phone, type ObjectKind } from './StudyObjects';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { CrabShape } from './crabModel';
+import { shoreStudies } from './StudyShore';
+import { habitatStudies } from './StudyHabitats';
 
 export type World = 'home'|'pc';
 export interface Study {
@@ -21,7 +23,7 @@ export interface Study {
   original?: boolean;
   habitat?: readonly Habitat[];
   morph?: Morph;
-  motion?: 'tail'|'fin'|'lid'|'float'|'wave';
+  motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan';
   build: () => { tri:TriMesh; shape?:CrabShape };
 }
 
@@ -83,6 +85,8 @@ const goods:[ObjectKind,string,Study['group'],string,number,string][]=[
 export const catalog: Study[] = [
   crab('sawagani',SPECIES.sawagani.name,'共通の縮尺の基準。右の鋏が少し大きい。',SPECIES.sawagani.habitat),
   ...crabs.map(row=>crab(...row)),
+  ...shoreStudies,
+  ...habitatStudies,
   ...newLife.map(([id,label,measure,feature,build,habitat,motion]):Study=>{
     const world=habitat?'home':'pc';
     return {id:world+':'+id,label,world,group:'生き物',measure,feature,motion,habitat:habitat?[habitat]:undefined,
