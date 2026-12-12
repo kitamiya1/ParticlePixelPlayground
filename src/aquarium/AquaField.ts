@@ -5,7 +5,7 @@
 // - 適用は組み立ての時だけ（AquariumWorld の岩・流木、AquaStand の箱・円柱・扉・板・配管）。見た目と当たり判定は同じ定義から作るので一致する。
 // - 開発用設定ボードの「フィールド」で編集した下書きは localStorage（FIELD_KEY。ゲームのセーブとは別）に置き、
 //   「反映してプレイ」でこのタブの間だけ（sessionStorage の FIELD_TEST_KEY）適用して読み込み直す。その間は自動保存を止める。
-//   通常のプレイ（フラグなし）はいつも FIELD_STANDARD で組み立てる（通常のセーブデータ・版 9 は変えない）。
+//   通常のプレイ（フラグなし）はいつも FIELD_STANDARD で組み立てる（通常のセーブデータは変えない）。
 
 export type V3 = [number, number, number];
 
@@ -60,9 +60,12 @@ export interface FieldLayout {
 }
 
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
-const trial = new URLSearchParams(globalThis.location?.search).get('trial');
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' ? trial : null;
-const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL : '';
+const query = new URLSearchParams(globalThis.location?.search);
+const trial = query.get('trial');
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' ? trial : null;
+const water = query.get('water');
+export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
+const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
@@ -84,8 +87,9 @@ export function baseLayout(): FieldLayout {
   if (FIELD_TRIAL !== 'desk') {
     // 既存の比較用架台だけを使う。新しい生物の標準配置や同居条件は決めない。
     const tide = FIELD_TRIAL === 'tide', nursery = FIELD_TRIAL === 'nursery';
+    const env = FIELD_TRIAL === 'shoal' ? (SCHOOL_WATER==='marine'?2:SCHOOL_WATER==='brackish'?1:0) : nursery ? 0 : tide ? 1 : 2;
     layout.objects['tank:comparison'] = { a: {
-      habitat: nursery ? 0 : tide ? 1 : 2, width: tide ? 14 : 15.7, depth: 9.7, height: tide ? 7 : 10,
+      habitat: env, width: tide ? 14 : 15.7, depth: 9.7, height: tide ? 7 : 10,
       water: tide ? 2.35 : 8.4, substrate: tide ? 1.65 : 1.2, circulation: nursery ? .4 : tide ? .18 : .85, lampOn: true,
     } };
   }

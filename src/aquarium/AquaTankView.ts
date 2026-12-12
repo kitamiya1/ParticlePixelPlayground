@@ -5,7 +5,7 @@ import { DIG } from './AquariumDig';
 import { tankPanels, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import type { TankInstance, TankSpace } from './AquaTankSpace';
 import type { ScaleView } from './AquaScale';
-import type { TriMesh } from '../render/pixelmesh/MeshBuild';
+import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 
 type Geometry = (mesh: TriMesh) => THREE.BufferGeometry;
 const weathered = new THREE.MeshBasicMaterial({ color: 0x6d5846 });
@@ -14,9 +14,12 @@ const litPanel = new THREE.MeshBasicMaterial({ color: 0xffefcf });
 const bed = new THREE.MeshBasicMaterial({ color: 0x887352 });
 
 /** 飼育用の粒と明暗は面上で作り、底床の接触・掘削は他の槽と共通にする。 */
-function nurseryBed(lit:boolean) {
+function nurseryBed(lit:boolean,habitat?:TankPlacement['habitat']) {
   return new THREE.ShaderMaterial({
-    uniforms:{light:{value:lit?1:.42}},
+    uniforms:{light:{value:lit?1:.42}, clock:{value:0},
+      tint:{value:new THREE.Vector3(...(habitat==='marine'?[.86,1.24,1.48]:habitat==='fresh'?[.76,1.18,1.14]:[1,1,1]))},
+      shadows:{value:Array.from({length:3},()=>new THREE.Vector4(0,0,0,0))}},
+    defines:habitat?{SCHOOL:1}:{},
     vertexShader:`varying vec2 grain;
       void main(){
         vec4 p=modelMatrix*vec4(position,1.);
@@ -24,6 +27,11 @@ function nurseryBed(lit:boolean) {
         gl_Position=projectionMatrix*viewMatrix*p;
       }`,
     fragmentShader:`varying vec2 grain; uniform float light;
+      #ifdef SCHOOL
+        uniform float clock;
+        uniform vec3 tint;
+        uniform vec4 shadows[3];
+      #endif
       float hash(vec2 v){return fract(sin(dot(v,vec2(63.23,19.59)))*3568.41);}
       void main(){
         vec2 p=grain*14.;
@@ -33,6 +41,21 @@ function nurseryBed(lit:boolean) {
         float patchiness=sin(grain.x*2.65+1.37*cos(grain.y*3.))+cos(grain.y*3.+grain.x);
         vec3 sand=mix(vec3(.29,.34,.31),vec3(.49,.46,.34),.48+patchiness*.13);
         sand*=.94+n*.12-.105*smoothstep(.35,.55,ridge);
+        #ifdef SCHOOL
+          float phase=clock*.78;
+          vec2 wave=grain*2.4+sin(grain.yx*3.2+phase)+.46*cos(grain*.92-phase);
+          float lace=abs(sin(wave.x+phase)+cos(wave.y-.7*phase));
+          sand*=tint*(.92+.20*(1.-smoothstep(.0,.19,lace)));
+          for(int i=0;i<3;i++){
+            vec4 s=shadows[i];
+            if(s.z>0.) {
+              vec2 q=grain-s.xy;
+              float x=dot(q,vec2(sin(s.w),cos(s.w)));
+              float y=dot(q,vec2(cos(s.w),-sin(s.w)));
+              sand*=.64+.36*smoothstep(.04,1.,length(vec2(x,y*2.3))/s.z);
+            }
+          }
+        #endif
         gl_FragColor=vec4(sand*light,1.);
       }`,
   });
@@ -70,6 +93,8 @@ class TankDrawing {
   readonly solid = new THREE.Group();
   readonly alpha = new THREE.Group();
   private readonly creatures: THREE.Mesh[] = [];
+  private readonly tails: THREE.Group[] = [];
+  private readonly schoolBed?: THREE.ShaderMaterial;
   private readonly terrain: THREE.Mesh[];
   private work: { todo: number[]; built: Map<number, { geo: THREE.BufferGeometry; collision: ReturnType<TankInstance['world']['digCollision']['prepare']> }> } | null = null;
   private lastStep = -1;
@@ -83,14 +108,32 @@ class TankDrawing {
       addBox(this.solid, { min: [box.min[0], box.min[1]-.015, box.min[2]], max: box.max }, litPanel);
     }
     const { dig, bounds: b } = world;
-    const floor = tank.divider===undefined?bed.clone():nurseryBed(tank.lamp.gain>0);
+    if(tank.previewFish)this.schoolBed=nurseryBed(tank.lamp.gain>0,placement.habitat);
+    const floor = this.schoolBed ?? (tank.divider===undefined?bed.clone():nurseryBed(tank.lamp.gain>0));
     if(floor instanceof THREE.MeshBasicMaterial) floor.color.multiplyScalar(.55 + tank.lightSample(0, placement.substrate, 0) * .6);
     this.terrain = Array.from({ length: dig.ncx*dig.ncz }, (_, i) => {
       const x = b.minX+(i%dig.ncx)*DIG.chunk, z = b.minZ+Math.floor(i/dig.ncx)*DIG.chunk;
       return addBox(this.solid, { min: [x, -.02, z],
         max: [Math.min(x+DIG.chunk, b.maxX), placement.substrate, Math.min(z+DIG.chunk, b.maxZ)] }, floor);
     });
-    if (tank.life.fishOn) for (const _ of tank.life.fish) this.creatures.push(new THREE.Mesh(fish, material));
+    if(tank.previewFish && tank.life.fishOn){
+      // 標本の尾柄は x=-.24。粗い格子の体と尾を一度だけ作り、個体間で共有。
+      const {tri}=withCellScale(1.65,tank.previewFish.build);
+      const part=(id:number)=> {
+        const index=tri.index.filter(i=>tri.bone?.[i]===id);
+        return geometry({...tri,index,triCount:index.length/3});
+      };
+      const body=part(0), fin=part(1);
+      for(const _ of tank.life.fish){
+        const m=new THREE.Mesh(body,material), hinge=new THREE.Group(), tail=new THREE.Mesh(fin,material);
+        hinge.position.x=-.24;
+        tail.position.x=.24;
+        hinge.add(tail);
+        m.add(hinge);
+        this.tails.push(hinge);
+        this.creatures.push(m);
+      }
+    } else if (tank.life.fishOn) for (const _ of tank.life.fish) this.creatures.push(new THREE.Mesh(fish, material));
     if (tank.life.shrimpOn) for (const _ of tank.life.shrimp) this.creatures.push(new THREE.Mesh(shrimp, material));
     for (const mesh of this.creatures) this.solid.add(mesh);
 
@@ -128,11 +171,20 @@ class TankDrawing {
     if (this.lastStep === this.tank.lastStep) return;
     this.lastStep = this.tank.lastStep;
     const { life } = this.tank;
+    if(this.schoolBed)this.schoolBed.uniforms.clock.value=this.tank.lastStep;
     let i = 0;
     for (const list of [life.fishOn ? life.fish : [], life.shrimpOn ? life.shrimp : []]) for (const a of list) {
       const m = this.creatures[i++];
       m.visible = !a.eat?.gone;
       m.position.set(a.x, a.y, a.z);
+      if(this.tank.previewFish && 'pitch' in a){
+        m.rotation.set(0,a.heading-Math.PI/2,a.pitch,'YXZ');
+        m.scale.setScalar(this.tank.previewFish.scale);
+        this.tails[i-1].rotation.y=.39*Math.sin(a.phase);
+        const [x,,z]=this.tank.toWorld(a.x,a.y,a.z);
+        this.schoolBed!.uniforms.shadows.value[i-1].set(x,z,m.visible?m.scale.x*.6:0,a.heading+this.tank.placement.yaw);
+        continue;
+      }
       m.rotation.y = a.heading;
       m.scale.setScalar(a.eat?.left ?? 1);
     }

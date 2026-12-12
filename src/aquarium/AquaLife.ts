@@ -140,8 +140,13 @@ export class AquaLife {
     ];
     if (world.placement) {
       const floor = world.groundAt(0, 0);
-      defs.splice(0, defs.length, [0, (floor + t.waterY) / 2, 0,
-        t.maxX * .55, t.maxZ * .55, Math.max(0, (t.waterY - floor) * .16), .75, 4]);
+      const r=population.schoolRadius;
+      const water=t.waterY-floor;
+      const lane=r ? Math.min(water*.5,r+.91) : water*.5;
+      defs.splice(0, defs.length, [0,floor+lane,0,
+        r ? Math.min(t.maxX*.4,t.maxX-r-.7) : t.maxX*.55,
+        r ? Math.min(t.maxZ*.44,t.maxZ-r-.7) : t.maxZ*.55,
+        Math.max(0,r ? (lane-r)*.42 : water*.16),.75,4]);
     }
     let slot = 0;
     defs.forEach(([cx, cy, cz, rx, rz, ry, speed, n], si) => {
@@ -150,6 +155,12 @@ export class AquaLife {
         const off: [number, number, number] = [(rng() - 0.5) * 1.3, (rng() - 0.5) * 0.6, (rng() - 0.5) * 1.3];
         const phase = rng() * 6.28;
         if ((!world.placement || wet) && population.preySlots.fish.includes(slot)) {
+          if(population.schoolRadius){
+            const spread=population.preySlots.fish.length===1?0:Math.min(t.maxX-rx-population.schoolRadius,.12+2*population.schoolRadius);
+            off[0]=(i-1)*spread;
+            off[1]*=.32;
+            off[2]*=.7;
+          }
           this.fish.push({ x: cx + off[0] + rx, y: cy + off[1], z: cz + off[2], vx: 0, vy: 0, vz: 0, heading: 0, pitch: 0, phase, school: si, off, fear: 0, slot });
         }
       }
@@ -332,7 +343,8 @@ export class AquaLife {
 
   private updateFish(dt: number, t: Threat) {
     const w = this.world;
-    const size = CREATURE_SIZE.fish, clearance = 0.22 * size, margin = 0.3 * size;
+    const radius = this.population.schoolRadius;
+    const size = CREATURE_SIZE.fish, clearance = radius ?? 0.22 * size, margin = radius ?? 0.3 * size;
     for (const s of this.schools) s.a += (dt * s.speed * LIFE_TUNE.fishSpeed * s.dir) / Math.max(1, (s.rx + s.rz) * 0.5);
     this.frameNo++;
     let fi = 0;
@@ -417,7 +429,7 @@ export class AquaLife {
       }
       f.x = clamp(f.x, this.world.bounds.minX + margin, this.world.bounds.maxX - margin);
       f.z = clamp(f.z, this.world.bounds.minZ + margin, this.world.bounds.maxZ - margin);
-      f.y = clamp(f.y, w.groundAt(f.x, f.z) + 0.2 * size, this.world.bounds.waterY - 0.25 * size);
+      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (radius ?? 0.2 * size), this.world.bounds.waterY - (radius ?? 0.25 * size));
       if (recovery.watch(f,dtF,dl>.12,.06*size,true) && recovery.detourFor===0) {
         recovery.detour(f,Math.atan2(dx,dz),.8);
       }

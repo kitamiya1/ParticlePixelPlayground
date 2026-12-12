@@ -1,6 +1,6 @@
 // 水槽の小さな生き物。モデル空間と実寸の対応は登録行の最後に置く。
 import { buildCrabMesh, buildShrimpMesh } from './AquariumBuild';
-import { CREATURE_SCALE, WORLD_PER_MM } from './AquaCreatureSize';
+import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import type { Habitat } from './AquaPopulation';
 import type { Study } from './StudyCatalog';
 import { StudyParts, bytes, type Point } from './StudyParts';
@@ -152,23 +152,23 @@ function worms(b:StudyParts) {
   }
 }
 
-type Row=[string,string,string,number,string,Habitat[],(b:StudyParts)=>void,Study['motion']?,number?];
+type Row=[keyof typeof STUDY_SCALE,string,string,string,Habitat[],(b:StudyParts)=>void,Study['motion']?];
 const rows:Row[]=[
-  ['daphnia','ミジンコ','体長',2,'一つの複眼と、二つに枝分かれした長い触角。',['fresh'],daphnia,'fringe'],
-  ['pondSnail','ヒメタニシ','殻高',25,'丸みのある巻貝。殻に細い筋が走る。',['fresh'],pondSnail,'fringe',25/26.4],
-  ['isopod','ミズムシ','体長',10,'水底を歩く七対の脚と、平たい背中。',['fresh'],b=>isopod(b,false),'scuttle'],
-  ['amphipod','ヨコエビの仲間','体長',10,'横から見ると弓なりで、上から見ると細い。',['brackish','marine'],b=>isopod(b,true),'scuttle'],
-  ['pistolShrimp','ニシキテッポウエビ','体長',45,'片方の鋏が大きい。触角を伸ばした紅白の姿。',['marine'],pistol,'fringe'],
-  ['seaSlug','アオウミウシ','体長',30,'青い外套膜を囲む黄色、朱色の触角と房状の鰓。',['marine'],seaSlug,'fringe'],
-  ['coral','ミドリイシの仲間','群体の高さ',100,'枝の基部から上へ伸び、先端が淡い色に。',['marine'],coral],
-  ['worms','イトミミズ','一匹の目安',40,'底泥からまとまって出た赤い尾端を簡略化。',['fresh'],worms,'sway'],
+  ['daphnia','ミジンコ','体長','一つの複眼と、二つに枝分かれした長い触角。',['fresh'],daphnia,'fringe'],
+  ['pondSnail','ヒメタニシ','殻高','丸みのある巻貝。殻に細い筋が走る。',['fresh'],pondSnail,'fringe'],
+  ['isopod','ミズムシ','体長','水底を歩く七対の脚と、平たい背中。',['fresh'],b=>isopod(b,false),'scuttle'],
+  ['amphipod','ヨコエビの仲間','体長','横から見ると弓なりで、上から見ると細い。',['brackish','marine'],b=>isopod(b,true),'scuttle'],
+  ['pistolShrimp','ニシキテッポウエビ','体長','片方の鋏が大きい。触角を伸ばした紅白の姿。',['marine'],pistol,'fringe'],
+  ['seaSlug','アオウミウシ','体長','青い外套膜を囲む黄色、朱色の触角と房状の鰓。',['marine'],seaSlug,'fringe'],
+  ['coral','ミドリイシの仲間','群体の高さ','枝の基部から上へ伸び、先端が淡い色に。',['marine'],coral],
+  ['worms','イトミミズ','一匹の目安','底泥からまとまって出た赤い尾端を簡略化。',['fresh'],worms,'sway'],
 ];
-export const smallWaterStudies:Study[]=rows.map(([id,label,measure,mm,feature,habitat,draw,motion,ratio])=>({
-  id:'home:'+id,world:'home',group:'生き物',label,mm,measure,feature,habitat,motion,scale:WORLD_PER_MM*(ratio??1),
+export const smallWaterStudies:Study[]=rows.map(([id,label,measure,feature,habitat,draw,motion])=>({
+  id:'home:'+id,world:'home',group:'生き物',label,mm:STUDY_SCALE[id].mm,measure,feature,habitat,motion,scale:sizeRatio(STUDY_SCALE[id]),
   build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts)};},
 }));
 smallWaterStudies.push({
-  id:'home:amano',world:'home',label:'ヤマトヌマエビ',group:'生き物',measure:'体長',mm:45,
+  id:'home:amano',world:'home',label:'ヤマトヌマエビ',group:'生き物',measure:'体長',mm:STUDY_SCALE.amano.mm,
   feature:'半透明感のある腹節を淡い緑で表現。側面に小さな斑点が並ぶ。',habitat:['fresh'],
-  scale:WORLD_PER_MM*45/CREATURE_SCALE.shrimp.model,motion:'tail',build:()=>({tri:amano()}),
+  scale:sizeRatio(STUDY_SCALE.amano),motion:'tail',build:()=>({tri:amano()}),
 });

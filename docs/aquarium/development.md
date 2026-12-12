@@ -23,3 +23,19 @@
 | 8 | [寝室の PC](roadmap.md) から別保存の3槽、制作・飼育・売買、仮想ボスとの遊び、時刻魚と本編の写真枠。個体の位置、地形・設備と水質の自由編集、報酬の最終仕様は残件。 |
 
 配置・同居、UI の全面採用、最終ボスと具体的なエンディングは確認待ち。大きなカメはボスにしない。スキンは遺伝する外見と分け、Steam、課金、通信の実装は将来扱う。
+
+## 2026-12-13 の再開位置
+
+[工程の記録](roadmap.md) 55〜68節。GitHub の PR #91〜#103 は順に、標本室、個体と仲間、PC内の飼育、フィールド試走、磯と設備、エビと水草、写真、PC内の探索、海陸の生き物、家の時間、家具と可動部、水域の生き物、陸上と室内の生き物。続いて[遊泳比較](field-editor/registry.md#遊泳比較)を追加。各節に検証範囲を記載した。
+
+| 公開版の入口 | 確認する内容 |
+| --- | --- |
+| [本編](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html) | ？の詳細で家の時間と帰還、U で家系・仲間・写真と発見。寝室のキーボードで PC を開く |
+| [標本室](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:fiddler&pair=home:mitten&scale=1) | 163点の ID は[制作台帳](model-ledger.md)。未承認の比較と正式な生息・配置は区別する |
+| [可動部](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:microwave&pair=home:drawers&open=80&grip=1) | 動く範囲、内側、把持点候補。机上比較の小物は静的な衝突だけ |
+| [遊泳](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:guppy&pair=home:betta) | 「比較水槽で泳ぎを見る」で片側の一種を観察。体格、尾、逃げ方と水域の切り替えを比較 |
+| [飼育](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=nursery) | [別保存](save-format.md#飼育比較の記録)の繁殖・移植・離席。通常版への移行は未実装 |
+| [PC内の体験](https://kitamiya1.github.io/ParticlePixelPlayground/pc-tank.html?nosave) | 本編の外で試す場合の保存なし入口。種・物理・報酬の境界を保つ |
+| [観察窓](https://kitamiya1.github.io/ParticlePixelPlayground/mesh-ui.html) | 既存の直接メッシュと SDF、9ドット書体。実機の読みやすさと操作は未判定 |
+
+再開は最新 main と住宅の作業差分の再照合から。次は段階3で正式決定前のフィールドを使い、開始水槽と比較槽を通常操作で往復する経路、狭所と脱皮、落下と救済、保存再開を確かめる。テスト専用の移動を到達判定に使わない。段階4は既得能力を壊さずに器官適合・異種繁殖・協力行動の順で進める。端末とパッドの実機確認が必要。

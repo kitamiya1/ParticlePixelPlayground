@@ -276,7 +276,7 @@ async function boot() {
 
   const world = new AquariumWorld();
   const crab = new CrabController(world, shape);
-  const tanks = new TankSpace(world, () => saver.markDirty(), () => ({ point: [crab.x, crab.y + crab.radius, crab.z], radius: crab.radius }));
+  const tanks = new TankSpace(world, () => saver.markDirty(), () => ({ point: [crab.x, crab.y + crab.radius, crab.z], radius: crab.radius }), trial?.fish);
   world.tanks = tanks;
   const rig = new CrabRig(shape);
   // 接地 IK（第 4 段階）：8 本の脚が地形の上に足場を探す
@@ -3797,7 +3797,11 @@ async function boot() {
       if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
       camera.placeBehind(crab);
     }
-    if (!FIELD.test && FIELD_TRIAL !== 'nursery') setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
+    if(FIELD_TRIAL==='shoal'){
+      const fish=tanks.comparison?.previewFish;
+      setTimeout(()=>toast(fish ? fish.label+'と'+trial.label+'の遊泳比較・保存なし。'
+        : '観察する魚と水域、水深、槽の大きさを確認してください。'),1500);
+    } else if (!FIELD.test && FIELD_TRIAL !== 'nursery') setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
   }
   // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
   if (FIELD.test) {
@@ -3821,9 +3825,10 @@ async function boot() {
     lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : 'fish', true);
     if (FIELD_TRIAL !== 'desk') {
       // 大きな個体の背から脚先まで見えるよう、比較槽内では斜め上から開始。
-      camera.adventure.pitch = FIELD_TRIAL === 'reef' ? .94 : .58;
-      camera.adventure.zoom = Math.min(7.8, 3.2 * trial.scale);
-      LIGHT_TUNE.ambient = Math.max(FIELD_TRIAL === 'nursery' ? .94 : .45, LIGHT_TUNE.ambient);
+      const school = FIELD_TRIAL === 'shoal';
+      camera.adventure.pitch = FIELD_TRIAL === 'reef' || school ? .94 : .58;
+      camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
+      LIGHT_TUNE.ambient = Math.max(FIELD_TRIAL === 'nursery' || school ? .94 : .45, LIGHT_TUNE.ambient);
     }
   }
   const nursery = trial && FIELD_TRIAL === 'nursery' && tanks.comparison

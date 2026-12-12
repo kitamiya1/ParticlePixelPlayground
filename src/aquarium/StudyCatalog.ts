@@ -27,6 +27,8 @@ export interface Study {
   scale: number;
   original?: boolean;
   joint?: StudyJoint;
+  /** 魚だけの遊泳比較。既存の小魚の遊泳枠を使える数。 */
+  school?: 1|3;
   habitat?: readonly Habitat[];
   morph?: Morph;
   motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan'|'curl'|'eel'|'flick'|'ripple'|'stride'|'flap'|'sway'|'hover';

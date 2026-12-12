@@ -1,6 +1,6 @@
 // 観賞魚・底生魚の比較。口から尾までを概ね 1、尾柄の回転軸を x=-.24 にそろえる。
 import { buildCrabMesh } from './AquariumBuild';
-import { WORLD_PER_MM } from './AquaCreatureSize';
+import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import type { Habitat } from './AquaPopulation';
 import type { Study } from './StudyCatalog';
 import { StudyParts } from './StudyParts';
@@ -103,22 +103,23 @@ function fish(kind:Species) {
   return buildCrabMesh(b.parts);
 }
 
-const rows: [Species,string,number,Habitat[],string][]=[
-  ['rockGoby','カワヨシノボリ',60,['fresh'],'川を暮らしの場にする小さなハゼ。二つの背びれと斜めの斑紋。'],
-  ['bayGoby','マハゼ',150,['brackish'],'大きな頭と細長い胴、脇腹に並ぶ褐色の斑点。'],
-  ['blenny','イシガキカエルウオ',50,['marine'],'顔に散る小黒点と目の上の皮弁。胸びれの付け根に細い模様がある。'],
-  ['watchman','ギンガハゼ',60,['marine'],'黄色い型。背と顔に水色の斑点が散る。共生の候補。'],
-  ['betta','ベタ',70,['fresh'],'青緑のうろこと、赤から青へ筋が走る長いひれの雄。'],
-  ['guppy','グッピー',35,['fresh'],'黒い斑点と橙色の扇形の尾をもつ雄。'],
-  ['discus','ディスカス',160,['fresh'],'円盤状の体に波打つ赤い筋。細長い腹びれは一対。'],
-  ['oto','オトシンクルス',33,['fresh'],'横に走る暗い帯と平たい腹。吸い付く口を下から見られる。'],
-  ['cave','ブラインドケーブフィッシュ',90,['fresh'],'暗い洞窟に適応した淡い体色。体表に眼が見えない。'],
-  ['apisto','アピストグラマ・カカトゥオイデス',70,['fresh'],'とさかのような背びれを張った雄。'],
-  ['shellDweller','マルチファスキアータス',40,['fresh'],'細かい縞の入った小型シクリッド。空の巻き貝を使う。'],
+const rows: [Species,string,Habitat[],string][]=[
+  ['rockGoby','カワヨシノボリ',['fresh'],'川を暮らしの場にする小さなハゼ。二つの背びれと斜めの斑紋。'],
+  ['bayGoby','マハゼ',['brackish'],'大きな頭と細長い胴、脇腹に並ぶ褐色の斑点。'],
+  ['blenny','イシガキカエルウオ',['marine'],'顔に散る小黒点と目の上の皮弁。胸びれの付け根に細い模様がある。'],
+  ['watchman','ギンガハゼ',['marine'],'黄色い型。背と顔に水色の斑点が散る。共生の候補。'],
+  ['betta','ベタ',['fresh'],'青緑のうろこと、赤から青へ筋が走る長いひれの雄。'],
+  ['guppy','グッピー',['fresh'],'黒い斑点と橙色の扇形の尾をもつ雄。'],
+  ['discus','ディスカス',['fresh'],'円盤状の体に波打つ赤い筋。細長い腹びれは一対。'],
+  ['oto','オトシンクルス',['fresh'],'横に走る暗い帯と平たい腹。吸い付く口を下から見られる。'],
+  ['cave','ブラインドケーブフィッシュ',['fresh'],'暗い洞窟に適応した淡い体色。体表に眼が見えない。'],
+  ['apisto','アピストグラマ・カカトゥオイデス',['fresh'],'とさかのような背びれを張った雄。'],
+  ['shellDweller','マルチファスキアータス',['fresh'],'細かい縞の入った小型シクリッド。空の巻き貝を使う。'],
 ];
 
-export const fishStudies:Study[]=rows.map(([kind,label,mm,habitat,feature])=>({
-  id:'home:'+kind,label,world:'home',group:'生き物',mm,measure:'代表長',feature,habitat,motion:'paddle',
-  scale:WORLD_PER_MM*mm/(kind==='betta'?1.066:kind==='guppy'?1.015:1),
+export const fishStudies:Study[]=rows.map(([kind,label,habitat,feature])=>({
+  id:'home:'+kind,label,world:'home',group:'生き物',mm:STUDY_SCALE[kind].mm,measure:'代表長',feature,habitat,motion:'paddle',
+  school:kind==='guppy'?3:1,
+  scale:sizeRatio(STUDY_SCALE[kind]),
   build:()=>({tri:fish(kind)}),
 }));
