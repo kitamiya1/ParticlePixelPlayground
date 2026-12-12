@@ -118,6 +118,17 @@ export class AquaAudio {
 
   private airLoop: { hum: OscillatorNode; hf: BiquadFilterNode; hg: GainNode; src: AudioBufferSourceNode; bf: BiquadFilterNode; bg: GainNode } | null = null;
 
+  visitorSteps(volume: number, pan: number) {
+    if (!this.canPlay() || volume <= .002) return;
+    const now = this.ctx!.currentTime, out = this.outAt(pan);
+    for (let i = 0; i < 4; ++i) {
+      const t = now + i * .46, v = volume * (.55 + i * .15);
+      this.noiseBurst(t, .16, i % 2 ? 132 : 115, 1.25, v, out);
+      this.noiseBurst(t + .075, .07, 680, 1.4, v * .14, out);
+    }
+    this.stats.plays++;
+  }
+
   frogCall(volume: number, marking: number) {
     if (volume < .002 || !this.canPlay()) return;
     const ctx = this.ctx!, now = ctx.currentTime;

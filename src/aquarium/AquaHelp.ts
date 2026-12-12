@@ -61,6 +61,22 @@ export class HelpPanel {
     return this.stateNow;
   }
 
+  /** 詳細を開いた人だけに、家の様子・次の遊び方と救済を一緒に見せる。 */
+  addHome(onReturn: () => boolean) {
+    const section = document.createElement('section');
+    section.innerHTML = `<b></b><p class="hint"></p>
+      <div class="help-btns"><button type="button" class="help-more">スタート地点へ戻る</button></div>`;
+    const clock = section.querySelector('b')!, hint = section.querySelector('p')!;
+    section.querySelector('button')!.addEventListener('click', () => {
+      if (confirm('挟んでいる物をその場に離し、スタート地点へ戻りますか？') && onReturn()) this.close();
+    });
+    this.root.querySelector('.help-full')!.prepend(section);
+    return (label: string, message: string) => {
+      clock.textContent = label;
+      hint.textContent = message;
+    };
+  }
+
   show(s: HelpState) {
     this.stateNow = s;
     this.root.classList.remove('brief', 'full', 'closed');

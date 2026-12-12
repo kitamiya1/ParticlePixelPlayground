@@ -728,6 +728,8 @@ interface Bubble {
 export const DEBUG_EXTRA = 32;
 
 export class AquariumRenderer {
+  /** 暗い場所でも足元を見分けるための画面補正。生態側の照度計には加えない。 */
+  lowLightFloor = 0;
   readonly renderer: THREE.WebGLRenderer;
   /** （後処理は低解像度で計算する：PixelPipeline.lowPost。RUNTIME.postLow で切り替える） */
   readonly pipeline = Object.assign(new PixelPipeline(), { lowPost: true });
@@ -2458,7 +2460,7 @@ export class AquariumRenderer {
       u.uHomeLight.value!.needsUpdate = true;
     }
     this.tankTextures.update(this.lighting);
-    u.uHomeAmbient.value = LIGHT_TUNE.ambient;
+    u.uHomeAmbient.value = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor);
     u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
     const ambientColor = LIGHT_TUNE.ambientColor;
     u.uHomeAmbientColor.value.setRGB((ambientColor >> 16 & 255)/255, (ambientColor >> 8 & 255)/255, (ambientColor & 255)/255);
