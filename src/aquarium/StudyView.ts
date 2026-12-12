@@ -56,7 +56,30 @@ export function specimen(row:Study,coarse=false) {
   mesh.frustumCulled=false;
   const pivot=new THREE.Group();
   pivot.add(mesh);
-  function step(t:number,dt:number,walking:boolean) {
+  const joint=row.joint;
+  const marker=joint?new THREE.Mesh(new THREE.SphereGeometry(row.mm*.035,10,7),
+    new THREE.MeshBasicMaterial({color:0xffcf4b,depthTest:false,depthWrite:false})):null;
+  if(marker){
+    marker.renderOrder=2;
+    marker.visible=false;
+    mesh.add(marker);
+  }
+  const v=new THREE.Vector3();
+  function step(t:number,dt:number,walking:boolean,opening=0,mark=false) {
+    if(joint && marker){
+      const m=pose[1], value=joint.amount*opening;
+      if(joint.axis==='slide')m.makeTranslation(0,0,value);
+      else {
+        const angle=value*Math.PI/180, [x,y,z]=joint.pivot;
+        if(joint.axis==='x')m.makeRotationX(angle);
+        else if(joint.axis==='y')m.makeRotationY(angle);
+        else m.makeRotationZ(angle);
+        v.set(x,y,z).applyMatrix4(m);
+        m.setPosition(x-v.x,y-v.y,z-v.z);
+      }
+      marker.visible=mark;
+      marker.position.set(...joint.grip).applyMatrix4(m);
+    }
     if(crab && rig){
       crab.heading=0;
       crab.state=walking?'walk':'idle';
@@ -82,11 +105,15 @@ export function specimen(row:Study,coarse=false) {
     else if(row.motion==='stride') for(const j of [1,2]) pose[j].makeTranslation(1.7*Math.sin(8*t+j*Math.PI),1.55*Math.max(0,Math.cos(8*t+j*Math.PI)),0);
     else if(row.motion==='flap') for(let j=1;j<=11;j++)pose[j].makeRotationX(.27*Math.sin(t*4-.83*j));
   }
-  step(0,.18,false);
-  const box=new THREE.Box3(),v=new THREE.Vector3();
-  for(let i=0;i<tri.vertexCount;i++){
-    v.fromArray(tri.pos,i*3).applyMatrix4(pose[tri.bone?.[i]??0]);
-    box.expandByPoint(v);
+  // 開閉のたびに表示の中心や縮尺が動かないよう、半開と両端を先に含める。
+  const box=new THREE.Box3();
+  for(const opening of joint?[1,.5,0]:[0]){
+    step(0,.18,false,opening);
+    for(let i=0;i<tri.vertexCount;i++){
+      if(opening && !tri.bone?.[i])continue;
+      v.fromArray(tri.pos,i*3).applyMatrix4(pose[tri.bone?.[i]??0]);
+      box.expandByPoint(v);
+    }
   }
   if(row.motion==='lid') {
     box.expandByPoint(new THREE.Vector3(0,108,-108));
@@ -94,7 +121,10 @@ export function specimen(row:Study,coarse=false) {
   }
   mesh.position.copy(box.getCenter(v)).multiplyScalar(-1);
   const size=box.getSize(v), span=Math.max(size.y,Math.hypot(size.x,size.z),.001);
-  return {pivot,step,span,height:size.y,triangles:tri.triCount,dispose(){mesh.geometry.dispose();material.dispose();}};
+  return {pivot,step,span,height:size.y,triangles:tri.triCount,dispose(){
+    marker?.geometry.dispose();marker?.material.dispose();
+    mesh.geometry.dispose();material.dispose();
+  }};
 }
 
 export class StudyView {
@@ -111,6 +141,8 @@ export class StudyView {
   same=false;
   walking=false;
   spin=false;
+  opening=.42;
+  showGrip=false;
   t=0;
 
   constructor(private readonly canvas:HTMLCanvasElement) {
@@ -175,7 +207,7 @@ export class StudyView {
       model.pivot.position.set(n===2?(i===0?-aspect:aspect):0,0,0);
       model.pivot.scale.setScalar(s);
       model.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
-      model.step(this.t,dt,this.walking);
+      model.step(this.t,dt,this.walking,this.opening,this.showGrip);
     });
     this.pipeline.renderScene(this.renderer,this.scene,this.camera);
     this.pipeline.composite(this.renderer,post,this.camera,this.zero);

@@ -4,7 +4,7 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-115点のうち新規82、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
+132点のうち新規99、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
 
 ## カニの形状
 
@@ -87,3 +87,18 @@
 | beetle / stag | 角を除く50、大顎を含む65 | [カブトムシ](https://www.env.go.jp/content/000074678.pdf#page=17)・[ノコギリクワガタ](https://www.env.go.jp/content/000118143.pdf#page=33)の雄。角と大顎、体色の差を付けた |
 | ant / spider | 体長10 / 7 | [クロオオアリ](https://www.nara-edu.ac.jp/cnee/NUE-KINDER-INSECT-GUIDE/web-content/musipage/kuroooari.html)の働きアリと[アダンソンハエトリ](https://www.haetorihiroba.com/adanson)の雄。脚は三対と四対で歩行の位相を交互に変える |
 | pc:radiodont / pc:trilobite | 全長600 / 60 | [蒲郡市生命の海科学館](https://www.city.gamagori.lg.jp/site/kagakukan/anomalo.html)・[三笠市立博物館](https://www.city.mikasa.hokkaido.jp/museum/detail_sp/00012415.html)。ひれを波打たせるアノマロカリスと、三つの縦の区画がある三葉虫。復元色は創作。PC内専用 |
+
+## 室内の道具と家具（追加17点）
+
+`atlas.html?id=home:microwave&pair=home:drawers&open=80&grip=1` で扉と上段を同時に動かせる。正面は +z。計測は mm、角度は度。閉じた状態を原点にし、把持候補の黄色い点は可動部と同じボーンで動く。実際の爪の到達判定や可動部の衝突・荷重、フィールド配置は未接続。実在品の寸法は目安にし、色・形・細部は独自に作った。
+
+| ID | 模型・寸法の根拠 | 試す動き |
+| --- | --- | --- |
+| microwave | [パナソニックの単機能レンジ](https://panasonic.jp/range/products/NE-EH229/spec.html)の幅488、丸皿と扉の窓 | 左軸で99° |
+| cooker | [象印の三合炊き](https://www.zojirushi.co.jp/syohin/rice/ricecooker/ns-nh/)の幅220、内釜とふた | 後ろに94° |
+| drawers | [アイリスオーヤマの三段収納](https://www.irisplaza.co.jp/index.php?KB=SHOSAI&SID=K225808)の幅550、奥行410、高さ805 | 上の箱を中身ごと273引く |
+| pedalBin / pencilTin / nurseryBox | ごみ箱幅240、筆箱幅190、隔離箱のふた幅160 | 後ろに96°、116°、106° |
+| capsuleStand | [卓上機の寸法例](https://www.mod.go.jp/pco/kagawa/nyuusatsu/open36.pdf#page=6)から高さ540、幅310の玩具 | つまみ一回転。排出・抽選・課金なし |
+| mediaBench / dishes / bottle / controller | テレビと台、マグと重ねた皿、ボトル、ゲームパッド | 固定 |
+| wateringCan / toothbrushes / sandals / bioRings | じょうろ、歯みがきコップ、スリッパ、リングろ材 | 固定 |
+| bow / strawHat | 幅27のリボン、直径32の麦わら帽子 | 装飾用の形状。遺伝や能力への影響なし |
