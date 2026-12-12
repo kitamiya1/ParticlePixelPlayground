@@ -91,6 +91,7 @@ export class StatusPanel {
     tank: (id: string) => string;
     spot: (id: string) => string;
     companion?: (id: string) => Pick<NpcCrab,'order'|'direct'> | undefined;
+    album?: (row: StatusIndividual) => void;
   }) {
     const el = this.dialog = document.createElement('dialog');
     el.id = 'aqua-status';
@@ -203,6 +204,11 @@ export class StatusPanel {
     const title = append(identity, 'div');
     append(title, 'h3', row.name);
     append(title, 'p', STATUS_LABEL[row.state] + (row.death ? ` · ${DEATH_LABEL[row.death]}` : ''));
+    if (this.names.album) {
+      const open = append(this.profile, 'button', row.state === 'active' ? '写真を撮る・アルバムと発見' : 'アルバムと発見');
+      open.type = 'button';
+      open.onclick = () => this.names.album?.(row);
+    }
     this.renderFamily(row);
     const companion = row.state === 'alive' && this.names.companion?.(row.id);
     if (companion) {

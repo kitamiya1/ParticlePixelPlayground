@@ -1403,6 +1403,25 @@ export class SaveStore {
     return this.be.kind;
   }
 
+  /** アルバムは世界を作った時刻に紐付ける。画像をスロット本体・控えや
+   * localStorage へ書かない。撮影ごとに別の鍵にして他タブの写真を上書きしない。 */
+  album(created: number, temporary: boolean) {
+    const shelf = !temporary && this.be.kind === 'indexeddb' ? this.be : new MemoryBackend();
+    const prefix = 'album-v1/' + created + '/';
+    const keys = async () => (await shelf.keys()).filter(k => k.startsWith(prefix));
+    const limit = 24;
+    return {
+      limit, persistent: shelf.kind === 'indexeddb', keys,
+      read: (key: string) => key.startsWith(prefix) ? shelf.get(key) : Promise.resolve(null),
+      remove: async (key: string) => { if (key.startsWith(prefix)) await shelf.del(key); },
+      add: async (photo: { crab: string; at: number; name: string; place: string; note: string; image: Blob }) => {
+        if (photo.image.size > 256*1024 || (await keys()).length >= limit) return false;
+        await shelf.put(prefix + newId(), photo);
+        return true;
+      },
+    };
+  }
+
   /** 控え（ジャーナル）を使うか：IndexedDB のときだけ（localStorage は同期で書けるので要らない） */
   get journaled(): boolean {
     return this.be.kind === 'indexeddb';
