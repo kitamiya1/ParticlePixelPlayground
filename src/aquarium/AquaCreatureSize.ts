@@ -22,9 +22,24 @@ export const CREATURE_SCALE = {
   planaria: { mm: 22, model: 0.313 },
 } as const;
 
-export function baseCreatureSize(species: keyof typeof CREATURE_SCALE): number {
-  const { mm, model } = CREATURE_SCALE[species];
+// 候補を通常の生息数・設定・保存の列挙に混ぜない。手足や触角を除いた代表長。
+export const STUDY_SCALE = {
+  mitten: { mm: 60, model: .58 }, redhand: { mm: 30, model: .58 }, fiddler: { mm: 35, model: .58 },
+  swimmer: { mm: 150, model: .78 }, box: { mm: 120, model: .58 }, sponge: { mm: 100, model: .58 },
+  boxer: { mm: 8, model: .58 }, shore: { mm: 28, model: .58 },
+  redBee: { mm: 25, model: .41 }, cherry: { mm: 23, model: .41 }, medaka: { mm: 35, model: .38 },
+  mudskipper: { mm: 80, model: .8 }, hermit: { mm: 10, model: .2 },
+  clay: { mm: 28, model: .58 }, ivy: { mm: 24, model: .58 }, flat: { mm: 21, model: .58 },
+  titan: { mm: 44, model: .58 }, firefly: { mm: 17, model: .58 }, thorn: { mm: 32, model: .58 },
+  wing: { mm: 31, model: .58 }, micro: { mm: 4, model: .58 }, leviathan: { mm: 280, model: 1 },
+} as const;
+
+export function sizeRatio({ mm, model }: { mm: number; model: number }): number {
   return mm * WORLD_PER_MM / model;
+}
+
+export function baseCreatureSize(species: keyof typeof CREATURE_SCALE): number {
+  return sizeRatio(CREATURE_SCALE[species]);
 }
 
 // カニとザリガニは既存のモデル設定と更新処理から baseCreatureSize を使う。
