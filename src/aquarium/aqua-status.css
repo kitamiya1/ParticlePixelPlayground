@@ -99,6 +99,12 @@ body.aqua.touch #menu .menu-btn.status { min-height: 44px; }
   border-radius: 8px;
 }
 #aqua-status .status-identity p { margin-top: 4px; color: var(--status-accent); font-size: 13px; }
+#aqua-status .status-tree { margin: 12px 0; font-size: 14px; }
+#aqua-status .status-tree summary { color: var(--status-accent); cursor: pointer; padding: 8px 0; }
+#aqua-status .status-tree div { display: flex; flex-direction: column; align-items: start; gap: 5px; margin: 8px 0 8px 8px; border-left: 2px solid var(--status-line); padding-left: 12px; }
+#aqua-status .status-tree small { color: var(--status-muted); }
+#aqua-status .status-tree button { max-width: 100%; height: auto; min-height: 40px; white-space: normal; text-align: left; }
+#aqua-status .status-order { display: flex; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 #aqua-status dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 6px 10px; }
 #aqua-status dt { color: var(--status-muted); }
 #aqua-status dd { font-variant-numeric: tabular-nums; }

@@ -2,7 +2,8 @@ import { CRAB_DIMENSIONS } from './AquaCrabBody';
 import type { MoltChange } from './AquaMoltDevelopment';
 import { LIMB_LABEL, type LimbId } from './AquaLimbs';
 import { STATUS_LABEL, statusNumber, type StatusIndividual } from './AquaCrabStatus';
-import { DEATH_LABEL } from './AquaLineage';
+import { DEATH_LABEL, ORDERS, type CrabOrder, type NpcCrab } from './AquaLineage';
+import { familyOf, milestones, type Kin } from './AquaFamily';
 import { drawCrab } from './AquaLineageUi';
 import { lifeCombat, lifeDwell, lifeFood, lifeRoomName } from './AquaLifeRecordUi';
 
@@ -89,6 +90,7 @@ export class StatusPanel {
   constructor(private readonly button: HTMLButtonElement, private readonly names: {
     tank: (id: string) => string;
     spot: (id: string) => string;
+    companion?: (id: string) => Pick<NpcCrab,'order'|'direct'> | undefined;
   }) {
     const el = this.dialog = document.createElement('dialog');
     el.id = 'aqua-status';
@@ -108,7 +110,7 @@ export class StatusPanel {
         <section class="status-profile" aria-label="個体の状態"></section>
         <section class="status-history" aria-label="生活履歴"></section>
       </div>
-      <footer class="status-pad">パッド　← → 個体　｜　A 期間　｜　↑ ↓ スクロール　｜　B 閉じる</footer>`;
+      <footer class="status-pad">← → 個体　A 期間　Y 家系図　X 仲間の指示　↑ ↓ スクロール　B 閉じる</footer>`;
     document.body.appendChild(el);
     this.select = el.querySelector('select')!;
     this.scroll = el.querySelector('.status-scroll')!;
@@ -201,6 +203,22 @@ export class StatusPanel {
     const title = append(identity, 'div');
     append(title, 'h3', row.name);
     append(title, 'p', STATUS_LABEL[row.state] + (row.death ? ` · ${DEATH_LABEL[row.death]}` : ''));
+    this.renderFamily(row);
+    const companion = row.state === 'alive' && this.names.companion?.(row.id);
+    if (companion) {
+      const label = append(this.profile, 'label', '仲間への指示　');
+      label.className = 'status-order';
+      const select = append(label, 'select');
+      for (const order of Object.keys(ORDERS) as CrabOrder[]) select.add(new Option(ORDERS[order], order));
+      select.value = companion.order;
+      select.onchange = () => companion.direct(select.value as CrabOrder);
+      append(this.profile, 'p', '集合するとその場で待ちます。追従はメイン水槽内。操作交代や再開で解除。').className = 'status-context';
+    }
+    const awards = milestones(row);
+    if (awards.length) {
+      append(this.profile, 'h4', '暮らしの実績');
+      append(this.profile, 'p', awards.join('　／　')).className = 'status-context';
+    }
     facts(this.profile, row.profile);
     if (row.heredity?.length) {
       append(this.profile, 'h4', '遺伝');
@@ -209,6 +227,43 @@ export class StatusPanel {
     this.renderMolt(row);
     append(this.profile, 'h4', row.state === 'dead' ? '死亡時の能力' : '現在の能力');
     facts(this.profile, row.abilities);
+  }
+
+  private renderFamily(row: StatusIndividual) {
+    const family = familyOf(row, this.rows);
+    const tree = append(this.profile, 'details');
+    tree.className = 'status-tree';
+    append(tree, 'summary', `家系図　親 ${family.parents.length}　子 ${family.children.length}`);
+    const link = (container: HTMLElement, kin: Kin) => {
+      const rec = kin.record;
+      if (!rec) { append(container, 'span', kin.name); return; }
+      const btn = append(container, 'button', `${rec.name} · 第${rec.generation}世代${rec.state==='dead' ? '（死亡）' : ''}`);
+      btn.type = 'button';
+      btn.onclick = () => {
+        this.select.value = rec.id;
+        this.render();
+        const next = this.profile.querySelector('details')!;
+        next.open = true;
+        next.querySelector('summary')!.focus({preventScroll:true});
+        next.scrollIntoView({block:'nearest'});
+      };
+    };
+    if (!family.parents.length) append(tree, 'p', '親の記録なし');
+    family.parents.forEach((parent, i) => {
+      const branch = append(tree, 'div');
+      if (family.grandparents[i].length) {
+        append(branch, 'small', '祖父母');
+        for (const kin of family.grandparents[i]) link(branch, kin);
+      }
+      append(branch, 'small', '親');
+      link(branch, parent);
+    });
+    append(tree, 'strong', '▼　' + row.name);
+    if (family.children.length) {
+      const children = append(tree, 'div');
+      append(children, 'small', '子');
+      for (const child of family.children) link(children, child);
+    }
   }
 
   private renderMolt(row: StatusIndividual) {
@@ -352,6 +407,14 @@ export class StatusPanel {
       this.render();
     }
     if (edge(0)) this.setPeriod(this.period === 'lifetime' ? 'sinceMolt' : 'lifetime');
+    const tree = this.profile.querySelector('details');
+    if (edge(3) && tree) tree.open = !tree.open;
+    const order = this.profile.querySelector<HTMLSelectElement>('.status-order select');
+    if (edge(2) && order) {
+      order.selectedIndex = (order.selectedIndex + 1) % order.length;
+      order.dispatchEvent(new Event('change'));
+      order.scrollIntoView({block:'nearest'});
+    }
     const scroll = buttons[12] ? -1 : buttons[13] ? 1 : Math.abs(y) > 0.35 && Math.abs(y) >= Math.abs(x) ? y : 0;
     if (scroll) this.scroll.scrollTop += scroll * 520 * dt;
   }

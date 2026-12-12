@@ -1589,7 +1589,9 @@ async function boot() {
   menu.insertBefore(statusBtn, menu.firstChild);
   const tankName = (id: string) => id === HOME_TANK ? 'メイン水槽' : tanks.instances.get(id)?.placement.label ?? id;
   const spotName = (id: string) => tracker.spots.find(s => s.id === id)?.name ?? id;
-  const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName });
+  const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName,
+    companion: id => lineage.npcs.get(id),
+  });
   const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale };
@@ -4047,7 +4049,8 @@ async function boot() {
         eachPeriod(fighting, p => { p.resistance = (p.resistance ?? 0) + impulse; });
       }
       // 繁殖・複数の個体：操作していない個体・繁殖相手・卵（体どうしは重ならない：操作している個体を押し返す）
-      lineage.update(dt, camera.pose.pos, { x: crab.x, z: crab.z, speed: crab.speed });
+      lineage.update(dt, camera.pose.pos, { x: crab.x, z: crab.z, speed: crab.speed, radius: crab.radius,
+        inHome: crab.region === 'tank' && crab.y <= TANK.topY && !tanks.at(crab.x,crab.y,crab.z) });
       {
         const [px, pz] = lineage.pushOut(crab.x, crab.z, crab.radius);
         if (px || pz) {
