@@ -720,9 +720,9 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
 }
 
 /** カニ：部位の SDF をボーンごとに三角形にする（頂点はボーンのローカル座標） */
-export function buildCrabMesh(): TriMesh {
+export function buildCrabMesh(parts = crabParts()): TriMesh {
   const mb = new MeshBuilder();
-  for (const part of crabParts()) {
+  for (const part of parts) {
     surfaceNets(part.sdf, part.box, part.cell, mb, (x, y, z, nx, ny, nz) => {
       const l = Math.hypot(nx, ny, nz) || 1;
       const c = part.color(x, y, z, nx / l, ny / l, nz / l);

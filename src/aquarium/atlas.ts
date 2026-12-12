@@ -1,0 +1,124 @@
+import { catalog, type Study } from './StudyCatalog';
+import { StudyView } from './StudyView';
+
+const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+const model=el<HTMLSelectElement>('model'), other=el<HTMLSelectElement>('other');
+const same=el<HTMLInputElement>('same'), coarse=el<HTMLInputElement>('coarse');
+const canvas=document.querySelector('canvas')!;
+const intro = new URLSearchParams(location.search);
+const initial=catalog.find(r=>r.id===intro.get('id'))??catalog.find(r=>r.id==='home:fiddler')!;
+const tabOf=(row:Study)=>row.world==='pc'?'PC内':row.group;
+const groups=Array.from(new Set(catalog.map(tabOf)));
+const rowFor=(id:string)=>catalog.find(row=>row.id===id);
+const tabs=el('tabs');
+const toggle=(id:string,on:boolean)=>el(id).setAttribute('aria-pressed',String(on));
+const error=el('error');
+function problem(e:unknown) {
+  error.hidden=false;
+  error.textContent='表示できませんでした。WebGL 2 の設定を確認してください。';
+  console.error(e);
+}
+
+function start() {
+  const view=new StudyView(canvas);
+  let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  toggle('pause',paused);
+  function load() {
+    const row=rowFor(model.value)!;
+    const pair=rowFor(other.value);
+    const rows=pair?[row,pair]:[row];
+    const tris=view.load(rows,coarse.checked);
+    const i=catalog.indexOf(row);
+    el('number').textContent='No. '+String(i+1).padStart(3,'0')+' / '+catalog.length;
+    el('realm').textContent=(row.world==='pc'?'PC内・仮想':'本編')+'　'+(row.original?'既存':'試作');
+    el('label').textContent=row.label;
+    el('feature').textContent=row.feature;
+    el('size').textContent=row.measure+' '+row.mm+' mm';
+    el('info').textContent=rows.map((r,j)=>r.id+'　'+tris[j].toLocaleString()+' 面\n'+
+      (r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
+    el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
+    same.disabled=!pair;
+    view.same=!!pair && same.checked;
+    document.querySelector('.captions')!.replaceChildren(...(pair?rows:[]).map(r=>{
+      const span=document.createElement('span');
+      span.textContent=r.label+' '+r.mm+' mm';return span;
+    }));
+    const url=new URL(location.href);
+    url.searchParams.set('id',row.id);
+    if(pair) url.searchParams.set('pair',pair.id);else url.searchParams.delete('pair');
+    if(view.same) url.searchParams.set('scale','1');else url.searchParams.delete('scale');
+    history.replaceState(null,'',url);
+    view.draw(0);
+  }
+  function show(group:string,id?:string) {
+    for(const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.textContent===group));
+    const rows=catalog.filter(r=>tabOf(r)===group);
+    model.replaceChildren(...rows.map(r=>new Option(r.label,r.id)));
+    model.value=id??rows[0].id;
+    load();
+  }
+  for(const group of groups) {
+    const button=document.createElement('button');
+    button.textContent=group;button.onclick=()=>show(group);
+    tabs.append(button);
+  }
+  other.add(new Option('一つだけ表示',''));
+  for(const group of groups) {
+    const list=document.createElement('optgroup');list.label=group;
+    for(const row of catalog.filter(r=>tabOf(r)===group)) list.append(new Option(row.label,row.id));
+    other.append(list);
+  }
+  other.value=rowFor(intro.get('pair')??'')?.id??'';
+  same.checked=intro.get('scale')==='1';
+  show(tabOf(initial),initial.id);
+  tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  model.onchange=other.onchange=same.onchange=coarse.onchange=load;
+  function change(step:number) {
+    model.selectedIndex=(model.selectedIndex+step+model.length)%model.length;
+    load();
+  }
+  el('prev').onclick=()=>change(-1);
+  el('next').onclick=()=>change(1);
+  el('spin').onclick=()=>{toggle('spin',view.spin=!view.spin);if(view.spin)toggle('pause',paused=false);};
+  el('move').onclick=()=>{toggle('move',view.walking=!view.walking);if(view.walking)toggle('pause',paused=false);};
+  el('pause').onclick=()=>toggle('pause',paused=!paused);
+  function rotate(x:number,y:number) {
+    view.yaw+=x;view.pitch=Math.min(1.57,Math.max(-1.57,view.pitch+y));view.draw(0);
+  }
+  function zoom(k:number) {view.zoom=Math.max(.42,Math.min(3.6,view.zoom*k));view.draw(0);}
+  el('minus').onclick=()=>zoom(.8);
+  el('plus').onclick=()=>zoom(1.25);
+  el('reset').onclick=()=>{view.yaw=0;view.pitch=.12;view.zoom=1;toggle('spin',view.spin=false);view.draw(0);};
+  canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0 ? .9 : 1.11);};
+  let px=0,py=0;
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);px=e.clientX;py=e.clientY;};
+  canvas.onpointermove=e=>{
+    if(!canvas.hasPointerCapture(e.pointerId))return;
+    rotate((e.clientX-px)*.012,(e.clientY-py)*.012);px=e.clientX;py=e.clientY;
+  };
+  window.onkeydown=e=>{
+    if(e.target instanceof HTMLSelectElement || e.altKey || e.ctrlKey || e.metaKey)return;
+    if(e.key==='[' || e.key===']') change(e.key==='['?-1:1);
+    else if(e.key.startsWith('Arrow')){
+      e.preventDefault();rotate(e.key==='ArrowLeft'?-.17:e.key==='ArrowRight' ? .17 : 0,e.key==='ArrowUp'?-.13:e.key==='ArrowDown' ? .13 : 0);
+    }
+  };
+  new ResizeObserver(()=>view.draw(0)).observe(canvas);
+  let before=0,previous=0;
+  function frame(now:number) {
+    requestAnimationFrame(frame);
+    if(now-before<32 || document.hidden)return;
+    const dt=Math.min(.075,(now-before)/1000);before=now;
+    const pad=navigator.getGamepads?.()[0];
+    if(pad) {
+      const dx=pad.axes[0],dy=pad.axes[1];
+      if(Math.hypot(dx,dy)>.24)rotate(dx*dt*2,dy*dt*2);
+      const d=pad.buttons[4]?.pressed?-1:pad.buttons[5]?.pressed?1:0;
+      if(d && previous!==d) change(d);
+      previous=d;
+    }
+    if(!paused && (view.spin||[model.value,other.value].some(id=>{const r=rowFor(id);return r?.motion||r?.group==='カニ';}))) view.draw(dt);
+  }
+  requestAnimationFrame(frame);
+}
+try {start();} catch(e){problem(e);}
