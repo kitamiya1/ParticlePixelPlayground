@@ -27,6 +27,11 @@
       <h2 id="label"></h2>
       <div id="size"></div>
       <p id="feature"></p>
+      <div id="joint" hidden>
+        <label for="open">可動部 <span id="stroke"></span></label>
+        <input type="range" id="open" min="0" max="100" value="42">
+        <label><input type="checkbox" id="grip"> 把持点の候補を表示</label>
+      </div>
       <div class="actions"><button id="move" aria-pressed="false">歩く</button><button id="spin" aria-pressed="false">自動回転</button><button id="pause" aria-pressed="false">静止</button></div>
       <div class="compare">
         <label for="other">並べてみる</label>

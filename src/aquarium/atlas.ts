@@ -21,6 +21,24 @@ function problem(e:unknown) {
 
 function start() {
   const view=new StudyView(canvas);
+  const slider=el<HTMLInputElement>('open'), grip=el<HTMLInputElement>('grip');
+  if(intro.has('open'))slider.value=intro.get('open')!;
+  grip.checked=intro.get('grip')==='1';
+  function pose(url?:URL) {
+    const parts=[rowFor(model.value)?.joint,rowFor(other.value)?.joint].filter(j=>!!j);
+    el('joint').hidden=!parts.length;
+    view.opening=slider.valueAsNumber/100;
+    view.showGrip=grip.checked;
+    el('stroke').textContent=parts.map(j=>j.label+' '+Math.round(Math.abs(j.amount)*view.opening)
+      +(j.axis==='slide'?' mm':'°')).join(' ／ ');
+    view.draw(0);
+    if(!url)return;
+    if(parts.length)url.searchParams.set('open',slider.value);else url.searchParams.delete('open');
+    if(parts.length && grip.checked)url.searchParams.set('grip','1');else url.searchParams.delete('grip');
+    history.replaceState(null,'',url);
+  }
+  slider.oninput=()=>pose();
+  slider.onchange=grip.onchange=()=>pose(new URL(location.href));
   let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
   toggle('pause',paused);
   function load() {
@@ -47,8 +65,7 @@ function start() {
     url.searchParams.set('id',row.id);
     if(pair) url.searchParams.set('pair',pair.id);else url.searchParams.delete('pair');
     if(view.same) url.searchParams.set('scale','1');else url.searchParams.delete('scale');
-    history.replaceState(null,'',url);
-    view.draw(0);
+    pose(url);
   }
   function show(group:string,id?:string) {
     for(const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.textContent===group));
@@ -97,7 +114,7 @@ function start() {
     rotate((e.clientX-px)*.012,(e.clientY-py)*.012);px=e.clientX;py=e.clientY;
   };
   window.onkeydown=e=>{
-    if(e.target instanceof HTMLSelectElement || e.altKey || e.ctrlKey || e.metaKey)return;
+    if(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey)return;
     if(e.key==='[' || e.key===']') change(e.key==='['?-1:1);
     else if(e.key.startsWith('Arrow')){
       e.preventDefault();rotate(e.key==='ArrowLeft'?-.17:e.key==='ArrowRight' ? .17 : 0,e.key==='ArrowUp'?-.13:e.key==='ArrowDown' ? .13 : 0);
