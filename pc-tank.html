@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>水槽探検 ｜ 机の中の海</title>
+  <link rel="stylesheet" href="./src/aquarium/atlas.css">
+  <link rel="stylesheet" href="./src/aquarium/pc-tank.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>机の中の海 <span>PC内</span></h1>
+    <nav><select id="mode" aria-label="遊び方"><option value="care">飼育と売買</option><option value="creative">自由制作</option></select>
+    <button id="exit" disabled>終了</button></nav>
+  </header>
+  <p id="save" role="status"></p>
+  <div id="tabs" aria-label="操作中のカニと一緒に移動"></div>
+  <div class="desk">
+    <section>
+      <div class="aquarium">
+        <canvas id="pool" tabindex="0" aria-label="仮想水槽。押した場所に歩く。矢印キーでも移動。"></canvas>
+        <div class="stamp"><span>光のかけら　<canvas id="lights" role="img" height="9"></canvas></span><span id="coins"></span></div>
+      </div>
+      <p role="status" id="notice">水底をタップして、金色の光を集めよう。矢印キーでも歩けます。</p>
+      <div class="controls">
+        <button id="lamp" aria-pressed="true">照明</button>
+        <label>重力 <input type="range" id="gravity" min="0" max="1" step="0.05"></label>
+        <label>岩 <input type="range" id="rocks" min="0" max="6" step="1"></label>
+      </div>
+      <p id="stock"></p>
+      <div class="actions"><button id="harvest">水草を収穫</button><button id="feed">餌をあげる</button></div>
+    </section>
+    <aside>
+      <label for="current">操作するカニ</label>
+      <select id="current"></select>
+      <h2 id="species"></h2>
+      <p id="traits"></p>
+      <label for="partner">繁殖相手</label><select id="partner"></select>
+      <div class="actions"><button id="breed">子を育てる</button><button id="sell">譲る</button></div>
+      <div class="compare">
+        <label for="shell" id="choice">新しい仲間</label>
+        <select id="shell"></select>
+        <label id="parts">器官と腕・脚<select id="organ"></select></label>
+        <button id="buy">迎える　12枚</button>
+      </div>
+    </aside>
+  </div>
+  <footer>水槽を選ぶと操作中のカニだけが移動します。<b>本編の生き物・地形とは別の世界です</b></footer>
+</main>
+<script type="module" src="./src/aquarium/pc-tank.ts"></script>
+</body>
+</html>
