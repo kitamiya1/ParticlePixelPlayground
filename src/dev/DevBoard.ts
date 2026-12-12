@@ -22,6 +22,8 @@ interface TuneAction {
 }
 
 export interface DevBoardOpts {
+  /** 一時的な配置比較では端末のボード位置を引き継がず、小さく始める。 */
+  temporary?: boolean;
   /** 不具合報告に入れるゲームの状態 */
   state: () => Record<string, unknown>;
   /** 性能の欄に出す行（描画の解像度・描画の数・物理の数など。名前 → 値） */
@@ -127,7 +129,7 @@ export class DevBoard {
     }
     this.cat = this.P.categories()[0] ?? '';
     this.bind();
-    this.restorePos();
+    if (!o.temporary) this.restorePos();
     this.renderTune();
     this.renderAB();
     P.onChange((ids) => this.refresh(ids));
@@ -135,6 +137,7 @@ export class DevBoard {
       if (e.code === 'Backquote' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) this.setState(this.state === 'hidden' ? 'open' : 'hidden');
     });
     const sv = (() => {
+      if (o.temporary) return { state: 'min' };
       try {
         return JSON.parse(localStorage.getItem(POS_KEY) ?? 'null') as { state?: string } | null;
       } catch {
@@ -298,6 +301,7 @@ export class DevBoard {
   }
 
   private savePos() {
+    if (this.o.temporary) return;
     try {
       const r = this.root.getBoundingClientRect();
       localStorage.setItem(POS_KEY, JSON.stringify({ state: this.state, x: this.root.style.left ? r.left : null, y: this.root.style.top ? r.top : null }));

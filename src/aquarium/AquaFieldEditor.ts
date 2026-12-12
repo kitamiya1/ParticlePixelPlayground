@@ -16,7 +16,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_STANDARD, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  baseLayout, boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
@@ -1543,7 +1543,7 @@ export class FieldEditor {
         void navigator.clipboard?.writeText(JSON.stringify(this.draft, null, 2)).then(() => this.C.toast('配置データをコピーしました'), () => this.C.toast('コピーできませんでした'));
         return;
       case 'std':
-        this.change(() => (this.draft = migrateLayout(parseLayout(JSON.stringify(FIELD_STANDARD)))));
+        this.change(() => (this.draft = migrateLayout(baseLayout())));
         this.C.toast('下書きを標準の配置へ戻しました（「反映してプレイ」で確認・「通常のプレイへ戻る」で標準）');
         return;
     }

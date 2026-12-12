@@ -8,6 +8,8 @@ h1{font-size:21px;gap:12px;letter-spacing:.1em;margin:0}
 svg{width:38px;color:#ff9164}
 h1 span{color:var(--mint);font-size:16px;border-left:1px solid var(--line);padding-left:12px}
 nav{gap:22px}
+.trial{margin-top:16px;flex-wrap:wrap;gap:10px 20px;font-size:14px}
+.trial a{padding:7px 0;text-decoration:underline;text-underline-offset:5px}
 a,footer,summary{color:var(--mint);text-decoration:none;font-size:13px}
 a:hover{text-decoration:underline}
 button,select{background:#163d46;border:1px solid var(--line);color:var(--paper);font:inherit;cursor:pointer;border-radius:4px;min-height:40px;padding:6px 12px}

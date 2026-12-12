@@ -127,3 +127,7 @@ defineFieldProp({
 ## 水槽
 
 水槽は共通の配置図と固有属性を使う。比較用水槽は「新規配置」で初期属性の水槽を追加し、「複製」で選択中の属性を引き継ぐ。幅・奥行き・高さは内寸。水位と底床厚は底板から測る。比較用水槽の削除・移動・回転・属性の変更は「反映してプレイ」で当たり判定と生態系に反映される。メイン水槽の内寸は既存の地形を収められる範囲で指定する。
+
+## 比較用の配置
+
+ブラウザの `aquarium.html?trial=desk` では [AquaFieldTrial](../../../src/aquarium/AquaFieldTrial.ts) が家具の登録に続いて `prop:trial-*` を追加する。机上では小物の SDF を一色の静的な接触形状にまとめる。標本室の塗り分けと実寸形状は [StudyObjects](../../../src/aquarium/StudyObjects.ts) を参照。比較槽の `trial=tide` と `trial=reef` は既存の `tank:comparison` の属性だけを変える。すべて DEV のフィールドから編集、JSON 書き出しが可能。下書きはコース別にそのタブの sessionStorage に保持。「標準へ戻す」はコースの初期値に戻る。通常セーブに取り込む機能はない。

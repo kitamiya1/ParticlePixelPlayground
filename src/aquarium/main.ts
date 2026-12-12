@@ -95,7 +95,7 @@ import { FP_TUNE, LOOK_TUNE } from './AquaCamera';
 import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
-import { FIELD } from './AquaField';
+import { FIELD, FIELD_TRIAL } from './AquaField';
 import { APARTMENT, planPoint } from './ApartmentPlan';
 import { addTotal, clawWork, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
 import { lifePeriodText } from './AquaLifeRecordUi';
@@ -209,16 +209,17 @@ async function boot() {
   // ?nosave：保存せず、保存データも読まない（自動検証が同じブラウザの中で前のページの穴を持ち込まないように）
   const params = new URLSearchParams(location.search);
   const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
-  const noSave = meshUi || params.has('nosave');
+  const trial = FIELD_TRIAL && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
+  const noSave = meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
   const settings = gameSettings();
 
-  const devOn = !meshUi && devModeFromUrl();
+  const devOn = !meshUi && (!!trial || devModeFromUrl());
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
-  let lifeRecordingStop: string | null = null;
-  const dev = new DevParams('aquarium', { enabled: devOn, migrate: migrateLightingParams });
+  let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : null;
+  const dev = new DevParams(trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
@@ -232,9 +233,13 @@ async function boot() {
     growthScale = v;
     modelDirty = true;
   };
-  const effScale = () => model.legacyScale * growthScale;
+  const baseScale = () => model.legacyScale * (trial?.scale ?? 1);
+  const effScale = () => baseScale() * growthScale;
   let visualDevelopment: CrabDevelopment | undefined;
-  const dimensions = () => (visualDevelopment ?? growth.development).dimensions;
+  const dimensions = () => {
+    const d = (visualDevelopment ?? growth.development).dimensions;
+    return trial && model.kind !== 1 ? trial.dimensions(d) : d;
+  };
   const lowPolyScale = () => dimensions().size ?? 1;
   const readShape = () => bodyClawShape(
     model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
@@ -265,7 +270,7 @@ async function boot() {
   const meshForModel = () => {
     return model.kind === 1
       ? crabBodyMesh(readSawaganiMesh(), lowPolyScale(), dimensions())
-      : crabBodyMesh(readLegacyMesh(), effScale(), dimensions());
+      : crabBodyMesh(trial?.mesh ?? readLegacyMesh(), effScale(), dimensions());
   };
 
   const world = new AquariumWorld();
@@ -589,7 +594,7 @@ async function boot() {
     world, view, crab, rig, props, grabR: grab, grabL,
     shape: () => shape,
     soft: () => growth.soft,
-    size: () => model.kind === 1 ? shape.radius / LEGACY_SHAPE.radius : growth.size * model.legacyScale,
+    size: () => model.kind === 1 ? shape.radius / LEGACY_SHAPE.radius : growth.size * baseScale(),
     toast: (m) => toast(m),
     sound: (k, pan) => {
       if (k === 'grab') audio.clawShut(pan, true);
@@ -1368,6 +1373,7 @@ async function boot() {
   }
   // 右上の「？」（セーブの後ろ）と説明の欄
   help = new HelpPanel(menu, { touch, brief: helpBrief, full: helpFull });
+  if (trial) help.show('closed');
   if (meshUi) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
@@ -1506,7 +1512,7 @@ async function boot() {
     if (p >= 0.16 && !molt.shed) {
       // 2. 古い殻：いまの体の形・姿勢・色を写して、その場に置く（脱皮の間は動かさない）。中の新しい体は白っぽく柔らかい
       //    （殻と同じ形の体は殻の内側に隠れて見える：殻を手前に描く。AquariumRenderer の抜け殻の描画）
-      const scale = molt.from * model.legacyScale;
+      const scale = molt.from * baseScale();
       const snap = view.snapshotShed(crab.y, scale);
       // （脱皮の前に失っていた部位は、殻にも無い。新しい体では戻る）
       molt.shed = addShed(snap.pos[0], snap.pos[1], snap.pos[2], scale, crab.heading, snap.quat, view.crabMiss);
@@ -1599,7 +1605,7 @@ async function boot() {
   }, noSave || devOn || FIELD.test);
   const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
-    : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale };
+    : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale * (active && trial ? trial.mm / CREATURE_SCALE.sawagani.mm : 1) };
   const toggleStatus = () => {
     if (statusPanel.isOpen) {
       statusPanel.close();
@@ -1631,6 +1637,7 @@ async function boot() {
             after: growthSnapshot(next, { ...l, lost: [] }, growthSize(next)), reasons: plan.reasons, regenerated: [...l.lost] } };
       }
       row.heredity = heredityRows(r, g.development, g.abilities, id => lineage.nameOf(id));
+      if (trial && active && model.kind !== 1) row.profile[0] = ['比較中の体型', trial.label];
       return row;
     });
     const dead = lineage.dead.filter(r => !r.test).slice().reverse()
@@ -3719,6 +3726,15 @@ async function boot() {
     : null;
   // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
   if (fieldEd) (window as unknown as { __fieldEd?: FieldEditor }).__fieldEd = fieldEd;
+  if (trial && !FIELD.start?.pos) {
+    const pos = trial.start(world,tanks);
+    if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
+      crab.teleport(pos[0],pos[2],pos[1]);
+      if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
+      camera.placeBehind(crab);
+    }
+    if (!FIELD.test) setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
+  }
   // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
   if (FIELD.test) {
     dbgCtx.stopSave('フィールドの編集テスト（反映してプレイ）');
@@ -3735,8 +3751,20 @@ async function boot() {
   }
   const compareBoard = devOn ? new AquaCompareBoard(view, dev, perf, () => ({ kind: 'test', x: crab.x, y: world.contactSurfaceBelow(crab.x, crab.y + 0.2, crab.z) + 0.03, z: crab.z, power: 1, radius: 0.5 }),
     { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
+  if (trial) {
+    // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。
+    camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);
+    lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : 'fish', true);
+    if (FIELD_TRIAL !== 'desk') {
+      // 大きな個体の背から脚先まで見えるよう、比較槽内では斜め上から開始。
+      camera.adventure.pitch = FIELD_TRIAL === 'reef' ? .94 : .58;
+      camera.adventure.zoom = Math.min(7.8, 3.2 * trial.scale);
+      LIGHT_TUNE.ambient = Math.max(.45, LIGHT_TUNE.ambient);
+    }
+  }
   const board = devOn
     ? new DevBoard(dev, perf, {
+        temporary: !!trial,
         tuneActions: cat => cat === LOOK_CATS.light ? lightActions : [],
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
