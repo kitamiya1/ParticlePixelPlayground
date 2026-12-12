@@ -131,3 +131,10 @@ defineFieldProp({
 ## 比較用の配置
 
 ブラウザの `aquarium.html?trial=desk` では [AquaFieldTrial](../../../src/aquarium/AquaFieldTrial.ts) が家具の登録に続いて `prop:trial-*` を追加する。机上では小物の SDF を一色の静的な接触形状にまとめる。標本室の塗り分けと実寸形状は [StudyObjects](../../../src/aquarium/StudyObjects.ts) を参照。比較槽の `trial=tide` と `trial=reef` は既存の `tank:comparison` の属性だけを変える。すべて DEV のフィールドから編集、JSON 書き出しが可能。下書きはコース別にそのタブの sessionStorage に保持。「標準へ戻す」はコースの初期値に戻る。通常セーブに取り込む機能はない。
+
+## 遊泳比較
+
+標本室の「比較水槽で泳ぎを見る」は `aquarium.html?trial=shoal&water=fresh&fish=home:guppy` のように本編候補の ID と水域を渡す。水域ごとに比較レイアウトの下書きを分ける。既存の `tank:comparison` と `AquaLife` の配置枠を使い、その槽に限って指定の一種を表示する。魚の指定は URL のみ。配置 JSON に新しい物を固定しない。
+
+- 通常プレイ・PC内・複製槽・飼育比較へ候補魚は持ち込まない。比較元の水域または編集後の飼育環境に一致しない場合は空槽。代表長から算出した余白を幅・奥行き・水深で確保できない場合も空槽。
+- 観察魚の登録は標本の `school`、寸法は `STUDY_SCALE`。尾柄の基準点をそろえた二つのボーンが必要。形状の生成と描画は比較槽に限る。標本番号は並びで変わるので、記録には文字列 ID を使う。

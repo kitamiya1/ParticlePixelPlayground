@@ -1,5 +1,5 @@
 // 配置比較時のみ読み込む。試作の大きさ・骨格・接触点で操作感を比較する。
-import { FIELD_TRIAL, mapPoint, type V3 } from './AquaField';
+import { FIELD_TRIAL, SCHOOL_WATER, mapPoint, type V3 } from './AquaField';
 import { defineFieldProp } from './AquaFieldProps';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 import type { CrabDimensions } from './AquaCrabBody';
@@ -41,13 +41,17 @@ function registerDesk() {
 
 export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
-  const id=FIELD_TRIAL==='nursery'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+  const shoal=FIELD_TRIAL==='shoal';
+  const id=shoal ? ({fresh:'sawagani',brackish:'fiddler',marine:'swimmer'} as const)[SCHOOL_WATER]
+    : FIELD_TRIAL==='nursery'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+  const candidate=shoal ? studyById('home',new URLSearchParams(location.search).get('fish')??'home:tetra') : undefined;
   const row=studyById('home','home:'+id)!;
   const m=row.morph;
   const profile:CrabDimensions=m?.dimensions??{};
   const keys=Object.keys(profile) as (keyof CrabDimensions)[];
   return {
     label:row.label,
+    fish:candidate?.school && candidate.habitat?.includes(SCHOOL_WATER) ? candidate : undefined,
     mm:row.mm,
     scale:row.scale,
     mesh:m?withCellScale(1,()=>studyCrab(m,false).tri):undefined,

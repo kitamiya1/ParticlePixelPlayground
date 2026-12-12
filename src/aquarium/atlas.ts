@@ -51,6 +51,14 @@ function start() {
     el('realm').textContent=(row.world==='pc'?'PC内・仮想':'本編')+'　'+(row.original?'既存':'試作');
     el('label').textContent=row.label;
     el('feature').textContent=row.feature;
+    const swim=el<HTMLAnchorElement>('swim');
+    swim.hidden=true;
+    swim.removeAttribute('href');
+    if(row.world==='home' && row.school && row.habitat?.[0]) {
+      swim.hidden=false;
+      swim.href='./aquarium.html?'+new URLSearchParams({trial:'shoal',water:row.habitat[0],fish:row.id});
+      swim.textContent='比較水槽で泳ぎを見る（保存なし）';
+    }
     el('size').textContent=row.measure+' '+row.mm+' mm';
     el('info').textContent=rows.map((r,j)=>r.id+'　'+tris[j].toLocaleString()+' 面\n'+
       (r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');

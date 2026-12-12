@@ -3,6 +3,7 @@ import { FIELD, FIELD_TRIAL, type BoxLike, xfBox, xfMatrix, type V3 } from './Aq
 import { AquaLife, type Threat } from './AquaLife';
 import { COMPARISON_TANK, registerTankPlacements, tankBox, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import { createTankPopulation, HOME_TANK } from './AquaPopulation';
+import type { Study } from './StudyCatalog';
 import { SandFlow } from './AquaSand';
 import { SimClock, simTier, SIM } from './AquaScale';
 import type { PropSave, ResidentSave, TankSave } from './AquaSave';
@@ -26,12 +27,13 @@ export class TankInstance {
   readonly lamp: TankFixture;
   /** 飼育比較時の保護区画。水槽のローカル X で示す。 */
   readonly divider?: number;
+  readonly previewFish?: Study;
   private readonly c: number;
   private readonly s: number;
   private readonly clock = new SimClock();
   lastStep = 0;
 
-  constructor(readonly placement: TankPlacement, house: AquariumWorld, dirty: () => void, keep: () => { point: V3; radius: number }) {
+  constructor(readonly placement: TankPlacement, house: AquariumWorld, dirty: () => void, keep: () => { point: V3; radius: number }, fish?: Study) {
     this.c = Math.cos(placement.yaw);
     this.s = Math.sin(placement.yaw);
     const { bounds: b, origin } = placement;
@@ -69,7 +71,13 @@ export class TankInstance {
         min:[this.divider-.04,b.floorY,b.minZ],max:[this.divider+.04,b.topY,b.maxZ],
       }});
     }
-    this.life = new AquaLife(this.world, createTankPopulation(placement.id, placement.habitat, care));
+    const shoal=FIELD_TRIAL==='shoal' && placement.id===COMPARISON_TANK;
+    // 尾を振ったときの外接範囲も含める。編集後に水域が違う、小さい、浅い場合は空槽。
+    const radius=(fish?.scale??0)*.64;
+    const fits=2*radius+1.5 < Math.min(b.maxX-b.minX,b.maxZ-b.minZ,b.waterY-placement.substrate);
+    if(shoal && fish?.world==='home' && fish.school && fish.habitat?.includes(placement.habitat) && fits)this.previewFish=fish;
+    const school=this.previewFish?.school ? { count:this.previewFish.school,radius } : undefined;
+    this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,care||(shoal&&!school),school));
     this.sand = new SandFlow(this.world, dirty, () => {
       const { point, radius: r } = keep();
       const [x, y, z] = this.toLocal(...point);
@@ -137,14 +145,14 @@ export class TankInstance {
 
   snapshot(): TankSave {
     const residents: ResidentSave[] = [];
-    for (const kind of ['fish', 'shrimp'] as const) {
+    if(!this.previewFish) for (const kind of ['fish', 'shrimp'] as const) {
       for (const a of this.life[kind]) if (!a.eat && a.slot !== undefined) {
         residents.push({ kind, slot: a.slot, x: a.x, y: a.y, z: a.z, heading: a.heading });
       }
     }
     const { dig } = this.world;
     return {
-      dig: { prims: dig.exportPrims() }, food: { critters: this.life.eatenList() }, sandOwed: this.sand.owed, residents,
+      dig: { prims: dig.exportPrims() }, food: { critters: this.previewFish?[]:this.life.eatenList() }, sandOwed: this.sand.owed, residents,
       props: [], crayfish: null, bottomFish: [], newts: [], frogs: [],
     };
   }
@@ -197,9 +205,9 @@ export class TankSpace {
     if (this.root) visit(this.root);
   }
 
-  constructor(house: AquariumWorld, dirty: () => void, crab: () => { point: V3; radius: number }) {
+  constructor(house: AquariumWorld, dirty: () => void, crab: () => { point: V3; radius: number }, fish?: Study) {
     registerTankPlacements();
-    this.scheduled = tankPlacements().map(p => new TankInstance(p, house, dirty, crab));
+    this.scheduled = tankPlacements().map(p => new TankInstance(p, house, dirty, crab, fish));
     for (const tank of this.scheduled) this.instances.set(tank.placement.id, tank);
     this.root = this.scheduled.length ? tree([...this.scheduled]) : null;
   }

@@ -30,6 +30,8 @@ export interface CrayRespawn {
 }
 interface TankStock {
   habitat: Habitat;
+  /** 比較槽だけで別種の遊泳を観察。淡水の小魚の標準環境は変えない。 */
+  schoolRadius?: number;
   counts: Readonly<Partial<Record<SpeciesId, number>>>;
   /** セーブの捕食記録に使う従来の配置番号。配列の添字とは独立。 */
   preySlots: Readonly<Record<PreyKind, readonly number[]>>;
@@ -58,6 +60,7 @@ export class TankPopulation {
   }
 
   get preySlots() { return this.stock.preySlots; }
+  get schoolRadius() { return this.stock.schoolRadius; }
   get distance() { return this.stock.distance; }
   get habitat(): Habitat { return HABITATS[this.environment.env] ?? this.stock.habitat; }
 
@@ -66,6 +69,7 @@ export class TankPopulation {
   }
 
   allows(id: SpeciesId): boolean {
+    if (id==='fish' && this.schoolRadius) return this.count(id)>0 && this.habitat===this.stock.habitat;
     return this.count(id) > 0 && (SPECIES[id].habitat as readonly Habitat[]).includes(this.habitat);
   }
 }
@@ -85,12 +89,13 @@ const TANK_STOCK = {
   },
 } as const satisfies Record<string, TankStock>;
 
-export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false): TankPopulation {
+export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false, school?: { count:1|3; radius:number }): TankPopulation {
   const home: TankStock = TANK_STOCK[HOME_TANK];
   if (id === HOME_TANK) return new TankPopulation(habitat ? { ...home, habitat } : home);
   return new TankPopulation({
     ...home, habitat: habitat ?? 'fresh', counts: {},
-    preySlots: protectedStock ? {fish:[],shrimp:[]} :
+    schoolRadius: protectedStock ? undefined : school?.radius,
+    preySlots: protectedStock ? {fish:[],shrimp:[]} : school ? {fish:school.count===1?[0]:[0,1,2],shrimp:[]} :
       { fish: habitat === 'fresh' ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
   });
 }

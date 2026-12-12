@@ -1,7 +1,7 @@
 import { buildCrabMesh } from './AquariumBuild';
 import { StudyParts, type Point } from './StudyParts';
 import type { Study } from './StudyCatalog';
-import { WORLD_PER_MM } from './AquaCreatureSize';
+import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 
 const tau = 2*Math.PI, ink=0x162637, ivory=0xfff6d6;
 const radial = (angle:number,r:number,y:number):Point=>[Math.sin(angle)*r,y,Math.cos(angle)*r];
@@ -151,22 +151,23 @@ function woodlouse(b:StudyParts,flat=false) {
   }
 }
 
-type Species = [string,string,string,number,string,Study['habitat'],(b:StudyParts)=>void,Study['motion']?,number?];
+type Species = [keyof typeof STUDY_SCALE,string,string,string,Study['habitat'],(b:StudyParts)=>void,Study['motion']?];
 const studies: Species[]=[
-  ['sowbug','ワラジムシ','体長',12,'低い背中と尾端の二つの突起。ダンゴムシと並べて観察できる。',[],b=>woodlouse(b,true),'scuttle'],
-  ['star','イトマキヒトデ','腕長',60,'切れ込みの浅い五本の腕に、橙色の小さな突起。',['marine'],star],
-  ['urchin','キタムラサキウニ','殻径',64,'上下に平たい殻から、長短二種類の棘がのびる。',['marine'],urchin],
-  ['anemone','ウメボシイソギンチャク','開いた直径',30,'赤い円柱の先、口の周りに何重にも並んだ触手。',['marine'],anemone,'fringe'],
-  ['clam','アサリ','殻長',40,'放射状の筋に細い成長線が重なる、厚みのある二枚貝。',['brackish','marine'],clam],
-  ['clown','カクレクマノミ','全長',100,'白い帯が三本。中央の帯は背中側が前に張り出す。',['marine'],b=>reefFish(b,'clown'),'paddle',100],
-  ['tetra','カージナルテトラ','体長',40,'青い光沢の下に、目の後ろまで続く赤い帯。',['fresh'],b=>reefFish(b,'tetra'),'paddle',48],
-  ['axolotl','ウーパールーパー','全長',200,'頭の後ろの三対の外鰓と、尾を囲むひれ。',['fresh'],axolotl,'paddle',200],
-  ['woodlouse','オカダンゴムシ','体長',12,'背中は節が重なったよろい。七対の脚が交互に動く。',[],woodlouse,'scuttle'],
-  ['clockfish','時刻魚','全長',120,'水の流れで発条を巻き、時計の歯車を運ぶ。',undefined,b=>reefFish(b,'clock'),'paddle',120],
+  ['sowbug','ワラジムシ','体長','低い背中と尾端の二つの突起。ダンゴムシと並べて観察できる。',[],b=>woodlouse(b,true),'scuttle'],
+  ['star','イトマキヒトデ','腕長','切れ込みの浅い五本の腕に、橙色の小さな突起。',['marine'],star],
+  ['urchin','キタムラサキウニ','殻径','上下に平たい殻から、長短二種類の棘がのびる。',['marine'],urchin],
+  ['anemone','ウメボシイソギンチャク','開いた直径','赤い円柱の先、口の周りに何重にも並んだ触手。',['marine'],anemone,'fringe'],
+  ['clam','アサリ','殻長','放射状の筋に細い成長線が重なる、厚みのある二枚貝。',['brackish','marine'],clam],
+  ['clown','カクレクマノミ','全長','白い帯が三本。中央の帯は背中側が前に張り出す。',['marine'],b=>reefFish(b,'clown'),'paddle'],
+  ['tetra','カージナルテトラ','体長','青い光沢の下に、目の後ろまで続く赤い帯。',['fresh'],b=>reefFish(b,'tetra'),'paddle'],
+  ['axolotl','ウーパールーパー','全長','頭の後ろの三対の外鰓と、尾を囲むひれ。',['fresh'],axolotl,'paddle'],
+  ['woodlouse','オカダンゴムシ','体長','背中は節が重なったよろい。七対の脚が交互に動く。',[],woodlouse,'scuttle'],
+  ['clockfish','時刻魚','全長','水の流れで発条を巻き、時計の歯車を運ぶ。',undefined,b=>reefFish(b,'clock'),'paddle'],
 ];
 
-export const shoreStudies=studies.map(([id,label,measure,mm,feature,habitat,draw,motion,unit]):Study=>{
+export const shoreStudies=studies.map(([id,label,measure,feature,habitat,draw,motion]):Study=>{
   const world=habitat?'home':'pc';
-  return {id:world+':'+id,label,measure,mm,feature,habitat,motion,world,group:'生き物',scale:(unit??1)*WORLD_PER_MM,
+  return {id:world+':'+id,label,measure,mm:STUDY_SCALE[id].mm,feature,habitat,motion,world,group:'生き物',scale:sizeRatio(STUDY_SCALE[id]),
+    school:id==='clown'?1:id==='tetra'?3:undefined,
     build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts)};}};
 });

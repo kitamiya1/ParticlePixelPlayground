@@ -2,7 +2,7 @@
 import type { Study } from './StudyCatalog';
 import { StudyParts, type Point } from './StudyParts';
 import { buildCrabMesh } from './AquariumBuild';
-import { WORLD_PER_MM } from './AquaCreatureSize';
+import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 
 const dark=0x152134, ivory=0xffefd3;
 const tau=2*Math.PI, sides=[-1,1];
@@ -240,27 +240,27 @@ function ancient(b:StudyParts,trilobite:boolean){
   }
 }
 
-type Row=[string,string,string,number,string,Study['habitat'],(b:StudyParts)=>void,Study['motion']?,number?];
+type Row=[keyof typeof STUDY_SCALE,string,string,string,Study['habitat'],(b:StudyParts)=>void,Study['motion']?];
 const animals:Row[]=[
-  ['octopus','マダコ','伸ばした全長',600,'八本の腕を曲げ、内側に二列の吸盤がのぞく。',['marine'],octopus,'curl'],
-  ['moray','ウツボ','全長',800,'岩陰から姿を見せる細長い体。帯と網目が重なる。',['marine'],moray,'eel'],
-  ['mantis','モンハナシャコ','体長',150,'突き出した複眼と鮮やかな脚、尾扇。',['marine'],mantis,'fringe'],
-  ['coastalMantis','シャコ','体長',110,'灰褐色の腹節と櫛のような捕脚、扇状の尾。',['marine'],b=>mantis(b,true),'fringe',110/138],
-  ['turtle','ニホンイシガメ','背甲長',130,'甲の中央を通る隆起と細長い尾。通常生物の候補。',['fresh'],turtle],
-  ['tadpole','トウキョウダルマガエルの幼生','全長',50,'水中を進むオタマジャクシ。半透明の尾びれを淡い色で表現。',['fresh'],tadpole,'flick'],
-  ['centipede','トビズムカデ','体長',120,'赤い頭から尾へ、二十一対の脚に波が伝わる。',[],centipede,'ripple'],
-  ['beetle','カブトムシ','角を除いた長さ',50,'太い角の先は二度枝分かれする。',[],b=>bug(b,'beetle'),'stride'],
-  ['stag','ノコギリクワガタ','大顎を含む長さ',65,'赤褐色の体と、弧を描く左右の大顎。',[],b=>bug(b,'stag'),'stride',65/73],
-  ['ant','クロオオアリ','体長',10,'細くくびれた腰と長く折れ曲がった触角。',[],b=>bug(b,'ant'),'stride',10/50],
-  ['spider','アダンソンハエトリ','体長',7,'大きな前の眼と白い触肢が目印。雄の姿。',[],b=>bug(b,'spider'),'stride',7/51],
-  ['radiodont','アノマロカリス','全長',600,'左右のひれを順に動かす古代生物のイメージ。',undefined,b=>ancient(b,false),'flap'],
-  ['trilobite','三葉虫','全長',60,'盛り上がった中央の軸が尾まで続く。復元色は想像。',undefined,b=>ancient(b,true)],
+  ['octopus','マダコ','伸ばした全長','八本の腕を曲げ、内側に二列の吸盤がのぞく。',['marine'],octopus,'curl'],
+  ['moray','ウツボ','全長','岩陰から姿を見せる細長い体。帯と網目が重なる。',['marine'],moray,'eel'],
+  ['mantis','モンハナシャコ','体長','突き出した複眼と鮮やかな脚、尾扇。',['marine'],mantis,'fringe'],
+  ['coastalMantis','シャコ','体長','灰褐色の腹節と櫛のような捕脚、扇状の尾。',['marine'],b=>mantis(b,true),'fringe'],
+  ['turtle','ニホンイシガメ','背甲長','甲の中央を通る隆起と細長い尾。通常生物の候補。',['fresh'],turtle],
+  ['tadpole','トウキョウダルマガエルの幼生','全長','水中を進むオタマジャクシ。半透明の尾びれを淡い色で表現。',['fresh'],tadpole,'flick'],
+  ['centipede','トビズムカデ','体長','赤い頭から尾へ、二十一対の脚に波が伝わる。',[],centipede,'ripple'],
+  ['beetle','カブトムシ','角を除いた長さ','太い角の先は二度枝分かれする。',[],b=>bug(b,'beetle'),'stride'],
+  ['stag','ノコギリクワガタ','大顎を含む長さ','赤褐色の体と、弧を描く左右の大顎。',[],b=>bug(b,'stag'),'stride'],
+  ['ant','クロオオアリ','体長','細くくびれた腰と長く折れ曲がった触角。',[],b=>bug(b,'ant'),'stride'],
+  ['spider','アダンソンハエトリ','体長','大きな前の眼と白い触肢が目印。雄の姿。',[],b=>bug(b,'spider'),'stride'],
+  ['radiodont','アノマロカリス','全長','左右のひれを順に動かす古代生物のイメージ。',undefined,b=>ancient(b,false),'flap'],
+  ['trilobite','三葉虫','全長','盛り上がった中央の軸が尾まで続く。復元色は想像。',undefined,b=>ancient(b,true)],
 ];
 
-export const creatures=animals.map(([id,label,measure,mm,feature,habitat,draw,motion,unit]):Study=>{
+export const creatures=animals.map(([id,label,measure,feature,habitat,draw,motion]):Study=>{
   const world=habitat?'home':'pc';
-  return {id:world+':'+id,label,measure,mm,feature,habitat,motion,world,group:'生き物',
-    scale:(unit??1)*WORLD_PER_MM,build:()=>{
+  return {id:world+':'+id,label,measure,mm:STUDY_SCALE[id].mm,feature,habitat,motion,world,group:'生き物',
+    scale:sizeRatio(STUDY_SCALE[id]),build:()=>{
       const b=new StudyParts();draw(b);
       if(b.parts.length>90)for(const p of b.parts)p.cell*=1.28;
       return {tri:buildCrabMesh(b.parts)};

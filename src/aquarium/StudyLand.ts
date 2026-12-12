@@ -1,6 +1,6 @@
 // 室内と園芸の生き物。長さの違うものでも歩脚・体節の動きを既存の単位で共有する。
 import type { Study } from './StudyCatalog';
-import { WORLD_PER_MM } from './AquaCreatureSize';
+import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import { buildCrabMesh } from './AquariumBuild';
 import { StudyParts, type Point } from './StudyParts';
 
@@ -164,19 +164,19 @@ function fly(b:StudyParts,mosquito:boolean) {
   }
 }
 
-type Row=[string,string,string,number,number,string,(b:StudyParts)=>void,Study['motion']];
+type Row=[keyof typeof STUDY_SCALE,string,string,string,(b:StudyParts)=>void,Study['motion']];
 const land:Row[]=[
-  ['gecko','ヒョウモントカゲモドキ','全長',220,221,'斑紋のある背と太い尾。指は前後とも五本。',gecko,'stride'],
-  ['earthworm','シマミミズ','体長',100,104,'赤い体節の間の淡い縞。前寄りに環帯がある。',earthworm,'ripple'],
-  ['landSnail','ミスジマイマイ','殻径',33,33,'殻に巻く褐色の筋。長い一対の触角の先には眼。',snail,'fringe'],
-  ['millipede','ヤケヤスデ','体長',20,103,'両脇の縁が黄白色。胴の中央の節に二対ずつ脚が並ぶ。',millipede,'ripple'],
-  ['mantid','オオカマキリ','体長',80,79,'緑色の型。大きな複眼と体の前で折り畳んだ前脚。',mantid,'stride'],
-  ['cricket','エンマコオロギ','体長',30,52,'太い後脚と頭の淡い帯。長い触角を伸ばしている。',b=>cricket(b,false),'stride'],
-  ['fly','イエバエ','体長',7,55,'胸の黒い筋、赤い複眼、ひと対の翅。',b=>fly(b,false),'hover'],
-  ['mosquito','ヒトスジシマカ','体長',5,58,'背の白い線と長い脚に浮かぶ白い節。',b=>fly(b,true),'hover'],
-  ['roach','クロゴキブリ','体長',34,49,'つやのある黒褐色で、長い触角と扁平な体。',b=>cricket(b,true),'stride'],
+  ['gecko','ヒョウモントカゲモドキ','全長','斑紋のある背と太い尾。指は前後とも五本。',gecko,'stride'],
+  ['earthworm','シマミミズ','体長','赤い体節の間の淡い縞。前寄りに環帯がある。',earthworm,'ripple'],
+  ['landSnail','ミスジマイマイ','殻径','殻に巻く褐色の筋。長い一対の触角の先には眼。',snail,'fringe'],
+  ['millipede','ヤケヤスデ','体長','両脇の縁が黄白色。胴の中央の節に二対ずつ脚が並ぶ。',millipede,'ripple'],
+  ['mantid','オオカマキリ','体長','緑色の型。大きな複眼と体の前で折り畳んだ前脚。',mantid,'stride'],
+  ['cricket','エンマコオロギ','体長','太い後脚と頭の淡い帯。長い触角を伸ばしている。',b=>cricket(b,false),'stride'],
+  ['fly','イエバエ','体長','胸の黒い筋、赤い複眼、ひと対の翅。',b=>fly(b,false),'hover'],
+  ['mosquito','ヒトスジシマカ','体長','背の白い線と長い脚に浮かぶ白い節。',b=>fly(b,true),'hover'],
+  ['roach','クロゴキブリ','体長','つやのある黒褐色で、長い触角と扁平な体。',b=>cricket(b,true),'stride'],
 ];
-export const landStudies=land.map(([id,label,measure,mm,model,feature,make,motion]):Study=>({
-  id:'home:'+id,world:'home',group:'生き物',label,mm,measure,feature,habitat:[],motion,scale:WORLD_PER_MM*mm/model,
+export const landStudies=land.map(([id,label,measure,feature,make,motion]):Study=>({
+  id:'home:'+id,world:'home',group:'生き物',label,mm:STUDY_SCALE[id].mm,measure,feature,habitat:[],motion,scale:sizeRatio(STUDY_SCALE[id]),
   build:()=>{const b=new StudyParts();make(b);return {tri:buildCrabMesh(b.parts)};},
 }));
