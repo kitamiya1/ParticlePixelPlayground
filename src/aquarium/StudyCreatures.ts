@@ -58,21 +58,30 @@ function moray(b:StudyParts){
   }
 }
 
-function mantis(b:StudyParts){
-  const paint=(x:number,y:number,z:number)=>Math.cos(x*2+y+z*1.3)>.59?0x286664:0x4db766;
+function mantis(b:StudyParts,coastal=false){
+  const paint=(x:number,y:number,z:number)=>coastal?0x97887d:Math.cos(x*2+y+z*1.3)>.59?0x286664:0x4db766;
   for(let j=0;j<7;j++){
-    const x=12-j*10,h=14-j*.68;
-    b.oval([x,15,0],[10,h,h+1],(_x,y)=>y<11?0xc77c45:j%2?0x478b49:0x5ab85e);
-    b.oval([x-5,15,0],[5,h+1,h+1.6],0x256b5a);
+    const x=12-j*10,h=(coastal?12:14)-j*.68;
+    b.oval([x,15,0],[10,h,h+1],(_x,y)=>coastal?y<11?ivory:0xb4a99a:y<11?0xc77c45:j%2?0x478b49:0x5ab85e);
+    b.oval([x-5,15,0],[5,h+1,h+1.6],coastal?0x826f6b:0x256b5a);
   }
   b.oval([27,18,0],[25,19,17],paint);
   for(const s of sides){
     for(let i=0;i<3;i++){
       const z=s*(i*6+4);
-      b.oval([-61,13,z],[15-i*2,4,6],(x)=>x<-65?0x217eae:x<-58?0xff7336:0x40b878);
+      b.oval([-61,13,z],[15-i*2,4,6],(x)=>coastal?x<-65?0x814c76:0xb18979:x<-65?0x217eae:x<-58?0xff7336:0x40b878);
       const p:Point=[23-i*10,3,s*(23+i)];
-      b.rod([25-i*10,13,s*11],p,2.9,2.3,0xe89732);
-      b.rod(p,[p[0]+5,0,p[2]+6*s],2.4,1.1,0x306c9b);
+      b.rod([25-i*10,13,s*11],p,2.9,2.3,coastal?0xb68a67:0xe89732);
+      b.rod(p,[p[0]+5,0,p[2]+6*s],2.4,1.1,coastal?ivory:0x306c9b);
+    }
+    if(coastal){
+      b.rod([39,22,s*8],[56,32,s*13],3.9,3,ivory);
+      b.oval([57,32,s*13],[6,5.7,7.4],(_x,y)=>Math.abs(y-32)<1.6?dark:0xb6a78a);
+      b.rod([38,18,s*11],[62,7,s*17],5.1,3.2,0xa98e72);
+      b.rod([62,7,s*17],[43,4,s*18],3.4,1.1,ivory);
+      for(let j=0;j<5;j++)b.rod([46+j*3,5,s*18],[44+j*3,8,s*18],.93,.54,0xd8af90);
+      b.rod([43,24,s*6],[78,34,s*31],1.1,.8,ivory,1+(s>0?1:0));
+      continue;
     }
     b.rod([37,25,s*6],[51,39,s*12],5,4,0xdf8227);
     b.oval([53,40,s*13],[8,7,9],(_x,y,z)=>Math.abs(y-40)<1.5?dark:Math.abs(z)>17?0x77c8d5:0x45aba9);
@@ -236,6 +245,7 @@ const animals:Row[]=[
   ['octopus','マダコ','伸ばした全長',600,'八本の腕を曲げ、内側に二列の吸盤がのぞく。',['marine'],octopus,'curl'],
   ['moray','ウツボ','全長',800,'岩陰から姿を見せる細長い体。帯と網目が重なる。',['marine'],moray,'eel'],
   ['mantis','モンハナシャコ','体長',150,'突き出した複眼と鮮やかな脚、尾扇。',['marine'],mantis,'fringe'],
+  ['coastalMantis','シャコ','体長',110,'灰褐色の腹節と櫛のような捕脚、扇状の尾。',['marine'],b=>mantis(b,true),'fringe',110/138],
   ['turtle','ニホンイシガメ','背甲長',130,'甲の中央を通る隆起と細長い尾。通常生物の候補。',['fresh'],turtle],
   ['tadpole','トウキョウダルマガエルの幼生','全長',50,'水中を進むオタマジャクシ。半透明の尾びれを淡い色で表現。',['fresh'],tadpole,'flick'],
   ['centipede','トビズムカデ','体長',120,'赤い頭から尾へ、二十一対の脚に波が伝わる。',[],centipede,'ripple'],

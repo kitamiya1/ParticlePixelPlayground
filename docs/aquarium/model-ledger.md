@@ -4,7 +4,7 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-132点のうち新規99、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
+153点のうち新規120、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
 
 ## カニの形状
 
@@ -45,8 +45,8 @@
 
 ## 次の制作候補
 
-- 池・河口のヨシノボリ、ミズムシ、タニシ、イトミミズ、ミジンコ、ヨコエビ、ハゼ。磯・海水のカエルウオ、共生エビ、ウミウシ、サンゴ。海生捕食者は専用槽を先に検討。
-- ベタ、ディスカス、アピストグラマ、グッピー、オトシンクルス、ヤマトヌマエビ、硬水と洞窟の魚、ヤモリ、カマキリ、コオロギ、ハエなど。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
+- 水域は下の21点を追加。水槽ごとの同居、共生の行動、餌・水質・繁殖、現場での表示距離は未決。
+- ヒョウモントカゲモドキ、ワラジムシ、ミミズ、カタツムリ、ヤスデ、カマキリ、コオロギ、ハエ、蚊、ゴキブリ。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
 - 栽培用の変化、家電・引き出しの中身、電源・ろ材・保温灯・薬浴設備、洗面・玄関・園芸用品、玩具・アクセサリー。詳細な候補は統合仕様13章に対応する。
 
 ## 操作比較
@@ -102,3 +102,31 @@
 | mediaBench / dishes / bottle / controller | テレビと台、マグと重ねた皿、ボトル、ゲームパッド | 固定 |
 | wateringCan / toothbrushes / sandals / bioRings | じょうろ、歯みがきコップ、スリッパ、リングろ材 | 固定 |
 | bow / strawHat | 幅27のリボン、直径32の麦わら帽子 | 装飾用の形状。遺伝や能力への影響なし |
+
+## 水域の魚と小動物（追加21点）
+
+[魚11種](../../src/aquarium/StudyFish.ts)は体の比率、尾びれと背びれ、顔、模様を変え、尾柄の回転を共用する。[小動物とサンゴ](../../src/aquarium/StudySmallWater.ts)と[シャコ](../../src/aquarium/StudyCreatures.ts)を含め、本編候補として比較する。数字は形状比較用の代表長 mm。資料ごとに全長と体長で計測点が異なるため、尾やひれの長さを含めた比率はおおよそ。分類上サンゴは生き物に含めた。遊泳・共生・捕食・植え付けの判定は未接続。
+
+| ID | 種類・計測 | 参考 | 試作内容 |
+| --- | --- | --- | --- |
+| rockGoby | カワヨシノボリ 60 | [大阪府立環境農林水産総合研究所](https://www.knsk-osaka.jp/zukan/zukan_database/tansui/2150b2c26b1c855/6550b5bc69565c7.html) | 二枚の背びれと短い胴 |
+| bayGoby | マハゼ 150 | [Honda 釣魚図鑑](https://www.honda.co.jp/fishing/picture-book/mahaze/) | 細い胴と点列 |
+| blenny | イシガキカエルウオ 50 | [WEB魚図鑑](https://zukan.com/fish/internal3434_new) | 頭の小黒点と皮弁 |
+| watchman | ギンガハゼ 60 | [WEB魚図鑑](https://zukan.com/fish/internal3761) | 黄色型と青斑 |
+| betta | ベタ 70 | [コメリ](https://www.komeri.com/contents/howto/html/04680.html) | 長く伸びるひれと筋 |
+| guppy | グッピー 35 | [国立環境研究所](https://www.nies.go.jp/biodiversity/invasive/DB/detail/50240.html) | 雄の斑紋と扇形の尾 |
+| discus | ディスカス 160 | [コトバンク](https://kotobank.jp/word/%E3%81%A7%E3%81%84%E3%81%99%E3%81%8B%E3%81%99-3160143) | 円形に近い胴 |
+| oto | オトシンクルス 33 | [素人が作ったお魚図鑑](https://diving.tank.jp/sports/fish/4actinopterygii/2neopterygii/07namazu/10loricariidae/ba1_otocinclus-vittatus.htm) | 腹側の吸い付く口と帯 |
+| cave | ブラインドケーブフィッシュ 90 | [魚類図鑑](https://aqua.stardust31.com/karasin/karasin/blindcave.shtml) | 薄桃色の体表 |
+| apisto | アピストグラマ・カカトゥオイデス 70 | [中野愛魚園](https://www.nakano-aigyoen.com/pic/cichlid/data/ci_ap_cacato.html) | 背びれのとさか |
+| shellDweller | マルチファスキアータス 40 | [FishBase](https://www.fishbase.org/summary/8744) | 殻を利用する小型のシクリッド |
+| daphnia | ミジンコ 2 | [Yahoo!きっず](https://kids.yahoo.co.jp/zukan/animal/kind/invertebrate/0025.html) | 二叉の触角と複眼 |
+| pondSnail | ヒメタニシ 25 | [長野県水産試験場](https://www.pref.nagano.lg.jp/suisan/joho/sakanatachi/s-tanishi.html) | 螺層を重ねた殻の高さ |
+| isopod | ミズムシ 10 | [九州地方整備局](https://www.qsr.mlit.go.jp/chikugo/siryo/02-kawa/02_yabe/teisei/mizumusi.html) | 扁平な体と歩脚 |
+| amphipod | ヨコエビの仲間 10 | [東京都内湾水生生物調査](https://www.kankyo.metro.tokyo.lg.jp/documents/d/kankyo/r5_11_-#page=2) | 弓形の背と側扁した体 |
+| amano | ヤマトヌマエビ 45 | [仁淀川漁協](https://www.niyodogawa-gyokyo.com/ccke6h9d/%E3%83%A4%E3%83%9E%E3%83%88%E3%83%8C%E3%83%9E%E3%82%A8%E3%83%93) | 既存エビからの配色・体長の派生 |
+| pistolShrimp | ニシキテッポウエビ 45 | [新潟市水族館](https://www.marinepia.or.jp/picturebook/invertebrate/entry-11619.html) | 大きさの異なる鋏と帯 |
+| seaSlug | アオウミウシ 30 | [千葉県立中央博物館](https://www.chiba-muse.or.jp/umihaku/shizen/iso/nantai/aoumiushi.htm) | 黄の縁と触角・鰓 |
+| coral | ミドリイシの仲間 100 | [国立環境研究所](https://www.nies.go.jp/biology/pdfs/pu_3.pdf#page=24) | 群体を切り出した高さ。枝先は淡色 |
+| worms | イトミミズ 40 | [琵琶湖環境科学研究センター](https://www.lberi.jp/iframe_dir/data/tubifex-tubifex/index.html) | 根元を動かさず身を揺らす |
+| coastalMantis | シャコ 110 | [神奈川県](https://www.pref.kanagawa.jp/docs/mx7/cnt/f430693/zukan-shako.html) | モンハナシャコの節を流用し、細い捕脚に変更 |
