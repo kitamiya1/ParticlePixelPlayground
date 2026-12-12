@@ -13,6 +13,7 @@ import { creatures } from './StudyCreatures';
 import { householdStudies, type StudyJoint } from './StudyHousehold';
 import { fishStudies } from './StudyFish';
 import { smallWaterStudies } from './StudySmallWater';
+import { landStudies } from './StudyLand';
 
 export type World = 'home'|'pc';
 export interface Study {
@@ -28,7 +29,7 @@ export interface Study {
   joint?: StudyJoint;
   habitat?: readonly Habitat[];
   morph?: Morph;
-  motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan'|'curl'|'eel'|'flick'|'ripple'|'stride'|'flap'|'sway';
+  motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan'|'curl'|'eel'|'flick'|'ripple'|'stride'|'flap'|'sway'|'hover';
   build: () => { tri:TriMesh; shape?:CrabShape };
 }
 
@@ -96,6 +97,7 @@ export const catalog: Study[] = [
   ...householdStudies,
   ...fishStudies,
   ...smallWaterStudies,
+  ...landStudies,
   ...newLife.map(([id,label,measure,feature,build,habitat,motion]):Study=>{
     const world=habitat?'home':'pc';
     return {id:world+':'+id,label,world,group:'生き物',measure,feature,motion,habitat:habitat?[habitat]:undefined,

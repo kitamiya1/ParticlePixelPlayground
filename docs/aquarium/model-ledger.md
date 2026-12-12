@@ -4,7 +4,7 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-153点のうち新規120、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
+163点のうち新規130、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
 
 ## カニの形状
 
@@ -46,8 +46,8 @@
 ## 次の制作候補
 
 - 水域は下の21点を追加。水槽ごとの同居、共生の行動、餌・水質・繁殖、現場での表示距離は未決。
-- ヒョウモントカゲモドキ、ワラジムシ、ミミズ、カタツムリ、ヤスデ、カマキリ、コオロギ、ハエ、蚊、ゴキブリ。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
-- 栽培用の変化、家電・引き出しの中身、電源・ろ材・保温灯・薬浴設備、洗面・玄関・園芸用品、玩具・アクセサリー。詳細な候補は統合仕様13章に対応する。
+- 陸上と室内の10点は下の台帳へ追加。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
+- 栽培用の変化、株立ち水草、朽木・腐葉土・貝殻、電源・保温灯・薬浴設備、家電や家具を開いたときの衝突・把持。詳細な候補は統合仕様13章に対応する。
 
 ## 操作比較
 
@@ -130,3 +130,20 @@
 | coral | ミドリイシの仲間 100 | [国立環境研究所](https://www.nies.go.jp/biology/pdfs/pu_3.pdf#page=24) | 群体を切り出した高さ。枝先は淡色 |
 | worms | イトミミズ 40 | [琵琶湖環境科学研究センター](https://www.lberi.jp/iframe_dir/data/tubifex-tubifex/index.html) | 根元を動かさず身を揺らす |
 | coastalMantis | シャコ 110 | [神奈川県](https://www.pref.kanagawa.jp/docs/mx7/cnt/f430693/zukan-shako.html) | モンハナシャコの節を流用し、細い捕脚に変更 |
+
+## 陸上と室内の生き物（追加10点）
+
+[陸上の模型](../../src/aquarium/StudyLand.ts)と[ワラジムシの派生](../../src/aquarium/StudyShore.ts)。計測は mm。歩調は共通の確認用、翅の動きは観察できるよう遅くした。操作や飼育の可否、室内で出会う条件は未確定。
+
+| ID | 種類・計測 | 参考 | 見分ける点 |
+| --- | --- | --- | --- |
+| gecko | ヒョウモントカゲモドキ 全長220 | [国立環境研究所](https://www.nies.go.jp/biodiversity/invasive/DB/detail/30370.html) | 暗色の斑と太い尾、各足の五指 |
+| sowbug | ワラジムシ 体長12 | [環境コントロールセンター](https://www.e-c-c.co.jp/gaichu/hokougaichu/warajimushi.html) | 既存のダンゴムシ試作から背高と模様、尾の突起を変更 |
+| earthworm | シマミミズ 体長100 | [コトバンク](https://kotobank.jp/word/%E3%81%97%E3%81%BE%E3%81%BF%E3%81%BF%E3%81%9A-3154171) | 淡色の縞と環帯、体のうねり |
+| landSnail | ミスジマイマイ 殻径33 | [東京の環境指標種](https://www.muef.or.jp/muef/images/pdffile/keihatu/tokyonosizen.pdf#page=63) | 褐色の帯と二対の触角 |
+| millipede | ヤケヤスデ 体長20 | [エンビュー](https://www.jp.envu.com/Pest-Management/What-To-Control/Oxidus-gracilis) | 淡色の縁と、節ごとに並ぶ小さな脚 |
+| mantid | オオカマキリ 体長80 | [九州地方整備局](https://www.qsr.mlit.go.jp/chikugo/siryo/02-kawa/02_yabe/rikujoukontyurui/ookamakiri.html) | 大きな眼と折り畳む前脚 |
+| cricket | エンマコオロギ 体長30 | [玉川大学](https://zukan.com/tamagaku/internal33674) | 黒い頭と発達した後脚 |
+| fly | イエバエ 体長7 | [東京都ペストコントロール協会](https://pestcontrol-tokyo.jp/o-hae/o-hae_syurui.html) | 胸の縞と赤い複眼 |
+| mosquito | ヒトスジシマカ 体長5 | [環境コントロールセンター](https://www.e-c-c.co.jp/gaichu/ka/hitosujishimaka.html) | 背の線と脚の縞 |
+| roach | クロゴキブリ 体長34 | [東京文化財研究所](https://www.tobunken.go.jp/ccr/pest-search/species/Blattodea-cockroach/kuro_gokiburi/kuro_gokiburi.html) | 扁平な背と長い触角 |
