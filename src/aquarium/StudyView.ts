@@ -75,6 +75,12 @@ export function specimen(row:Study,coarse=false) {
     } else if(row.motion==='fringe') for(const j of [1,2]) pose[j].makeRotationY(.078*Math.sin(1.9*t+j*Math.PI));
     else if(row.motion==='scuttle') for(const j of [1,2]) pose[j].makeTranslation(.29*Math.sin(11*t+j*Math.PI),.3*Math.max(0,Math.cos(11*t+j*Math.PI)),0);
     else if(row.motion==='fan') pose[1].makeRotationY(6*t);
+    else if(row.motion==='curl') for(let j=1;j<=8;j++) pose[j].makeRotationY(.089*Math.sin(t*1.68+j));
+    else if(row.motion==='eel') for(let j=1;j<=14;j++) pose[j].makeTranslation(0,0,1.53*j*Math.sin(2.65*t-.42*j));
+    else if(row.motion==='flick') pose[1].makeRotationY(.28*Math.sin(7*t));
+    else if(row.motion==='ripple') for(let j=1;j<=21;j++) pose[j].makeTranslation(0,.43*Math.sin(7*t-.73*j),1.47*Math.sin(t*6-j*.45));
+    else if(row.motion==='stride') for(const j of [1,2]) pose[j].makeTranslation(1.7*Math.sin(8*t+j*Math.PI),1.55*Math.max(0,Math.cos(8*t+j*Math.PI)),0);
+    else if(row.motion==='flap') for(let j=1;j<=11;j++)pose[j].makeRotationX(.27*Math.sin(t*4-.83*j));
   }
   step(0,.18,false);
   const box=new THREE.Box3(),v=new THREE.Vector3();
