@@ -3,7 +3,7 @@ import { PixelPipeline } from '../render/PixelPipeline';
 import { studyById, type Study } from './StudyCatalog';
 import { studyCrab } from './StudyCrabs';
 import { specimen } from './StudyView';
-import { activePc, beacon, Drift, idOfKind, virtualMorph, type PcWorld, type VirtualCrab } from './PcWorld';
+import { activePc, beacon, Drift, idOfKind, Lantern, virtualMorph, type PcWorld, type VirtualCrab } from './PcWorld';
 
 const post={palette:'levels',outline:.83,outlineThresh:.09,outlineDarken:.51,dither:.22,ditherMatrix:4,colorLevels:24};
 const zero=new THREE.Vector2();
@@ -21,11 +21,11 @@ export class PcTankView {
   private readonly camera=new THREE.OrthographicCamera(-4,4,2.4,-2.4,.1,40);
   private readonly light=new THREE.Mesh(new THREE.OctahedronGeometry(.118),new THREE.MeshBasicMaterial({color:0xffe975}));
   private readonly floor=new THREE.Mesh(new THREE.BoxGeometry(7.6,.18,4.25),new THREE.ShaderMaterial({
-    uniforms:{water:{value:new THREE.Color()},center:{value:new THREE.Vector2()},particle:{value:new THREE.Vector2()},time:{value:0}},
+    uniforms:{water:{value:new THREE.Color()},center:{value:new THREE.Vector2()},particle:{value:new THREE.Vector2()},time:{value:0},radius:{value:-1}},
     vertexShader:`varying vec2 p; void main(){p=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader:`uniform vec3 water;
       uniform vec2 center,particle;
-      uniform float time;
+      uniform float time,radius;
       varying vec2 p;
       void main(){
         float wave=sin(6.*p.x+p.y*3.+time*.43)+sin(p.y*9.-time*.32+p.x);
@@ -35,6 +35,10 @@ export class PcTankView {
         c*=.68+.32*smoothstep(.08,.49,d);
         c+=vec3(.58,.86,.59)*step(abs(d-.56),.019);
         c+=vec3(.53,.35,.044)*(1.-smoothstep(.02,.46,length(p-particle)));
+        if(radius>=0.){
+          c+=vec3(.37,.89,.83)*(1.-smoothstep(.03,.105,abs(length(p)-radius)));
+          c+=vec3(1.,.76,.21)*(1.-smoothstep(.025,.065,abs(length(p-particle)-.54)));
+        }
         gl_FragColor=vec4(c,1.);
       }`
   }));
@@ -44,6 +48,18 @@ export class PcTankView {
   private readonly decor:Figure[]=[];
   private time=0;
   readonly drift=new Drift();
+  readonly lantern=new Lantern();
+  private keeper?:Figure;
+  private visitor?:Figure;
+  private addGuest(id:string,width:number) {
+    const model=specimen(studyById('pc','pc:'+id)!,true);
+    model.pivot.scale.setScalar(width/model.span);
+    this.scene.add(model.pivot);
+    return model;
+  }
+  welcomeClockfish(){
+    this.visitor??=this.addGuest('clockfish',.95);
+  }
   destination?: {x:number;z:number};
 
   constructor(private readonly canvas:HTMLCanvasElement) {
@@ -148,14 +164,32 @@ export class PcTankView {
       }
       f.step(t,dt,!selected||Math.hypot(d.vx,d.vz)>.1);
     }
-    const light=beacon(s.found[s.room]);
+    const encounter=this.lantern.active;
+    if(encounter)this.keeper??=this.addGuest('leviathan',2.25);
+    if(this.keeper){
+      this.keeper.pivot.visible=encounter;
+      if(encounter){
+        this.keeper.pivot.rotation.y=t*.48;
+        this.keeper.pivot.position.set(0,.62+.18*Math.cos(t*1.4),0);
+        this.keeper.step(t,dt,true);
+      }
+    }
+    if(this.visitor){
+      this.visitor.pivot.visible=s.room===0;
+      const a=t*.43;
+      this.visitor.pivot.position.set(2.83*Math.cos(a),.79+.12*Math.sin(a*3),1.24*Math.sin(a));
+      this.visitor.pivot.rotation.y=Math.atan2(-1.24*Math.cos(a),-2.83*Math.sin(a));
+      this.visitor.step(t,dt,true);
+    }
+    const light=encounter?this.lantern.target:beacon(s.found[s.room]);
     this.light.position.set(light.x,.21+.08*Math.cos(t*3),light.z);
     this.light.rotation.y=t*1.8;
-    this.light.visible=s.found[s.room]<12;
+    this.light.visible=encounter||s.found[s.room]<12;
     const floor=this.floor.material.uniforms;
     floor.center.value.set(d.x,d.z);
     floor.particle.value.set(this.light.visible?light.x:20,light.z);
     floor.time.value=t;
+    floor.radius.value=encounter?this.lantern.radius:-1;
     this.plant.scale.y=.28+tank.plants*.87;
     if(s.room===2)this.decor[0].step(t,dt,false);
     this.pipeline.renderScene(this.renderer,this.scene,this.camera);

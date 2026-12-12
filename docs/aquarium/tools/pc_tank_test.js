@@ -1,5 +1,5 @@
 // pc-tank.html?nosave から実行。端末の保存には触れない。
-import {createPc,readPc,movePc,carePc,advancePc,discoverPc,activePc,beacon,MAX_ABSENCE,LIMIT} from '/src/aquarium/PcWorld.ts';
+import {createPc,readPc,movePc,carePc,advancePc,discoverPc,activePc,beacon,MAX_ABSENCE,LIMIT,photoFrames,Lantern} from '/src/aquarium/PcWorld.ts';
 import {emptyLayout,mapPoint} from '/src/aquarium/AquaField.ts';
 import {ApartmentField} from '/src/aquarium/ApartmentField.ts';
 import {AquaComputer,keyboardSensors} from '/src/aquarium/AquaComputer.ts';
@@ -26,6 +26,20 @@ export function testPc() {
   act('sell');check(s.selected===baby.id,'最後の一匹を保持');
   movePc(s,0);act('sell');check(s.coins===58,'変異の価値');
   const free=createPc('creative',10000);
+  const light=new Lantern();
+  light.restart(true);
+  for(let i=0;i<80;i++)light.step(.05,0,0);
+  check(light.round===0,'輪の中心は対象外');
+  for(let i=0;i<240&&light.active;i++)light.step(.05,light.target.x,light.target.z);
+  check(light.round===3&&!light.active,'三つの輪');
+  const care=createPc('care',10000);
+  check(photoFrames(JSON.stringify(care))===0,'未解放');
+  care.found[2]=3;
+  check(photoFrames(JSON.stringify(care))===1,'光の枠');
+  care.harmony=free.harmony=true;
+  check(photoFrames(JSON.stringify(care))===2&&!photoFrames(JSON.stringify(free)),'飼育中のみ');
+  care.found[2]=0;
+  check(!readPc(JSON.stringify(care),'care'),'前提と矛盾する記録');
   for(let i=0;i<15;i++)carePc(free,'buy','firefly','wing','');
   check(free.tanks[0].residents.length===LIMIT && activePc(free).organ==='wing','上限と器官');
   const layout=emptyLayout();
@@ -36,7 +50,7 @@ export function testPc() {
   const tip={p:mapPoint(pc.matrix,(min[0]+max[0])/2,max[1],(min[2]+max[2])/2),r:.008,skip:null};
   const sensors=keyboardSensors(field);
   check(sensors.length===1 && sensors[0](tip) && !sensors[0]({...tip,skip:{}}) && !sensors[0]({...tip,p:[0,0,0]}),'編集した机上のキーと空いた鋏');
-  const panel=new AquaComputer(field,()=>{},true);
+  const panel=new AquaComputer(field,()=>{},true,()=>true);
   panel.press([tip]);
   check(panel.open && document.querySelector('iframe').src.endsWith('pc-tank.html?nosave'),'仮想水槽を開く');
   return '時刻、領域、個体、売買、水槽、器官、キーボード接触を確認';
