@@ -85,11 +85,12 @@ const TANK_STOCK = {
   },
 } as const satisfies Record<string, TankStock>;
 
-export function createTankPopulation(id: string, habitat?: Habitat): TankPopulation {
+export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false): TankPopulation {
   const home: TankStock = TANK_STOCK[HOME_TANK];
   if (id === HOME_TANK) return new TankPopulation(habitat ? { ...home, habitat } : home);
   return new TankPopulation({
     ...home, habitat: habitat ?? 'fresh', counts: {},
-    preySlots: { fish: habitat === 'fresh' ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
+    preySlots: protectedStock ? {fish:[],shrimp:[]} :
+      { fish: habitat === 'fresh' ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
   });
 }

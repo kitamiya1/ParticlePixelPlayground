@@ -1,5 +1,5 @@
 import { qmul } from './AquaGrab';
-import { FIELD, type BoxLike, xfBox, xfMatrix, type V3 } from './AquaField';
+import { FIELD, FIELD_TRIAL, type BoxLike, xfBox, xfMatrix, type V3 } from './AquaField';
 import { AquaLife, type Threat } from './AquaLife';
 import { COMPARISON_TANK, registerTankPlacements, tankBox, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import { createTankPopulation, HOME_TANK } from './AquaPopulation';
@@ -24,6 +24,8 @@ export class TankInstance {
   readonly sand: SandFlow;
   readonly box: BoxLike;
   readonly lamp: TankFixture;
+  /** 飼育比較時の保護区画。水槽のローカル X で示す。 */
+  readonly divider?: number;
   private readonly c: number;
   private readonly s: number;
   private readonly clock = new SimClock();
@@ -60,7 +62,14 @@ export class TankInstance {
       min: [localBox.min[0]-.6, Math.min(bottom, -.55), localBox.min[2]-.6],
       max: [localBox.max[0]+.6, b.topY+.6, localBox.max[2]+.6],
     }, xfMatrix({ t: origin, r: [0, placement.yaw * 180 / Math.PI, 0], s: [1, 1, 1] }, [0, 0, 0]));
-    this.life = new AquaLife(this.world, createTankPopulation(placement.id, placement.habitat));
+    const care=FIELD_TRIAL==='nursery' && placement.id===COMPARISON_TANK;
+    if(care) {
+      this.divider=b.maxX-Math.min(2.3,b.maxX*.32);
+      this.world.panels.push({material:'glass',box:{
+        min:[this.divider-.04,b.floorY,b.minZ],max:[this.divider+.04,b.topY,b.maxZ],
+      }});
+    }
+    this.life = new AquaLife(this.world, createTankPopulation(placement.id, placement.habitat, care));
     this.sand = new SandFlow(this.world, dirty, () => {
       const { point, radius: r } = keep();
       const [x, y, z] = this.toLocal(...point);
