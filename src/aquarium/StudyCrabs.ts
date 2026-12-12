@@ -104,7 +104,7 @@ function organs(b: StudyParts, o: Organ) {
   }
 }
 
-export function studyCrab(m?: Morph) {
+export function studyCrab(m?: Morph, applyDimensions=true) {
   const b = new StudyParts(crabParts().filter(p => m?.organ!=='carry'|| !(p.bone>=11 && p.bone<=14 || p.bone>=19 && p.bone<=22)));
   if (m) {
     for (const part of b.parts) {
@@ -124,6 +124,6 @@ export function studyCrab(m?: Morph) {
     }
     organs(b,m.organ);
   }
-  const d = m?.dimensions;
+  const d = applyDimensions ? m?.dimensions : undefined;
   return { tri:crabBodyMesh(buildCrabMesh(b.parts),1,d), shape:bodyClawShape(LEGACY_SHAPE,d) };
 }

@@ -59,9 +59,13 @@ export interface FieldLayout {
   equip: Partial<Record<FieldEquipKey, number>>;
 }
 
-export const FIELD_KEY = 'aqua.fieldLayout.v1';
-export const FIELD_TEST_KEY = 'aqua.fieldTest';
-export const FIELD_START_KEY = 'aqua.fieldStart';
+// 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
+const trial = new URLSearchParams(globalThis.location?.search).get('trial');
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' ? trial : null;
+const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL : '';
+export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
+export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
+export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
 
 export function emptyLayout(): FieldLayout {
   return { format: 'aqua-field', version: 2, objects: {}, clones: [], pipes: {}, equip: {} };
@@ -72,6 +76,21 @@ export function emptyLayout(): FieldLayout {
  * （差分なし = コードに書いた現状の配置）
  */
 export const FIELD_STANDARD: FieldLayout = emptyLayout();
+
+export function baseLayout(): FieldLayout {
+  if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
+  const layout = emptyLayout();
+  layout.note = '比較用・未確定 ' + FIELD_TRIAL;
+  if (FIELD_TRIAL !== 'desk') {
+    // 既存の比較用架台だけを使う。新しい生物の標準配置や同居条件は決めない。
+    const tide = FIELD_TRIAL === 'tide';
+    layout.objects['tank:comparison'] = { a: {
+      habitat: tide ? 1 : 2, width: tide ? 14 : 15.7, depth: 9.7, height: tide ? 7 : 10,
+      water: tide ? 2.35 : 8.4, substrate: tide ? 1.65 : 1.2, circulation: tide ? .18 : .85, lampOn: true,
+    } };
+  }
+  return layout;
+}
 
 /** 読み込んだ JSON を検査して整える（形の違う値は捨てる） */
 export function parseLayout(text: string): FieldLayout {
@@ -115,17 +134,17 @@ function readSession(key: string): string | null {
 /** 保存してある下書き（無ければ標準の写し） */
 export function loadDraft(): FieldLayout {
   try {
-    const t = localStorage.getItem(FIELD_KEY);
+    const t = (FIELD_TRIAL ? sessionStorage : localStorage).getItem(FIELD_KEY);
     if (t) return parseLayout(t);
   } catch {
     /* 壊れた下書きは捨てる */
   }
-  return parseLayout(JSON.stringify(FIELD_STANDARD));
+  return baseLayout();
 }
 
 export function saveDraft(l: FieldLayout) {
   try {
-    localStorage.setItem(FIELD_KEY, JSON.stringify(l));
+    (FIELD_TRIAL ? sessionStorage : localStorage).setItem(FIELD_KEY, JSON.stringify(l));
   } catch {
     /* 容量・プライベートモード：保存しない */
   }
@@ -152,7 +171,7 @@ export const FIELD = (() => {
       start = null;
     }
   }
-  return { test, layout: test ? loadDraft() : parseLayout(JSON.stringify(FIELD_STANDARD)), start };
+  return { test, layout: test ? loadDraft() : baseLayout(), start };
 })();
 
 // ---------------- 変換 ----------------

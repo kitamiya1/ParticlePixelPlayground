@@ -11,7 +11,7 @@
 <main>
   <header>
     <h1><svg aria-hidden="true" viewBox="0 0 19 12" shape-rendering="crispEdges"><path fill="currentColor" d="M0 0h2v2h1V1h2v4H3v1h2V5h1V3h2v2h3V3h2v2h1v1h2V5h-2V1h2v1h1V0h2v5h-1v3h-3v1h3v3h-2v-2h-2v2h-2v-2H7v2H5v-2H3v2H1V9h3V8H1V5H0z"/><path fill="#0a2731" d="M6 6h2v2H6zm5 0h2v2h-2z"/></svg>水槽探検 <span>標本室</span></h1>
-    <nav><a href="./pc-tank.html?nosave">PC内で遊ぶ</a><a href="./mesh-ui.html">観察窓の比較</a><a href="./aquarium.html?dev&amp;nosave">配置を試す ↗</a></nav>
+    <nav><a href="./pc-tank.html?nosave">PC内で遊ぶ</a><a href="./mesh-ui.html">観察窓の比較</a></nav>
   </header>
   <div id="tabs" aria-label="分類"></div>
   <div class="desk">
@@ -39,6 +39,9 @@
     </aside>
   </div>
   <footer>ドラッグで回転　ホイールで拡大・縮小　<span>← → 向き　［ ］ 標本切替</span><b>比較専用・保存なし</b></footer>
+  <nav class="trial" aria-label="体型と仮配置を試す">操作と配置を試す
+    <a href="./aquarium.html?trial=tide">汽水とシオマネキ</a><a href="./aquarium.html?trial=reef">海水とガザミ</a><a href="./aquarium.html?trial=desk">PC机とアカテガニ</a>
+  </nav>
 </main>
 <script type="module" src="./src/aquarium/atlas.ts"></script>
 </body>

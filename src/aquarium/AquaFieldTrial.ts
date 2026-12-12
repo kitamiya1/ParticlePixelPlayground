@@ -1,0 +1,72 @@
+// 配置比較時のみ読み込む。試作の大きさ・骨格・接触点で操作感を比較する。
+import { FIELD_TRIAL, mapPoint, type V3 } from './AquaField';
+import { defineFieldProp } from './AquaFieldProps';
+import { WORLD_PER_MM as mm } from './AquaCreatureSize';
+import type { CrabDimensions } from './AquaCrabBody';
+import { housePoint } from './aquaConst';
+import { planPoint } from './ApartmentPlan';
+import { itemParts } from './StudyObjects';
+import { studyCrab } from './StudyCrabs';
+import { studyById } from './StudyCatalog';
+import type { AquariumWorld } from './AquariumWorld';
+import type { TankSpace } from './AquaTankSpace';
+import { withCellScale } from '../render/pixelmesh/MeshBuild';
+
+const supplies = [
+  ['glue',2.811,1.765,0x5587be],['thread',2.744,1.766,0xd16b51],['capsule',2.703,1.864,0xff916a],
+  ['book',2.712,2.036,0x4c608a],['tower',2.967,1.812,0x344658],['mouse',2.548,2.006,0xd5c6b5],
+] as const;
+
+function registerDesk() {
+  for(const [id,x,z,color] of supplies) {
+    const row=studyById('home','home:'+id)!;
+    const parts=itemParts(id);
+    // 標本室と同じ形。机上では外形の SDF を共通の静的配置登録に渡す。
+    const origin=housePoint(planPoint(x,.72+(id==='capsule' ? .024 : 0),z));
+    const bound=(side:'min'|'max')=>origin.map((v,i)=>v+mm*Math[side](...parts.map(p=>p.box[side][i]))) as V3;
+    const box={min:bound('min'),max:bound('max')};
+    defineFieldProp({
+      id:'prop:trial-'+id,label:row.label,cat:'置き物',parent:'home:desk',
+      note:'机の配置比較用。位置と接触を確認するため、プレイ中は固定。',
+      attrs:[{key:'color',label:'色',kind:'color',def:color}],
+      shape: a=>({box,color:a('color') as number,solid:true,sd:(x,y,z)=>{
+        const u=(x-origin[0])/mm,v=(y-origin[1])/mm,w=(z-origin[2])/mm;
+        let nearest=Infinity;
+        for(const p of parts) nearest=Math.min(nearest,p.sdf(u,v,w));
+        return nearest*mm;
+      }}),
+    });
+  }
+}
+
+export function prepareTrial() {
+  if(FIELD_TRIAL==='desk') registerDesk();
+  const id=FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+  const row=studyById('home','home:'+id)!;
+  const m=row.morph!;
+  const profile:CrabDimensions=m.dimensions;
+  const keys=Object.keys(profile) as (keyof CrabDimensions)[];
+  return {
+    label:row.label,
+    mm:row.mm,
+    scale:row.scale,
+    mesh:withCellScale(1,()=>studyCrab(m,false).tri),
+    dimensions(base:CrabDimensions): CrabDimensions {
+      const d={...base};
+      for(const key of keys)d[key]=(base[key]??1)*profile[key]!;
+      return d;
+    },
+    start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
+      if(FIELD_TRIAL==='desk'){
+        const desk=world.stand.apartment.shapes.find(s=>s.fid==='home:desk');
+        if(!desk)return;
+        return mapPoint(desk.matrix,...planPoint(1.9,.728,2.036));
+      }
+      const tank=tanks.instances.get('comparison');
+      if(!tank)return;
+      // 上端の中央には照明があるため、外枠より内側から底床を探す。
+      const y=tank.world.contactSurfaceBelow(0,tank.placement.bounds.topY-.7,0);
+      return tank.toWorld(0,y+.045,0);
+    },
+  };
+}

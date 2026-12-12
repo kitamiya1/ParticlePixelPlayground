@@ -52,6 +52,16 @@ export function phone() {
 
 export type ObjectKind = 'heater'|'glue'|'bucket'|'thread'|'pot'|'capsule'|'ruler'|'tower'|'mouse'|'speaker'|'book'|'food'|'ruin';
 export function item(kind:ObjectKind) {
+  if(kind==='ruler'){
+    const mb=new MeshBuilder();
+    flatBox(mb,{min:[-75,0,-10],max:[75,2,10]},()=>rgb(0xe6c27d),1);
+    for(let j=-74;j<=74;j++) flatBox(mb,{min:[j-.16,2,-10],max:[j+.16,2.1,Math.abs(j%10)===5?-3:j%5===0?-6:-8]},()=>rgb(0x354250),1);
+    return mb.finish();
+  }
+  return buildCrabMesh(itemParts(kind));
+}
+
+export function itemParts(kind: Exclude<ObjectKind,'ruler'>) {
   const b=new StudyParts();
   const charcoal=0x354250, steel=0x99a8a4, cream=0xf4e6c2;
   const cylinder = (y:number,r:number,h:number,c:number) => b.tube([0,y,0],r,h,r*2,c);
@@ -101,11 +111,6 @@ export function item(kind:ObjectKind) {
   } else if(kind==='capsule') {
     b.oval([0,0,0],[24,24,24],(_x,y)=>y>1?0xff7551:y< -1?0xfdf0d5:0xba4836);
     b.tube([0,0,0],25,3,3,0xe85943);
-  } else if(kind==='ruler') {
-    const mb=new MeshBuilder();
-    flatBox(mb,{min:[-75,0,-10],max:[75,2,10]},()=>rgb(0xe6c27d),1);
-    for(let j=-74;j<=74;j++) flatBox(mb,{min:[j-.16,2,-10],max:[j+.16,2.1,j%10===5||j%10===-5?-3:j%5===0?-6:-8]},()=>rgb(charcoal),1);
-    return mb.finish();
   } else if(kind==='tower') {
     b.block([0,170,0],[85,170,180],7,charcoal);
     b.block([0,173,180],[80,165,5],4,0x222a33);
@@ -137,5 +142,5 @@ export function item(kind:ObjectKind) {
     }
     b.oval([0,122,0],[29,42,29],0x9cffe8,1);
   }
-  return buildCrabMesh(b.parts);
+  return b.parts;
 }
