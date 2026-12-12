@@ -11,6 +11,8 @@ canvas{cursor:crosshair;inset:0}
 .stamp{padding:9px 14px}
 #coins{color:var(--gold)}
 #notice{font-size:14px;min-height:2em;margin:8px 0}
+#lantern{margin-bottom:10px;font-size:14px;color:#ffe2a8}
+#lantern:disabled{color:#c4dfd1}
 .controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
 input[type=range]{width:95px}
 aside{padding:14px 18px}

@@ -15,6 +15,19 @@ const description=(c:VirtualCrab)=>'No.'+c.id.slice(4)+'　'+name(c.kind)+(c.var
 const canvas=el<HTMLCanvasElement>('pool');
 const lights=el<HTMLCanvasElement>('lights');
 const view=new PcTankView(canvas);
+const lantern=el<HTMLButtonElement>('lantern');
+function showEncounter(){
+  lantern.hidden=state.room!==2;
+  lantern.disabled=state.mode==='care' && state.found[2]<3;
+  lantern.textContent=lantern.disabled?'光を3個集めると環灯の主が現れます':view.lantern.active?'観察に戻る':
+    state.harmony?'環灯の主にもう一度会う':'環灯の主に会う';
+}
+lantern.onclick=()=>{
+  view.lantern.restart(!view.lantern.active);
+  view.destination=undefined;
+  showEncounter();
+  notice.textContent=view.lantern.active?'金色の円で光の輪を待とう。3か所の灯をともすと成功。':'光のかけらを探そう。';
+};
 let state=createPc('care',Date.now());
 let stored:string|null=null,locked=false;
 function protect(reason:string) {
@@ -33,6 +46,7 @@ function persist() {
   } catch {protect('端末に保存できませんでした。');}
 }
 function restore(next:Mode) {
+  view.lantern.restart(false);
   locked=false;
   saveNote.className='';
   saveNote.textContent=noSave?'体験版　保存しません':'PC内の自動保存　遊び方ごとに別の記録';
@@ -67,6 +81,7 @@ function describe() {
     (c.parents.length?'　親 '+c.parents.map(id=>'No.'+id.slice(4)).join(' と '):'');
 }
 function refresh() {
+  showEncounter();
   const c=activePc(state),tank=state.tanks[state.room],free=state.mode==='creative';
   view.sync(state);
   mode.value=state.mode;
@@ -101,6 +116,7 @@ for(const [i,label] of ROOMS.entries()) {
     if(i===state.room)return;
     if(!movePc(state,i)){notice.textContent='移動先の水槽がいっぱいです。';return;}
     view.destination=undefined;
+    view.lantern.restart(false);
     notice.textContent='操作中のカニと一緒に移動しました。';
     refresh();
   };
@@ -138,6 +154,14 @@ el('exit').onclick=()=>{
 window.addEventListener('pagehide',persist);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)persist();});
 restore('care');
+if(parent!==window){
+  window.addEventListener('message',e=>{
+    if(e.source!==parent||e.origin!==location.origin||e.data!=='ppp-pc-clockfish')return;
+    view.welcomeClockfish();
+    notice.textContent='本編で3か所を発見。光の泉に時刻魚がやって来ました。';
+  });
+  parent.postMessage('ppp-pc-ready',location.origin);
+}
 el<HTMLButtonElement>('exit').disabled=false;
 let last=performance.now(),clock=last,saved=last;
 function frame(now:number){
@@ -156,9 +180,21 @@ function frame(now:number){
   const axis=(i:number)=>Math.abs(pad?.axes[i]??0)>.19?pad!.axes[i]:0;
   const key=(k:string,a:string)=>Number(keys.has(k)||keys.has(a));
   view.draw(state,dt,key('KeyD','ArrowRight')-key('KeyA','ArrowLeft')+axis(0),key('KeyS','ArrowDown')-key('KeyW','ArrowUp')+axis(1));
-  if(discoverPc(state,view.drift.x,view.drift.z)){
+  if(view.lantern.active){
+    if(view.lantern.step(dt,view.drift.x,view.drift.z)){
+      if(view.lantern.active)notice.textContent=view.lantern.round+' / 3 の灯がともった！　次の金色の円へ。';
+      else{
+        state.harmony=true;
+        persist();
+        notice.textContent=state.mode==='care'&&!noSave&&!locked?'環灯の主と響き合った！　本編の写真枠「環灯」を獲得。':'環灯の主と響き合った！';
+        showEncounter();
+      }
+    }
+  } else if(discoverPc(state,view.drift.x,view.drift.z)){
     notice.textContent=state.found[state.room]===12?'この水槽の光がすべて集まりました！':'光を見つけた！'+(state.mode==='care'?'　＋2 枚':'');
-    describe();persist();
+    describe();persist();showEncounter();
+    if(state.mode==='care'&&!noSave&&!locked&&state.found[state.room]===3)
+      notice.textContent='光を3個発見！　本編で写真枠「泡」が使えます。';
   }
 }
 requestAnimationFrame(frame);

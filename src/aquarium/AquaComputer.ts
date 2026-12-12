@@ -28,7 +28,8 @@ export class AquaComputer {
   private panel?:HTMLDialogElement;
   get open(){return !!this.panel?.open;}
 
-  constructor(field:ApartmentField,private readonly release:()=>void,private readonly noSave:boolean) {
+  constructor(field:ApartmentField,private readonly release:()=>void,private readonly noSave:boolean,
+    private readonly clockfish:()=>boolean=()=>false) {
     this.sensors=keyboardSensors(field);
   }
 
@@ -48,7 +49,9 @@ export class AquaComputer {
     close.textContent='水槽探検に戻る';
     close.onclick=()=>panel.close();
     const receive=(e:MessageEvent)=>{
-      if(e.origin===location.origin && e.source===screen.contentWindow && e.data==='ppp-pc-exit')panel.close();
+      if(e.origin!==location.origin || e.source!==screen.contentWindow)return;
+      if(e.data==='ppp-pc-exit')panel.close();
+      if(e.data==='ppp-pc-ready' && this.clockfish())screen.contentWindow?.postMessage('ppp-pc-clockfish',location.origin);
     };
     window.addEventListener('message',receive);
     panel.addEventListener('close',()=>{

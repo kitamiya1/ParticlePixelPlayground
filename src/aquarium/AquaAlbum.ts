@@ -2,6 +2,7 @@ import type { StatusIndividual } from './AquaCrabStatus';
 import type { SaveStore } from './AquaSave';
 import { FOOD_KIND, FOOD_KINDS } from './AquaEat';
 import type { Spot } from './AquariumSpots';
+import { pcKey, photoFrames } from './PcWorld';
 import './album.css';
 
 type Shelf=ReturnType<SaveStore['album']>;
@@ -15,6 +16,9 @@ function isPhoto(value:unknown):value is Photo {
 }
 
 export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string) {
+  let frames=0;
+  if(shelf.persistent)try{frames=photoFrames(localStorage.getItem(pcKey('care')));}catch{/* 標準の撮影のみ */}
+  let border=0;
   const root=document.createElement('dialog');
   root.id='aqua-album';
   root.setAttribute('aria-label','アルバムと発見');
@@ -29,6 +33,7 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
       <div><button data-action="out" aria-label="縮小">−</button>
         <button data-action="fit">全景</button><button data-action="in" aria-label="拡大">＋</button>
         <button data-action="exposure" title="明るさを変える">光 1倍</button>
+        <button data-action="border" hidden>枠なし</button>
         <input maxlength="48" placeholder="ひとこと" aria-label="写真のひとこと">
         <button data-action="take">撮影</button></div>
     </section>
@@ -43,6 +48,7 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   const active=row.state==='active';
   get('strong').textContent=row.name+' のアルバム';
   button('compose').hidden=!active;
+  button('border').hidden=!frames;
   get('small').textContent=shelf.persistent?'この世界に最大'+shelf.limit+'枚。写真はこのブラウザ内に残り、セーブ書き出しには含まれません。':
     'このページを閉じると写真は消えます。';
   const urls:string[]=[];
@@ -97,6 +103,10 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
       }
     }
     if(row.life.legacy)line(sheet,'p','この個体は記録が残っている期間だけを表示しています。');
+    if(frames){
+      line(sheet,'h3','PC内からの記念品');
+      line(sheet,'p',frames===2?'写真枠「泡」「環灯」':'写真枠「泡」');
+    }
   }
 
   async function list(all=false,notice=''){
@@ -148,6 +158,20 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
     ctx.imageSmoothingEnabled=false;
     ctx.filter='brightness('+exposure+')';
     ctx.drawImage(source,(x-half)*source.width,(y-half)*source.height,source.width/zoom,source.height/zoom,0,0,display.width,display.height);
+    ctx.filter='none';
+    if(border){
+      const w=display.width,h=display.height,u=Math.max(1,Math.round(Math.min(w,h)/134));
+      ctx.fillStyle=border===1?'#75d8dc':'#ffc974';
+      for(const sx of [-1,1])for(const sy of [-1,1]){
+        const pixel=(i:number,j:number,dx:number,dy:number)=>ctx.fillRect(sx>0?u*i:w-u*i,sy>0?u*j:h-u*j,u*dx*sx,u*dy*sy);
+        pixel(2,2,18,1);pixel(2,2,1,18);
+        for(const [ox,oy,r] of [[7,7,3],[13,6,2],[6,13,1]]){
+          pixel(ox,oy-r,r,1);pixel(ox,oy+1,r,1);
+          pixel(ox-1,oy-r+1,1,r);pixel(ox+r,oy-r+1,1,r);
+        }
+        if(border===2)for(let i=0;i<6;i++)pixel(13+i,17-i,1,1);
+      }
+    }
   }
   const changeZoom=(factor:number)=>{
     zoom=Math.min(3,Math.max(1,zoom*factor));
@@ -218,6 +242,11 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   };
   button('out').onclick=()=>changeZoom(1/1.3);
   button('fit').onclick=()=>{zoom=1;x=y=.5;draw();};
+  button('border').onclick=()=>{
+    border=(border+1)%(frames+1);
+    button('border').textContent=['枠なし','泡','環灯'][border];
+    draw();
+  };
   button('take').onclick=()=>void take();
   for(const type of ['keydown','keyup','pointerdown','pointerup','wheel','touchstart'])root.addEventListener(type,e=>e.stopPropagation());
   root.onclose=()=>{clear();source=undefined;root.remove();};

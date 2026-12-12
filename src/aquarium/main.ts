@@ -1618,7 +1618,7 @@ async function boot() {
   const computer = IS_APP || meshUi ? null : new AquaComputer(world.stand.apartment, () => {
     input.releaseAll();
     pad.clear();
-  }, noSave || devOn || FIELD.test);
+  }, noSave || devOn || FIELD.test, () => tracker.visited.size >= 3);
   const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale * (active && trial ? trial.mm / CREATURE_SCALE.sawagani.mm : 1) };

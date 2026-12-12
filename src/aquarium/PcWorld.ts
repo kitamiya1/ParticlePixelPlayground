@@ -36,6 +36,7 @@ export interface PcWorld {
   room:number;
   selected:string;
   found:number[];
+  harmony?:boolean;
   tanks:VirtualTank[];
 }
 export type Mode = PcWorld['mode'];
@@ -63,6 +64,7 @@ export function readPc(raw:string,mode:Mode):PcWorld|null {
     if(s.format!=='ppp-virtual-aquarium'||s.version!==1||s.mode!==mode||!int(s.time,Number.MAX_SAFE_INTEGER)||
       !int(s.next,1e9)||!int(s.coins,1e9)||!int(s.room,ROOMS.length-1)||!Array.isArray(s.tanks)||s.tanks.length!==ROOMS.length||
       !Array.isArray(s.found)||s.found.length!==ROOMS.length||!s.found.every(v=>int(v,12)))return null;
+    if(s.harmony!==undefined && (typeof s.harmony!=='boolean'||(s.harmony && s.mode==='care' && s.found[2]<3)))return null;
     const ids=new Set<string>();
     const validId=(id:string)=>typeof id==='string' && /^pc:c[1-9][0-9]*$/.test(id) && Number(id.slice(4))<s.next;
     for(const t of s.tanks){
@@ -166,6 +168,35 @@ export function discoverPc(s:PcWorld,x:number,z:number) {
   s.found[s.room]++;
   if(s.mode==='care')s.coins+=2;
   return true;
+}
+
+/** 本編が読むのは飼育モードで得た写真枠だけ。自由制作・破損・未保存を除外する。 */
+export function photoFrames(raw:string|null) {
+  const s=raw&&readPc(raw,'care');
+  return s && s.found.some(n=>n>=3) ? (s.harmony ? 2 : 1) : 0;
+}
+
+/** 環灯の主が一周ごとに放つ輪を、三つの灯で受ける。外すと次の輪を待てる。 */
+export class Lantern {
+  round=0;
+  phase=0;
+  active=false;
+  get radius(){return this.phase*1.18;}
+  get target(){return [{x:2.12,z:.5},{x:-1.69,z:-1},{x:-1.12,z:1.12}][Math.min(2,this.round)];}
+  restart(on:boolean){
+    this.active=on;
+    this.round=this.phase=0;
+  }
+  step(dt:number,x:number,z:number) {
+    if(!this.active)return false;
+    this.phase=(this.phase+Math.min(.08,Math.max(dt,0)))%3.65;
+    const p=this.target;
+    if(Math.abs(Math.hypot(p.x,p.z)-this.radius)>.25 || Math.hypot(x-p.x,z-p.z)>.54)return false;
+    this.phase=0;
+    this.round++;
+    if(this.round===3)this.active=false;
+    return true;
+  }
 }
 
 // 操作は水槽内の水平面。重力を切ると慣性で漂う。
