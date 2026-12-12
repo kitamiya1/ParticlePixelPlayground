@@ -104,6 +104,13 @@ export function specimen(row:Study,coarse=false) {
     else if(row.motion==='ripple') for(let j=1;j<=21;j++) pose[j].makeTranslation(0,.43*Math.sin(7*t-.73*j),1.47*Math.sin(t*6-j*.45));
     else if(row.motion==='stride') for(const j of [1,2]) pose[j].makeTranslation(1.7*Math.sin(8*t+j*Math.PI),1.55*Math.max(0,Math.cos(8*t+j*Math.PI)),0);
     else if(row.motion==='flap') for(let j=1;j<=11;j++)pose[j].makeRotationX(.27*Math.sin(t*4-.83*j));
+    else if(row.motion==='hover') for(const j of [1,2]){
+      // 展示用に遅くし、胸の両端を中心に一対の翅を上下させる。
+      const z=j===1?-4:4;
+      pose[j].makeRotationX(-Math.sign(z)*.44*Math.sin(t*14));
+      v.set(2,20,z).applyMatrix4(pose[j]);
+      pose[j].setPosition(2-v.x,20-v.y,z-v.z);
+    }
     else if(row.motion==='sway') for(let j=1;j<=7;j++) {
       const x=6*Math.sin((j-1)*2.4);
       pose[j].makeRotationZ(.19*Math.sin(t*3.5-.79*j));

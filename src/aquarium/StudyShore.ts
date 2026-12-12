@@ -129,16 +129,19 @@ function axolotl(b:StudyParts) {
   }
 }
 
-function woodlouse(b:StudyParts) {
+function woodlouse(b:StudyParts,flat=false) {
   for(let j=0;j<11;j++) {
     const x=5-j*1.025,r=2.96*Math.sqrt(1-(x/6)**2);
-    b.oval([x,1.2,0],[1.01,r*.73,r],(u,y,z)=>u>x+.51?0x9398a1:y<1?0x444559:
+    b.oval([x,1.2,0],[1.01,r*(flat ? .42 : .73),r],(u,y,z)=>flat
+      ? Math.abs(z)>r*.81?0xb9a48a:Math.cos(z*7+u*4)>.61?0x857866:0x5c5c5a
+      : u>x+.51?0x9398a1:y<1?0x444559:
       Math.abs(Math.abs(z)-1.15)<.28&&j%2===1?0xe9c676:j%2?0x626476:0x505569);
   }
   for(const s of [-1,1]){
     b.oval([5.34,1.65,1.35*s],[.3,.31,.25],ink);
     b.rod([5.5,1.56,.62*s],[6.7,2,1.73*s],.148,.114,0x7c7677);
     b.rod([6.7,2,1.73*s],[7.9,.52,s*2.48],.118,.078,0x55586b);
+    if(flat)b.rod([-5.2,1.03,s*.91],[-6.96,.84,s*1.55],.24,.084,0x9e876b);
     for(let j=0;j<7;j++){
       const x=3.48-1.11*j;
       const bone=1+(j+(s>0?1:0))%2;
@@ -150,6 +153,7 @@ function woodlouse(b:StudyParts) {
 
 type Species = [string,string,string,number,string,Study['habitat'],(b:StudyParts)=>void,Study['motion']?,number?];
 const studies: Species[]=[
+  ['sowbug','ワラジムシ','体長',12,'低い背中と尾端の二つの突起。ダンゴムシと並べて観察できる。',[],b=>woodlouse(b,true),'scuttle'],
   ['star','イトマキヒトデ','腕長',60,'切れ込みの浅い五本の腕に、橙色の小さな突起。',['marine'],star],
   ['urchin','キタムラサキウニ','殻径',64,'上下に平たい殻から、長短二種類の棘がのびる。',['marine'],urchin],
   ['anemone','ウメボシイソギンチャク','開いた直径',30,'赤い円柱の先、口の周りに何重にも並んだ触手。',['marine'],anemone,'fringe'],
