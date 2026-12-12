@@ -139,6 +139,8 @@ export class LightRemote implements GrabCreature {
 
 /** 共通の局所照度。天井灯・窓・水槽光の遮蔽を粗い格子に持ち、描画も生態もこれを読む。 */
 export class AquaLighting {
+  /** 本編の窓光だけを変える。手動の照明設定・スイッチの保存値には掛けない。 */
+  windowGain = 1;
   readonly rockers = new Map<string, SwitchRocker>();
   readonly remotes = new Map<string, LightRemote>();
   readonly lamps: RoomSource[] = [];
@@ -275,7 +277,7 @@ export class AquaLighting {
   refresh() {
     const T = LIGHT_TUNE;
     this.refreshTank();
-    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,T.ambientColor,...this.on].join(',');
+    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,this.windowGain,T.ambientColor,...this.on].join(',');
     if (key === this.key) return;
     this.key = key;
     this.ambientLuma = luma(rgb(T.ambientColor));
@@ -316,7 +318,7 @@ export class AquaLighting {
         power: this.isOn(l.id) ? T.roomPower : 0, color: T.roomColor, kind: 'room',
       }]),
       ...this.windows.map((w, i): [string, LightSource] => ['window'+i, {
-        ...w, radius: T.windowRange*METRE, power: T.windowPower, color: T.windowColor, kind: 'window',
+        ...w, radius: T.windowRange*METRE, power: T.windowPower*this.windowGain, color: T.windowColor, kind: 'window',
       }]),
       ...[...this.fixtures.lights()].map((part): [string,LightSource] => {
         const panel = tankPanel(part);
