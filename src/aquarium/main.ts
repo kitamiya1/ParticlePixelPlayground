@@ -1596,8 +1596,24 @@ async function boot() {
   menu.insertBefore(statusBtn, menu.firstChild);
   const tankName = (id: string) => id === HOME_TANK ? 'メイン水槽' : tanks.instances.get(id)?.placement.label ?? id;
   const spotName = (id: string) => tracker.spots.find(s => s.id === id)?.name ?? id;
+  let album: ReturnType<typeof import('./AquaAlbum').openAlbum> | undefined;
+  let shelf: ReturnType<SaveStore['album']> | undefined;
+  let openingAlbum = false;
   const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName,
     companion: id => lineage.npcs.get(id),
+    album: IS_APP || meshUi ? undefined : async row => {
+      if (openingAlbum || album?.open) return;
+      openingAlbum = true;
+      try {
+        const {openAlbum} = await import('./AquaAlbum');
+        if (!statusPanel.isOpen) return;
+        shelf ??= store.album(created, noSave || FIELD.test || devOn || !created);
+        const tankId = tanks.idAt(crab.x, crab.y+crab.radius, crab.z);
+        const place = tracker.current?.name ?? (tankId !== HOME_TANK || crab.region === 'tank' ? tankName(tankId) : REGION_LABEL[crab.region]);
+        album = openAlbum(row, shelf, spots, place);
+      } catch { toast('アルバムを開けませんでした。'); }
+      finally { openingAlbum = false; }
+    },
   });
   const computer = IS_APP || meshUi ? null : new AquaComputer(world.stand.apartment, () => {
     input.releaseAll();
@@ -3886,7 +3902,7 @@ async function boot() {
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
     const slow = hitStop > 0 ? 0.25 : 1;
     if (hitStop > 0) hitStop -= Math.min(dtRaw, 0.05);
-    statusPanel.pollPad(dtRaw, pad.index);
+    if (!album?.open) statusPanel.pollPad(dtRaw, pad.index);
     if (!statusPanel.isOpen && !debug.freeze && !creative?.mode) crabPanel.pollPad();
     if (!statusPanel.isOpen && !statusPanel.padHold && !fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
     if (creative?.mode && !fieldEd?.active) {
@@ -4384,6 +4400,7 @@ async function boot() {
     lighting.refresh();
     roomLightsView.update();
     view.render(settings, camera, crab, time, renderDt);
+    if (album?.open) album.frame(canvas);
     observation?.draw();
     perf.gpuTimer?.end();
     drawStats.calls = R.info.render.calls;
