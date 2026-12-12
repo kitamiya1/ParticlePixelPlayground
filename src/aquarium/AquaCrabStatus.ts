@@ -60,7 +60,7 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
   const ratio = (key: string) => attributes?.[key] === undefined ? UNKNOWN : statusNumber(attributes[key]) + ' 倍';
   const moltCount = life.legacy ? (life.molts ? `${life.molts} 回以上` : UNKNOWN) : `${life.molts} 回`;
   return {
-    id: rec.id, name: rec.name, state, generation: rec.gen, parentIds: life.parentIds, life,
+    id: rec.id, name: rec.name, state, generation: rec.gen, parentIds: rec.genes?.parents.length ? rec.genes.parents : life.parentIds, life,
     ...('why' in rec ? { death: rec.why } : {}),
     ...(colorName === UNKNOWN ? {} : { look: { color: mixColor(tint.c, tint.k), size, lost, pal, dimensions: body.development?.dimensions } }),
     profile: [

@@ -180,6 +180,9 @@ export interface LineageSave {
 }
 
 export type NpcMode = 'rest' | 'idle' | 'walk' | 'shy' | 'home';
+export const ORDERS = { free: '自由', gather: '集合', follow: '追従', stay: '待機', home: '帰宅' } as const;
+export type CrabOrder = keyof typeof ORDERS;
+type Leader = { x:number; z:number; speed:number; inHome?:boolean; radius?:number };
 export const NPC_MODE_LABEL: Record<NpcMode, string> = { rest: '休息', idle: '待機', walk: '散歩', shy: '離れる', home: '住みかへ戻る' };
 
 /** 体の状態から体の大きさ（初期のカニに対する倍率） */
@@ -239,6 +242,10 @@ export class NpcCrab {
   readonly size: number;
   readonly dimensions?: CrabDimensions;
   mode: NpcMode = 'idle';
+  // 一時的な呼びかけ。野生の相手・卵・別の個体には引き継がない。
+  order: CrabOrder = 'free';
+  private retry = 0;
+  private avoiding = 0;
   t = 1 + Math.random() * 2;
   readonly target: [number, number] = [0, 0];
   readonly home: [number, number];
@@ -319,6 +326,7 @@ export class NpcCrab {
   /** 住みかへ戻す（水槽の外・管・埋まった・長く張り付いた） */
   rescue() {
     this.rescues++;
+    this.order = 'free';
     this.ctrl.teleport(this.home[0], this.home[1]);
     this.rig.feet?.reset();
     this.mode = 'idle';
@@ -334,8 +342,44 @@ export class NpcCrab {
     this.stuckT = 0;
   }
 
+  direct(order: CrabOrder) {
+    this.order = order;
+    this.retry = this.avoiding = 0;
+    if (this.mode !== 'shy') this.pick('idle', this.x, this.z, 0);
+  }
+
+  private obey(dt: number, player: Leader) {
+    if (this.order === 'free' || this.mode === 'shy' && this.t > 0) return false;
+    const home = this.order === 'home';
+    // 管や別の水槽へは誘導しない。通常の接地・重力・外敵反応は続ける。
+    if (this.order === 'stay' || (!home && !player.inHome)) {
+      this.pick('idle', this.x, this.z, 1);
+      return true;
+    }
+    this.retry = Math.max(0, this.retry - dt);
+    if (this.retry > 0) return true;
+    const x = home ? this.home[0] : player.x, z = home ? this.home[1] : player.z;
+    const stop = home ? .24 : this.radius + (player.radius ?? .24) + .16;
+    const dx = x - this.x, dz = z - this.z;
+    const distance = Math.hypot(dx,dz);
+    if (distance < stop + (this.mode === 'idle' && this.order === 'follow' ? .24 : 0)) {
+      if (home) this.order = 'free';
+      if (this.order === 'gather') this.order = 'stay';
+      this.pick('idle', this.x, this.z, 1);
+      return true;
+    }
+    this.avoiding = Math.max(0, this.avoiding - dt);
+    if (this.avoiding > 0 && this.mode === 'walk') return true;
+    // 追従先が動いても詰まり判定の時計をリセットしない。
+    this.mode = home ? 'home' : 'walk';
+    this.target[0] = x;
+    this.target[1] = z;
+    this.t = 1;
+    return true;
+  }
+
   /** dt = 固定の刻み。cam = カメラの位置（間引き）・player = 操作しているカニ */
-  update(dt: number, cam: readonly number[], player: { x: number; z: number; speed: number }, foe: { x: number; z: number } | null, calm = false) {
+  update(dt: number, cam: readonly number[], player: Leader, foe: { x: number; z: number } | null, calm = false) {
     const c = this.ctrl;
     if (!Number.isFinite(c.x + c.y + c.z) || c.region !== 'tank' || c.y < -0.5 || this.d.world.contactSolid(c.x, c.y + c.radius, c.z) < -c.radius * 0.6) {
       this.rescue();
@@ -348,11 +392,12 @@ export class NpcCrab {
       this.pick('shy', c.x + (dx / l) * dist, c.z + (dz / l) * dist, 2.5);
     };
     if (foe && this.mode !== 'shy' && Math.hypot(foe.x - c.x, foe.z - c.z) < NPC_TUNE.foeR) away(foe.x, foe.z, 1.2);
-    else if (!calm && this.mode !== 'shy' && player.speed > 1.2 && Math.hypot(player.x - c.x, player.z - c.z) < NPC_TUNE.shyR) away(player.x, player.z, 0.6);
+    else if (this.order === 'free' && !calm && this.mode !== 'shy' && player.speed > 1.2 && Math.hypot(player.x - c.x, player.z - c.z) < NPC_TUNE.shyR) away(player.x, player.z, 0.6);
     this.t -= dt;
+    const directed = this.obey(dt, player);
     const dh = Math.hypot(c.x - this.home[0], c.z - this.home[1]);
-    if (this.mode !== 'home' && this.mode !== 'shy' && dh > R * 1.8) this.pick('home', this.home[0], this.home[1], 12);
-    if (this.t <= 0) {
+    if (!directed && this.mode !== 'home' && this.mode !== 'shy' && dh > R * 1.8) this.pick('home', this.home[0], this.home[1], 12);
+    if (!directed && this.t <= 0) {
       // 次の行動：休息・待機・散歩を順に
       const r = Math.random();
       const sense = this.d.light;
@@ -400,7 +445,22 @@ export class NpcCrab {
       // 進まない（岩・壁の前）：別の行き先へ
       this.stuckT += h;
       if (this.stuckT > 2.5) {
-        if (Math.hypot(c.x - this.lastX, c.z - this.lastZ) < 0.05) this.pick('idle', c.x, c.z, 1);
+        if (Math.hypot(c.x - this.lastX, c.z - this.lastZ) < 0.05) {
+          this.pick('idle', c.x, c.z, 1);
+          if (directed && l > .01) {
+            this.retry = .5;
+            for (const side of [1,-1]) {
+              const x = c.x - side*dz/l*.65, z = c.z + side*dx/l*.65;
+              if (this.d.world.insideTank(x,z,c.radius) &&
+                  this.d.world.contactSolid(x,c.y+c.radius,z) > c.radius*.7) {
+                this.pick('walk',x,z,1);
+                this.retry = 0;
+                this.avoiding = 1;
+                break;
+              }
+            }
+          }
+        }
         this.stuckT = 0;
         this.lastX = c.x;
         this.lastZ = c.z;
@@ -821,7 +881,7 @@ export class Lineage {
   }
 
   /** 毎フレーム（固定の刻み）：繁殖の間隔・卵・操作していない個体・繁殖相手 */
-  update(dt: number, cam: readonly number[], player: { x: number; z: number; speed: number }) {
+  update(dt: number, cam: readonly number[], player: Leader) {
     if (dt <= 0) return;
     for (const r of this.recs) if (r.breedCd > 0) r.breedCd = Math.max(0, r.breedCd - dt);
     const foe = this.d.foe();
