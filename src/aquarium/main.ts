@@ -1,4 +1,5 @@
 import { Matrix4 } from 'three';
+import { AquaComputer } from './AquaComputer';
 import { remnantBones, remnantLowPoly, type CrabRemnant } from './AquaCrabRemnant';
 import { mountMoltComparison } from './AquaMoltDevelopmentUi';
 import { moltNutrition, MOLT_DEVELOPMENT, planMolt, type MoltChange } from './AquaMoltDevelopment';
@@ -1592,6 +1593,10 @@ async function boot() {
   const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName,
     companion: id => lineage.npcs.get(id),
   });
+  const computer = IS_APP || meshUi ? null : new AquaComputer(world.stand.apartment, () => {
+    input.releaseAll();
+    pad.clear();
+  }, noSave || devOn || FIELD.test);
   const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale };
@@ -4134,6 +4139,7 @@ async function boot() {
         { p: rig.pinch, r: shape.pressRadius.R, skip: grab.holding ?? (grab.state === 'closing' ? grab.target : null) ?? grab.justReleased },
         { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
       ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding' && limbs.has(i === 0 ? 'clawR' : 'clawL')) : [];
+      if (dt > 0 && death.t < 0 && molt.t < 0 && !creative?.mode && !fieldEd?.active) computer?.press(tips);
       const carryRider = fieldRider(world, props, crab, dt, rig.feet ?? undefined);
       fractures.updateMaterials();
       const res = props.updateMany(dt, crab, reqs, tips);
@@ -4482,6 +4488,10 @@ async function boot() {
       last = stepT = Math.max(last, now);
       return;
     }
+    if (computer?.open) {
+      last = stepT = Math.max(last, now);
+      return;
+    }
     if (observation?.paused()) {
       last = stepT = Math.max(last, now);
       observation.redrawPaused(drawPausedWorld);
@@ -4511,7 +4521,7 @@ async function boot() {
     last = Math.max(last, now);
     const tf = rendered < 3 ? performance.now() : 0;
     const t0 = performance.now();
-    for (let i = 0; i < n; i++) tick(STEP, i === n - 1, dtRaw);
+    for (let i = 0; i < n && !computer?.open; i++) tick(STEP, i === n - 1, dtRaw);
     const cpu = performance.now() - t0;
     perf.frame(dtRaw * 1000, cpu, drawStats);
     if (n > 0) {
