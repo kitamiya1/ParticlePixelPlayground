@@ -88,6 +88,8 @@ export function waterPlant(floating: boolean, stage=1) {
       for(const d of [-.32,.32]) b.rod(fork,[Math.cos(a+d)*.081,y+.081,Math.sin(a+d)*.081],.005,.002,
         i%3===0 ? 0xa9d960 : 0x88c253);
     }
+    // 葉の先へ向かう細い枝は一画素以下になる。輪生の本数を保って分割を減らす。
+    for (const part of b.parts) part.cell = Math.max(part.cell, .00285);
   }
   return buildCrabMesh(b.parts);
 }

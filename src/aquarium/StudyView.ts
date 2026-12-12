@@ -68,6 +68,13 @@ export function specimen(row:Study,coarse=false) {
     else if(row.motion==='wave') for(let j=1;j<=10;j++) pose[j].makeRotationZ(.24*Math.sin(4*t-j*.82));
     else if(row.motion==='tail') uniforms.tail.value=.047*Math.sin(5*t);
     else if(row.motion==='fin') for(const j of [1,2]) pose[j].makeRotationY(.09*Math.sin(3*t+j*Math.PI));
+    else if(row.motion==='paddle') {
+      pose[1].makeRotationY(.39*Math.sin(t*5));
+      const v=new THREE.Vector3(.24,0,0).applyMatrix4(pose[1]);
+      pose[1].setPosition(v.x-.24,0,v.z);
+    } else if(row.motion==='fringe') for(const j of [1,2]) pose[j].makeRotationY(.078*Math.sin(1.9*t+j*Math.PI));
+    else if(row.motion==='scuttle') for(const j of [1,2]) pose[j].makeTranslation(.29*Math.sin(11*t+j*Math.PI),.3*Math.max(0,Math.cos(11*t+j*Math.PI)),0);
+    else if(row.motion==='fan') pose[1].makeRotationY(6*t);
   }
   step(0,.18,false);
   const box=new THREE.Box3(),v=new THREE.Vector3();

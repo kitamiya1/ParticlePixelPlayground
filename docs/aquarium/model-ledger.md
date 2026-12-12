@@ -4,7 +4,7 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-71点のうち新規38、既存33。個別の ID・世界・計測長・形状・動きは登録データが正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
+103点のうち新規70、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴ、配布モデルの取り込みなし。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
 
 ## カニの形状
 
@@ -45,10 +45,29 @@
 
 ## 次の制作候補
 
-- 池・河口のヨシノボリ、ミズムシ、タニシ、イトミミズ、ミジンコ、ヨコエビ、ハゼ、アサリ。磯・海水のヒトデ、ウニ、カエルウオ、クマノミ、共生エビ、ウミウシ、サンゴ。海生捕食者は専用槽を先に検討。
-- テトラ、ベタ、ディスカス、アピストグラマ、グッピー、オトシンクルス、ヤマトヌマエビ、硬水と洞窟の魚、両生類、爬虫類、陸生無脊椎動物、仮想の古代・機械生物。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
-- 絨毯状水草・根・海藻・シダ・落ち葉、栽培用の変化。家電・引き出しの中身、飼育ケース・蓋、照明・電源と配管、網・測定具、洗面・玄関・園芸用品、玩具・アクセサリー。詳細な候補は統合仕様13章に対応する。
+- 池・河口のヨシノボリ、ミズムシ、タニシ、イトミミズ、ミジンコ、ヨコエビ、ハゼ。磯・海水のカエルウオ、共生エビ、ウミウシ、サンゴ。海生捕食者は専用槽を先に検討。
+- ベタ、ディスカス、アピストグラマ、グッピー、オトシンクルス、ヤマトヌマエビ、硬水と洞窟の魚、オタマジャクシ、爬虫類、昆虫、仮想の古代生物。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
+- 栽培用の変化、家電・引き出しの中身、電源・ろ材・保温灯・薬浴設備、洗面・玄関・園芸用品、玩具・アクセサリー。詳細な候補は統合仕様13章に対応する。
 
 ## 操作比較
 
 [3つのコース](field-editor/registry.md#比較用の配置) でシオマネキ・ガザミ・アカテガニに体格と把持点を反映した。既存の操作個体へ比較用の外見と寸法を適用するため、種固有の成長・繁殖・生態・泳ぎ方は含めない。机の糸巻き・のり・本・PC本体・カプセル・マウスは配置比較のみ。可動部、つかみ、接続、通電は未実装。
+
+## 水辺と道具の追加試作
+
+次の32点は標本室と飼育比較のために作った。通常の水槽の出現、捕食・戦闘、把持や破損・通電、物語の条件には未登録。寸法の単位は mm。参照資料の中で個体差がある長さは代表値に丸めた。形態のみを参照したものは制作上の仮寸法。
+
+| ID | モデルと計測 | 参照した特徴 |
+| --- | --- | --- |
+| star | イトマキヒトデ 腕長60 | [世界大百科事典](https://kotobank.jp/word/%E3%81%84%E3%81%A8%E3%81%BE%E3%81%8D%E3%81%B2%E3%81%A8%E3%81%A7-3143197)の浅い切れ込み。中央と腕を同じ面にした |
+| urchin | キタムラサキウニ 殻径64 | [北海道](https://www.pref.hokkaido.lg.jp/sr/gid/fis084.html)の長短の棘 |
+| anemone | ウメボシイソギンチャク 直径30 | [千葉県立中央博物館](https://www.chiba-muse.or.jp/umihaku/shizen/iso/shiho/umeboshi.htm)の開いた姿。触手の先を交互に揺らす |
+| clam | アサリ 殻長40 | [北海道](https://www.pref.hokkaido.lg.jp/sr/gid/fis067.html)の大きさと[消費者庁](https://www.caa.go.jp/policies/policy/food_labeling/meeting_materials/assets/food_labeling_cms202_250731_07.pdf#page=9)の貝の模様 |
+| clown / tetra | カクレクマノミ 全長100、カージナルテトラ 体長40 | [桂浜水族館](https://katurahama-aquarium.note.jp/n/n6876fcf137fe)の縁取りのある三本の帯と[動物図譜](https://animalpng.com/cardinal-tetra/)の配色。尾柄を中心に振る |
+| axolotl | ウーパールーパー 全長200 | [東京動物園協会](https://www.tokyo-zoo.net/topics/news/ueno/5331_21482_2013-04-05.html)の外鰓と尾。脚は固定 |
+| woodlouse | オカダンゴムシ 体長12 | [奈良教育大学](https://www.nara-edu.ac.jp/cnee/NUE-KINDER-INSECT-GUIDE/web-content/musipage/okadangomusi.html)の七対の脚。二群を交互に運ぶ |
+| pc:clockfish | 時刻魚 全長120 | 仮想水槽専用の創作。ぜんまいと歯車。泳ぎの比較用 |
+
+- grass は [Eleocharis](https://tropica.com/products/eleocharis-pusilla-mini?variant=53816292639058) の走出枝と草丈39、rhizome は [Bucephalandra](https://tropica.com/en/plants/plantdetails/Bucephalandrapygmaea%27WavyGreen%27%28139YLS%29/18758) の根茎と波打つ葉長50。alga は [千葉県立中央博物館](https://www.chiba-muse.or.jp/UMIHAKU/files/1521849666827/simple/note2.pdf#page=7) のアナアオサ、fern は [タマシダ](https://www.botanic.jp/plants-ta/tamasi.htm) の羽片、mangrove は [沖縄県](https://www.pref.okinawa.jp/_res/projects/default_project/_page_/001/004/860/mangurobu_syokusai_shishin.pdf#page=11) の支柱根を参考にした部分模型。leaf は落ち葉の創作。
+- cube は [30 cm 水槽](https://product.gex-fp.co.jp/fish/?cid=317&id=1856&m=ProductListDetail)、vivarium は [小型ケース](https://product.gex-fp.co.jp/p_manuals/3028/RepteriorTV300.pdf#page=4) の外寸を参考に、枠と蓋受け・網蓋を表現。透明面は省略。airPump は [エアーポンプ](https://product.gex-fp.co.jp/p_manuals/1886/SILENTFORCE_2021.pdf#page=1) の幅、fan は [冷却ファン](https://product.gex-fp.co.jp/p_manuals/460/aquacoolfan.pdf#page=6) の奥行と羽根の回転、net は [魚網](https://product.gex-fp.co.jp/fish/?cid=358&id=1786&m=ProductListDetail) の枠幅を参照。いずれも既製品の再現を避けた独自形状。
+- rack・rail・stone・filter・testVial・suction・valve・hose は本編機材を参考にした仮寸法。planter・console・calendar・pinboard は園芸と生活の痕跡の候補。写真と紙面の柄は幾何形状だけで構成。
