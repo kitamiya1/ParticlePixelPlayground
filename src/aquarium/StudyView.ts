@@ -104,6 +104,12 @@ export function specimen(row:Study,coarse=false) {
     else if(row.motion==='ripple') for(let j=1;j<=21;j++) pose[j].makeTranslation(0,.43*Math.sin(7*t-.73*j),1.47*Math.sin(t*6-j*.45));
     else if(row.motion==='stride') for(const j of [1,2]) pose[j].makeTranslation(1.7*Math.sin(8*t+j*Math.PI),1.55*Math.max(0,Math.cos(8*t+j*Math.PI)),0);
     else if(row.motion==='flap') for(let j=1;j<=11;j++)pose[j].makeRotationX(.27*Math.sin(t*4-.83*j));
+    else if(row.motion==='sway') for(let j=1;j<=7;j++) {
+      const x=6*Math.sin((j-1)*2.4);
+      pose[j].makeRotationZ(.19*Math.sin(t*3.5-.79*j));
+      v.set(x,0,0).applyMatrix4(pose[j]);
+      pose[j].setPosition(x-v.x,-v.y,0);
+    }
   }
   // 開閉のたびに表示の中心や縮尺が動かないよう、半開と両端を先に含める。
   const box=new THREE.Box3();
