@@ -9,6 +9,7 @@ import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { CrabShape } from './crabModel';
 import { shoreStudies } from './StudyShore';
 import { habitatStudies } from './StudyHabitats';
+import { creatures } from './StudyCreatures';
 
 export type World = 'home'|'pc';
 export interface Study {
@@ -23,7 +24,7 @@ export interface Study {
   original?: boolean;
   habitat?: readonly Habitat[];
   morph?: Morph;
-  motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan';
+  motion?: 'tail'|'fin'|'lid'|'float'|'wave'|'paddle'|'fringe'|'scuttle'|'fan'|'curl'|'eel'|'flick'|'ripple'|'stride'|'flap';
   build: () => { tri:TriMesh; shape?:CrabShape };
 }
 
@@ -86,6 +87,7 @@ export const catalog: Study[] = [
   crab('sawagani',SPECIES.sawagani.name,'共通の縮尺の基準。右の鋏が少し大きい。',SPECIES.sawagani.habitat),
   ...crabs.map(row=>crab(...row)),
   ...shoreStudies,
+  ...creatures,
   ...habitatStudies,
   ...newLife.map(([id,label,measure,feature,build,habitat,motion]):Study=>{
     const world=habitat?'home':'pc';
