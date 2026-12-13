@@ -28,7 +28,7 @@
 | 公開情報のみの候補（共通） | 個別ページ・配布目録で確認 | 未確認 | 種別表は公開表示。取得版は未確認 | 未評価 | 未判定 |
 | 同種の候補が未発見 | 未確認 | 未取得 | 未確認 | 未評価 | 保留 |
 | [リアルサワガニ](crab-lab.md#正式採用)・[主水槽のメダカ](fish-swim/report.md#主水槽への正式採用) | 確認済み | 同梱済み | 各原本CC0 | 実機承認済み | 本編に正式採用 |
-| [シオマネキ雄](crab-lab.md#配布モデルの確認) | 確認済み | 同一IDのGLBを解析済み | 公開表示CC0 | 重複範囲のあるメッシュを確認、関節は要再構成 | 転写試作まで |
+| [六種の可動標本](crab-lab.md#六種の可動標本) | 6種確認 | Objaverse GLB 6点（ガザミは雌） | 公開表示CC0、取得版は全件CC BY 4.0 | 甲・鋏・歩脚を比較室で確認。癒着部、接地、成長時の干渉は評価中 | 比較室のみ。正式採用前 |
 | [アカテガニ雄 S1](crab-lab.md) | 公開ビューアで確認 | 未取得（認証が必要、HTTP 401） | 公開表示CC0 | 外観のみ確認 | リアル系の原本候補。手動取得待ち |
 | アカテガニ雌 S3 | 確認済み | Objaverse版を解析済み | 公開表示CC0、取得版CC BY 4.0 | 甲の13断面を計測 | AK-01の形状資料に使用 |
 | [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | クラシック系は目以外ほぼ合格、目は3案を比較中。リアル系は不採用 | 比較室のみ。歩行・把持は未実装 |
@@ -44,12 +44,13 @@
 | サワガニ（参照） | *Geothelphusa dehaani* | [ffish 高密度雄](https://sketchfab.com/3d-models/aaee9bc9d2d94b06aea231c42d8abd16) CC0 | 384,909面・最大8016² | 骨なし・動き0 | 高 | 形の照合用。既に不採用の断面転写を繰り返さない |
 | アカテガニ雄 `redhand` | *Chiromantes haematocheir* | AK-01 第1版 [原写真](https://ffish.asia/f/73086)・[S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 由来、CC BY 4.0 | 精細128,278面・2048²色と法線、軽量27,978面・1024²色 | 65骨・確認動作1（1.8秒） | 中 | [比較室に収録](crab-lab.md)。2026-12-13 クラシック系の[目3案](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&eyes)を精細・軽量で比較。歩行・指の完全閉鎖・把持と陸上の接地は別途接続 |
 | アカテガニ 雄 `redhand` | *Chiromantes haematocheir* | [ffish](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) CC0 | 422,496面・画像2 | 骨未確認・動き0 | 高 | 2026-12-13 [雄S1の原本参照](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&real)。リアル系はこの雄の原形・質感を優先し、取得後に固有の支点と軽量化を検討 |
-| シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | スキン0・動き0 | 高 | 既存の転写試作と照合し、大鋏・小鋏・眼柄を分けて再構成。右の腕振りと左の採餌で支点を分ける |
-| ガザミ 雄 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/dccae23666244795b75254b8152886cd) CC0 | 519,061面・画像3 | 骨未確認・動き0 | 高 | 標本を軽量化。最後の一対を遊泳脚として独立させ、推進・着底・側棘の干渉を合わせる |
-| モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化して関節を設定。掌の毛束を残し、指先の接触と区別する |
-| トラフカラッパ `box` | *Calappa lophos* | [ffish](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) CC0 | 1,278,854面・画像4 | 骨未確認・動き0 | 高 | 甲と鋏が接している箇所を分離し、虎斑と防御姿勢での噛み合わせを保つ |
-| カイカムリ 雄 `sponge` | *Lauridromia dehaani* | [ffish](https://sketchfab.com/3d-models/6d53b6fe69ff4f88afa40658e022e3b2) CC0 | 1,144,002面・画像5 | 骨未確認・動き0 | 高 | 標本から後方二対の支点を復元し、背負う物の支持と歩行を分ける |
-| イソガニ 雌 `shore` | *Hemigrapsus sanguineus* | [ffish](https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26) CC0 | 358,675面・画像2 | 骨未確認・動き0 | 高 | 軽量化と関節設定。脚の縞・掌の斑点を維持して岩場での支持を合わせる。ケフサイソガニは別種 |
+| シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 34,284面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler)。取得GLBはCC BY 4.0。全身を鏡映し右大鋏・左小鋏・両眼柄を分離。招きと採餌の切替、大鋏が顔を横切る位置を確認対象とする |
+| ガザミ 雄 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/dccae23666244795b75254b8152886cd) CC0 | 519,061面・画像3 | 骨未確認・動き0 | 高 | 雄は公式取得HTTP 401、同一IDのObjaverse版なし。比較室は下記の雌を採用 |
+| ガザミ 雌 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/b0a61a9b9e654739acc43a18ac7b9129) CC0 | 1,403,494面・画像3 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 34,761面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer)。取得GLBはCC BY 4.0。側棘込み。最後の一対は接地させず、付け根の往復と先端の返しを分離。側棘と腕の重なりを確認対象とする |
+| モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 34,276面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten)。取得GLBはCC BY 4.0。毛束は掌に残し、指先でつまむ。左右の開きと掌の反転を確認対象とする |
+| トラフカラッパ `box` | *Calappa lophos* | [ffish](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) CC0 | 1,278,854面・画像4 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 37,020面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box)。取得GLBはCC BY 4.0。密着した甲と鋏を分離。防御時に原姿勢へ戻す。腹側の脚の境界と鋏の隙間を確認対象とする |
+| カイカムリ 雄 `sponge` | *Lauridromia dehaani* | [ffish](https://sketchfab.com/3d-models/6d53b6fe69ff4f88afa40658e022e3b2) CC0 | 1,144,002面・画像5 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 33,630面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge)。取得GLBはCC BY 4.0。前二対で歩き、後二対を背面に向ける。支持脚の左右差と前脚の接地を確認対象とする |
+| イソガニ 雌 `shore` | *Hemigrapsus sanguineus* | [ffish](https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26) CC0 | 358,675面・画像2 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 36,713面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore)。取得GLBはCC BY 4.0。標本で欠けた左第2歩脚のみ右側を鏡映して補完。脚の縞と踏ん張り時の支持幅を確認対象とする |
 | キンチャクガニ `boxer` | *Lybia tessellata* | [東京都公園協会の実物資料](https://www.tokyo-park.or.jp/park/hachijo/creature/detail/0869.html)・参照のみ | 同種の許諾済み3D未確認 | 外部骨格・動き未確認 | 高 | [現試作](#標本室の比較対象)を生かす。実写・学術資料から左右の鋏とイソギンチャクを分け、共生相手の保持を表現 |
 
 **アカテガニの版に注意**　ローカルの `codex/crab-reference-akategani`、コミット `458905a` の `docs/aquarium/nachatto/akategani/model/README.md` と同階層の `result/lite.glb` を参照。PR #116で[比較室](crab-lab.md)に同一の精細版・軽量版を収録した。S3の公開表示はCC0だが、同作業で取得したGLBの記載はCC BY 4.0。AK-01は後者に従い、ffish.asia / floraZia.com の[背](https://ffish.asia/f/73086)・[正面](https://ffish.asia/f/73084)・[腹](https://ffish.asia/f/73085)・S3、部分投影・色調整・断面抽出と補間、ライセンスを明記する。雄S1の条件と混同しない。

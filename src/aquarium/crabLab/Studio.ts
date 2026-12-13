@@ -22,12 +22,12 @@ export function displayColor(material:THREE.MeshStandardMaterial){
 }
 
 // 比較用の可変長の骨格の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
-function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture){
+function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograph=false){
   const material=new THREE.MeshStandardMaterial({metalness:.6,roughness:1,side:THREE.DoubleSide});
   displayColor(material);
   const output=material.onBeforeCompile;
   const real=pose.length>CRAB_BONE_COUNT;
-  material.customProgramCacheKey=()=>(atlas?'lab-atlas':'lab-color')+pose.length;
+  material.customProgramCacheKey=()=>(photograph?'specimen':atlas?'lab-atlas':'lab-color')+pose.length;
   material.onBeforeCompile=(shader,renderer)=>{
     output(shader,renderer);
     shader.uniforms.uBones={value:pose};
@@ -49,20 +49,20 @@ function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture){
     shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas; ${real?crabPigment:''}\n`+
       shader.fragmentShader.replace('#include <color_fragment>',`
         vec3 pigment=baseRGB;
-        ${real?'pigment=crabPigment(texture2D(atlas,patchUV).rgb,baseRGB);':atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
+        ${photograph?'pigment=texture2D(atlas,patchUV).rgb;':real?'pigment=crabPigment(texture2D(atlas,patchUV).rgb,baseRGB);':atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
         diffuseColor.rgb=sRGBTransferEOTF(vec4(pigment,1.)).rgb;`);
   };
   return material;
 }
 
-export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},atlas?:THREE.Texture,parts=limbs, floor?:number) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean},atlas?:THREE.Texture,parts=limbs, floor?:number) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};
   crab.heading=0;
   crab.limbGrowth=parts.mul;
   const pose=rig.bones.map(()=>new THREE.Matrix4());
-  const material=comparisonMaterial(pose,atlas);
+  const material=comparisonMaterial(pose,atlas,data.photograph);
   const mesh=new THREE.Mesh(triGeometry(tri),material);
   if(data.uv) mesh.geometry.setAttribute('uv',new THREE.BufferAttribute(data.uv,2));
   mesh.frustumCulled=false;
@@ -70,8 +70,8 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},at
   mesh.position.set(0,floor ?? -shape.bodyHeight,-.04);
   pivot.add(mesh);
   const bytes=tri.pos.byteLength+tri.nrm.byteLength+tri.col.byteLength+tri.misc.byteLength+tri.index.byteLength+tri.bone!.byteLength;
-  return {pivot,pose,rig,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
-    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false){
+  return {pivot,pose,rig,mesh,shape,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
+    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false,drive?:(rig:CrabRig)=>void){
       crab.state=run?'run':walk?'walk':'idle';
       crab.localVX=crab.speed=run?4:walk?.72:0;
       // 比較室では同一の移動速度を与え、模型ごとの歩幅で位相を決める。
@@ -87,6 +87,7 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},at
       }
       crab.digLeft=parts.has('clawL');
       crab.digRight=parts.has('clawR');
+      drive?.(rig);
       rig.update(dt,crab);
       rig.updateDisplay(crab,shape.radius/.267,1,1);
       const mask=parts.lost.reduce((bits,id)=>bits|limbMask(id),0);

@@ -13,7 +13,9 @@
   <section class="top">
     <h1>カニの形をくらべる</h1>
     <nav id="species" aria-label="種類">
-      <button value="sawagani">サワガニ</button><button value="fiddler">シオマネキ</button><button value="akategani">アカテガニ</button>
+      <button value="sawagani">サワガニ</button><button value="akategani">アカテガニ</button><button value="fiddler">シオマネキ</button>
+      <button value="swimmer">ガザミ</button><button value="mitten">モクズガニ</button><button value="box">トラフカラッパ</button>
+      <button value="sponge">カイカムリ</button><button value="shore">イソガニ</button>
     </nav>
   </section>
   <nav id="akaFamily" hidden aria-label="アカテガニの制作系統">
@@ -180,6 +182,9 @@
     } else {
       import('./src/aquarium/crabLab/Akategani.ts');
     }
+  } else if (Array.from(document.querySelectorAll('#species button')).some(b => b.value === params.get('species'))
+    && params.get('species') !== 'sawagani' && !(params.get('species') === 'fiddler' && params.has('legacy'))) {
+    import('./src/aquarium/crabLab/SpecimenLab.ts');
   } else {
     import('./src/aquarium/crabLab/lab.ts');
   }

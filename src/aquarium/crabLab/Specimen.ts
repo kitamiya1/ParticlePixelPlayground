@@ -1,0 +1,60 @@
+import { LinearFilter, Texture, Vector3 } from 'three';
+import type { CrabSurface } from '../AquariumRenderer';
+import { legBone } from '../crabModel';
+
+export const specimens = {
+  fiddler: ['シオマネキ','Tubuca arcuata','雄','290ed6a2d8b74bf491662aad3ecb0465','招きと採餌','標本全体を左右反転。右の大鋏を掲げ、左の小鋏で底をつまみます。長い眼柄も別々に動きます。'],
+  swimmer: ['ガザミ','Portunus trituberculatus','雌','b0a61a9b9e654739acc43a18ac7b9129','遊泳脚でかく','側棘を含む甲幅です。前の3対で接地し、最後の一対は扁平な先端を返して水をかきます。'],
+  mitten: ['モクズガニ','Eriocheir japonica','雌','8f689be8a2734d6c905050c1da06f0a1','毛のある鋏でつまむ','毛に覆われた掌を交互に返します。指先の接触点と毛束の動きを正面から確認できます。'],
+  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','幅広の鋏を折り畳み、顔を覆います。密着していた腕と甲の境界は推定です。'],
+  sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
+  shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。標本で欠けた左第2歩脚は右の同じ脚から補いました。'],
+} as const;
+export type Specimen = keyof typeof specimens;
+
+// 先頭25行列はCrabRigの部位マスク用。甲、左右の歩脚、両腕、眼柄の順。
+export const slot = (i:number) => 26 + i*4;
+export async function loadSpecimen(id:Specimen) {
+  const img=new Image();
+  img.src=new URL(`./specimens/${id}.webp`,import.meta.url).href;
+  const [buffer]=await Promise.all([
+    fetch(new URL(`./specimens/${id}.bin`,import.meta.url)).then(r=>{
+      if(!r.ok)throw Error(String(r.status));
+      return r.arrayBuffer();
+    }),img.decode()
+  ]);
+  const [size,n]=new Uint32Array(buffer,0,2);
+  const [sourceFaces,data]:[number,number[][][]]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,8,size)));
+  const chains=data.map(row=>row.map(v=>new Vector3().fromArray(v)));
+  const start=8+size, faces=new Uint16Array(buffer,start+n*12);
+  const coord=new Int16Array(buffer,start,n*6),normal=new Int8Array(buffer,start,n*12),skin=new Uint8Array(buffer,start,n*12);
+  const count=slot(chains.length), triCount=faces.length/4, vertexCount=triCount*3;
+  const pos=new Float32Array(vertexCount*3),nrm=new Float32Array(pos.length),uv=new Float32Array(vertexCount*2);
+  const joints=new Uint8Array(vertexCount*4),weights=new Float32Array(joints.length),bone=new Uint8Array(vertexCount);
+  const index=new Uint32Array(vertexCount);
+  for(let f=0;f<triCount;f++){
+    // 二つの直角三角形を16px角の対角線で分ける。外周には写真の余白を残す。
+    const tile=faces[4*f+3];
+    for(let j=0;j<3;j++){
+      const v=3*f+j, k=faces[4*f+j];
+      index[v]=v;
+      for(let c=0;c<3;c++){
+        pos[3*v+c]=coord[6*k+c]/16000;
+        nrm[3*v+c]=normal[12*k+6+c]/127;
+      }
+      const x=j===1?12.5:1.5,y=j===2?12.5:1.5;
+      uv[2*v]=(((tile>>1)%128)*16+(tile&1?16-x:x))/2048;
+      uv[2*v+1]=((tile>>8)*16+(tile&1?16-y:y))/2048;
+      const a=skin[12*k+9],w=skin[12*k+11]/255;
+      const part=Math.floor((a-26)/4);
+      bone[v]=part<0||part>=10?0:part<8?legBone(part<4?-1:1,part%4,false):part===8?4:1;
+      joints[4*v]=a;joints[4*v+1]=skin[12*k+10];
+      weights[4*v]=1-w;weights[4*v+1]=w;
+    }
+  }
+  const texture=new Texture(img);
+  texture.flipY=false;texture.generateMipmaps=false;texture.minFilter=LinearFilter;texture.needsUpdate=true;
+  const tri:CrabSurface={pos,nrm,bone,index,vertexCount,triCount,col:new Uint8Array(pos.length),
+    misc:new Uint8Array(vertexCount*2),skin:{joints,weights,uv,count,texture}};
+  return {tri,uv,texture,chains,sourceFaces,photograph:true};
+}
