@@ -6,7 +6,6 @@ import type { CrabDimensions } from './AquaCrabBody';
 import { housePoint } from './aquaConst';
 import { planPoint } from './ApartmentPlan';
 import { itemParts } from './StudyObjects';
-import { registerHousehold } from './HouseholdTrial';
 import { studyCrab } from './StudyCrabs';
 import { studyById } from './StudyCatalog';
 import type { AquariumWorld } from './AquariumWorld';
@@ -27,7 +26,7 @@ function registerDesk() {
     const bound=(side:'min'|'max')=>origin.map((v,i)=>v+mm*Math[side](...parts.map(p=>p.box[side][i]))) as V3;
     const box={min:bound('min'),max:bound('max')};
     defineFieldProp({
-      id:'prop:trial-'+id,label:row.label,cat:'置き物',parent:'home:desk',
+      id:'prop:trial-'+id,label:row.label,ops:{create:true,dup:true,del:true,rot:[true,true,true],scale:[true,true,true]},cat:'置き物',parent:'home:desk',
       note:'机の配置比較用。位置と接触を確認するため、プレイ中は固定。',
       attrs:[{key:'color',label:'色',kind:'color',def:color}],
       shape: a=>({box,color:a('color') as number,solid:true,sd:(x,y,z)=>{
@@ -42,7 +41,6 @@ function registerDesk() {
 
 export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
-  if(FIELD_TRIAL==='household') registerHousehold();
   const shoal=FIELD_TRIAL==='shoal';
   const id=shoal ? ({fresh:'sawagani',brackish:'fiddler',marine:'swimmer'} as const)[SCHOOL_WATER]
     : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
@@ -67,10 +65,7 @@ export function prepareTrial() {
         // 操作比較の開始位置だけを切り替える。以後は同じ物理で自力移動。
         const start=new URLSearchParams(location.search).get('start');
         if(start==='floor')return [-19.85,-11.98,-11];
-        if(start!=='hose')return [-13.5,world.contactSurfaceBelow(-13.5,5,-7.75)+.45,-7.75];
-        // 主槽側の吸い口。傾斜面なので球の中心に余裕を残す。
-        const x = -8.2, z = -4.35;
-        return [x, world.contactSurfaceBelow(x, 6, z) + .2, z];
+        return [-13.5,world.contactSurfaceBelow(-13.5,5,-7.75)+.45,-7.75];
       }
       if(FIELD_TRIAL==='desk'){
         const desk=world.stand.apartment.shapes.find(s=>s.fid==='home:desk');

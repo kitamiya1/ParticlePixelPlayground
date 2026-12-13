@@ -1,3 +1,4 @@
+import { Assembly } from './StudyHousehold';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { flatBox } from './AquariumStandBuild';
 import { apartmentPlan, PAINT } from './ApartmentPlan';
@@ -26,9 +27,14 @@ export function furnishing(f: typeof furnishings[number]) {
 
 // 生活用品は mm。平板は既存の箱、円筒や丸みは SDF。携帯の上半分は蝶番の原点を共有する。
 export function phone() {
-  const mb=new MeshBuilder();
-  const plate = (x:number,y:number,z:number,w:number,h:number,d:number,c:number) =>
-    flatBox(mb,{min:[x-w/2,y,z-d/2],max:[x+w/2,y+h,z+d/2]},()=>rgb(c),1);
+  const b=new Assembly();
+  phoneAssembly(b);
+  return b.finish();
+}
+
+export function phoneAssembly(b:Assembly) {
+  let moving=false;
+  const plate=(x:number,y:number,z:number,w:number,h:number,d:number,c:number)=>b.plate(x,y,z,w,h,d,c,moving);
   plate(0,-8,55,51,7,111,0x532936);
   plate(0,-2,55,49,2,107,0x9c3f54);
   for(let j=0;j<4;j++) for(let i=-1;i<=1;i++) plate(i*15,0,52+j*14,13,1.5,11,0xead9c2);
@@ -39,15 +45,13 @@ export function phone() {
   plate(0,0,25,15,2,16,0x543445);
   plate(0,2,25,8,1,8,0xffe4a6);
   plate(0,-3,1,51,6,6,0xe8b374);
-  const hinge=mb.vertexCount;
+  moving=true;
   plate(0,-6,-54,51,6,108,0xa8415a);
   plate(0,0,-54,49,.8,105,0x382c3d);
   plate(0,.8,-54,44,.6,81,0x3f8591);
   plate(0,.8,-100,16,.6,2,0x9a999b);
   for(let j=0;j<4;j++) plate(-18+j*2.5,1.4,-91,1.7,.3,1+j,0xffffce);
-  const m=mb.finish(true);
-  m.bone!.fill(1,hinge);
-  return m;
+
 }
 
 export type ObjectKind = 'heater'|'glue'|'bucket'|'thread'|'pot'|'capsule'|'ruler'|'tower'|'mouse'|'speaker'|'book'|'food'|'ruin';

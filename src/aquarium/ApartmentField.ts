@@ -1,4 +1,4 @@
-import { applyLayoutTo, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
+import { applyLayoutTo, customClimb, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
 import { apartmentPlan, apartmentRoomLocator, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
 import { apartmentLightingFixtures } from './ApartmentLightingPlan';
 import { HOUSE_TO_MAIN, HOUSE_FROM_MAIN, housePoint, sdBox } from './aquaConst';
@@ -108,6 +108,7 @@ export class ApartmentField {
   readonly shapes: Shape[];
   private readonly locateRoom: ReturnType<typeof apartmentRoomLocator>;
   private readonly root: Branch<Shape>;
+  private readonly floors: Shape[];
   private readonly climbRoot: Branch<Shape>;
   private readonly lightObstacles: Branch<{ box: Box }>;
   constructor(layout?: FieldLayout) {
@@ -126,7 +127,7 @@ export class ApartmentField {
       box: xfBox(s.box, HOUSE_TO_MAIN), pivot: housePoint(boxCenter(s.box)),
       sd: (x, y, z) => s.sd(...mapPoint(HOUSE_FROM_MAIN, x, y, z)),
       parent: s.parent,
-      ops: { rot: [false, true, false], scale: s.lighting ? [false, false, false] : [true, true, true], dup: !s.lighting, del: true },
+      ops: { rot: [false, true, false], create: !s.lighting, scale: s.lighting ? [false, false, false] : [true, true, true], dup: !s.lighting, del: true },
     }), (s, xf) => {
       const pivot = boxCenter(s.box), actualPivot = housePoint(pivot);
       const matrix = compose(xfMatrix(xf, actualPivot), HOUSE_TO_MAIN);
@@ -138,7 +139,8 @@ export class ApartmentField {
       return { ...s, matrix, box: xfBox(s.box, matrix), sd: (x: number, y: number, z: number) => sd(...mapPoint(inverse, x, y, z)) };
     }, layout);
     this.root = tree([...this.shapes]);
-    this.climbRoot = tree(this.shapes.filter(s => s.climb));
+    this.floors = this.shapes.filter(s => s.id.endsWith("Floor"));
+    this.climbRoot = tree(this.shapes.filter(s => s.climb && !customClimb(s.fid)));
     this.lightObstacles = tree(this.shapes.flatMap(s => s.pieces
       .filter(p => !p.rise && p.color !== PAINT.glass)
       .map(p => ({ box: xfBox(p.box, s.matrix) }))));
@@ -149,6 +151,17 @@ export class ApartmentField {
 
   roomAt(x: number, y: number, z: number) {
     return this.locateRoom(...mapPoint(HOUSE_FROM_MAIN, x, y, z));
+  }
+
+  /** 玄関・ベランダの段差や移動した床板も反映。床の下へ抜けないよう下方へ延長。 */
+  cameraFloor(x: number, y: number, z: number) {
+    let d = y - HOME_BOUNDS.minY;
+    for (const floor of this.floors) {
+      const top = floor.box.max[1];
+      if (y-top >= d || bound(floor.box,x,top,z) > .5) continue;
+      d = Math.min(d, Math.max(y-top, floor.sd(x,(top+floor.box.min[1])/2,z)));
+    }
+    return d;
   }
 
   climbDistance(x: number, y: number, z: number) {

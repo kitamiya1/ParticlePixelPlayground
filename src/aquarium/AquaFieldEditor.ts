@@ -16,7 +16,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  baseLayout, boxCenter, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
@@ -24,7 +24,7 @@ import { GROWTH_TUNE, MOLT_AT } from './AquaGrowth';
 import { CABINET, RACK, type Box } from './AquariumStand';
 import type { DevParams } from '../dev/DevParams';
 import { SPIRE_TOP, TANK, type AquariumWorld } from './AquariumWorld';
-import type { AquariumRenderer } from './AquariumRenderer';
+import { triGeometry, type AquariumRenderer } from './AquariumRenderer';
 
 type B3 = [boolean, boolean, boolean];
 const NO3: B3 = [false, false, false];
@@ -192,6 +192,8 @@ export class FieldEditor {
   private readonly tc: TransformControls;
   private readonly handle = new THREE.Object3D();
   private readonly grid = new THREE.GridHelper(80, 80, 0x7fd8c8, 0x3a6a64);
+  private readonly climbWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry()),
+    new THREE.LineBasicMaterial({ color: 0x28ffbf, depthTest:false, transparent:true, opacity:.95 }));
   private readonly selBox = new THREE.Box3Helper(new THREE.Box3(), 0xffd040);
   private collWire: THREE.LineSegments | null = null;
   private collOn = true;
@@ -214,9 +216,11 @@ export class FieldEditor {
     const helper = this.tc.getHelper();
     helper.visible = false;
     this.handle.visible = false;
-    C.view.overlay.add(helper, this.handle, this.grid, this.selBox, this.pipeView);
+    this.climbWire.matrixAutoUpdate = false;
+    this.climbWire.renderOrder = 10;
+    C.view.overlay.add(this.climbWire, helper, this.handle, this.grid, this.selBox, this.pipeView);
     this.grid.visible = false;
-    this.selBox.visible = false;
+    this.climbWire.visible = this.selBox.visible = false;
     (this.grid.material as THREE.Material).depthTest = false;
     (this.selBox.material as THREE.Material).depthTest = false;
     this.tc.addEventListener('mouseDown', () => this.pushUndo());
@@ -317,7 +321,7 @@ export class FieldEditor {
 
   private deleted(o: FObj): boolean {
     if (this.isClone(o.id)) return !this.draft.clones.some((c) => c.id === o.id);
-    return !!this.draft.objects[o.id]?.deleted;
+    return !!o.e.catalogOnly || !!this.draft.objects[o.id]?.deleted;
   }
 
   private setXf(o: FObj, x: FieldXf) {
@@ -448,12 +452,21 @@ export class FieldEditor {
       m.frustumCulled = false;
       out.push(m);
     }
+    // 未配置の原型には描画範囲がない。追加時だけ同じ部品からプレビューを生成する。
+    const preview = FIELD_REG.get(rangeId)?.preview;
+    if (!out.length && preview && !wire) {
+      const mesh = new THREE.Mesh(triGeometry(preview()), this.C.view.fieldMeshes.stand.material);
+      mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false;
+      out.push(mesh);
+    }
     return out;
   }
 
   private ghostMatrix(o: FObj): THREE.Matrix4 {
     const d = m4(xfMatrix(this.dxf(o), o.pivot));
-    return o.applied ? d.multiply(m4(xfInverse(o.applied, o.pivot))) : d;
+    const applied = o.rangeId !== o.id ? this.byId.get(o.rangeId)?.applied : o.applied;
+    return applied && FIELD_RANGES.has(o.rangeId) ? d.multiply(m4(xfInverse(applied, o.pivot))) : d;
   }
 
   private moved(o: FObj): boolean {
@@ -501,7 +514,10 @@ export class FieldEditor {
     this.applyLive();
     this.buildList();
     // 一覧から消えた物の影を片付ける
-    for (const [id, g] of this.ghosts) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
+    for (const [id, g] of this.ghosts) if (!this.byId.has(id)) {
+      for (const m of g) { m.removeFromParent(); m.geometry.dispose(); }
+      this.ghosts.delete(id);
+    }
     for (const [id, g] of this.wires) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
     for (const o of this.objs) this.sync(o);
     if (this.sel) this.sel = this.byId.get(this.sel.id) ?? null;
@@ -537,7 +553,7 @@ export class FieldEditor {
     if (!o || !this.active || this.deleted(o)) {
       tc.detach();
       helper.visible = false;
-      this.selBox.visible = false;
+      this.climbWire.visible = this.selBox.visible = false;
       return;
     }
     const h = this.handle;
@@ -582,6 +598,18 @@ export class FieldEditor {
     this.selBox.box.min.set(b.min[0], b.min[1], b.min[2]);
     this.selBox.box.max.set(b.max[0], b.max[1], b.max[2]);
     this.selBox.visible = this.active;
+    const mode = attrOf<number>(o.id,'climbMode',0,this.draft);
+    this.climbWire.visible = this.active && (mode === 1 || mode === 0 && attrOf(o.id,'ceilingWalk',false,this.draft));
+    if (this.climbWire.visible) {
+      const live = this.ad(o) === 'live' && !o.e.surfaceXf;
+      const range = climbBox(o.id,live ? b : o.baseBox,this.draft);
+      const centre = boxCenter(range);
+      const size = range.max.map((v,i) => v-range.min[i]) as V3;
+      const m = this.climbWire.matrix.identity();
+      if (!live) m.copy(m4(xfMatrix(o.e.surfaceXf?.() ?? this.dxf(o),o.pivot)));
+      m.multiply(new THREE.Matrix4().makeTranslation(...centre)).scale(new THREE.Vector3(...size));
+      this.climbWire.matrixWorldNeedsUpdate = true;
+    }
     if (this.grid.visible) this.grid.position.y = Math.max(-20, b.min[1]);
   }
 
@@ -1042,7 +1070,7 @@ export class FieldEditor {
       this.tc.enabled = false;
       this.tc.detach();
       this.tc.getHelper().visible = false;
-      this.selBox.visible = false;
+      this.climbWire.visible = this.selBox.visible = false;
       this.grid.visible = false;
       this.showAllBoxes(false);
       // 下書きの影・隠した範囲は確認中だけ（終わると組み立て済みのフィールドに戻す）
@@ -1158,6 +1186,10 @@ export class FieldEditor {
     const base = srcObj ? srcObj.pivot : o.pivot;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const t: V3 = [r3(o.pivot[0] + x.t[0] - base[0] + shift), r3(o.pivot[1] + x.t[1] - base[1]), r3(o.pivot[2] + x.t[2] - base[2])];
+    if (create && o.e.preview) {
+      const centre = boxCenter(o.baseBox);
+      this.cam.target.toArray().forEach((v,i) => t[i] = r3(v-centre[i]));
+    }
     const attrs = this.draftEntry(o.id)?.a;
     this.change(() => this.draft.clones.push({ id, src, t, a: !create && attrs ? { ...attrs } : undefined, r: create || isIdent({ ...x, t: [0, 0, 0], s: [1, 1, 1] }) ? undefined : x.r, s: create || x.s.every((v) => v === 1) ? undefined : x.s }));
     const c = this.byId.get(id);
@@ -1166,7 +1198,7 @@ export class FieldEditor {
 
   private remove() {
     const o = this.sel;
-    if (!o || !o.e.ops.del) return this.C.toast('この物は削除できません（登録の ops.del。配管は点を減らせます）');
+    if (!o || !o.e.ops.del || (o.e.catalogOnly && !this.isClone(o.id))) return this.C.toast('この物は削除できません（登録の ops.del。配管は点を減らせます）');
     this.change(() => {
       if (this.isClone(o.id)) this.draft.clones = this.draft.clones.filter((c) => c.id !== o.id);
       else this.draft.objects[o.id] = { ...this.draft.objects[o.id], deleted: true };
@@ -1237,7 +1269,7 @@ export class FieldEditor {
         if (d) L.push(`実寸（当たり判定）：幅 ${d.w.toFixed(2)} × 高さ ${d.h.toFixed(2)} × 奥行 ${d.d.toFixed(2)}・上端 y ${d.top.toFixed(2)}（水面 ${d.top >= TANK.waterY ? '+' : ''}${(d.top - TANK.waterY).toFixed(2)}・縁 ${(d.top - TANK.topY).toFixed(2)}）・下端 y ${d.bottom.toFixed(2)}`);
         else L.push(`外接箱：${(b.max[0] - b.min[0]).toFixed(2)} × ${(b.max[1] - b.min[1]).toFixed(2)} × ${(b.max[2] - b.min[2]).toFixed(2)}・上端 y ${b.max[1].toFixed(2)}`);
       }
-      const st = this.ad(o) !== 'static' ? '' : this.deleted(o) ? '削除（未反映）' : o.rangeId !== o.id ? '複製（未反映）' : this.moved(o) ? '変更（未反映）' : '';
+      const st = this.ad(o) !== 'static' ? '' : o.e.catalogOnly && !this.isClone(o.id) ? '未配置' : this.deleted(o) ? '削除（未反映）' : o.rangeId !== o.id ? '複製（未反映）' : this.moved(o) ? '変更（未反映）' : '';
       if (st) L.push(`状態：${st}`);
     } else L.push('物を選んでいません（画面をクリック / たたく、または下の一覧から）');
     const M = this.measure;
@@ -1292,8 +1324,8 @@ export class FieldEditor {
         const A = this.ad(o), del = this.deleted(o);
         h += `<div class="fe-sel"><b>${esc(o.label)}</b> <span class="db-note">${esc(o.cat)}・${esc(o.e.kind)}</span><div class="db-bar">`;
         if (o.e.ops.create) h += b('create', '新規配置');
-        if (o.e.ops.dup) h += b('dup', '複製（Ctrl+D）');
-        if (o.e.ops.del) h += b('del', '削除（Del）');
+        if (o.e.ops.dup && !del) h += b('dup', '複製（Ctrl+D）');
+        if (o.e.ops.del && !del) h += b('del', '削除（Del）');
         if (this.hasRange(o)) h += `${b('hide', this.viewHidden.has(o.id) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
         if (o.e.parent && this.byId.has(o.e.parent)) h += b(`sel:${o.e.parent}`, `親を選ぶ（${esc(this.byId.get(o.e.parent)!.label)}）`);
         h += `${b('reset', 'この物を標準へ')}${b('desel', '選択をやめる（Esc）')}</div>`;
@@ -1310,8 +1342,10 @@ export class FieldEditor {
           if (!o.move.some(Boolean)) h += `<p class="db-note">この物は単独では動かせません（親と一緒に動く）。</p>`;
           if (A === 'live') h += `<p class="db-note">すぐ反映されます（live）。</p>`;
           const ads = this.attrDefs(o);
+          if (ads.some(d=>d.key==='climbMode')) h += '<p class="db-note">「範囲内で許可」で緑の枠内の表面を登れます。始点と終点は各軸の 0〜1。垂直は90°、それを超える面には天井歩行も必要です。</p>';
           if (ads.length) h += `<div class="fe-attrs"><b>固有の属性</b>${ads.map((d) => this.attrRow(o, d)).join('')}</div>`;
-        } else h += `<p class="db-note">削除してあります（「この物を標準へ」で戻す）。</p>`;
+        } else if (o.e.catalogOnly) h += '<p class="db-note">未配置。「新規配置」で視点の中心に追加できます。</p>';
+        else h += `<p class="db-note">削除してあります（「この物を標準へ」で戻す）。</p>`;
         h += `</div>`;
       }
       h += `<pre class="db-growth fe-info"></pre>`;
@@ -1384,7 +1418,7 @@ export class FieldEditor {
       const a = groups.get(cat)!;
       h += `<div class="fe-cat"><b>${esc(cat)}</b>（${a.length}）<div class="db-bar">${a.map((o) => {
         const ed = this.draftEntry(o.id);
-        const mark = this.deleted(o) ? '✕' : o.rangeId !== o.id ? '＋' : this.moved(o) || (this.ad(o) !== 'static' && ed && (!isIdent(xfOf(ed)) || ed.a)) ? '＊' : '';
+        const mark = o.e.catalogOnly && !this.isClone(o.id) ? '＋' : this.deleted(o) ? '✕' : o.rangeId !== o.id ? '＋' : this.moved(o) || (this.ad(o) !== 'static' && ed && (!isIdent(xfOf(ed)) || ed.a)) ? '＊' : '';
         return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
       }).join('')}</div></div>`;
     }

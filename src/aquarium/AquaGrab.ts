@@ -17,6 +17,7 @@
 //   発散しやすいので、目標の角速度へ寄せるだけにする）。
 // - 見た目の接触：鋏は物のつかみ点へ伸ばす（CrabRig.grip.target）。物はばねで遅れても、鋏はいつも物の表面を挟んで見える。
 
+import { customClimb } from './AquaField';
 import { clamp, lerp, smoothstep } from '../core/math';
 import { ROOM } from './AquariumStand';
 import { TANK, type AquariumWorld, type FieldBodyPhysics, type SurfaceMaterial } from './AquariumWorld';
@@ -746,9 +747,10 @@ export class PropSystem {
     return qinv(pr.q, xyz[0] - pr.p[0], xyz[1] - pr.p[1], xyz[2] - pr.p[2], out);
   }
 
-  fieldDist(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld = false): number {
+  fieldDist(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld = false, climbing = false): number {
     let d = Infinity;
-    for (const pr of this.fieldBodies.values()) {
+    for (const [id,pr] of this.fieldBodies) {
+      if (climbing && customClimb(id)) continue;
       if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held) || (material && pr.field!.material !== material)) continue;
       const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
       const bound = Math.hypot(dx, dy, dz) - pr.rb;
@@ -2182,14 +2184,16 @@ export class FixedGrip implements GrabCreature {
 
   nearest(from: readonly number[], propOnly = false): { p: V3; d: number } | null {
     const w = this.world;
-    const d = w.climbSolid(from[0], from[1], from[2]);
+    const [x,y,z] = from;
+    // 把持は登攀可否から独立。指先から最も近い固体の投影点が実際の棚・取っ手に載るかを調べる。
+    const d = w.contactSolid(x,y,z);
     if (d > FIXED_REACH || d < -0.05) return null;
-    const n = w.climbNormal(from[0], from[1], from[2]);
-    const p: V3 = [from[0] - n[0] * d, from[1] - n[1] * d, from[2] - n[2] * d];
-    // 選択用の外接箱や近くのガラスをつかまず、実際に触れた固定面だけを使う。
+    const n = w.contactNormal(x,y,z);
+    const p: V3 = [x-n[0]*d,y-n[1]*d,z-n[2]*d];
+    if (Math.abs(w.contactSolid(...p)) > .035) return null;
     const support = w.stand.props.find(q => q.gripName && q.solid && Math.abs(q.sd(...p)) < .018);
     if (propOnly && !support) return null;
-    const name = support?.gripName ?? FIXED_NAME[w.surfaceMaterial(p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02)];
+    const name = support?.gripName ?? FIXED_NAME[w.surfaceMaterial(p[0]+n[0]*.02,p[1]+n[1]*.02,p[2]+n[2]*.02)];
     if (!name) return null;
     if (!this.held) this.name = name;
     return { p, d: Math.max(0, d) };

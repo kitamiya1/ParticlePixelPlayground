@@ -100,8 +100,7 @@ export type TunnelCam = 'orbit' | 'shoulder' | 'near';
  *   カメラの位置の動きの上限（smoothPose）を掘った穴のそば以外でも使う（急に飛ばない）
  * - close：肩越し・一人称（いつでも切り替えられる。blendTunnel の 'close'。頭の後ろの低い所から前を少し見下ろす：ハサミと
  *   挟んでいる物が視界の下に入る）。天井・壁では体の上（面の外向き）に置き、カメラは傾けない。戻すとなめらかに三人称へ
- * - free：自由追従。地形でカメラの移動を制限しない（地面の下・岩や流木の中にも入れる）。カメラとカニの間にある物（砂・岩・流木・
- *   水草）だけを円すいで抜き、地形の中から見た裏面は断面の色で塗る（AquariumRenderer の uCap）
+ * - free：家具・岩などを通過し、間の物を切り抜く。床・底床で止まる分は見上げに回す。
  */
 export type CamStyle = 'classic' | 'tps' | 'close' | 'free';
 /** 改良型三人称の腕の最短（カニの体の中心から）と、空きを探すときに見る角度を上げる最大 */
@@ -304,6 +303,11 @@ export class AquaCamera {
 
   /** カニの背中側（体の後ろ）から見る向きにする */
   placeBehind(c: CrabController) {
+    // 初期化・ワープ直後は遠い旧視点から区画間の補間を始めない。
+    this.region = c.region;
+    this.smoothPrev = null;
+    this.blendT = 0;
+    this.freeFloor = -2;
     this.adventure.yaw = c.heading + Math.PI + 0.45;
     this.target.x = c.x;
     this.target.y = c.y + 0.3;
@@ -512,6 +516,7 @@ export class AquaCamera {
       this.blendT = 0;
       this.prevPassed = [];
       this.traverse = null;
+      this.clearTerrain(c);
       return;
     }
     this.crabHidden = false;
@@ -521,6 +526,7 @@ export class AquaCamera {
       this.observePose(o, c);
       this.blendT = 0;
       this.sanitize(c);
+      this.clearTerrain(c);
       return;
     }
 
@@ -598,6 +604,8 @@ export class AquaCamera {
       this.fpLook.yaw = this.fpLook.pitch = 0;
     }
     this.sanitize(c);
+    this.clearTerrain(c);
+    if (this.smoothPrev) this.smoothPrev.pos = [...this.pose.pos];
   }
 
   /**
@@ -1068,11 +1076,53 @@ export class AquaCamera {
     return [px, py, pz];
   }
 
-  /**
-   * 自由追従（free）：注視点から見る向きへ zoom だけ離れた所に置く（地形・岩・流木では止めない。部屋の範囲だけ守る）。
-   * 床・天井で仰角を変えない。カメラとカニの間を円すい（カニの位置で半径 0.62）でいつも抜く：砂・岩・流木・水草のうち
-   * カメラとカニの間にある部分だけが消える。地形の中から見た裏面は描画側が断面の色で塗る（AquariumRenderer の uCap）
-   */
+  private freeFloor = -2;
+  private terrainGap(c:CrabController, p:V3) {
+    const w = this.world;
+    let d = w.cameraTerrain(...p);
+    // 同じ槽の底を一フレームで突き抜けた場合も、下の部屋へ飛ばさない。
+    if (c.region === 'tank' && w.insideTank(p[0],p[2]) && w.insideTank(c.x,c.z))
+      d = Math.min(d,p[1]-w.bounds.floorY);
+    const tank = w.tanks?.at(c.x,c.y+c.radius,c.z);
+    if (tank) {
+      const [x,y,z] = tank.toLocal(...p);
+      if (tank.world.insideTank(x,z)) d = Math.min(d,y);
+    }
+    return d;
+  }
+
+  private margin(c:CrabController) { return Math.max(.035,c.radius*.36); }
+
+  /** 肩越し・一人称・区画間の補間の後にも確認。穴では天井を越さず、体側の空間へ戻す。 */
+  private clearTerrain(c:CrabController) {
+    const pos = this.pose.pos, margin = this.margin(c);
+    if (this.terrainGap(c,pos) >= margin) return;
+    const centre: V3 = [c.x,c.y+c.radius,c.z];
+    let safe = centre, blocked = pos;
+    // 短い補正から探し、凸でない掘削面でも検査済みの点だけを採用する。
+    for (let i=1;i<=24;i++) {
+      const p = pos.map((v,k) => lerp(v,centre[k],i/24)) as V3;
+      if (this.terrainGap(c,p) >= margin) { safe = p; break; }
+      blocked = p;
+    }
+    if (this.terrainGap(c,safe) < margin) {
+      // 沈み込み・極小個体で体中心にも余白がない場合。
+      safe = [...centre];
+      for (let i=0;i<64;i++) {
+        const gap = this.terrainGap(c,safe);
+        if (gap>=margin) break;
+        safe[1] += Math.max(.02,margin-gap);
+      }
+      blocked = pos;
+    }
+    for (let i=0;i<9;i++) {
+      const p = safe.map((v,k) => (v+blocked[k])*.5) as V3;
+      if (this.terrainGap(c,p) >= margin) safe = p;
+      else blocked = p;
+    }
+    this.pose.pos = safe;
+  }
+
   private freePose(c: CrabController, dt: number, T: V3, Z: number, yaw: number, pitch: number): V3 {
     const w = this.world;
     this.floorPitch = -2;
@@ -1085,7 +1135,32 @@ export class AquaCamera {
     this.occluded = false;
     this.closeFov += (0 - this.closeFov) * (1 - Math.exp(-dt * 4));
     this.dist += (Z - this.dist) * (1 - Math.exp(-dt * 6));
-    const d = direction({ yaw, pitch });
+    // 家具は切り抜いたまま。床で止まった後の入力は見上げに回し、腕の長さを保つ。
+    const gap = (a:number) => {
+      const d = direction({yaw,pitch:a});
+      return this.terrainGap(c,[T[0]+d[0]*this.dist,T[1]+d[1]*this.dist,T[2]+d[2]*this.dist]);
+    };
+    let angle = pitch;
+    const margin = this.margin(c)+.012;
+    if (gap(pitch)<margin) {
+      let lo = pitch;
+      for (let hi=pitch+.08;hi<1.56;hi+=.08) {
+        if (gap(hi)<margin) { lo=hi; continue; }
+        for (let i=0;i<9;i++) {
+          const mid=(lo+hi)*.5;
+          if (gap(mid)<margin) lo=mid;
+          else hi=mid;
+        }
+        angle=hi;
+        break;
+      }
+    }
+    // 障害が低くなった時だけゆっくり戻す。通常の回転入力は遅らせない。
+    this.freeFloor = Math.max(angle, this.freeFloor+(angle-this.freeFloor)*(1-Math.exp(-dt*12)));
+    if (this.freeFloor>angle && gap(this.freeFloor)>=margin) angle=this.freeFloor;
+    this.lookUp = angle-pitch;
+    if (this.lookUp < .0001) this.freeFloor = -2;
+    const d = direction({ yaw, pitch:angle });
     let px = T[0] + d[0] * this.dist, py = T[1] + d[1] * this.dist, pz = T[2] + d[2] * this.dist;
     px = clamp(px, ROOM.minX + 0.5, ROOM.maxX - 0.5);
     pz = clamp(pz, ROOM.minZ + 0.5, ROOM.maxZ - 0.5);

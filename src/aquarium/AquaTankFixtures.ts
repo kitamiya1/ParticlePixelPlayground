@@ -196,8 +196,9 @@ export class TankFixtures {
         registerField({ id, src: id === spec.id ? undefined : spec.id,
           label: part.label, kind: 'equip', cat: '設備', parent: 'tank:home', localToParent: true, adapter: 'live', box: spec.box, pivot: spec.pivot,
           liveBox: () => current()?.box ?? spec.box,
+          surfaceXf: () => current()?.xf ?? part.xf,
           sd: (x,y,z) => current()?.sd(x,y,z) ?? sdBox(x,y,z,spec.box),
-          ops: { rot: ALL, scale: ALL, dup: true, del: true },
+          ops: { create: true, rot: ALL, scale: ALL, dup: true, del: true },
           attrs: spec.panel ? lightAttrs.map(a => ({ ...a, apply: 'live' })) : undefined,
           note: spec.panel ? '支持脚は別の設備です。電源タップの照明口が入っていると、点灯した器具に電源が入ります。' : undefined,
         });
