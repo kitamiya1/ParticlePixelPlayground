@@ -101,6 +101,11 @@ export function gripFriction(s: number): number {
   return 0.12 + 1.1 * Math.pow(clamp(s, 0, 1), 1.4);
 }
 
+/** 小石・石（挟む候補で後回しにする。景色の物・動かした物とも。大きな石 = 重さ 1.5 以上は除く。AquaDecor の名前と同じ境目） */
+export function isGravel(pr: Prop): boolean {
+  return pr.kind === 'pebble' && pr.baseMass < 1.5;
+}
+
 /** 刻み（秒） */
 const SUB = 1 / 120;
 /** つかみ点 ↔ 鋏の構えのばね（強さ・減衰の割合）と、握る力の上限（ばねの力の頭打ち） */
@@ -131,7 +136,7 @@ const SKIN = 0.002;
  * - grabReach：通常のモードで挟める距離（構えた鋏の先から物の表面まで）・focusReach：集中モード（鋏の口から）
  * - grip：把持力（摩擦で支えられる力の倍率）・arm：腕の筋力（ばねの力の上限の倍率）・slipT / slipStretch：滑り落ちるまでの時間・伸び
  * - creatureBonus：巣穴の触角を物より遠くから挟める分・preyReach：エビ・小魚・ゴカイを遠くから挟める分（届く腕の長さは越えない）
- * - preyPriority：生き物を選ぶときに点数から引く分・pebblePenalty：景色の小石に足す分（生き物の隣の小石を選びにくく）
+ * - preyPriority：生き物を選ぶときに点数から引く分・pebblePenalty：小石に足す分（下の「挟む候補の選び方」）
  * - assistR：通常のモードで閉じたまま近くの物へ腕を向ける範囲
  */
 /**
@@ -164,9 +169,29 @@ export const CLAW_TUNE = {
   creatureBonus: 0.07,
   preyReach: 0.04,
   preyPriority: 0.03,
-  pebblePenalty: 0.04,
+  pebblePenalty: 0.08,
   assistR: 0.8,
+  aimSide: 1,
+  aimWidth: 0.04,
+  mouthR: 0.05,
+  mouthBonus: 0.06,
+  pebbleNear: 0.15,
+  touchPebbleAim: 0.5,
+  snap: 1,
 };
+/**
+ * 挟む候補の選び方（2026-12-14。docs/aquarium/claw-target/report.md）。左右の鋏で同じ GrabSystem.pick を通る：
+ * - aimSide：鋏の向きの線（付け根 → 構えた鋏の先を水平にした線）から横へ外れた距離 1 m あたりに足す点数（方向の優先度。
+ *   構えた鋏の先は砂の 26 cm ほど上にあり、床の物どうしは鋏の先からの距離がほとんど変わらないので、向きで分ける）
+ * - aimWidth：向きの線からのずれがこれ以内なら「鋏の先で直接狙っている」（0 = 向きでは狙いとみなさない）
+ * - mouthR / mouthBonus：いま描いている鋏の先（指の間の口）からこの距離以内の物は「開口部にある」とみなし、点数から引く
+ * - pebblePenalty：小石・石（景色・動かした物とも。大きな石は除く）の点数に足す分。直接狙っている・開口部にある度合いの分だけ
+ *   減る（明確に狙った小石は従来どおり挟める）
+ * - pebbleNear：狙いの補助（閉じたまま近くの物へ腕を向ける）で、小石を後回しにする距離
+ * - touchPebbleAim：閉じたまま歩いて届いた物を挟み直すとき、小石はこの狙いの度合い（0..1）以上でないと挟まない（周りの小石に
+ *   吸い付かない。0 = 従来どおりどの小石も）
+ * - snap：吸着の強さ。狙いの補助で腕・体を物へ向ける強さ（1 = 従来・0 = 向けない）
+ */
 /**
  * 物（小石・貝殻・重い石・積み木…）の物理の全体の調整値（開発用設定ボード「物の物理」。ここの値が標準 = これまでの挙動）。
  * - gAir：空気中の重力（m/秒²。カニの空気中の重力と同じ 24）
@@ -2641,20 +2666,38 @@ export class GrabSystem {
    * 距離に、鋏の向き（付け根 → 構え）から外れた量・前のフレームの案内の物（切り替えにくくする）・すぐ挟み直す物（離して 1.2 秒）・
    * 狙いの補助で腕を向けていた物を足し引きした点数でいちばん良い物を選ぶ（案内の輪と挟む物が食い違わない・横の物を誤ってつかまない）
    */
-  private pick(claw: ClawView, from: readonly number[], reach: number): Picked | null {
+  private pick(claw: ClawView, from: readonly number[], reach: number, touch = false): Picked | null {
     let best: Picked | null = null;
     let bestS = Infinity;
-    const sh = claw.shoulder;
+    const sh = claw.shoulder, mouth = claw.pinch, T = CLAW_TUNE;
     const fx0 = from[0] - sh[0], fy0 = from[1] - sh[1], fz0 = from[2] - sh[2], fl0 = Math.hypot(fx0, fy0, fz0) || 1;
+    // 鋏の向きの線（水平）：付け根 → 構えた鋏の先（集中モードは鋏の口）
+    const hl = Math.hypot(fx0, fz0), hx = hl > 1e-4 ? fx0 / hl : 0, hz = hl > 1e-4 ? fz0 / hl : 0;
     const quick = this.lastRel && this.lastRel.t > 0 ? this.lastRel.target : null;
     const nearT = this.near?.target ?? null;
-    const score = (d: number, at: readonly number[], t: Grabbable): number => {
+    /** 鋏の狙い：横のずれ（m）と、直接狙っている・開口部にある度合い（0..1）。dm = 鋏の口から表面まで */
+    const aimOf = (at: readonly number[], dm: number): { side: number; direct: number } => {
+      const rx = at[0] - sh[0], rz = at[2] - sh[2];
+      const along = rx * hx + rz * hz;
+      // （付け根より後ろの物は、付け根からの距離をずれとする）
+      const side = hl <= 1e-4 ? 0 : along > 0 ? Math.abs(rx * hz - rz * hx) : Math.hypot(rx, rz);
+      const aimed = T.aimWidth > 0 && along > 0 ? clamp(1 - side / T.aimWidth, 0, 1) : 0;
+      const inMouth = T.mouthR > 0 ? clamp(1 - dm / T.mouthR, 0, 1) : 0;
+      return { side, direct: Math.max(aimed, inMouth) };
+    };
+    const score = (d: number, at: readonly number[], t: Grabbable, dm: number): number => {
       const ax = at[0] - sh[0], ay = at[1] - sh[1], az = at[2] - sh[2], al = Math.hypot(ax, ay, az) || 1;
       const cos = (ax * fx0 + ay * fy0 + az * fz0) / (al * fl0);
-      let s = d + (this.focus ? 0 : 0.05 * (1 - cos));
-      // 獲物（エビ・小魚・ゴカイ）を優先し、景色の小石は選びにくく（生き物の隣の小石に狙いが吸われない。小石の方が明らかに近ければ小石）
-      if ((t as GrabCreature).prey) s -= CLAW_TUNE.preyPriority;
-      else if (t instanceof Prop && t.decor >= 0 && t.kind === 'pebble') s += CLAW_TUNE.pebblePenalty;
+      const A = aimOf(at, dm);
+      let s = d + (this.focus ? 0 : 0.05 * (1 - cos)) + T.aimSide * A.side;
+      if (T.mouthR > 0) s -= T.mouthBonus * clamp(1 - dm / T.mouthR, 0, 1);
+      // 獲物（エビ・小魚・ゴカイ）を優先し、小石は選びにくく（周りの小石に狙いが吸われない）。直接狙った・開口部にある小石は減点しない
+      if ((t as GrabCreature).prey) s -= T.preyPriority;
+      else if (t instanceof Prop && isGravel(t)) {
+        // 閉じたまま歩いて届いた小石：狙っていなければ挟まない（周りの小石に吸い付かない）
+        if (touch && A.direct < T.touchPebbleAim) return Infinity;
+        s += T.pebblePenalty * (1 - A.direct);
+      }
       if (t === this.hintPrev) s -= 0.025;
       if (t === quick) s -= 0.04;
       if (t === nearT) s -= 0.02;
@@ -2679,7 +2722,8 @@ export class GrabSystem {
         const og = this.props.toWorld(pr, o.local);
         if (Math.hypot(og[0] - gp[0], og[1] - gp[1], og[2] - gp[2]) < 0.06) return;
       }
-      const s = score(d, gp, pr);
+      const dm = from === mouth ? d : this.props.surfaceDist(pr, mouth[0], mouth[1], mouth[2]);
+      const s = score(d, gp, pr, dm);
       if (s >= bestS) return;
       if (this.reachable(claw, gp, (x, y, z) => this.props.surfaceDist(pr, x, y, z) > 0.02)) {
         best = { prop: pr, creature: null, d, at: gp };
@@ -2702,7 +2746,8 @@ export class GrabSystem {
         const bonus = (this.focus ? 0 : (cr.bonus ?? CLAW_TUNE.creatureBonus) + (cr === quick ? 0.04 : 0)) + (cr.prey ? CLAW_TUNE.preyReach * (this.focus ? 0.5 : 1) : 0);
         const d = d0 - bonus;
         if (d0 > reach + bonus) continue;
-        const s = score(d, n.p, cr);
+        const dm = o === mouth ? n.d : (cr.nearest(mouth, this.clawGap)?.d ?? Infinity);
+        const s = score(d, n.p, cr, dm);
         if (s >= bestS) continue;
         // 獲物（エビ・小魚・ゴカイ）：届くかは体の中心ではなく、鋏の側の表面（中心から鋏へ 体の半径分）で調べる（表面には届くのに
         // 中心が腕の長さの外で挟めなかった。2026-11-29）
@@ -2730,11 +2775,14 @@ export class GrabSystem {
     const fx = Math.sin(crab.heading), fz = Math.cos(crab.heading);
     let best: { target: Grabbable; at: V3; d: number } | null = null;
     const prev = this.near?.target ?? null;
+    // 吸着の強さ 0：腕・体を物へ向けない
+    if (CLAW_TUNE.snap <= 0) return null;
     const consider = (target: Grabbable, at: readonly number[]) => {
       const dx = at[0] - cx, dy = at[1] - cy, dz = at[2] - cz;
       const d0 = Math.hypot(dx, dy, dz);
-      // 前のフレームに腕を向けていた物は切り替えにくく（近い物が並んでいても腕が行ったり来たりしない）
-      const d = target === prev ? d0 - 0.08 : d0;
+      // 前のフレームに腕を向けていた物は切り替えにくく（近い物が並んでいても腕が行ったり来たりしない）。
+      // 小石は後回し（pebbleNear。小石だけなら小石へ向く）
+      const d = d0 - (target === prev ? 0.08 : 0) + (target instanceof Prop && isGravel(target) ? CLAW_TUNE.pebbleNear : 0);
       if (d0 > CLAW_TUNE.assistR || Math.abs(dy) > 0.45 || (best && d >= best.d)) return;
       // 体の前の側（横・後ろの物へ急に向き直らない）
       const hl = Math.hypot(dx, dz);
@@ -2917,7 +2965,7 @@ export class GrabSystem {
     } else if (this.state === 'empty' && (this.retryT -= dt) <= 0) {
       // 空のまま閉じている：押したまま歩いて物が届く所へ来たら、鋏を開き直して挟む（押し直さなくてよい）。
       // 挟みそこねた直後（retryT）は待つ（届かない物へ鋏を開閉し続けない）
-      const c = this.pick(claw, anchor, CLAW_TUNE.grabReach);
+      const c = this.pick(claw, anchor, CLAW_TUNE.grabReach, true);
       if (c) {
         this.beginClose(c, anchor, claw, false);
         this.stats.touchGrabs++;

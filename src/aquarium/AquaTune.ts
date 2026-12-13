@@ -475,8 +475,15 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     creatureBonus: { label: '巣穴の触角の距離の上乗せ', cat: CA, min: 0, max: 0.15, unit: 'm' },
     preyReach: { label: '獲物の距離の上乗せ', cat: CA, min: 0, max: 0.12, unit: 'm', desc: 'エビ・小魚・ゴカイを少し遠くから（集中モードは半分）' },
     preyPriority: { label: '獲物の優先', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '選ぶ点数から引く分（近い物ほど点数が小さい）' },
-    pebblePenalty: { label: '景色の小石を選びにくく', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '小石の点数に足す分（小石の方がこれ以上近ければ小石を挟む）' },
+    pebblePenalty: { label: '小石の優先度を下げる', cat: CA, min: 0, max: 0.2, unit: 'm', desc: '小石・石（大きな石は除く）の点数に足す分。鋏の先で直接狙った・開口部にある小石ほど減る（明確に狙えば挟める）' },
+    aimSide: { label: '方向の優先度', cat: CA, min: 0, max: 3, desc: '鋏の向きの線（付け根 → 鋏の先、水平）から横へ外れた距離 1 m あたりに足す点数。大きいほど向けた先の物を選ぶ' },
+    aimWidth: { label: '直接狙っている幅', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '向きの線からのずれがこれ以内なら狙っているとみなす（小石の減点が消える）' },
+    mouthR: { label: '開口部の範囲', cat: CA, min: 0, max: 0.12, unit: 'm', desc: 'いまの鋏の先（指の間）からこの距離以内の物を開口部にあるとみなす' },
+    mouthBonus: { label: '開口部の優先', cat: CA, min: 0, max: 0.15, unit: 'm', desc: '開口部にある物の点数から引く分' },
+    touchPebbleAim: { label: '閉じたまま寄った時の小石の狙い', cat: CA, min: 0, max: 1, desc: '閉じたまま歩いて届いた小石は、狙いの度合いがこれ以上の時だけ挟む（0 = どの小石も・1 = 開口部・線上の小石だけ）' },
     assistR: { label: '狙いの補助の範囲', cat: CA, min: 0.3, max: 1.5, unit: 'm', desc: '閉じたまま近くの物へ腕を向ける' },
+    pebbleNear: { label: '狙いの補助で小石を後回し', cat: CA, min: 0, max: 0.4, unit: 'm', desc: '補助で腕を向ける物を選ぶとき、小石の距離に足す分（小石しか無ければ小石へ向く）' },
+    snap: { label: '吸着の強さ', cat: CA, min: 0, max: 1.5, desc: '狙いの補助で腕・体を近くの物へ向ける強さ（1 = 従来・0 = 向けない）' },
   });
   // ---------------- 穴掘り・盛り土 ----------------
   const DG = '穴掘り・盛り土';
@@ -714,6 +721,12 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     name: 'precise', label: '精密', cat: CR, desc: '腕 0.42 m/秒・倒し量の曲線 1.9（小さく倒すとゆっくり）・閉じる 0.08 秒',
     values: { 'claw.closeT': 0.08, 'claw.openT': 0.07, 'rig.ikSpeed': 3.4, 'focus.speed': 0.42, 'focus.accel': 30, 'focus.decel': 60, 'focus.curve': 1.9 },
   });
+  // 挟む候補の選び方：変更前（距離と小さな向きの差だけ・小石の減点は一律）↔ いまの標準（向き・開口部・小石の後回し）
+  const pickOld: Record<string, number> = { 'claw.pebblePenalty': 0.04, 'claw.aimSide': 0, 'claw.aimWidth': 0, 'claw.mouthR': 0, 'claw.mouthBonus': 0, 'claw.touchPebbleAim': 0, 'claw.pebbleNear': 0, 'claw.snap': 1 };
+  const pickStd: Record<string, number> = {};
+  for (const id of Object.keys(pickOld)) pickStd[id] = P.defs.get(id)?.def ?? P.get(id);
+  P.addBuiltin({ name: 'pick-old', label: '挟む候補：変更前（比較用）', cat: CA, desc: '距離で選ぶ・景色の小石に一律 4 cm 足す・閉じたまま寄るとどの小石も挟む', values: pickOld });
+  P.addBuiltin({ name: 'pick-std', label: '挟む候補：標準', cat: CA, desc: '鋏の向き・開口部を優先し、狙っていない小石は後回し', values: pickStd });
   for (const [n, v] of [['100', 1], ['50', 0.5], ['20', 0.2], ['10', 0.1]] as const) {
     P.addBuiltin({ name: `pebbles${n}`, label: `小石 ${n}%`, cat: '景色', desc: `景色の小石を ${n}%（100% = 変更前）`, values: { 'scene.pebbleDensity': v } });
   }
