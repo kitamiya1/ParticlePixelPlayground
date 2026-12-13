@@ -1,10 +1,10 @@
 # 本番ビルド（dist/）を GitHub Pages に公開する。
-# 公開するブランチは feat/hybrid-quality と main。手動実行（Actions タブの Run workflow）もできる。
+# 通常公開と手動の再公開は main のみ。github-pages 環境の許可ブランチも main に揃える。
 name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [feat/hybrid-quality, main]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,11 +13,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +28,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: 本編・両比較ページとサワガニ原本の確認
+        run: |
+          for page in aquarium model-lab crab-lab; do
+            test -s "dist/$page.html" || { echo "Missing dist/$page.html"; exit 1; }
+          done
+          cmp src/aquarium/crabLab/sawagani-rig.glb dist/assets/sawagani-rig-*.glb
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
