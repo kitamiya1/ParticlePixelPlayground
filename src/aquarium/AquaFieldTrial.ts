@@ -64,6 +64,10 @@ export function prepareTrial() {
     },
     start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
       if (FIELD_TRIAL === 'household') {
+        // 操作比較の開始位置だけを切り替える。以後は同じ物理で自力移動。
+        const start=new URLSearchParams(location.search).get('start');
+        if(start==='floor')return [-19.85,-11.98,-11];
+        if(start!=='hose')return [-13.5,world.contactSurfaceBelow(-13.5,5,-7.75)+.45,-7.75];
         // 主槽側の吸い口。傾斜面なので球の中心に余裕を残す。
         const x = -8.2, z = -4.35;
         return [x, world.contactSurfaceBelow(x, 6, z) + .2, z];

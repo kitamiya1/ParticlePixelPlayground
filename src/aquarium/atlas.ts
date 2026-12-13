@@ -10,7 +10,7 @@ const initial=catalog.find(r=>r.id===intro.get('id'))??catalog.find(r=>r.id==='h
 const tabOf=(row:Study)=>row.world==='pc'?'PC内':row.group;
 const groups=Array.from(new Set(catalog.map(tabOf)));
 const rowFor=(id:string)=>catalog.find(row=>row.id===id);
-const maintenance=['serviceTank','siphon','drawers','serviceBox','landingNet','spareRing','food','bucket',
+const maintenance=['openShelf','cupboard','cupboardTray','mainMat','rinseMat','shrimpTubes','serviceTank','siphon','drawers','serviceBox','landingNet','spareRing','food','bucket',
   'canister','filter','bioRings','hose','net','rack','fishRack','dining','diningChair','wardrobe']
   .map(id=>rowFor('home:'+id)!);
 const collection='水換えと家具';
@@ -64,9 +64,14 @@ function start() {
       swim.href='./aquarium.html?'+new URLSearchParams({trial:'shoal',water:row.habitat[0],fish:row.id});
       swim.textContent='比較水槽で泳ぎを見る（保存なし）';
     }
+    if(maintenance.includes(row)) {
+      swim.hidden=false;
+      swim.href='./aquarium.html?trial=household';
+      swim.textContent='水換え中の二槽を探索（保存なし）';
+    }
     el('size').textContent=row.measure+' '+row.mm+' mm';
     el('info').textContent=rows.map((r,j)=>r.id+'　'+tris[j].toLocaleString()+' 面\n'+
-      (r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
+      (r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
     el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
     same.disabled=!pair;
     view.same=!!pair && same.checked;

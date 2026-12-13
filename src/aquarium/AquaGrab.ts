@@ -2180,13 +2180,16 @@ export class FixedGrip implements GrabCreature {
     return true;
   }
 
-  nearest(from: readonly number[]): { p: V3; d: number } | null {
+  nearest(from: readonly number[], propOnly = false): { p: V3; d: number } | null {
     const w = this.world;
     const d = w.climbSolid(from[0], from[1], from[2]);
     if (d > FIXED_REACH || d < -0.05) return null;
     const n = w.climbNormal(from[0], from[1], from[2]);
     const p: V3 = [from[0] - n[0] * d, from[1] - n[1] * d, from[2] - n[2] * d];
-    const name = FIXED_NAME[w.surfaceMaterial(p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02)];
+    // 選択用の外接箱や近くのガラスをつかまず、実際に触れた固定面だけを使う。
+    const support = w.stand.props.find(q => q.gripName && q.solid && Math.abs(q.sd(...p)) < .018);
+    if (propOnly && !support) return null;
+    const name = support?.gripName ?? FIXED_NAME[w.surfaceMaterial(p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02)];
     if (!name) return null;
     if (!this.held) this.name = name;
     return { p, d: Math.max(0, d) };
@@ -2457,7 +2460,7 @@ export class GrabSystem {
     if (pr?.field?.material === 'foam') return 'soft';
     if (pr) return pr.food ? 'plant' : pr.kind === 'shell' || pr.kind === 'snailShell' || pr.kind === 'molt' || pr.kind === 'limb' || pr.kind === 'corpse' ? 'shell' : 'stone';
     const cr = this.creature;
-    if (cr === this.fixed) return this.fixed.name === '流木' ? 'wood' : 'stone';
+    if (cr === this.fixed) return this.fixed.name === 'ろ過マット' ? 'soft' : this.fixed.name === '岩' ? 'stone' : 'wood';
     return cr?.touchSound ?? 'soft';
   }
 
@@ -2703,8 +2706,9 @@ export class GrabSystem {
   private beginClose(c: Picked | null, anchor: readonly number[], claw: ClawView, fresh: boolean) {
     if (!c && fresh) {
       // 構えた鋏の先にいちばん近い面の点。腕が届かなければ、付け根にいちばん近い面の点（腕を伸ばしてつかむ）
-      for (const o of [anchor, claw.shoulder]) {
-        const n = this.fixed.nearest(o);
+      // 壁に沿った構えでは、肩の真下は近すぎて腕を畳めない。実際の鋏先も試す。
+      for (const o of [anchor, claw.pinch, claw.shoulder]) {
+        const n = this.fixed.nearest(o, o === claw.pinch);
         if (n && this.reachable(claw, n.p, (x, y, z) => this.world.climbSolid(x, y, z) > 0.03, CREATURE_ARM_EXTRA)) {
           c = { prop: null, creature: this.fixed, d: n.d, at: n.p };
           break;

@@ -26,9 +26,14 @@ function pose(j:StudyJoint|undefined, open:number):FieldXf {
 
 const worktop=-12+805*mm;
 const placement: [string,V3][]=[
+  ['shrimpTubes',[-42.6,3.3,-5.65]],
+  ['openShelf',[-25.65,-12,-9.02]],
+  ['cupboard',[-41.6,-12,24.8]],
+  ['mainMat',[-18.11,13,-7.75]],
+  ['rinseMat',[-32.965,9.5,-7.75]],
   ['drawers',[-26.12,-12,-4.5]],
   ['serviceBox',[-40,-12,-7.45]],
-  ['bucket',[-25,-12,11]],
+  ['bucket',[-32.7,-12,10.1]],
   ['siphon',[-7.5,1.46,-4.35]],
   ['food',[-30.9,worktop,-1.4]],
   ['spareRing',[-28.7,worktop,-1.2]],
@@ -41,6 +46,7 @@ export function registerHousehold() {
     const movable=id==='spareRing';
     defineFieldProp({
       id:'prop:trial-'+id, label, cat:'水換え用品',
+      pivot:id==='cupboard'?origin:undefined,
       note:joint?'開き具合を変えて「反映してプレイ」で内部と足場を確認。':movable?'鋏でつかめる素焼きのろ材。':'水換え中の仮配置。固定。',
       attrs:joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[],
       ops:{rot:[true,true,true],scale:[true,true,true],del:true,dup:!joint},
@@ -55,6 +61,8 @@ export function registerHousehold() {
         const toWorld=(x:number,y:number,z:number):V3=>[origin[0]+mm*x,origin[1]+mm*y,origin[2]+mm*z];
         return {
           box,color:0xffffff,
+          highFriction:id==='siphon'||id==='mainMat'||id==='rinseMat',
+          gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id==='openShelf'?'棚板':undefined,
           physics:movable?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
           sd(x,y,z) {
             const u=(x-origin[0])/mm, v=(y-origin[1])/mm, w=(z-origin[2])/mm;
@@ -68,7 +76,7 @@ export function registerHousehold() {
             return d*mm;
           },
           draw(mb,edit,center) {
-            const tri=assembly(id).finish(), base=mb.vertexCount;
+            const tri=b.finish(), base=mb.vertexCount;
             const m=xfMatrix(edit,center), n=xfInverse(edit,center);
             for(let k=0;k<tri.pos.length;k+=3) {
               const moved=tri.bone?.[k/3];

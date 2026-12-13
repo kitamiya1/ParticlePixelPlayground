@@ -801,7 +801,8 @@ export class AquaStand {
     for (const p of this.props) {
       if (!p.solid) continue;
       const e = boxOutside(p.box, x, y, z);
-      d = Math.min(d, e > 0.3 ? e : p.sd(x, y, z));
+      // 外接箱は距離の下限だけ。成長して半径が 0.3 を超えても、空洞や曲面の外に壁を作らない。
+      if (e === 0 || e < d) d = Math.min(d, p.sd(x, y, z));
     }
     for (const m of this.movers) {
       const e = boxOutside(m.box, x, y, z);

@@ -20,6 +20,10 @@ export interface FieldPropShape {
   color: number;
   /** 当たり判定を持つか（false = 見た目だけ） */
   solid?: boolean;
+  /** 登攀でき、鋏で保持できる固定面の名前。 */
+  gripName?: string;
+  /** 粗い表面では接地中の横滑りを抑える。 */
+  highFriction?: boolean;
   /** 部品ごとに色や解像度を持つ模型は、同じ形を個別に描く。 */
   draw?: (mb: MeshBuilder, xf: FieldXf, pivot: V3) => void;
   physics?: FieldBodyPhysics;
@@ -35,6 +39,8 @@ export interface FieldPropDef {
   /** できる操作（省略 = 移動・回転・拡大・複製・削除） */
   ops?: FieldOps;
   parent?: string;
+  /** 扉を開いて外接箱が広がっても本体の回転中心を固定できる。 */
+  pivot?: V3;
   anchors?: Record<string, V3>;
   note?: string;
   /** 形。a(key) = 固有属性の値（配置データ → 無ければ標準。「反映してプレイ」の値） */
@@ -50,6 +56,8 @@ export interface FieldPropInst {
   sd: Sdf;
   color: number;
   solid: boolean;
+  gripName?: string;
+  highFriction?: boolean;
   draw?: (mb: MeshBuilder) => void;
   physics?: FieldBodyPhysics;
 }
@@ -72,14 +80,14 @@ export function buildFieldProps(): FieldPropInst[] {
     (p) => p.d.id,
     (p, id) =>
       registerField({
-        id, label: p.d.label, kind: 'prop', cat: p.d.cat ?? '置き物', adapter: 'static', box: p.s.box, sd: p.s.sd, attrs: p.d.attrs, parent: p.d.parent, anchors: p.d.anchors, note: p.d.note,
+        id, label: p.d.label, kind: 'prop', cat: p.d.cat ?? '置き物', adapter: 'static', box: p.s.box, sd: p.s.sd, attrs: p.d.attrs, parent: p.d.parent, pivot: p.d.pivot, anchors: p.d.anchors, note: p.d.note,
         ops: p.d.ops ?? { rot: [true, true, true], scale: [true, true, true], dup: true, del: true },
       }),
     (p, x, id) => {
-      const pivot: V3 = [(p.s.box.min[0] + p.s.box.max[0]) / 2, (p.s.box.min[1] + p.s.box.max[1]) / 2, (p.s.box.min[2] + p.s.box.max[2]) / 2];
+      const pivot: V3 = p.d.pivot ?? [(p.s.box.min[0] + p.s.box.max[0]) / 2, (p.s.box.min[1] + p.s.box.max[1]) / 2, (p.s.box.min[2] + p.s.box.max[2]) / 2];
       const { draw, physics } = p.s;
       if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
-      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color,
+      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color, gripName: p.s.gripName, highFriction: p.s.highFriction,
         solid: p.s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
       return p;
     },

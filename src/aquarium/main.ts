@@ -476,10 +476,15 @@ async function boot() {
   // 検証エリアの石の床の下の植物・景色の小石は隠す（床を突き抜けて見えない・挟めない）
   {
     const fr = floorRect(blocksArea.floor), T = plantField.table;
+    // 水換え中はマットを差し込む場所と、その手前の作業幅を空けておく。
+    const mat=FIELD_TRIAL==='household' ? world.stand.props.find(p=>p.fid==='prop:trial-mainMat')?.box : undefined;
+    const clear = mat && {x0:mat.min[0],x1:mat.max[0]+1.6,z0:mat.min[2]-.35,z1:mat.max[2]+.35,top:mat.max[1]};
     for (let i = 0; i < plantField.removed.length; i++) {
       const x = T.root[i * 3], y = T.root[i * 3 + 1], z = T.root[i * 3 + 2];
+      if (clear && x >= clear.x0 && x <= clear.x1 && z >= clear.z0 && z <= clear.z1 && y < clear.top) plantField.removed[i]=1;
       if (x > fr.x0 - 0.05 && x < fr.x1 + 0.05 && z > fr.z0 - 0.05 && z < fr.z1 + 0.05 && y < fr.top + 0.05) plantField.removed[i] = 1;
     }
+    if(clear) view.digFx.hideInRect(clear.x0,clear.x1,clear.z0,clear.z1,clear.top);
     view.digFx.hideInRect(fr.x0 - 0.05, fr.x1 + 0.05, fr.z0 - 0.05, fr.z1 + 0.05, fr.top);
   }
   /** 水草を押す球：カニの体（脚の広がり）と、挟んでいる物・動いている物 */
@@ -3835,7 +3840,10 @@ async function boot() {
       camera.placeBehind(crab);
     }
     if (FIELD_TRIAL === 'household') {
-      setTimeout(() => toast('水換え中・保存なし。青緑のホースを伝って隣の淡水槽へ。DEV → フィールドで扉と引き出しを調整できます。'), 1500);
+      const hint=params.get('start')==='floor' ? '白い棚に向かって登り、天板で左へ。橙のマットから主槽へ。'
+        : params.get('start')==='hose' ? '青緑のホースを伝って隣の槽へ。床からは白い棚の側面を登れます。'
+        : '橙のマットに向かって進むと登れます。白い棚から青緑のマットで隣の槽へ。帰りはホースも使えます。';
+      setTimeout(() => toast('水換え中・保存なし。'+hint), 1500);
     } else if(FIELD_TRIAL==='shoal'){
       const fish=tanks.comparison?.previewFish;
       setTimeout(()=>toast(fish ? fish.label+'と'+trial.label+'の遊泳比較・保存なし。'
@@ -3897,7 +3905,15 @@ async function boot() {
       camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
       if (FIELD_TRIAL === 'household') {
         camera.adventure.yaw = Math.PI/2;
-        camera.adventure.zoom = 4.5;
+        camera.adventure.zoom = 5.4;
+        // 棚の下では床の隙間を、マットの下では水面に向かう面を見通す。
+        if(params.get('start')==='floor') {
+          camera.adventure.pitch=.28;
+          camera.adventure.zoom=2.8;
+        } else if(params.get('start')!=='hose') {
+          camera.adventure.pitch=.44;
+          camera.adventure.zoom=2.45;
+        }
       }
       LIGHT_TUNE.ambient = Math.max(FIELD_TRIAL === 'nursery' || school ? .94 : .45, LIGHT_TUNE.ambient);
     }

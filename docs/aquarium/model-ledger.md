@@ -190,7 +190,14 @@
 
 ## 家具・生活用品・設備
 
-- [水換えと家具の18点](household/report.md)は新しい標本6点と既存12点。三段収納・餌の容器・バケツを含む7点を保存なしの試作に配置。開度に応じた衝突とろ材一個の運搬を試せる。下記の未接続項目は通常プレイでの状態。
+- [水換えと家具の24標本、取得履歴と加工条件](household/report.md#素材の出典)。保存なしの試作で外部家具2点を既存の三段収納・道具箱と併用。標本室では食器棚の扉と引き出しを個別に比較できる。下記の未接続項目は通常プレイでの状態。
+
+| 取得元・利用条件 | GLB取得・形状確認 | ゲーム内の幅×奥行×高さ（mm） | 可動部・接触・使用先 |
+| --- | --- | --- | --- |
+| [Room Open Shelf Kit](https://3d.freegameui.net/models/room-open-shelf-kit)・CC0 1.0 | 3,106,424 B、SHA-256照合済み。縦型 OSV の7部品、660面 | 420×292×880 | 固定。棚板・側板・背板に個別の当たり。標本 `home:openShelf` と二槽の間。 |
+| [Room Cupboard Kit](https://3d.freegameui.net/models/room-cupboard-kit)・CC0 1.0 | 1,883,620 B、SHA-256照合済み。腰高 CBW の22部品、1,208面 | 1,220×503×950（引き手込み） | 左扉0～90°は `home:cupboard` とLDK、中央段0～280 mmは標本 `home:cupboardTray`。扉・引き手・中棚・レールを分離。 |
+
+両キットとも商用利用・改変可、クレジット不要。[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。Free Game 3D Assets には生成AIを使用した素材が含まれる。公開・販売時は各プラットフォームの規約に従って生成AIの利用を申告する。
 
 - 家具23点は [住戸の ID と寸法](apartment/dimensions.md) をそのまま参照し、箱の面を直接描画。既存の配置・衝突は本編に残す。画面の幅は各部品を含めた外接幅。
 - phone は [2012年頃の折りたたみ端末](https://www.docomo.ne.jp/support/product/p01e/spec.html) の閉時 111 × 51 mm を参考にした独自の筐体。キーを太くして蝶番で開閉。heater は [ジェックス](https://product.gex-fp.co.jp/fish/?cid=5&did=535&m=CatalogList) の本体長 116 mm を参考にカバー・吸盤・短いコードを表現。通電・加温なし。
