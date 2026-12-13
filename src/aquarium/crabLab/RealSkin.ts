@@ -176,10 +176,13 @@ export async function realSkin() {
       const left=side==='L', sign=left?1:-1;
       const first=left?164:64, wrist=left?168:68, hinge=left?172:72;
       const growth=d[`clawSize${side}`]??1;
-      const size=.75*scale*growth, length=.85*scale*(d[`armLength${side}`]??1);
+      const size=.90*scale*growth, length=.91*scale*(d[`armLength${side}`]??1);
       // 掌の厚みと高さは同側の腕の発達にも応じる。支点を同じ倍率で変換する。
-      const depth=size*(1+.45*(growth-1)+.32*((d[`armThickness${side}`]??1)-1));
+      const depth=1.09*size*(1+.45*(growth-1)+.32*((d[`armThickness${side}`]??1)-1));
+      // 顎脚の両脇から前へ。支点は外骨格と把持の共通原点。
       const root=bodyPoint(bind[first]);
+      root.y+=.01*scale;
+      root.z+=.018*scale;
       const fixed=tips.get(left?170:70)!, moving=tips.get(left?173:73)!;
       const forward=fixed.clone().sub(bind[wrist]),lift=bind[hinge].clone().sub(bind[wrist]);
       const pinchZ=forward.length()*size;
@@ -196,7 +199,7 @@ export async function realSkin() {
       let lateral=0;
       for(let i=first;i<wrist-2;i++)lateral+=bind[i].distanceTo(bind[i+1]);
       const reach=bind[wrist-2].distanceTo(bind[wrist-1])+bind[wrist-1].distanceTo(bind[wrist]);
-      const projected=reach*.965;
+      const projected=reach*.93;
       const armLength=length*Math.sqrt(projected*projected-lateral*lateral);
       const spec={armLength,pinchZ,fingerHinge:pivot.toArray() as Point,gripLever:closed.length(),
         gripContact:.005*depth};
@@ -214,8 +217,8 @@ export async function realSkin() {
       legs:probes.slice(0,4),leftLegs:probes.slice(4),
       mouthHinge:hinge.toArray() as Point,mouth:{x:.014*scale,y:-.045*scale,z0:.285*scale,dz:.053*scale},
       shoulder:arms[0].shoulder,shoulders:{L:arms[1].shoulder,R:arms[0].shoulder},
-      claws:{L:arms[1].spec,R:arms[0].spec},palm:{L:1,R:1},armYaw:.14,armPitch:.005,
-      clawFold:.12,idleOpen:.075,maxOpen:{L:.64,R:.64},maxFold:2.72,
+      claws:{L:arms[1].spec,R:arms[0].spec},palm:{L:1,R:1},armYaw:.26,armPitch:-.13,
+      clawFold:.33,idleOpen:.055,maxOpen:{L:.78,R:.78},maxFold:2.72,
       pressRadius:{L:.011*arms[1].depth,R:.011*arms[0].depth},
       articulate(pose){
         while(pose.length<count)pose.push(new Matrix4());

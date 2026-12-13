@@ -107,7 +107,8 @@ function rebuildScan(){
   processed?.dispose();
   realistic?.dispose();realistic=undefined;
   const useClassic=view==='skins'&&!baseline.selectedIndex;
-  const base=scan&&!useClassic&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
+  const initial=view==='skins'&&baseline.selectedIndex===2;
+  const base=scan&&!useClassic&&!initial&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
   const floor=view==='skins'?-.21:undefined;
   processed=base?model(base,atlas,limbs,floor):undefined;
   if(view==='skins'&&skin&&scan){
@@ -117,6 +118,7 @@ function rebuildScan(){
     labels.skins=[baseline.value,'リアル・'+pigment.value];
     el('labels').innerHTML=labels.skins.map(x=>'<span>'+x+'</span>').join('');
     const tri=skin.mesh(!!pigment.selectedIndex);
+    if(initial)processed=model({tri,shape:skin.shape(1,{}),uv:tri.skin!.uv},skin.texture,limbs,floor);
     realistic=model({tri,shape:skin.shape(1,dimensions()),uv:tri.skin!.uv},skin.texture,limbs,floor);
   }
   counts();
@@ -175,7 +177,7 @@ function updateView(v:string){
     studio.pitch=.98;studio.yaw=.12;
   }
   view=v;choose('view',v);
-  el('sprint').hidden=el('leftSize').hidden=el('pairOptions').hidden=v!=='skins';
+  el('sprint').hidden=el('leftSize').hidden=el('pairOptions').hidden=el('displayControls').hidden=v!=='skins';
   if(v!=='skins'&&action==='run')choose('action',action='pause');
   poseChanged=true;
   if(v==='skins'){
@@ -202,7 +204,7 @@ function updateView(v:string){
     void ensureOriginal();
   }else{
     playback(false);
-    el('note').textContent=v==='skins'?'同じ甲幅と照明で足運びを比較します。走行は両方とも¼速。リアルの初期鋏は左右対称で、左右別に成長を試せます。':data[id].note;
+    el('note').textContent=v==='skins'?'「リアル・初期」と並べ、左右の鋏の成長や腕の広がり、威嚇を比べられます。走行は¼速です。':data[id].note;
   }
   canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
@@ -274,9 +276,17 @@ for(const name of ['legs','claw','clawL']) el(name).oninput=()=>{
 };
 const ready=el<HTMLInputElement>('ready');
 function manual(){
+  if(view==='skins')settling=1;
   if(action==='clip')choose('action',action='pause');
   dirty=poseChanged=true;
 }
+let settling=0;
+for(const key of ['display','stance'])el(key).oninput=()=>{
+  ready.checked=false;
+  if(action==='wave'||action==='clip')choose('action',action='pause');
+  settling=1;
+  dirty=true;
+};
 ready.onchange=manual;
 for(const name of ['left','right']) el(name).oninput=()=>{ready.checked=true;manual();};
 el('zoom').oninput=()=>{studio.zoom=slider('zoom');if(view==='photo')updateView('new');dirty=true;};
@@ -301,12 +311,15 @@ species();updateView(view);
 let last=0,frames=0,since=0;
 function tick(now:number){
   requestAnimationFrame(tick);
-  if(!dirty&&!play&&(action==='pause'||view==='photo'))return;
+  if(!dirty&&!play&&settling<=0&&(action==='pause'||view==='photo'))return;
   const dt=Math.min(.05,(now-last)/1000);
   last=now;
   if(dirty){since=now;frames=0;}
   if(action==='spin')studio.yaw+=dt*.52;
-  const animate=action==='walk'||action==='run'||action==='wave'||action==='clip';
+  if(view!=='skins')settling=0;
+  else if(poseChanged&&slider('display')>0)settling=1;
+  const animate=action==='walk'||action==='run'||action==='wave'||action==='clip'||settling>0;
+  settling=Math.max(0,settling-dt);
   if(animate)t+=action==='run'?dt*.25:dt;
   if((view==='skins'&&!realistic)||(reference()&&!original)||(scanning()&&!processed)){
     canvas.style.visibility='hidden';
@@ -333,7 +346,15 @@ function tick(now:number){
     if(poseChanged||animate){
       const clip=action==='clip'?motion?.(t):undefined;
       const [l,r]=clip??[slider('left'),slider('right')];
+      if(view==='skins'&&realistic){
+        realistic.rig.stanceOffset=slider('stance');
+        realistic.rig.displayTarget=ready.checked||clip||action==='wave'?0:slider('display');
+      }
       for(const m of models)m.step(action==='run'?dt*.25:poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave',action==='run');
+      if(view==='skins'&&realistic){
+        const score=Math.round(100*realistic.rig.display.power);
+        el('poseScore').textContent='威嚇の強さ '+score+'%';
+      }
       poseChanged=false;
     }
     calls=studio.draw(models,mode==='pixel',view==='skins');

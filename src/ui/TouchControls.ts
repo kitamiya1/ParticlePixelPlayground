@@ -375,12 +375,31 @@ export class TouchControls {
    * 挟むボタン（切り替えのスイッチ）：1 回たたくとハサミを閉じ（Input.touchGrabLatch = true）、もう一度たたくと開く。
    * 指を離しても閉じたままなので、同じ指でジャンプ・ダッシュ・カメラを押せる。閉じている間はボタンの色と文字（離す）・
    * 錠の印で示す。押した指をそのままずらすと（GRAB_LOOK_DEAD を越えたら）、その動きで視点を回す。
+   * 空いた左右の鋏で威嚇できる時だけ、同時上スワイプと把持を区別するまで待つ。
    * 回転・アプリの切り替え・指の取り消し（Input.releaseAll）では指だけを終わらせ、閉じている / 開いているは変えない
    */
   private bindGrab(btn: HTMLButtonElement, side: 'R' | 'L') {
+    const other = side === 'L' ? 'R' : 'L';
+    const pending = this.swipes;
+    let timer = 0, consumed = false;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      delete pending[side];
+    };
+    const commit = () => {
+      if (!pending[side]) return;
+      cancel();
+      flip();
+      this.grabToggles++;
+      this.showGrab();
+    };
     let id = -1;
     let ox = 0, oy = 0, lx = 0, ly = 0, look = false;
-    const clear = () => {
+    const clear = (released = false) => {
+      if (released && this.grabMode === 'toggle') commit();
+      cancel();
+      if (consumed) this.displayHeld = false;
+      consumed = false;
       id = -1;
       look = false;
       btn.classList.remove('look', 'press');
@@ -406,8 +425,20 @@ export class TouchControls {
       ox = lx = e.clientX;
       oy = ly = e.clientY;
       look = false;
-      flip();
-      this.grabToggles++;
+      if (e.pointerType === 'touch' && this.canDisplay?.() && !this.input.touchGrabLatch && !this.input.touchGrabLatchL) {
+        // 同時押しの猶予だけ把持を保留。タップは離した時点で確定する。
+        const defer = (ms: number) => {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(commit, ms);
+        };
+        pending[side] = { up: false, defer, consume: () => { cancel(); consumed = true; } };
+        const pair = pending[other];
+        defer(pair ? 240 : 120);
+        pair?.defer(240);
+      } else {
+        flip();
+        this.grabToggles++;
+      }
       btn.classList.add('press');
       // 押した瞬間の反応（短く光る：入力を受けた印。挟めたかは鋏の動き・音、挟んでいる間の太い輪 = held で分かる）
       btn.classList.remove('flash');
@@ -417,8 +448,22 @@ export class TouchControls {
       capture(btn, mine);
       this.input.claim(e, {
         move: (ev) => {
-          if (id !== mine) return;
+          if (id !== mine || consumed) return;
           const k = this.input.pointerScale;
+          const p = pending[side], pair = pending[other];
+          if (p) {
+            const up = (oy - ev.clientY) * k, across = Math.abs(ev.clientX - ox) * k;
+            p.up = up >= 24 && up > across;
+            if (p.up && pair?.up && this.canDisplay?.()) {
+              p.consume();
+              pair.consume();
+              this.displayHeld = true;
+              return;
+            }
+            if (up >= -GRAB_LOOK_DEAD && across <= Math.max(up, GRAB_LOOK_DEAD)) return;
+            commit();
+            pair?.defer(0);
+          }
           if (!look && Math.hypot(ev.clientX - ox, ev.clientY - oy) * k > GRAB_LOOK_DEAD) {
             look = true;
             btn.classList.add('look');
@@ -430,13 +475,19 @@ export class TouchControls {
           lx = ev.clientX;
           ly = ev.clientY;
         },
-        end: () => id === mine && clear(),
+        end: released => id === mine && clear(released),
       });
       this.showGrab();
     });
     btn.addEventListener('contextmenu', (e) => e.preventDefault());
     this.input.onReset(clear);
   }
+
+  canDisplay?: () => boolean;
+  displayHeld = false;
+  private readonly swipes: Partial<Record<'L' | 'R', {
+    up: boolean; defer: (ms: number) => void; consume: () => void;
+  }>> = {};
 
   /** 挟むスイッチを切り替えた回数（自動検証用） */
   grabToggles = 0;

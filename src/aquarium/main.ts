@@ -1096,6 +1096,7 @@ async function boot() {
       onCameraHold: () => creative?.mode ? toggleCreativeCamera() : picker.open(),
       onCameraDrag: (x, y, end) => { if (!creative?.mode) picker.drag(x, y, end); },
     });
+    touchUi.canDisplay = () => !!shape.articulate && !focus.on && !grab.held && !grabL.held;
     touchUi.setButton('cam', VIEW_ICON[camera.view]);
     document.body.classList.add('touch');
   }
@@ -2225,7 +2226,7 @@ async function boot() {
       touchUi?.setGrabLatched(grabL.state === 'holding', 'L');
     }
     showFocusTag();
-    toast(on ? `ハサミ集中モード（${FOCUS_SCHEME_LABEL[focus.scheme]}）` : '通常のモード');
+    toast(on ? shape.articulate ? '両腕を外へ上げ、鋏を開いて威嚇' : `ハサミ集中モード（${FOCUS_SCHEME_LABEL[focus.scheme]}）` : '通常のモード');
   };
   input.onPress('Tab', () => setFocus(!focus.on));
   input.onPress('KeyM', () => focus.on && cycleScheme());
@@ -2838,6 +2839,7 @@ async function boot() {
     // 方向キー：右の鋏（マウスの代わり）・Enter 右を閉じる
     R.mx += k('ArrowRight') - k('ArrowLeft');
     R.my += k('ArrowUp') - k('ArrowDown');
+    if (shape.articulate) R.lift += k('PageUp') - k('PageDown');
     if (input.isDown('Enter')) R.close = 1;
     const T = focusTouch;
     if (T) {
@@ -3838,7 +3840,11 @@ async function boot() {
     camera.adventure.pitch = .58;
     camera.adventure.zoom = window.innerWidth < window.innerHeight ? 2.55 : 1.85;
     // 同じ個体・歩行相・把持を保ち、次の更新で体型・接触判定・描画を一緒に切り替える。
-    crabTrial.mount(() => { modelDirty = true; });
+    crabTrial.mount(() => {
+      modelDirty = true;
+      if (crabTrial.key >= 2) toast(focus.on ? '両腕を外へ上げ、鋏を開いて威嚇'
+        : touch ? '左右の鋏を同時に上へスワイプして威嚇' : 'Y 長押しで威嚇');
+    });
   }
   if (trial) {
     // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。
@@ -4163,6 +4169,8 @@ async function boot() {
       crab.digRight = limbs.has('clawR') && !grab.held;
       crab.digLeft = limbs.has('clawL') && !grabL.held;
       const working = !moltOn && !inFocus && digNow;
+      rig.displayTarget = shape.articulate && !moltOn && !working && !inFocus && !grabHeld && !grabHeldL
+        && !grab.busy && !grabL.busy && (input.isDown('KeyY') || touchUi?.displayHeld) ? 1 : 0;
       rig.lifting = working && !!grab.held && !!grabL.held;
       rig.liftStrain = Math.max(grab.strain, grabL.strain);
       rig.workBlocked = working && !rig.lifting && !crab.digRight && !crab.digLeft;
@@ -4242,7 +4250,7 @@ async function boot() {
       camera.update(dt, input, crab);
       // 挟む：鋏の構え → 体と鋏の姿勢 → 左右の鋏の状態 → 物・生き物を進める（ばね。2 本で 1 回）→ 動いた物へ鋏を伸ばし直す・生き物の体を置き直す
       // 壁のノック：手で鋏を使っている（挟む・狙う・食べる・集中モード）間はやめる。挟んでいる鋏は使わない
-      knock.update(dt, crab, Math.atan2(mv.x, mv.y), crab.clinging || inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle' && limbs.has('clawR'), L: grabL.state === 'idle' && limbs.has('clawL') }, { anchorR: rig.anchor, anchorL: rig.anchorL, pinchR: rig.pinch, pinchL: rig.pinchL });
+      knock.update(dt, crab, Math.atan2(mv.x, mv.y), crab.clinging || rig.displayTarget > 0 || inFocus || grabHeld || grabHeldL || grab.aiming || grabL.aiming || eat.feedW > 0 || eat.assist > 0.02 || digNow, { R: grab.state === 'idle' && limbs.has('clawR'), L: grabL.state === 'idle' && limbs.has('clawL') }, { anchorR: rig.anchor, anchorL: rig.anchorL, pinchR: rig.pinch, pinchL: rig.pinchL });
       Object.assign(rig.grip, grab.rigGrip());
       Object.assign(rig.gripL, grabL.rigGrip());
       applyAssist();
@@ -4402,7 +4410,9 @@ async function boot() {
         if (q) popWord.style.transform = `translate(${q.x}px, ${q.y}px)`;
         if (popT <= 0) popWord.classList.remove('show');
       }
-      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed };
+      rig.updateDisplay(crab, effScale(), GROWTH_MUL.armL, GROWTH_MUL.armR,
+        !moltOn && !working && !grab.held && !grabL.held && (inFocus || rig.displayTarget > 0));
+      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display };
       tanks.update(dt, threat);
       view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
       if (life.update(dt, threat, dt, equip.lightOn)) saver.markMoved();
@@ -4537,7 +4547,8 @@ async function boot() {
       };
       const both = grabL.state !== 'idle' || focus.on;
       const eatingText = eat.eating && eat.food ? `食べている：${eat.food.name}（残り ${Math.round(eat.food.left * 100)}%）` : null;
-      const grabChip = grab.state === 'idle' && !both && !eatingText ? null : {
+      const grabChip = rig.display.power > .04 ? { text: '威嚇　' + Math.round(100 * rig.display.power) + '%', heavy: false }
+        : grab.state === 'idle' && !both && !eatingText ? null : {
         text: eatingText ?? (both ? `右：${grab.state === 'idle' ? '—' : clawText(grab)} / 左：${clawText(grabL)}` : `挟む：${clawText(grab)}`),
         heavy: !eatingText && ((!!grab.held && grab.strain > 0.45) || (!!grabL.held && grabL.strain > 0.45)),
       };
