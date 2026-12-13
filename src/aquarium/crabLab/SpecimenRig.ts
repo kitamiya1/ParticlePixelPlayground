@@ -10,7 +10,7 @@ const height={fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208};
 const inverseOrigin=(p:V)=>new Matrix4().makeTranslation(-p.x,-p.y,-p.z);
 const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
 
-export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number}):CrabShape {
+export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number}, revised=false):CrabShape {
   const scale=d.legLength??1;
   const legs=chains.slice(0,8).map((points,i)=>{
     const side=i<4?-1:1,row=i%4,hip=points[0];
@@ -18,7 +18,17 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     const [l1,a,b,c]=lengths, reach=l1+a+b+c;
     const yaw=[.75,.23,-.32,-.93][row];
     const span=Math.sqrt(Math.max(.0001,reach**2-(height[id]+hip.y)**2))*(id==='box'?.55:.68);
-    return {lengths, probe:{hip:[side*hip.x,hip.y,hip.z] as Point,l1,a:a+b,b:c,bend:.65,
+    // 長節と腕節が作る曲げ面を基準に、各節の長軸まわりの向きを固定。
+    const frames:Matrix4[]=[];
+    if(revised){
+      const hinge=points[1].clone().sub(hip).cross(points[2].clone().sub(points[1])).normalize();
+      for(let j=0;j<4;j++){
+        const along=points[j+1].clone().sub(points[j]).normalize();
+        const radial=hinge.clone().cross(along).normalize();
+        frames.push(new Matrix4().makeBasis(along,radial,along.clone().cross(radial)).transpose());
+      }
+    }
+    return {lengths, frames, probe:{hip:[side*hip.x,hip.y,hip.z] as Point,l1,a:a+b,b:c,bend:.65,
       rest:{out:side*hip.x+span*Math.cos(yaw),fwd:hip.z+span*Math.sin(yaw)}}};
   });
   const arms=chains.slice(8,10).map(([root,elbow,wrist,,fixed,hinge,tip],i)=>{
@@ -37,7 +47,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     const shoulder:Point=[Math.abs(root.x),root.y,root.z];
     const spec={armLength:Math.max(Math.abs(a-b)+.001,(a+b)*.84),pinchZ,
       fingerHinge:pivot.toArray() as Point,gripLever:shut.length(),gripContact:.004*size};
-    return {root,a,b,basis,closed,size,fingerSize:shut.length()/finger.length(),shoulder,spec};
+    return {root,a,b,basis,closed,size,fingerSize:revised?size:shut.length()/finger.length(),shoulder,spec};
   });
   const [right,left]=arms;
   return {
@@ -45,19 +55,25 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     legs:legs.slice(0,4).map(x=>x.probe),leftLegs:legs.slice(4).map(x=>x.probe),
     shoulder:right.shoulder,shoulders:{R:right.shoulder,L:left.shoulder},
     claws:{R:right.spec,L:left.spec},palm:{R:1,L:1},maxFold:2.85,
-    armYaw:id==='box'?.16:.22,armPitch:id==='fiddler'?-.08:.04,
-    clawFold:id==='box'?.25:id==='fiddler'?.14:.28,idleOpen:.09,
+    armYaw:revised?.06:id==='box'?.16:.22,armPitch:id==='fiddler'?-.08:.04,
+    clawFold:revised?.34:id==='box'?.25:id==='fiddler'?.14:.28,idleOpen:.09,
     maxOpen:{R:id==='box'?.38:.74,L:id==='box'?.38:.74},
     articulate(pose){
       while(pose.length<slot(chains.length))pose.push(new Matrix4());
       const body=pose[0];
       const origins=chains.map(chain=>chain.map(inverseOrigin));
       const direction=new V(),delta=new V(),rotation=new Quaternion(),factor=new V();
+      const hingeAxis=new V(),radial=new V(),frame=new Matrix4();
       const local=new Matrix4(), axis=new V(), point=new V(), next=new V(), restQ=new Quaternion(), restS=new V();
       function segment(i:number,j:number,start:V,end:V,size:number){
         const chain=chains[i];
         direction.subVectors(chain[j+1],chain[j]).normalize();
-        rotation.setFromUnitVectors(direction,delta.subVectors(end,start).normalize());
+        delta.subVectors(end,start).normalize();
+        if(revised&&i<8){
+          hingeAxis.set(axis.z,0,-axis.x);
+          radial.crossVectors(hingeAxis,delta);
+          rotation.setFromRotationMatrix(frame.makeBasis(delta,radial,hingeAxis).multiply(legs[i].frames[j]));
+        }else rotation.setFromUnitVectors(direction,delta);
         pose[slot(i)+j].compose(start,rotation,factor.setScalar(size)).multiply(origins[i][j]).premultiply(body);
       }
       return {

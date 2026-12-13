@@ -14,11 +14,11 @@ export type Specimen = keyof typeof specimens;
 
 // 先頭25行列はCrabRigの部位マスク用。甲、左右の歩脚、両腕、眼柄の順。
 export const slot = (i:number) => 26 + i*4;
-export async function loadSpecimen(id:Specimen) {
+export async function loadSpecimen(id:Specimen, revised=false) {
   const img=new Image();
-  img.src=new URL(`./specimens/${id}.webp`,import.meta.url).href;
+  img.src=revised?new URL("./tubuca/rig.webp",import.meta.url).href:new URL(`./specimens/${id}.webp`,import.meta.url).href;
   const [buffer]=await Promise.all([
-    fetch(new URL(`./specimens/${id}.bin`,import.meta.url)).then(r=>{
+    fetch(revised?new URL("./tubuca/rig.bin",import.meta.url):new URL(`./specimens/${id}.bin`,import.meta.url)).then(r=>{
       if(!r.ok)throw Error(String(r.status));
       return r.arrayBuffer();
     }),img.decode()
@@ -42,7 +42,9 @@ export async function loadSpecimen(id:Specimen) {
         pos[3*v+c]=coord[6*k+c]/16000;
         nrm[3*v+c]=normal[12*k+6+c]/127;
       }
-      const x=j===1?12.5:1.5,y=j===2?12.5:1.5;
+      // 改訂版は鏡映時に面の巻き順を反転済み。写真の角も同じ順に読む。
+      const corner=revised&&j!==0?3-j:j;
+      const x=corner===1?12.5:1.5,y=corner===2?12.5:1.5;
       uv[2*v]=(((tile>>1)%128)*16+(tile&1?16-x:x))/2048;
       uv[2*v+1]=((tile>>8)*16+(tile&1?16-y:y))/2048;
       const a=skin[12*k+9],w=skin[12*k+11]/255;
