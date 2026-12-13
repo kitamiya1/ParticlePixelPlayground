@@ -1,26 +1,56 @@
 /** 生息環境の適性と、水槽ごとに実際に置く種・個体数は別に定義する。 */
+import type { SwimSpecies } from './AquaSwim';
+
 export type Habitat = 'fresh' | 'brackish' | 'marine';
 export const HABITATS: readonly Habitat[] = ['fresh', 'brackish', 'marine'];
 export const HABITAT_LABEL: Record<Habitat, string> = { fresh: '淡水', brackish: '汽水', marine: '海水' };
 
+/**
+ * 暮らす場所：water = 水の中だけ（水の無い水槽には置かない）・both = 水と陸を行き来する・land = 陸（水質を問わない）。
+ * 水質（Habitat）とは別に持つ。水の無い陸の水槽（TankStock.dry）では water の種を置かない。
+ */
+export type Realm = 'water' | 'both' | 'land';
+
 /** 生き物の種類と、想定する実在の生き物・生息環境 */
 export const SPECIES = {
-  sawagani: { name: 'サワガニ', model: '渓流・沢', habitat: ['fresh'] },
-  frog: { name: 'トウキョウダルマガエル', model: 'トウキョウダルマガエル（Pelophylax porosus porosus）', habitat: ['fresh'] },
-  newt: { name: 'アカハライモリ', model: 'アカハライモリ（Cynops pyrrhogaster）', habitat: ['fresh'] },
-  loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'] },
-  catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'] },
-  fish: { name: '小魚', model: 'メダカ（Oryzias latipes）', habitat: ['fresh'] },
-  shrimp: { name: 'エビ', model: 'レッドビーシュリンプ（Caridina cantonensis の改良品種）', habitat: ['fresh', 'brackish'] },
-  gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'] },
-  sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'] },
-  caddis: { name: 'トビケラの幼虫', model: '砂粒の筒巣を作るトビケラ（ニンギョウトビケラなど）', habitat: ['fresh'] },
-  mayfly: { name: 'カゲロウの幼虫', model: '石の下の平たいカゲロウ（ヒラタカゲロウなど）', habitat: ['fresh'] },
-  snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'] },
-  planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'] },
-  crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'] },
-} as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[] }>;
+  sawagani: { name: 'サワガニ', model: '渓流・沢', habitat: ['fresh'], realm: 'both' },
+  frog: { name: 'トウキョウダルマガエル', model: 'トウキョウダルマガエル（Pelophylax porosus porosus）', habitat: ['fresh'], realm: 'both' },
+  newt: { name: 'アカハライモリ', model: 'アカハライモリ（Cynops pyrrhogaster）', habitat: ['fresh'], realm: 'both' },
+  loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'], realm: 'water' },
+  catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'], realm: 'water' },
+  fish: { name: '小魚', model: 'メダカ（Oryzias latipes）', habitat: ['fresh'], realm: 'water' },
+  shrimp: { name: 'エビ', model: 'レッドビーシュリンプ（Caridina cantonensis の改良品種）', habitat: ['fresh', 'brackish'], realm: 'water' },
+  gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'], realm: 'water' },
+  sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'], realm: 'water' },
+  caddis: { name: 'トビケラの幼虫', model: '砂粒の筒巣を作るトビケラ（ニンギョウトビケラなど）', habitat: ['fresh'], realm: 'water' },
+  mayfly: { name: 'カゲロウの幼虫', model: '石の下の平たいカゲロウ（ヒラタカゲロウなど）', habitat: ['fresh'], realm: 'water' },
+  snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'], realm: 'water' },
+  planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'], realm: 'water' },
+  crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'], realm: 'water' },
+} as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[]; realm: Realm }>;
 export type SpeciesId = keyof typeof SPECIES;
+
+/**
+ * 小魚の枠（fish）に入る種。同じ水槽に群れごとに別の種を置ける（FishGroup）。保存・当たり判定・捕食は fish の枠を共通に使い、
+ * 種ごとの違いは実寸（AquaCreatureSize.fishScale）・泳ぎ方と生態（AquaSwim.SWIM_STYLE）・模型（AquaModelTrial）で持つ。
+ * 承認の状態・素材・置き場所の理由は AquaCreatureRoster.ts。
+ */
+export const FISH_KINDS = {
+  medaka: { name: 'メダカ', habitat: ['fresh'] },
+  takahaya: { name: 'タカハヤ', habitat: ['fresh'] },
+  dojou: { name: 'ドジョウ', habitat: ['fresh'] },
+  guppy: { name: 'グッピー', habitat: ['fresh'] },
+  cardinal: { name: 'カージナルテトラ', habitat: ['fresh'] },
+  kakurekumanomi: { name: 'カクレクマノミ', habitat: ['marine'] },
+  mahaze: { name: 'マハゼ', habitat: ['brackish', 'marine'] },
+} as const satisfies Record<SwimSpecies, { name: string; habitat: readonly Habitat[] }>;
+
+/** 小魚の枠に同居させる別種の群れ。slots は保存の番号（従来の群れの番号と重ねない）。school は [中心 x, y, z, 広がり x, z, y, 速さ] */
+export interface FishGroup {
+  species: SwimSpecies;
+  slots: readonly number[];
+  school: readonly [number, number, number, number, number, number, number];
+}
 
 type PreyKind = 'fish' | 'shrimp';
 export interface CrayRespawn {
@@ -33,6 +63,10 @@ interface TankStock {
   /** 比較槽だけで別種の遊泳を観察。淡水の小魚の標準環境は変えない。 */
   schoolRadius?: number;
   counts: Readonly<Partial<Record<SpeciesId, number>>>;
+  /** 小魚の枠に同居させる別種の群れ（従来の群れ preySlots.fish はメダカなど水槽の小魚の種のまま） */
+  fishGroups?: readonly FishGroup[];
+  /** 水の無い陸の水槽（realm が water の種を置かない） */
+  dry?: boolean;
   /** セーブの捕食記録に使う従来の配置番号。配列の添字とは独立。 */
   preySlots: Readonly<Record<PreyKind, readonly number[]>>;
   preyRespawn: Record<PreyKind, number>;
@@ -60,6 +94,7 @@ export class TankPopulation {
   }
 
   get preySlots() { return this.stock.preySlots; }
+  get fishGroups(): readonly FishGroup[] { return this.stock.fishGroups ?? []; }
   get schoolRadius() { return this.stock.schoolRadius; }
   get distance() { return this.stock.distance; }
   get habitat(): Habitat { return HABITATS[this.environment.env] ?? this.stock.habitat; }
@@ -70,7 +105,18 @@ export class TankPopulation {
 
   allows(id: SpeciesId): boolean {
     if (id==='fish' && this.schoolRadius) return this.count(id)>0 && this.habitat===this.stock.habitat;
-    return this.count(id) > 0 && (SPECIES[id].habitat as readonly Habitat[]).includes(this.habitat);
+    return this.count(id) > 0 && this.suits(SPECIES[id].habitat, SPECIES[id].realm);
+  }
+
+  /** 小魚の枠に同居する別種の群れ：その種の水質が今の水槽に合うか（開発用ボードで水質を変えると消える・戻る） */
+  allowsFish(species: SwimSpecies): boolean {
+    return this.fishGroups.some(g => g.species === species && g.slots.length > 0) && this.suits(FISH_KINDS[species].habitat, 'water');
+  }
+
+  /** 水質と暮らす場所が今の水槽に合うか。陸の種は水質を問わず、水の無い水槽には水の中の種を置かない */
+  private suits(habitat: readonly Habitat[], realm: Realm): boolean {
+    if (this.stock.dry) return realm !== 'water';
+    return realm === 'land' || habitat.includes(this.habitat);
   }
 }
 
@@ -82,6 +128,9 @@ const TANK_STOCK = {
     // ゴカイとスナモグリは従来どおり開発用の汽水・海水切り替えでだけ姿を出す。
     counts: { sawagani: 2, loach: 2, caddis: 6, mayfly: 4, snail: 5, planaria: 3, gokai: 3, sunamogri: 1 },
     preySlots: { fish: [0, 1, 2, 3, 4, 9, 10, 11, 12, 17, 18, 19], shrimp: [0, 1, 3, 5, 7, 9] },
+    // タカハヤ（2026-12-14 本編へ導入。造形承認 12-13）：渓流の淵の底層で緩い群れ。滝壺の下流の深み（メダカの第 3 群より東・低い所）。
+    // 保存の番号はメダカの 0〜23 の後ろ。寸法・素材・生態の理由は docs/aquarium/creature-intro/report.md
+    fishGroups: [{ species: 'takahaya', slots: [24, 25, 26], school: [2.2, 2.9, -6.2, 2.4, 1.5, 0.3, 0.7] }],
     preyRespawn: { fish: 60, shrimp: 45 },
     freshRespawn: { caddisRespawn: 25, mayflyRespawn: 35, snailRespawn: 50, planRespawn: 40 },
     planMax: 8,
@@ -93,7 +142,7 @@ export function createTankPopulation(id: string, habitat?: Habitat, protectedSto
   const home: TankStock = TANK_STOCK[HOME_TANK];
   if (id === HOME_TANK) return new TankPopulation(habitat ? { ...home, habitat } : home);
   return new TankPopulation({
-    ...home, habitat: habitat ?? 'fresh', counts: {},
+    ...home, habitat: habitat ?? 'fresh', counts: {}, fishGroups: [],
     schoolRadius: protectedStock ? undefined : school?.radius,
     preySlots: protectedStock ? {fish:[],shrimp:[]} : school ? {fish:school.count===1?[0]:[0,1,2],shrimp:[]} :
       { fish: habitat === 'fresh' ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },

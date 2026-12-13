@@ -57,6 +57,7 @@ import type { CrabController, CrabEvent } from './CrabController';
 import { CRAB_BONE, CRAB_BONE_COUNT } from './crabModel';
 import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { KIT_FISH_FRAG_HEAD } from './KitFish';
+import type { SwimSpecies } from './AquaSwim';
 import { KIT_SHRIMP_FRAG, KIT_SHRIMP_FRAG_HEAD, KIT_SHRIMP_VERT, type HerdShrimp, type KitShrimpHerd } from './KitShrimp';
 import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
@@ -937,9 +938,14 @@ export class AquariumRenderer {
   private readonly bubbles: Bubble[] = [];
   private readonly bubbleGeo: THREE.BufferGeometry;
   private readonly maxBubbles = 720;
-  private readonly fishMesh: THREE.InstancedMesh;
-  /** 主水槽の小魚の模型。読み込めなければ従来の形を使う。 */
-  private fishModel?: CreatureModel;
+  /**
+   * 小魚の束：種ごとに 1 つ（同じ水槽に同居する別種の群れ AquaPopulation.FishGroup。2026-12-14）。最初が水槽の小魚の種（標準はメダカ）。
+   * 模型が読めなかった種は従来の形。個体の大きさは AquaLife.fishSize（種の倍率 × 個体差）
+   */
+  private readonly fishBatches: { species: SwimSpecies; mesh: THREE.InstancedMesh; model?: CreatureModel; n: number }[] = [];
+  /** 底魚を配布キットの魚で描く種（ドジョウ）と、速さ・曲がる速さを出すための前のフレームの位置と向き */
+  private readonly bottomKit = new Map<BottomKind, CreatureModel>();
+  private readonly bottomPrev = new WeakMap<object, [number, number, number]>();
   /** エビの模型（標準：配布のレッドビーを個体ごとに。?redbee=off で旧模型）と、渡す状態の入れ物 */
   private shrimpHerd?: KitShrimpHerd;
   private readonly herdList: HerdShrimp[] = [];
@@ -1168,7 +1174,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; fishModels?: Partial<Record<SwimSpecies, CreatureModel>>; loachModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
     private readonly lighting: AquaLighting,
   ) {
@@ -1274,6 +1280,15 @@ export class AquariumRenderer {
     for (const kind of BOTTOM_KINDS) {
       const b = BOTTOM_BODY[kind];
       const cap = this.bottomLife.fish.filter(f => f.kind === kind).length + DEBUG_EXTRA;
+      // ドジョウ：配布キットの dojou（2026-12-14 本編へ）。動き（潜砂・底を這う・逃げる）は AquaBottomFish のまま、体のくねりは配布の FishActor
+      const kit = kind === 'loach' ? explore.loachModel : undefined;
+      if (kit) {
+        const mesh = this.creatureMesh(explore.bottomMeshes[kind], cap, true, {}, kit);
+        mesh.count = 0;
+        this.bottomMeshes.set(kind, mesh);
+        this.bottomKit.set(kind, kit);
+        continue;
+      }
       const mesh = this.creatureMesh(explore.bottomMeshes[kind], cap, false, { BOTTOM_FISH: '' });
       const mat = mesh.material as THREE.ShaderMaterial;
       mat.uniforms.uSkin = { value: bottomSkin(kind) };
@@ -1285,11 +1300,19 @@ export class AquariumRenderer {
     glow.frustumCulled = false;
     this.meshScene.add(glow);
     // （開発用設定ボードで生成する分の余裕 DEBUG_EXTRA を足して作り、描く数 count は毎フレーム今の数にする）
-    this.fishModel = explore.fishModel;
-    this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length + DEBUG_EXTRA, true, {}, explore.fishModel);
+    {
+      const L = explore.life, main = L.fishSpecies;
+      const kinds = [main, ...new Set(L.fish.map(f => L.fishKind(f)).filter(sp => sp !== main))];
+      for (const sp of kinds) {
+        const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
+        const cap = L.fish.filter(f => L.fishKind(f) === sp).length + (sp === main ? DEBUG_EXTRA : 4);
+        const mesh = this.creatureMesh(explore.fishMesh, cap, true, {}, model);
+        mesh.count = 0;
+        this.fishBatches.push({ species: sp, mesh, model, n: 0 });
+      }
+    }
     // （配布のエビ herd は個体ごとに別に描く：インスタンスの束は旧の形のまま、数 0）
     this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false, {}, explore.shrimpModel?.herd ? undefined : explore.shrimpModel);
-    this.fishMesh.count = explore.life.fish.length;
     this.shrimpMesh.count = explore.life.shrimp.length;
     const herd = explore.shrimpModel?.herd;
     if (herd) {
@@ -1308,7 +1331,7 @@ export class AquariumRenderer {
       this.shrimpMesh.count = 0;
     }
     const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
-    this.stats.tris += explore.glowMesh.triCount + tris(this.fishMesh.geometry) * explore.life.fish.length + tris(this.shrimpMesh.geometry) * explore.life.shrimp.length;
+    this.stats.tris += explore.glowMesh.triCount + this.fishBatches.reduce((n, b) => n + tris(b.mesh.geometry) * b.mesh.instanceMatrix.count, 0) + tris(this.shrimpMesh.geometry) * explore.life.shrimp.length;
     if (explore.buddy) {
       this.buddy = explore.buddy.sys;
       this.buddyMesh = this.creatureMesh(explore.buddy.mesh, 1, false, { BUDDY: '' });
@@ -1630,10 +1653,9 @@ export class AquariumRenderer {
   /** 描画に渡した個体数（全LOD。遮蔽物の後ろも含む）。ボード表示時だけ数える。 */
   lifeDrawCount(kind: 'fish' | 'shrimp'): number {
     if (kind === 'shrimp' && this.shrimpHerd) return this.shrimpHerd.group.children.filter((o) => o.visible).length;
-    const mesh = kind === 'fish' ? this.fishMesh : this.shrimpMesh;
-    const levels = this.instLods.find((lod) => lod.base === mesh)?.lods ?? [];
+    const meshes = kind === 'fish' ? this.fishBatches.map((b) => b.mesh) : [this.shrimpMesh];
     let count = 0;
-    for (const m of [mesh, ...levels]) {
+    for (const m of meshes.flatMap((mesh) => [mesh, ...(this.instLods.find((lod) => lod.base === mesh)?.lods ?? [])])) {
       if (!m.visible) continue;
       const a = m.instanceMatrix.array;
       for (let i = 0; i < m.count; i++) {
@@ -1704,40 +1726,61 @@ export class AquariumRenderer {
     for (const [kind, mesh] of this.bottomMeshes) {
       const anim = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       let count = 0;
+      const kit = this.bottomKit.get(kind), school = kit?.school;
       for (const f of this.bottomLife.fish) {
         if (f.kind !== kind || !this.bottomLife.active(f)) continue;
         this.e4.set(-f.pitch, f.heading, 0, 'YXZ');
         this.q4.setFromEuler(this.e4);
         this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(f.size));
         mesh.setMatrixAt(count, this.m4);
-        anim.setXY(count++, f.phase, f.activity);
+        if (school && count < mesh.instanceMatrix.count) {
+          // 配布の FishActor へ：動いた距離から体長あたりの速さ、向きの変化から曲がる速さ、活発さを推進の強さとして渡す
+          const prev = this.bottomPrev.get(f) ?? [f.x, f.z, f.heading];
+          const len = (kit.length ?? CREATURE_SCALE.loach.model) * f.size, k = dt > 0 ? 1 / dt : 0;
+          const turn = Math.atan2(Math.sin(f.heading - prev[2]), Math.cos(f.heading - prev[2])) * k;
+          school.drive(count, Math.hypot(f.x - prev[0], f.z - prev[1]) * k / len, clamp(turn, -6, 6), f.activity);
+          prev[0] = f.x; prev[1] = f.z; prev[2] = f.heading;
+          this.bottomPrev.set(f, prev);
+          anim.setXY(count, count, 0);
+          count++;
+        } else anim.setXY(count++, f.phase, f.activity);
       }
+      school?.step(dt, count);
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = anim.needsUpdate = true;
     }
     const L = this.life;
-    this.fishMesh.count = Math.min(L.fish.length, this.fishMesh.instanceMatrix.count);
     this.shrimpMesh.count = Math.min(L.shrimp.length, this.shrimpMesh.instanceMatrix.count);
-    const fa = this.fishMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     // 食べられている生き物（AquaEat）：残りの体積に合わせて小さく、食べ終えたら消す（大きさ 0）。小魚は横に倒れる
     const eatScale = (e: { left: number; gone: boolean } | undefined) => (!e ? 1 : e.gone ? 0 : Math.max(0.18, Math.cbrt(e.left)));
-    const school = this.fishModel?.school;
+    // 小魚：種ごとの束へ順に入れる（束の中の番号は配列の順で決まり、配布の FishActor の個体と結び付く）。大きさは種の倍率 × 個体差。
     // 配布キットの魚：本編の泳ぐ体（AquaSwim）の水に対する速さ（体長あたり）・曲がる速さ・推進の強さを、個体ごとの FishActor の drive へ渡す
     // （泳ぎの拍・ひれ・体の曲がりと傾きはキットが作る。速さと推進の強さがそろうので、尾の打ち方と進み方が一致する）
-    const fishLen = (this.fishModel?.length ?? CREATURE_SCALE.fish.model) * CREATURE_SIZE.fish;
-    L.fish.forEach((f, i) => {
+    for (const b of this.fishBatches) b.n = 0;
+    for (const f of L.fish) {
+      const kind = L.fishKind(f), batch = this.fishBatches.find((b) => b.species === kind) ?? this.fishBatches[0];
+      const i = batch.n, mesh = batch.mesh;
+      if (i >= mesh.instanceMatrix.count) continue;
+      batch.n++;
+      const size = L.fishSize(f), school = batch.model?.school;
       this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) * CREATURE_SIZE.fish : 0));
-      this.fishMesh.setMatrixAt(i, this.m4);
-      if (school && i < this.fishMesh.instanceMatrix.count) {
+      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishActive(f) ? eatScale(f.eat) * size : 0));
+      mesh.setMatrixAt(i, this.m4);
+      const fa = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
+      if (school) {
+        const fishLen = (batch.model?.length ?? CREATURE_SCALE.fish.model) * size;
         school.drive(i, f.eat ? 0 : (f.speed ?? Math.hypot(f.vx, f.vy, f.vz)) / fishLen, f.eat ? 0 : f.turn ?? 0, f.eat ? 0.1 : f.thrust);
         fa.setXY(i, i, 0);
       } else fa.setXY(i, f.phase, f.fear);
-    });
-    if (school) school.step(dt, this.fishMesh.count);
+    }
+    for (const b of this.fishBatches) {
+      b.mesh.count = b.n;
+      b.model?.school?.step(dt, b.n);
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.mesh.geometry.getAttribute('iAnim').needsUpdate = true;
+    }
     this.s4.setScalar(1);
-    this.fishMesh.instanceMatrix.needsUpdate = fa.needsUpdate = true;
     const herd = this.shrimpHerd;
     if (herd) {
       // 配布のレッドビー：位置・向き・状態を渡し、脚・触角・腹肢はキットが動かす

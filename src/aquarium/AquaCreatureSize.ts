@@ -1,4 +1,5 @@
 import type { DevParams } from '../dev/DevParams';
+import type { SwimSpecies } from './AquaSwim';
 
 // 初期の従来モデルの甲幅 0.58 を、サワガニ成体の甲幅 25 mm に対応させる。
 export const WORLD_PER_MM = 0.58 / 25;
@@ -14,6 +15,8 @@ export const CREATURE_SCALE = {
   crayfish: { mm: 70, model: 1.05 },
   // 本編のメダカ。実機で確認した小魚枠の全長を維持する（標本室の medaka は 35 mm）。
   fish: { mm: 40, model: 0.38 },
+  // タカハヤ（2026-12-14 本編へ導入）：全長 90 mm の成魚。配布キットの手順で作った模型を小魚と同じ長さ 0.38 に揃えて描く（AquaModelTrial）
+  takahaya: { mm: 90, model: 0.38 },
   // 主水槽のエビはレッドビー（2026-12-13 正式採用）。配布の redbee.glb（26 mm）を体長 25 mm＝0.41 × 種の倍率で描く（KitShrimp）。
   shrimp: { mm: 25, model: 0.41 },
   gokai: { mm: 45, model: 0.87 },
@@ -25,6 +28,7 @@ export const CREATURE_SCALE = {
 } as const;
 
 // 候補を通常の生息数・設定・保存の列挙に混ぜない。手足や触角を除いた代表長。
+// star（標本室の回転体の試作）は腕長 60 mm、starSpecimen（ffish 標本）は腕の先から先 82 mm。測る部位が違う別の個体で、食い違いではない（2026-12-14 確認）。
 export const STUDY_SCALE = {
   rockGoby: { mm: 60, model: 1 }, bayGoby: { mm: 150, model: 1 }, blenny: { mm: 50, model: 1 },
   watchman: { mm: 60, model: 1 }, betta: { mm: 70, model: 1.066 }, guppy: { mm: 35, model: 1.015 },
@@ -49,7 +53,7 @@ export const STUDY_SCALE = {
   boxer: { mm: 8, model: .58 }, shore: { mm: 28, model: .58 },
   redBee: { mm: 25, model: .41 }, cherry: { mm: 23, model: .41 }, medaka: { mm: 35, model: .38 },
   // タカハヤ：配布キットの手順で作った試作（?kitfish=takahaya。docs/aquarium/creature-model-method/report.md）。全長 90 mm の成魚、模型は小魚と同じ長さ
-  takahaya: { mm: 90, model: .38 },
+  takahaya: CREATURE_SCALE.takahaya,
   // 2026-12-13 カニ以外の生き物の制作（AquaCreatureRoster.ts・docs/aquarium/creature-batch/report.md）。キットの魚は比較ページ・?kitfish= で小魚と同じ長さの模型
   dojou: { mm: 65, model: .38 }, guppyKit: { mm: 35, model: .38 }, cardinal: { mm: 40, model: .38 }, kakurekumanomi: { mm: 100, model: .38 }, mahaze: { mm: 150, model: .38 },
   // 配布のテナガエビ（glb は mm）・アオリイカ（外套長 m）、ffish 標本（軽量化した glb は cm。標本の実測）
@@ -72,12 +76,29 @@ export function baseCreatureSize(species: keyof typeof CREATURE_SCALE): number {
 // カニとザリガニは既存のモデル設定と更新処理から baseCreatureSize を使う。
 const labels = {
   loach: 'ドジョウ', catfish: 'ナマズ', frog: 'トウキョウダルマガエル', newt: 'アカハライモリ',
-  fish: '小魚', shrimp: 'エビ', gokai: 'ゴカイ', sunamogri: 'スナモグリ', caddis: 'トビケラの幼虫',
+  fish: '小魚', takahaya: 'タカハヤ', shrimp: 'エビ', gokai: 'ゴカイ', sunamogri: 'スナモグリ', caddis: 'トビケラの幼虫',
   mayfly: 'カゲロウの幼虫', snail: 'カワニナ', planaria: 'プラナリア',
 } satisfies Record<Exclude<keyof typeof CREATURE_SCALE, 'sawagani' | 'crayfish'>, string>;
 type TunableSpecies = keyof typeof labels;
 const tunableSpecies = Object.keys(labels) as TunableSpecies[];
 export const CREATURE_SIZE = Object.fromEntries(tunableSpecies.map(species => [species, baseCreatureSize(species)])) as Record<TunableSpecies, number>;
+
+/**
+ * 小魚の枠に入る種の倍率（模型の計測長 0.38 × 倍率 = 本編の全長）。メダカは小魚の枠（fish）の倍率、本編に導入した種は自分の枠、
+ * まだ本編に置いていない種（?kitfish= の試し）は標本室の実寸（STUDY_SCALE）から。個体差（Fish.size）はさらに掛け合わせる。
+ */
+const FISH_SCALE_KEY: Record<SwimSpecies, keyof typeof STUDY_SCALE | 'fish' | 'takahaya'> = {
+  medaka: 'fish', takahaya: 'takahaya', dojou: 'dojou', guppy: 'guppyKit', cardinal: 'cardinal', kakurekumanomi: 'kakurekumanomi', mahaze: 'mahaze',
+};
+export function fishScale(species: SwimSpecies): number {
+  const key = FISH_SCALE_KEY[species];
+  return key === 'fish' || key === 'takahaya' ? CREATURE_SIZE[key] : sizeRatio(STUDY_SCALE[key]);
+}
+/** 小魚の枠の種の実寸（mm。倍率 1 のときの基準個体） */
+export function fishMm(species: SwimSpecies): number {
+  const key = FISH_SCALE_KEY[species];
+  return key === 'fish' || key === 'takahaya' ? CREATURE_SCALE[key].mm : STUDY_SCALE[key].mm;
+}
 
 /** 小さな獲物の質量・抵抗は、共通縮尺導入前の標準倍率 1.2 で調整した値を基準にする。 */
 export function preyPhysicsSize(species: 'fish' | 'shrimp' | 'caddis' | 'mayfly' | 'snail' | 'planaria'): number {

@@ -6,7 +6,7 @@
 
 169点のうち新規136、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts)・[水換え用品](../../src/aquarium/StudyMaintenance.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
 
-主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。タカハヤ・ドジョウ・グッピー・カージナルテトラ・カクレクマノミ・マハゼはURL指定の試作（`?kitfish=<id>`）。カニ以外の12種の素材・状態・承認後の置き場所は[記録](creature-batch/report.md)と[登録表](../../src/aquarium/AquaCreatureRoster.ts)。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
+主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。2026-12-14 にタカハヤ（小魚の枠の別種の群れ 3 匹）とドジョウ（底魚の枠の形を配布の dojou に）を本編へ導入した（[共通基盤の記録](creature-intro/report.md)）。グッピー・カージナルテトラ・カクレクマノミ・マハゼはURL指定の試作（`?kitfish=<id>`。実寸で描く）。カニ以外の12種の素材・状態・承認後の置き場所は[記録](creature-batch/report.md)と[登録表](../../src/aquarium/AquaCreatureRoster.ts)。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
 ## 生き物の3D素材
 
@@ -33,10 +33,10 @@
 | アカテガニ雌 S3 | 確認済み | Objaverse版を解析済み | 公開表示CC0、取得版CC BY 4.0 | 甲の13断面を計測 | AK-01の形状資料に使用 |
 | [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | クラシック系は目以外ほぼ合格、目は3案を比較中。リアル系は不採用 | 比較室のみ。歩行・把持は未実装 |
 | [レッドビー](redbee/report.md#9-正式採用2026-12-13) | 確認済み | 骨付きGLB・投影画像を同梱 | 配布キットCC0 | 実機承認済み（造形・色彩、歩脚と関節、脚先の接地、触角、採食） | 主水槽のエビに正式採用（2026-12-13）。遊泳・逃避・水流・岩や流木での移動・スマホ性能は未評価 |
-| [カニ以外の生き物](creature-batch/report.md)：配布キットの魚5種（ドジョウ・グッピー・カージナルテトラ・カクレクマノミ・マハゼ）とタカハヤ | 確認済み | 近遠GLB・頭の写真を同梱 | 配布キットCC0（タカハヤは制作キット） | **造形承認（2026-12-13）** | 本編への配置を準備中（`?kitfish=<id>`）。置く水槽・実寸・残りは[登録表](../../src/aquarium/AquaCreatureRoster.ts)の `place` と[報告 8 章](creature-batch/report.md#8-レビューの反映2026-12-13) |
+| [カニ以外の生き物](creature-batch/report.md)：配布キットの魚5種（ドジョウ・グッピー・カージナルテトラ・カクレクマノミ・マハゼ）とタカハヤ | 確認済み | 近遠GLB・頭の写真を同梱 | 配布キットCC0（タカハヤは制作キット） | **造形承認（2026-12-13）**。タカハヤ・ドジョウは**本編へ導入**（2026-12-14、実機評価待ち） | タカハヤ・ドジョウは主水槽に標準で出る（[共通基盤](creature-intro/report.md)）。ほかは本編への配置を準備中（`?kitfish=<id>`）。置く水槽・実寸・残りは[登録表](../../src/aquarium/AquaCreatureRoster.ts)の `place` と[報告 8 章](creature-batch/report.md#8-レビューの反映2026-12-13) |
 | [カニ以外の生き物](creature-batch/report.md)：テナガエビ・アオリイカ | 確認済み | 骨付きGLB・写真／輪郭JSON・写真と `squid-kit.js` を同梱 | 配布キットCC0 | アオリイカは**造形承認**。テナガエビは歩脚が原点へ伸びる不具合を直し、実機レビューで歩行・造形を**承認**（2026-12-13） | 比較ページのみ。本編の色・習性・水槽は未 |
-| [カニ以外の生き物](creature-batch/report.md)：ザリガニ・カワニナ・イトマキヒトデ標本 | 確認済み | Objaverse版を取得し軽量化（3万・4千・1.6万三角形） | 公開表示CC0、取得版CC BY 4.0（取得版に従い表記） | カワニナ・イトマキヒトデは**造形承認**。ザリガニは実機レビューで造形OK、体色を赤へ寄せて（模様・濃淡は保つ。[報告 9 章](creature-batch/report.md#9-実機レビューの反映2026-12-13)）色の再評価待ち | 標本（比較・図鑑用）。本編は既存の形 |
-| [アカハライモリの可動版（ffish）](creature-batch/report.md#93-アカハライモリffish-の可動版を取り込む) | 個別ページで確認（2026-12-13。ダウンロード可・CC0・23,030面・動き 1） | **取得・同梱済み**（利用者が Sketchfab から取得した glb をそのまま `public/creature-kit/ffish/newt.glb`。3.4 MB・SHA-256 `568595f4…fb3dca`） | CC0（公開表示。glb の記載は ffish.asia / floraZia.com） | 試作。比較ページ `model-lab.html?id=newt` で本編の形と並べて評価待ち | 比較ページのみ。本編は既存の形と動き |
+| [カニ以外の生き物](creature-batch/report.md)：ザリガニ・カワニナ・イトマキヒトデ標本 | 確認済み | Objaverse版を取得し軽量化（3万・4千・1.6万三角形） | 公開表示CC0、取得版CC BY 4.0（取得版に従い表記） | カワニナ・イトマキヒトデは**造形承認**。ザリガニは体色を赤へ寄せ（模様・濃淡は保つ。[報告 9 章](creature-batch/report.md#9-実機レビューの反映2026-12-13)）、2026-12-14 の実機レビューで**暫定承認** | 標本（比較・図鑑用）。本編は既存の形 |
+| [アカハライモリの可動版（ffish）](creature-batch/report.md#93-アカハライモリffish-の可動版を取り込む) | 個別ページで確認（2026-12-13。ダウンロード可・CC0・23,030面・動き 1） | **取得・同梱済み**（利用者が Sketchfab から取得した glb をそのまま `public/creature-kit/ffish/newt.glb`。3.4 MB・SHA-256 `568595f4…fb3dca`） | CC0（公開表示。glb の記載は ffish.asia / floraZia.com） | 2026-12-14 の実機レビューで**暫定承認**（比較ページ `model-lab.html?id=newt`） | 比較ページのみ。本編は既存の形と動き。本編の動きを配布の骨へつなぐのは未（[共通基盤 3 章](creature-intro/report.md#3-主水槽に入れた種)） |
 | タカハヤの可動版（ffish） | 個別ページで確認 | 未取得（Sketchfab のダウンロードは認証が要る：API 401。Objaverse に無い）。手動取得待ち | 公開表示CC0 | 未評価 | 既存の形を再利用 |
 
 ### カニの素材
