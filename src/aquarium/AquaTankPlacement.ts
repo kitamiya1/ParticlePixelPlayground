@@ -64,6 +64,22 @@ export function tankPanels(t: TankBounds): TankPart[] {
   ];
 }
 
+/** 架台・四隅の枠・照明筐体。編集プレビューでもプレイ時と同じ床まで脚を伸ばす。 */
+export function tankHardware(b:TankBounds, bottom:number) {
+  const panels:TankPart[]=[];
+  for (const x of [b.minX, b.maxX]) for (const z of [b.minZ, b.maxZ]) {
+    panels.push({ material: 'stand', box: { min: [x-.27, bottom, z-.27], max: [x+.27, -.15, z+.27] } });
+  }
+  panels.push({ material: 'stand', box: { min: [b.minX-.6, -b.glass-.35, b.minZ-.6], max: [b.maxX+.6, -b.glass, b.maxZ+.6] } });
+  for (const x of [b.minX-b.glass, b.maxX+b.glass]) for (const z of [b.minZ-b.glass, b.maxZ+b.glass]) {
+    panels.push({ material: 'frame', box: { min: [x-.12, -b.glass-.1, z-.12], max: [x+.12, b.topY+.1, z+.12] } });
+  }
+  const lamp={ min: [-1, b.topY, b.minZ] as V3, max: [1, b.topY + .22, b.maxZ] as V3 };
+  return {panels,lamp};
+}
+
+export const standBottom=(y:number)=>Math.min(-.6,housePoint(planPoint(0,0,0))[1]-y);
+
 function read(layout: FieldLayout, id: string): TankPlacement {
   const a = (k: keyof typeof defaults, min: number, max: number) => {
     const value = attrOf(id, k, defaults[k], layout);

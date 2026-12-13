@@ -586,6 +586,12 @@ function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
  * 岩・流木の粗い段（同じ SDF・色付けを格子 2 倍で。物ごとの範囲は段 0 と同じ順）。起動の後に作る（起動の時間を延ばさない。AquaScale.MeshCells）
  */
 export function buildFieldBodyLod(world: AquariumWorld, light: LightGrid, id: string): TriMesh {
+  const prop = world.stand.props.find(p => p.fid === id && p.physics);
+  if (prop?.draw) {
+    const mb = new MeshBuilder();
+    withCellScale(2, () => prop.draw!(mb));
+    return mb.finish();
+  }
   const build = id.startsWith('rock:') ? buildRocks : buildWoods;
   return withCellScale(2, () => build(world, light, [], false, id));
 }
@@ -704,6 +710,13 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   lap('rocks');
   const woods = buildWoods(world, light, woodG);
   const fieldBodies = new Map<string, TriMesh>();
+  for (const p of world.stand.props) {
+    if (!p.physics || !p.draw) continue;
+    const mb = new MeshBuilder();
+    p.draw(mb);
+    recordRange(p.fid, `body:${p.fid}`, 0, mb.indexCount);
+    fieldBodies.set(p.fid, mb.finish());
+  }
   for (const shape of world.fieldShapes) {
     if (!shape.physics || !shape.fid) continue;
     const build = shape.physics.material === 'rock' ? buildRocks : buildWoods;

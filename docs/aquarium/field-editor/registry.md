@@ -130,6 +130,8 @@ defineFieldProp({
 
 ## 比較用の配置
 
+ブラウザの `aquarium.html?trial=household` は [水換え中の二槽](../household/report.md) を開く。標本の細い部品・複数色を使う場合は `FieldPropShape.draw` で同じ部品から描画する。可動物は `draw` に加えて `physics` を渡すと静的な描画と衝突から外れ、`addFieldBodies` で登録される。扉と上段の `opening` は 0～100 % で「反映してプレイ」により組み直す。
+
 ブラウザの `aquarium.html?trial=desk` では [AquaFieldTrial](../../../src/aquarium/AquaFieldTrial.ts) が家具の登録に続いて `prop:trial-*` を追加する。机上では小物の SDF を一色の静的な接触形状にまとめる。標本室の塗り分けと実寸形状は [StudyObjects](../../../src/aquarium/StudyObjects.ts) を参照。比較槽の `trial=tide` と `trial=reef` は既存の `tank:comparison` の属性だけを変える。すべて DEV のフィールドから編集、JSON 書き出しが可能。下書きはコース別にそのタブの sessionStorage に保持。「標準へ戻す」はコースの初期値に戻る。通常セーブに取り込む機能はない。
 
 ## 遊泳比較

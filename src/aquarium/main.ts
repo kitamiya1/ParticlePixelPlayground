@@ -3830,9 +3830,12 @@ async function boot() {
     if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
       crab.teleport(pos[0],pos[2],pos[1]);
       if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
+      if (FIELD_TRIAL === 'household') crab.heading = -Math.PI/2;
       camera.placeBehind(crab);
     }
-    if(FIELD_TRIAL==='shoal'){
+    if (FIELD_TRIAL === 'household') {
+      setTimeout(() => toast('水換え中・保存なし。青緑のホースを伝って隣の淡水槽へ。DEV → フィールドで扉と引き出しを調整できます。'), 1500);
+    } else if(FIELD_TRIAL==='shoal'){
       const fish=tanks.comparison?.previewFish;
       setTimeout(()=>toast(fish ? fish.label+'と'+trial.label+'の遊泳比較・保存なし。'
         : '観察する魚と水域、水深、槽の大きさを確認してください。'),1500);
@@ -3885,12 +3888,16 @@ async function boot() {
   if (trial) {
     // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。
     camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);
-    lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : 'fish', true);
+    lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : FIELD_TRIAL === 'household' ? 'living' : 'fish', true);
     if (FIELD_TRIAL !== 'desk') {
       // 大きな個体の背から脚先まで見えるよう、比較槽内では斜め上から開始。
       const school = FIELD_TRIAL === 'shoal';
       camera.adventure.pitch = FIELD_TRIAL === 'reef' || school ? .94 : .58;
       camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
+      if (FIELD_TRIAL === 'household') {
+        camera.adventure.yaw = Math.PI/2;
+        camera.adventure.zoom = 4.5;
+      }
       LIGHT_TUNE.ambient = Math.max(FIELD_TRIAL === 'nursery' || school ? .94 : .45, LIGHT_TUNE.ambient);
     }
   }

@@ -4,7 +4,7 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-163点のうち新規130、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
+169点のうち新規136、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts)・[水換え用品](../../src/aquarium/StudyMaintenance.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
 
 主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。タカハヤはURL指定の試作。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
@@ -184,6 +184,8 @@
 標本室の小魚は旧模型を維持。エビ、ドジョウ、ナマズ、トビケラ幼虫、カゲロウ幼虫、カワニナ、プラナリア、スナモグリは本編の形を流用。ゴカイ・カエル・イモリ・ザリガニは専用の動きと一緒に本編で確認。
 
 ## 家具・生活用品・設備
+
+- [水換えと家具の18点](household/report.md)は新しい標本6点と既存12点。三段収納・餌の容器・バケツを含む7点を保存なしの試作に配置。開度に応じた衝突とろ材一個の運搬を試せる。下記の未接続項目は通常プレイでの状態。
 
 - 家具23点は [住戸の ID と寸法](apartment/dimensions.md) をそのまま参照し、箱の面を直接描画。既存の配置・衝突は本編に残す。画面の幅は各部品を含めた外接幅。
 - phone は [2012年頃の折りたたみ端末](https://www.docomo.ne.jp/support/product/p01e/spec.html) の閉時 111 × 51 mm を参考にした独自の筐体。キーを太くして蝶番で開閉。heater は [ジェックス](https://product.gex-fp.co.jp/fish/?cid=5&did=535&m=CatalogList) の本体長 116 mm を参考にカバー・吸盤・短いコードを表現。通電・加温なし。

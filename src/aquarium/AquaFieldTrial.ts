@@ -6,6 +6,7 @@ import type { CrabDimensions } from './AquaCrabBody';
 import { housePoint } from './aquaConst';
 import { planPoint } from './ApartmentPlan';
 import { itemParts } from './StudyObjects';
+import { registerHousehold } from './HouseholdTrial';
 import { studyCrab } from './StudyCrabs';
 import { studyById } from './StudyCatalog';
 import type { AquariumWorld } from './AquariumWorld';
@@ -41,9 +42,10 @@ function registerDesk() {
 
 export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
+  if(FIELD_TRIAL==='household') registerHousehold();
   const shoal=FIELD_TRIAL==='shoal';
   const id=shoal ? ({fresh:'sawagani',brackish:'fiddler',marine:'swimmer'} as const)[SCHOOL_WATER]
-    : FIELD_TRIAL==='nursery'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+    : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
   const candidate=shoal ? studyById('home',new URLSearchParams(location.search).get('fish')??'home:tetra') : undefined;
   const row=studyById('home','home:'+id)!;
   const m=row.morph;
@@ -61,6 +63,11 @@ export function prepareTrial() {
       return d;
     },
     start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
+      if (FIELD_TRIAL === 'household') {
+        // 主槽側の吸い口。傾斜面なので球の中心に余裕を残す。
+        const x = -8.2, z = -4.35;
+        return [x, world.contactSurfaceBelow(x, 6, z) + .2, z];
+      }
       if(FIELD_TRIAL==='desk'){
         const desk=world.stand.apartment.shapes.find(s=>s.fid==='home:desk');
         if(!desk)return;

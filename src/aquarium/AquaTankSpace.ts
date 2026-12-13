@@ -1,14 +1,14 @@
 import { qmul } from './AquaGrab';
 import { FIELD, FIELD_TRIAL, type BoxLike, xfBox, xfMatrix, type V3 } from './AquaField';
 import { AquaLife, type Threat } from './AquaLife';
-import { COMPARISON_TANK, registerTankPlacements, tankBox, tankPlacements, type TankPlacement } from './AquaTankPlacement';
+import { COMPARISON_TANK, registerTankPlacements, standBottom, tankBox, tankHardware, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import { createTankPopulation, HOME_TANK } from './AquaPopulation';
 import type { Study } from './StudyCatalog';
 import { SandFlow } from './AquaSand';
 import { SimClock, simTier, SIM } from './AquaScale';
 import type { PropSave, ResidentSave, TankSave } from './AquaSave';
 import { AquariumWorld } from './AquariumWorld';
-import { ROOM, type Box } from './AquariumStand';
+import type { Box } from './AquariumStand';
 import { stir } from './AquaStir';
 import { tankPhotometry } from './AquaLighting';
 import { faceLocal, TankFixture } from './AquaTankFixtures';
@@ -39,16 +39,10 @@ export class TankInstance {
     const { bounds: b, origin } = placement;
     this.world = new AquariumWorld(placement, house.stand);
     // 架台の天板と支柱も水槽の剛体変換に従う。ガラスや砂とは別の部材。
-    const bottom = Math.min(-.6, ROOM.floorY - origin[1]);
-    for (const x of [b.minX, b.maxX]) for (const z of [b.minZ, b.maxZ]) {
-      this.world.panels.push({ material: 'stand', box: { min: [x-.27, bottom, z-.27], max: [x+.27, -.15, z+.27] } });
-    }
-    this.world.panels.push({ material: 'stand', box: { min: [b.minX-.6, -b.glass-.35, b.minZ-.6], max: [b.maxX+.6, -b.glass, b.maxZ+.6] } });
-    for (const x of [b.minX-b.glass, b.maxX+b.glass]) for (const z of [b.minZ-b.glass, b.maxZ+b.glass]) {
-      this.world.panels.push({ material: 'frame', box: { min: [x-.12, -b.glass-.1, z-.12], max: [x+.12, b.topY+.1, z+.12] } });
-    }
+    const bottom = standBottom(origin[1]);
+    const {panels,lamp:box}=tankHardware(b,bottom);
+    this.world.panels.push(...panels);
     const lampId = 'equip:tankLamp:' + placement.id;
-    const box: Box = { min: [-1, b.topY, b.minZ], max: [1, b.topY + .22, b.maxZ] };
     const panel: Box = { min: [-.86, b.topY, b.minZ+.16], max: [.86, b.topY, b.maxZ-.16] };
     this.lamp = new TankFixture(lampId, { id: lampId, label: '水槽灯', box, panel }, { t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] }, FIELD.layout);
     this.lamp.gain = Number(placement.lampOn && this.lamp.defaultOn);

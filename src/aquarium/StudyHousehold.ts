@@ -5,11 +5,13 @@ import { buildCrabMesh } from './AquariumBuild';
 import { flatBox } from './AquariumStandBuild';
 import type { Study } from './StudyCatalog';
 import { StudyParts, rgb, type Point } from './StudyParts';
+import { sdBox } from './aquaConst';
+import { maintenanceStudies } from './StudyMaintenance';
 
 export interface StudyJoint {
-  axis: 'x'|'y'|'z'|'slide';
+  axis: 'x'|'y'|'z'|'slide'|'lift';
   pivot: Point;
-  /** 回転は度、直線は正面へのストローク (mm)。 */
+  /** 回転は度、直線は正面または上へのストローク (mm)。 */
   amount: number;
   grip: Point;
   label: string;
@@ -21,13 +23,16 @@ const cream=0xffebc0, white=0xeaf0da, mint=0x68b6aa, green=0x317579,
 const sides=[-1,1];
 const tau=2*Math.PI;
 
-class Assembly extends StudyParts {
+export class Assembly extends StudyParts {
   readonly mb=new MeshBuilder();
+  readonly panels: { box: { min: Point; max: Point }; bone: number; sdf: (x:number,y:number,z:number)=>number }[]=[];
   private moving:[number,number][]=[];
   // 底面の中央、幅、高さ、奥行き。可動部はボーン1にまとめる。
   plate(x:number,y:number,z:number,w:number,h:number,d:number,color:number,moving=false) {
     const first=this.mb.vertexCount;
-    flatBox(this.mb,{min:[x-w/2,y,z-d/2],max:[x+w/2,y+h,z+d/2]},()=>rgb(color),1);
+    const box={min:[x-w/2,y,z-d/2] as Point,max:[x+w/2,y+h,z+d/2] as Point};
+    this.panels.push({box,bone:Number(moving),sdf:(u,v,w)=>sdBox(u,v,w,box)});
+    flatBox(this.mb,box,()=>rgb(color),1);
     if(moving)this.moving.push([first,this.mb.vertexCount]);
   }
   finish(){
@@ -298,8 +303,8 @@ function strawHat(b:Assembly){
   b.oval([0,4,10],[2.5,2.8,1.2],white);
 }
 
-type Row=[string,string,Study['group'],string,number,string,(b:Assembly)=>void,StudyJoint?];
-const rows:Row[]=[
+export type HouseholdRow=[string,string,Study['group'],string,number,string,(b:Assembly)=>void,StudyJoint?];
+const rows:HouseholdRow[]=[
   ['microwave','横開きの電子レンジ','家具','幅',488,'網のある扉の奥に丸皿。左の軸で庫内を開く。',microwave,
     {axis:'y',pivot:[-243,0,197],amount:-99,grip:[110,138,228],label:'扉'}],
   ['cooker','三合炊きの炊飯器','生活用品','幅',220,'湯気の抜け穴と内ぶた、黒い内釜。',cooker,
@@ -324,7 +329,16 @@ const rows:Row[]=[
     {axis:'x',pivot:[0,90,-47],amount:-106,grip:[0,94,37],label:'ふた'}],
   ['bow','飾りリボン','生活用品','幅',27,'左右で赤の濃さが違う小さなリボン。装着候補。',bow],
   ['strawHat','小さな麦わら帽子','生活用品','つばの直径',32,'帯に小さな貝飾りを付けた夏の帽子。装着候補。',strawHat],
+  ...maintenanceStudies,
 ];
+
+export function householdAssembly(id:string) {
+  const row=rows.find(r=>r[0]===id);
+  if(!row)throw new Error('未登録の家具 '+id);
+  const b=new Assembly();
+  row[6](b);
+  return b;
+}
 
 export const householdStudies:Study[]=rows.map(([id,label,group,measure,mm,feature,make,joint])=>({
   id:'home:'+id,label,group,world:'home',measure,mm,feature,scale:WORLD_PER_MM,joint,

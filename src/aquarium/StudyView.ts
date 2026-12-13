@@ -69,6 +69,7 @@ export function specimen(row:Study,coarse=false) {
     if(joint && marker){
       const m=pose[1], value=joint.amount*opening;
       if(joint.axis==='slide')m.makeTranslation(0,0,value);
+      else if(joint.axis==='lift')m.makeTranslation(0,value,0);
       else {
         const angle=value*Math.PI/180, [x,y,z]=joint.pivot;
         if(joint.axis==='x')m.makeRotationX(angle);

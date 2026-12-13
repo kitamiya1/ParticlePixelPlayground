@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FIELD_LIVE_LAYOUT, type BoxLike, type FieldLayout } from './AquaField';
 import { buildDigChunk } from './AquariumBuild';
 import { DIG } from './AquariumDig';
-import { tankPanels, tankPlacements, type TankPlacement } from './AquaTankPlacement';
+import { standBottom, tankHardware, tankPanels, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import type { TankInstance, TankSpace } from './AquaTankSpace';
 import type { ScaleView } from './AquaScale';
 import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
@@ -10,6 +10,7 @@ import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 type Geometry = (mesh: TriMesh) => THREE.BufferGeometry;
 const weathered = new THREE.MeshBasicMaterial({ color: 0x6d5846 });
 const frame = new THREE.MeshBasicMaterial({ color: 0x4c5759 });
+const edge = new THREE.MeshBasicMaterial({ color: 0x8ebabe });
 const litPanel = new THREE.MeshBasicMaterial({ color: 0xffefcf });
 const bed = new THREE.MeshBasicMaterial({ color: 0x887352 });
 
@@ -78,7 +79,11 @@ function fillShell(solid: THREE.Group, alpha: THREE.Group, p: TankPlacement, pan
     group.rotation.y = yaw;
   }
   for (const { box, material } of panels) {
-    if (material === 'glass') addBox(alpha, box, glass).renderOrder = 1.7;
+    if (material === 'glass') {
+      addBox(alpha, box, glass).renderOrder = 1.7;
+      // 薄いガラスが背景に溶けても、槽の開口と縁に掛かった物を判別できるようにする。
+      if (box.max[1]===t.topY) addBox(solid,{min:[box.min[0],t.topY-.1,box.min[2]],max:box.max},edge);
+    }
     else addBox(solid, box, material === 'stand' || material === 'bottom' ? weathered : frame);
   }
   if (t.waterY > p.substrate) {
@@ -267,8 +272,9 @@ export class AquaTankView {
         dispose(before.alpha);
       }
       const solid = new THREE.Group(), alpha = new THREE.Group();
-      fillShell(solid, alpha, p);
       const { bounds: b } = p;
+      const {panels,lamp}=tankHardware(b,standBottom(p.origin[1]));
+      fillShell(solid, alpha, p, [...tankPanels(b), ...panels, {material:'fixture',box:lamp}]);
       addBox(solid, { min: [b.minX, 0, b.minZ], max: [b.maxX, p.substrate, b.maxZ] }, bed);
       this.previewSolid.add(solid);
       this.previewAlpha.add(alpha);
