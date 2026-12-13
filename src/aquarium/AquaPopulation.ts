@@ -10,7 +10,7 @@ export const SPECIES = {
   newt: { name: 'アカハライモリ', model: 'アカハライモリ（Cynops pyrrhogaster）', habitat: ['fresh'] },
   loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'] },
   catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'] },
-  fish: { name: '小魚', model: 'オイカワ・カワムツなど川の小魚', habitat: ['fresh'] },
+  fish: { name: '小魚', model: 'メダカ（Oryzias latipes）', habitat: ['fresh'] },
   shrimp: { name: 'エビ', model: 'ミナミヌマエビ・ヌマエビの仲間', habitat: ['fresh', 'brackish'] },
   gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'] },
   sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'] },

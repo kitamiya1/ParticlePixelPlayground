@@ -2,6 +2,8 @@
 
 調査・試作日：2026-12-13。ブランチ `claude/creature-model-method`（Codex の作業ツリーとは別）。同日、実機の確認を受けて `claude/creature-model-fidelity` で作り直した（**12 章**。1・4 章はその後の内容に直した）。
 
+**採用後の補足**　以下は試作時点の記録。メダカは実機確認後に[主水槽の標準モデル](../fish-swim/report.md)となり、現在はURL指定なしで表示する。今後の制作は[魚の採用基準](making/README.md#魚の採用基準)を参照。
+
 - 比較ページ：`model-lab.html`（公開後は https://kitamiya1.github.io/ParticlePixelPlayground/model-lab.html ）。スマホの縦画面では模型が縦に並ぶ
 - 本編で見る（保存なし）：`aquarium.html?nosave&kitfish=medaka`・`?nosave&kitfish=takahaya`・`?nosave&redbee`（組み合わせ可）
 - **今後の制作手順：[making/README.md](making/README.md)**

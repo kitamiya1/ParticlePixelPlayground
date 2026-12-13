@@ -4,7 +4,9 @@
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-163点のうち新規130、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。外部画像、音、フォント、製品ロゴの取り込みなし。配布モデルは試作として CC0 の制作キット（メダカ・タカハヤの glb、レッドビーの骨つき glb と写真）を `public/creature-kit/` に、配布のコード（`fish-kit.js`・`shrimp-kit.js`）を `src/vendor/creature-kit/` に置き、URL 指定のときだけ読む（[制作手法の検証](creature-model-method/report.md)）。メッシュは本リポジトリの形状と独自記述で生成。参照資料自体の再配布許諾は取得していない。
+163点のうち新規130、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
+
+主水槽では[配布キットのメダカ](fish-swim/report.md)を標準で読む。タカハヤとレッドビーはURL指定の試作。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
 ## カニの形状
 
@@ -31,14 +33,15 @@
 | ID | 代表長 mm | 根拠と実装範囲 |
 | --- | ---: | --- |
 | redBee / cherry | 25 / 23 | [紅白](https://www.aquariumdb.com/fish/crystal-red-shrimp/)・[赤](https://masukoap.com/aquacrypt/レッドチェリーシュリンプの飼い方と図鑑情報/) の成体相当。触角を除き既存エビの体軸と尾の重みを共有。品種の帯・背筋を変更 |
-| medaka | 35 | [国交省](https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43)。成魚全長。小魚を細身に、口先を上に変更 |
+| medaka | 35 | [国交省](https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43)。標本室の成魚全長。旧小魚を細身に、口先を上に変更 |
+| fish（主水槽のメダカ） | 40 | 実機承認時の全長と捕獲判定を維持。配布の形・ひれ・FishActorと本編の遊泳を使用。[採用記録](fish-swim/report.md) |
 | takahaya（試作） | 90 | [Honda 釣魚図鑑](https://www.honda.co.jp/fishing/picture-book/takahaya/)：通常 10 cm・最大 13 cm（全長）。成魚の全長 90 mm を基準に、配布キットの手順（生成画像 2 枚 → Blender の fishgen）で glb を作成。本編では `aquarium.html?kitfish=takahaya` のときだけ小魚と同じ長さで描く（当たり判定・食べる大きさを変えないため）。[制作手法](creature-model-method/report.md) |
 | mudskipper | 80 | [広島県](https://www.pref.hiroshima.lg.jp/soshiki/47/investigation-tobihaze.html)の泥干潟のトビハゼ。口から尾までの概寸。背側の眼と動く胸びれ |
 | hermit | 10 | [甲長](https://kids.yahoo.co.jp/zukan/animal/kind/invertebrate/0035.html)・[浦安](https://sanbanze-suisou.icurus.jp/hermitcrab_2/honyadokari)。殻を除く甲長。右の大鋏と巻貝を一体で造形 |
 | hornwort | 200 | [琵琶湖環境科学研究センター](https://www.lberi.jp/iframe_dir/data/ceratophyllum-demersum/index.html)。短い株の茎。輪生の葉を二又に簡略化 |
 | duckweed | 6 | [霞ヶ浦河川事務所](https://www.ktr.mlit.go.jp/kasumi/kasumi00089.html)。葉状体の長さ。裏に一本ずつ根を持つ |
 
-既存の小魚、エビ、ドジョウ、ナマズ、トビケラ幼虫、カゲロウ幼虫、カワニナ、プラナリア、スナモグリは本編の形を流用。ゴカイ・カエル・イモリ・ザリガニは専用の動きと一緒に本編で確認。標本室のために別の形を作らない。
+標本室の小魚は旧模型を維持。エビ、ドジョウ、ナマズ、トビケラ幼虫、カゲロウ幼虫、カワニナ、プラナリア、スナモグリは本編の形を流用。ゴカイ・カエル・イモリ・ザリガニは専用の動きと一緒に本編で確認。
 
 ## 家具・生活用品・設備
 

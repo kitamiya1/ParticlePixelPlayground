@@ -84,7 +84,7 @@ export function triGeometry(m: TriMesh): THREE.BufferGeometry {
 }
 
 /**
- * 小さな生き物の模型の差し替え（試作。URL の ?kitfish= ・ ?redbee だけ。保存・当たり判定・動きの計算は変えない）。
+ * 主水槽の標準メダカと、URL で試せる模型。保存・当たり判定・動きの計算は共通。
  * docs/aquarium/creature-model-method/report.md
  */
 export interface CreatureModel {
@@ -878,7 +878,7 @@ export class AquariumRenderer {
   private readonly bubbleGeo: THREE.BufferGeometry;
   private readonly maxBubbles = 720;
   private readonly fishMesh: THREE.InstancedMesh;
-  /** 小魚の模型の差し替え（?kitfish） */
+  /** 主水槽の小魚の模型。読み込めなければ従来の形を使う。 */
   private fishModel?: CreatureModel;
   /** エビの差し替え（?redbee：配布のレッドビーを個体ごとに）と、渡す状態の入れ物 */
   private shrimpHerd?: KitShrimpHerd;
