@@ -10,7 +10,10 @@ header a{text-decoration:none}
 h1{font:700 clamp(24px,3vw,38px)/1.35 "Yu Mincho",serif;letter-spacing:.04em}
 h2{font-size:14px;margin:0 0 12px}
 nav{display:flex;gap:2px}
-#action{flex-wrap:wrap}
+#action,#view{flex-wrap:wrap}
+#options:not([hidden]){display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
+#finish{background:#e2e7dd;border-radius:7px}
+#status{color:var(--ink)}
 button,select{font:inherit;font-weight:600;font-size:14px;cursor:pointer;color:var(--ink);background:none;border:0;border-radius:6px;padding:10px 13px;min-height:42px}
 select,#molt{border:1px solid #b8c9bf;width:100%;padding:7px}
 #molt{margin-top:6px}
@@ -59,6 +62,8 @@ footer p{font-size:12px;color:#435a51}
   #species{margin-top:12px}
   nav,.bar{width:100%}
   nav button,#species button{font-size:13px;padding:7px 3px;flex:auto}
+  #view{display:grid;grid-template-columns:repeat(3,1fr)}
+  #options:not([hidden]){gap:5px;font-size:12px}
   .bar{gap:5px;margin-bottom:8px}
   .tools{flex-wrap:wrap;gap:0;margin:3px 0}
   .tools label{width:100%;padding:0 6px}

@@ -3,6 +3,7 @@ import { bodyClawShape, crabBodyMesh } from '../CrabBodyGeometry';
 import type { CrabDimensions } from '../AquaCrabBody';
 import { Surface, tint, type Ring } from './Surface';
 import { carapace } from './Carapace';
+import type { Scan } from './Scan';
 
 export type Species = 'sawagani'|'fiddler';
 type Side = 1|-1;
@@ -27,20 +28,20 @@ function leg(m:Surface,s:Side,i:number,l:LegSpec,f:boolean) {
   const a=l.l1,b=l.a,{u,v}=legTip(l);
   const w=(i===3?.82:1)*(f?.029:.021), d=f?.016:.018;
   m.bone=legBone(s,i,false);
-  function segment(rows:Ring[]) {
+  function segment(rows:Ring[],patch:number) {
     for (const r of rows) r[0]*=s;
-    m.sweep(rows,9,[0,0,1]);
+    m.sweep(rows,9,[0,0,1],false,patch);
   }
   segment([[-.026,0,0,w,w,joint],[.003,0,0,w*1.22,w,root],[.041,0,0,w*.82,d,band],
     [.048,0,0,w*.72,d*.8,joint],[a*.37,.003,0,w*1.1,d,root],
-    [a*.71,.006,0,w*1.15,d,main],[a*.94,0,0,w*.86,d,main],[a,0,0,w*.68,d*.9,joint]]);
+    [a*.71,.006,0,w*1.15,d,main],[a*.94,0,0,w*.86,d,main],[a,0,0,w*.68,d*.9,joint]],7+2*i);
   m.bone=legBone(s,i,true);
   segment([[-.009,0,0,w*.54,d*.78,band],[0,0,0,w*.84,d,main],[b*.23,.002,0,w*.86,d,main],
     [b*.32,0,0,w*.61,d*.8,joint],[b*.36,0,0,w*.55,d*.69,band],[b*.43,0,0,w*.69,d*.86,main],
-    [b*.89,.003,0,w*.6,d*.75,f?0x503534:0xd07632],[b,0,0,w*.43,d*.66,joint]]);
+    [b*.89,.003,0,w*.6,d*.75,f?0x503534:0xd07632],[b,0,0,w*.43,d*.66,joint]],8+2*i);
   segment([[b-.006,0,0,.009,.009,band],[b+.007,0,0,.014,.011,f?0xac7955:0xe69954],
     [b+(u-b)*.55,v*.36,0,.01,.008,f?0x755644:0xba6029],
-    [b+(u-b)*.89,v*.8,0,.005,.005,0x773a1e],[u,v,0,.0015,.0015,0x301c1a]]);
+    [b+(u-b)*.89,v*.8,0,.005,.005,0x773a1e],[u,v,0,.0015,.0015,0x301c1a]],33+2*i);
 }
 
 const chela = {
@@ -61,7 +62,7 @@ function claw(m:Surface,s:Side,c:Claw,f:boolean) {
   m.sweep([[0,0,-.023,r*.61,r*.65,dark],[0,0,.01,r,r,red],
     [s*.011,0,a*.43,r*.89,r*.86,light],[s*.013,0,a*.54,r*.65,r*.72,dark],
     [s*.01,0,a*.58,r*.74,r*.73,ivory],[s*.014,.006,a*.74,r*1.08,r*1.07,red],
-    [s*.008,.009,a*.92,r*1.14,r,red],[0,0,a,r*.82,r*.8,dark]],12);
+    [s*.008,.009,a*.92,r*1.14,r,red],[0,0,a,r*.82,r*.8,dark]],12,undefined,false,m.bone);
   m.bone=s===1?CRAB_BONE.handL:CRAB_BONE.handR;
   // 大鋏は高い掌と長い弓形の指、小鋏は細い匙状にする。
   const rows:Ring[]=[
@@ -71,8 +72,8 @@ function claw(m:Surface,s:Side,c:Claw,f:boolean) {
     [0,-.05*d,p,w*.65,d*.7,major?0xf3977c:light],[0,-.29*d,p*1.08,w*.38,d*.37,ivory]
   ];
   // 指の付け根で掌が急に細くなる。断面を平行に保って内側の折り返しを防ぐ。
-  m.sweep(rows,18,[0,1,0],true);
-  if(major) {
+  m.sweep(rows,18,[0,1,0],true,m.bone);
+  if(major&&!m.scan) {
     for(let j=-3;j<=3;j++) for(let i=0;i<12;i++){
       const jitter=Math.sin(i*37+j*18);
       const z=(.145+.066*i+.022*(j%2)+.013*jitter)*p, y=d*(j*.201+.06+.04*Math.cos(i+j*9));
@@ -85,14 +86,14 @@ function claw(m:Surface,s:Side,c:Claw,f:boolean) {
   const low=major?-.48*d:small?-.38*d:-.41*d;
   m.sweep([[0,-.32*d,p*.91,w*.47,d*.43,light],[0,low,p+.14*gap,w*.39,d*.29,ivory],
     [0,low,p+.42*gap,w*.31,d*.215,ivory],[0,low*.74,p+.73*gap,w*.23,d*.16,ivory],
-    [0,-.136*d,l-.026*gap,w*.16,d*.112,tip],[0,-.061*d,l,w*.085,d*.065,tip]],12);
+    [0,-.136*d,l-.026*gap,w*.16,d*.112,tip],[0,-.061*d,l,w*.085,d*.065,tip]],12,undefined,false,25+m.bone);
   for(const movable of [false,true]) {
     if(movable){
       m.bone=s===1?CRAB_BONE.fingerL:CRAB_BONE.fingerR;
       m.sweep([[0,0,-.092*gap,w*.31,d*.26,dark],[0,0,0,w*.52,d*.37,light],
         [0,.04*d,.09*gap,w*.48,d*.32,ivory],[0,.04*d,.32*gap,w*.41,d*.26,ivory],
         [0,-.064*d,.54*gap,w*.32,d*.2,ivory],[0,-.23*d,.78*gap,w*.25,d*.16,tip],
-        [0,-h+.155*d,.964*gap,w*.145,d*.127,tip],[0,-h+.065*d,gap,w*.086,d*.065,tip]],12);
+        [0,-h+.155*d,.964*gap,w*.145,d*.127,tip],[0,-h+.065*d,gap,w*.086,d*.065,tip]],12,undefined,false,m.bone);
     }
     for(let j=0;j<(major?7:4);j++){
       const t=.19+j*(major?.085:.14);
@@ -102,8 +103,8 @@ function claw(m:Surface,s:Side,c:Claw,f:boolean) {
   }
 }
 
-export function anatomy(id:Species,d:CrabDimensions={}) {
-  const f=id==='fiddler', m=new Surface();
+export function anatomy(id:Species,d:CrabDimensions={},scan?:Scan) {
+  const f=id==='fiddler', m=new Surface(scan);
   carapace(m,f);
   const shape:CrabShape={
     ...LEGACY_SHAPE,bodyHeight:f?.206:.183, radius:.26,
@@ -125,5 +126,6 @@ export function anatomy(id:Species,d:CrabDimensions={}) {
       pinchZ:c.length*k,gripLever:(c.length-c.hinge)*k,gripContact:c.depth*.07*k};
   };
   grown.claws={L:contact('L'),R:contact('R')};
-  return {shape:grown,tri:crabBodyMesh(m.finish(),1,d)};
+  const tri=crabBodyMesh(m.finish(),1,d);
+  return {shape:grown,tri,uv:scan?.uv(tri.vertexCount)};
 }

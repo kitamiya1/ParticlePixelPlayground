@@ -18,13 +18,18 @@
   </section>
   <section class="bar">
     <nav id="view" aria-label="比較対象">
-      <button value="new">新モデル</button><button value="old">旧モデル</button>
-      <button value="both">新旧を並べる</button><button value="photo">実物</button>
+      <button value="old">旧モデル</button><button value="new">直接メッシュ</button>
+      <button value="scan">CC0 加工</button><button value="both">新旧を並べる</button>
+      <button value="compare">直接とCC0</button><button value="photo">実物</button>
     </nav>
     <nav id="mode" aria-label="描画">
       <button value="normal">通常</button><button value="pixel">本編ピクセル</button>
     </nav>
   </section>
+  <div id="options" hidden>
+    <nav id="finish" aria-label="CC0の表面"><button value="color">頂点色</button><button value="map">写真テクスチャ</button></nav>
+    <span id="status" role="status"></span>
+  </div>
   <div class="grid">
     <div>
       <div class="stage">
@@ -52,12 +57,12 @@
     </aside>
   </div>
   <section class="controls">
-    <div><h2>動き</h2><nav id="action"><button value="pause">静止</button><button value="walk">歩行</button><button value="spin">回転</button><button value="wave">右鋏を振る</button></nav></div>
+    <div><h2>動き</h2><nav id="action"><button value="pause">静止</button><button value="walk">歩行</button><button value="spin">回転</button><button value="wave">右鋏を振る</button><button value="clip" id="clip">配布リグの開閉</button></nav></div>
     <div><label><input type="checkbox" id="ready">鋏を構える</label>
       <label>左<input type="range" id="left" value="18" aria-label="左鋏の開き"></label>
       <label>右<input type="range" id="right" value="22" aria-label="右鋏の開き"></label>
     </div>
-    <div><h2>新モデルの成長</h2>
+    <div><h2>成長（直接・CC0）</h2>
       <label>歩脚長<input type="range" id="legs" min="100" max="124" value="100"></label>
       <label>右鋏の大きさ<input type="range" id="claw" min="75" max="135" value="100"></label>
     </div>
@@ -68,6 +73,7 @@
   </section>
   <footer>
     <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
+    <p>CC0 加工は ffish.asia / floraZia.com の立体標本から形と色を写し、眼・顎脚などは直接造形しています。「配布リグの開閉」は可動サワガニの左右の指の動きを本編の25ボーンで再生します。</p>
     <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/codex/crab-anatomy-lab/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
   </footer>
 </main>

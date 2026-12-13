@@ -3,6 +3,8 @@ import { CREATURE_SCALE, STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS,LIMB_LABEL,type LimbId } from '../AquaLimbs';
 import { anatomy,type Species } from './Anatomy';
 import { Studio,limbs,model } from './Studio';
+import { Texture, LinearFilter } from 'three';
+import { Scan,loadMotion,loadScan } from './Scan';
 import stream from './sawagani.jpg';
 import mud from './fiddler.jpg';
 
@@ -24,7 +26,56 @@ const query=new URLSearchParams(location.search);
 let id:Species=query.get('species')==='fiddler'?'fiddler':'sawagani';
 let current:ReturnType<typeof model>,legacy:ReturnType<typeof model>;
 let view='new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
-const labels:Record<string,string[]>={new:['新モデル'],old:['旧モデル'],both:['新モデル','旧モデル'],photo:['実物写真']};
+const labels:Record<string,string[]>={new:['直接メッシュ'],old:['旧モデル'],both:['直接メッシュ','旧モデル'],
+  scan:['CC0 加工'],compare:['直接メッシュ','CC0 加工'],photo:['実物写真']};
+let scan:Awaited<ReturnType<typeof loadScan>>|undefined,atlas:Texture|undefined;
+let processed:typeof current|undefined,photo=false,revision=0;
+let motion:Awaited<ReturnType<typeof loadMotion>>|undefined;
+const scanning=()=>view==='scan'||view==='compare';
+const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw')});
+function counts(){
+  const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
+  el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'CC0 写真':'CC0 頂点色',processed):'')
+    +'<div>モデル画像（展開時）<b>'+(processed&&photo?'CC0 のみ 1 MiB':'0 B')+'</b></div>';
+}
+function rebuildScan(){
+  processed?.dispose();
+  processed=scan&&(!photo||atlas)?model(anatomy(id,dimensions(),new Scan(scan,photo)),atlas):undefined;
+  counts();
+  dirty=poseChanged=true;
+}
+async function prepare(){
+  const ticket=++revision;
+  el('options').hidden=!scanning();
+  if(!scanning()||!photo){atlas?.dispose();atlas=undefined;}
+  if(!scanning()){
+    processed?.dispose();processed=undefined;counts();
+    return;
+  }
+  const status=el('status');
+  status.textContent='標本を読み込み中…';
+  try{
+    const source=scan??await loadScan(id);
+    if(ticket!==revision)return;
+    scan=source;
+    if(photo&&!atlas){
+      const img=new Image();
+      img.src=source.url;
+      await img.decode();
+      if(ticket!==revision)return;
+      atlas=new Texture(img);
+      atlas.generateMipmaps=false;
+      atlas.minFilter=LinearFilter;
+      atlas.needsUpdate=true;
+    }
+    rebuildScan();
+    status.textContent=photo?'512 × 512 · 写真の模様を表示':'画像なし · 断面ごとに色を補間';
+  }catch(error){
+    if(ticket!==revision)return;
+    status.textContent='CC0 の読み込みに失敗しました。表面を選び直してください。';
+    console.error(error);
+  }
+}
 
 function choose(group:string,value:string) {
   for(const b of el(group).querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.value===value));
@@ -37,21 +88,27 @@ function buttons(group:string,selected:string,change:(value:string)=>void){
 function updateView(v:string){
   view=v;choose('view',v);
   poseChanged=true;
-  canvas.parentElement!.classList.toggle('pair',v==='both');
+  const pair=v==='both'||v==='compare';
+  canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
   el('guide').textContent=v==='photo'?'写真を表示中':'ドラッグで回転';
   el('metrics').textContent='';
-  if(v==='both') {studio.zoom=1;el<HTMLInputElement>('zoom').value='100';}
+  if(pair) {studio.zoom=1;el<HTMLInputElement>('zoom').value='100';}
+  void prepare();
 }
 function grow(){
   poseChanged=true;
   current?.dispose();
-  current=model(anatomy(id,{legLength:slider('legs'),clawSizeR:slider('claw')}));
-  const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
-  el('counts').innerHTML=row('新モデル',current)+row('旧モデル',legacy)+'<div>モデル用画像 <b>ともに 0 B</b></div>';
-  dirty=true;
+  current=model(anatomy(id,dimensions()));
+  if(scanning())rebuildScan();
+  else counts();
 }
 function species(){
+  scan=undefined;
+  atlas?.dispose();atlas=undefined;
+  processed?.dispose();processed=undefined;
+  el('clip').hidden=id!=='sawagani'||!motion;
+  if(action==='clip'&&id!=='sawagani')choose('action',action='pause');
   legacy?.dispose();
   legacy=model(studyCrab(id==='fiddler'?morphs.fiddler:undefined));
   const d=data[id];
@@ -66,12 +123,19 @@ function species(){
 ref.onload=()=>{studio.setPhoto(ref);dirty=true;};
 buttons('species',id,v=>{
   id=v as Species;
-  history.replaceState(null,'','?species='+id);
+  if(location.protocol!=='file:')history.replaceState(null,'','?species='+id);
   species();
+  void prepare();
 });
+buttons('finish','color',v=>{
+  photo=v==='map';
+  processed?.dispose();processed=undefined;
+  void prepare();
+});
+loadMotion().then(fn=>{motion=fn;el('clip').hidden=id!=='sawagani';}).catch(console.error);
 buttons('view',view,updateView);
 buttons('mode',mode,v=>{mode=v;});
-buttons('action',action,v=>{action=v;poseChanged=true;if(view==='photo')updateView('new');});
+buttons('action',action,v=>{action=v;poseChanged=true;if(v==='clip')t=0;if(view==='photo')updateView('new');});
 buttons('angles','reset',v=>{
   studio.yaw=v==='side'?-Math.PI/2:v==='reset'?.29:0;
   studio.pitch=v==='top'?Math.PI/2:v==='reset'?.65:.02;
@@ -93,8 +157,12 @@ for(const name of ['legs','claw']) el(name).oninput=()=>{
   grow();
 };
 const ready=el<HTMLInputElement>('ready');
-ready.onchange=()=>{dirty=poseChanged=true;};
-for(const name of ['left','right']) el(name).oninput=()=>{ready.checked=true;dirty=poseChanged=true;};
+function manual(){
+  if(action==='clip')choose('action',action='pause');
+  dirty=poseChanged=true;
+}
+ready.onchange=manual;
+for(const name of ['left','right']) el(name).oninput=()=>{ready.checked=true;manual();};
 el('zoom').oninput=()=>{studio.zoom=slider('zoom');if(view==='photo')updateView('new');dirty=true;};
 let x=0,y=0;
 function rotate(dx:number,dy:number){
@@ -122,10 +190,20 @@ function tick(now:number){
   last=now;
   if(dirty){since=now;frames=0;}
   if(action==='spin')studio.yaw+=dt*.52;
-  if(action==='walk'||action==='wave')t+=dt;
-  const models=view==='photo'?[]:view==='both'?[current,legacy]:[view==='old'?legacy:current];
-  if(poseChanged||action==='walk'||action==='wave'){
-    for(const m of models) m.step(poseChanged?.25:dt,t,action==='walk',slider('left'),slider('right'),ready.checked,action==='wave');
+  const animate=action==='walk'||action==='wave'||action==='clip';
+  if(animate)t+=dt;
+  if(scanning()&&!processed){
+    canvas.style.visibility='hidden';
+    dirty=false;
+    return;
+  }
+  canvas.style.visibility='';
+  const models=view==='photo'?[]:view==='both'?[current,legacy]:view==='compare'?[current,processed!]:
+    [view==='scan'?processed!:view==='old'?legacy:current];
+  if(poseChanged||animate){
+    const clip=action==='clip'?motion?.(t):undefined;
+    const [l,r]=clip??[slider('left'),slider('right')];
+    for(const m of models) m.step(poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave');
     poseChanged=false;
   }
   const calls=studio.draw(models,mode==='pixel');

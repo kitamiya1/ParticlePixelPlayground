@@ -19,7 +19,7 @@ function outline(points:number[][]) {
   return [...half,[0,points[points.length-1][1]/1000],...half.slice(1).reverse().map(([x,z])=>[-x,z])];
 }
 
-export function carapace(m:Surface, fiddler:boolean) {
+function shell(m:Surface, fiddler:boolean) {
   const rim=outline(fiddler?tidal:stream);
   const rings:Vector3[][]=[],colors:number[][]=[];
   // 胸側の段、側壁、縁取りと背面。甲溝は輪郭に沿う同心円にしない。
@@ -55,6 +55,11 @@ export function carapace(m:Surface, fiddler:boolean) {
     rings.push(row);colors.push(col);
   }
   m.skin(rings,colors,new Vector3(0,-.1,0),new Vector3(0,fiddler?.088:.126,0));
+}
+
+export function carapace(m:Surface, fiddler:boolean) {
+  if(m.scan) m.scan.shell(m,fiddler);
+  else shell(m,fiddler);
 
   for(const s of [-1,1]) {
     // 眼柄、角膜、眼窩下縁。シオマネキの眼は中央寄りから立ち上がる。

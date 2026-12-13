@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import type { Scan } from './Scan';
 import { MeshBuilder } from '../../render/pixelmesh/MeshBuild';
 
 export type Point = [number,number,number];
@@ -15,9 +16,12 @@ export function tint(a:number,b:number,k:number) {
 export class Surface {
   private builder = new MeshBuilder();
   bone = 0;
+  constructor(readonly scan?:Scan){}
 
   // 断面間も周方向も実際の接線から法線を作る。両端は極を共有する。
-  skin(rings:Vector3[][], colors:number[][], start:Vector3, end:Vector3) {
+  skin(rings:Vector3[][], colors:number[][], start:Vector3, end:Vector3, patch?:number) {
+    if(patch!==undefined) this.scan?.transfer(patch,rings,colors,this.builder.vertexCount);
+    const seam=patch!==undefined && this.scan?.photo;
     const n = rings[0].length;
     const vertex = (p:Vector3, normal:Vector3, c:number) =>
       this.builder.vertex(p.x,p.y,p.z,normal.x,normal.y,normal.z,c>>16,c>>8&255,c&255,1,0,this.bone);
@@ -26,23 +30,25 @@ export class Surface {
     const a = cap(start,0), b = cap(end,rings.length-1);
     let prev = Array<number>(n).fill(a);
     rings.forEach((ring,i)=>{
-      const next = ring.map((p,j)=>{
+      const point = (p:Vector3,j:number)=>{
         const u = ring[(j+1)%n].clone().sub(ring[(j+n-1)%n]);
         const v = (rings[i+1]?.[j]??end).clone().sub(rings[i-1]?.[j]??start);
         const normal = u.cross(v).normalize();
         return vertex(p,normal,colors[i][j]);
-      });
+      };
+      const next=ring.map(point);
+      if(seam) next.push(point(ring[0],0));
       for(let j=0;j<n;j++) {
-        const k=(j+1)%n;
+        const k=seam?j+1:(j+1)%n;
         if(i) this.builder.triByNormals(prev[j],prev[k],next[j]);
-        this.builder.triByNormals(next[j],prev[k],next[k]);
+        this.builder.triByNormals(next[j],i?prev[k]:a,next[k]);
         if(i===rings.length-1) this.builder.triByNormals(next[j],next[k],b);
       }
       prev=next;
     });
   }
 
-  sweep(rows:Ring[], n=10, axis:Point=[0,1,0], parallelZ=false) {
+  sweep(rows:Ring[], n=10, axis:Point=[0,1,0], parallelZ=false, patch?:number) {
     const path=rows.map(r=>new Vector3(r[0],r[1],r[2]));
     const along=(i:number)=>path[Math.min(path.length-1,i+1)].clone().sub(path[Math.max(0,i-1)]).normalize();
     const rings=rows.map((r,i)=>{
@@ -52,7 +58,7 @@ export class Surface {
         .addScaledVector(u,r[3]*Math.cos(j*tau/n)).addScaledVector(v,r[4]*Math.sin(j*tau/n)));
     });
     const pole=(i:number,sign:number)=>path[i].clone().addScaledVector(along(i),sign*Math.min(rows[i][3],rows[i][4])*.55);
-    this.skin(rings,rows.map(r=>Array(n).fill(r[5])),pole(0,-1),pole(path.length-1,1));
+    this.skin(rings,rows.map(r=>Array(n).fill(r[5])),pole(0,-1),pole(path.length-1,1),patch);
   }
 
   oval(x:number,y:number,z:number,w:number,h:number,d:number,c:number,n=10) {
