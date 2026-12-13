@@ -4,6 +4,7 @@
 
 - 比較ページ：`model-lab.html`（公開後は https://kitamiya1.github.io/ParticlePixelPlayground/model-lab.html ）。スマホの縦画面では模型が縦に並ぶ
 - 本編で見る（保存なし）：`aquarium.html?nosave&kitfish=medaka`・`?nosave&kitfish=takahaya`・`?nosave&redbee`（組み合わせ可）
+- **今後の制作手順：[making/README.md](making/README.md)**
 - 関連：[モデル台帳](../model-ledger.md)・[外部の生き物モデルの調査（2026-11-25）](../external-creature-models.md)・[縮尺](../creature-scale/report.md)
 
 ## 1. 結論
@@ -114,7 +115,7 @@
 | 色 | 体の色を言葉ではっきり書く（「〜ではない」も書く）。学名・体長・生息地を添える |
 | 2 枚目 | 1 枚目を渡して「ひれを全部消し、背景と同じ色で埋める。胸びれが重なった所は皮で埋める。ほかは同じ」 |
 
-タカハヤで使った説明（1 行目 `#lightbg`）は [takahaya/takahaya_prompt.txt](takahaya/takahaya_prompt.txt)。キットの共通文（撮り方の決まり）を後ろに足して使う。手で与えた胸びれの輪郭は [takahaya/takahaya_pect.json](takahaya/takahaya_pect.json)（写真の画素）。`fishgen.py` の `SPECIES` には次を足した：
+タカハヤで使った説明（1 行目 `#lightbg`）は [making/refs/fish/takahaya_prompt.txt](making/refs/fish/takahaya_prompt.txt)。キットの共通文（撮り方の決まり）を後ろに足して使う。手で与えた胸びれの輪郭は [making/refs/fish/takahaya_pect.json](making/refs/fish/takahaya_pect.json)（写真の画素）。`fishgen.py` の `SPECIES` には次を足した：
 
 ```python
 "takahaya": dict(name="タカハヤ", length=0.09, width=0.55, **NEW_FISH,
@@ -168,7 +169,7 @@
 - `src/aquarium/modelLab.ts`・`model-lab.html`・`src/aquarium/model-lab.css`：比較ページ（URL：`id`・`motion`・`pixel`・`count`・`tex`・`thick`・`yaw`・`pitch`）
 - `public/creature-kit/`：同梱した CC0 の素材と LICENSE
 - `docs/aquarium/creature-model-method/*.jpg`：画面の記録（比較ページ・本編・タカハヤの解析図とひれなし画像）
-- `docs/aquarium/creature-model-method/takahaya/`：タカハヤの生成の説明文と胸びれの輪郭
+- `docs/aquarium/creature-model-method/making/`：**再利用する制作手順**（[README](making/README.md)）、キットの制作スクリプトの写し（CC0）、タカハヤの元画像・説明文・胸びれの輪郭
 
 ![比較ページ：レッドビー（旧・新・配布）](lab-redbee.jpg)
 ![比較ページ：タカハヤ](lab-takahaya.jpg)

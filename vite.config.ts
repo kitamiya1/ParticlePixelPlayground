@@ -17,8 +17,9 @@ export default defineConfig(({ mode }) => {
       outDir: app ? 'dist-app' : 'dist',
       rollupOptions: {
         input: app ? { aquarium: page('./aquarium.html') } : {
+          modelLab: page('./model-lab.html'),
           main: page('./index.html'), aquarium: page('./aquarium.html'), meshUi: page('./mesh-ui.html'),
-          atlas: page('./atlas.html'), pcTank: page('./pc-tank.html'), modelLab: page('./model-lab.html'),
+          atlas: page('./atlas.html'), pcTank: page('./pc-tank.html'),
         },
       },
     },
