@@ -13,7 +13,7 @@
   <section class="top">
     <h1>カニの形をくらべる</h1>
     <nav id="species" aria-label="種類">
-      <button value="sawagani">サワガニ</button><button value="fiddler">シオマネキ</button>
+      <button value="sawagani">サワガニ</button><button value="fiddler">シオマネキ</button><button value="akategani">アカテガニ</button>
     </nav>
   </section>
   <section class="bar">
@@ -26,6 +26,18 @@
     <nav id="mode" aria-label="描画">
       <button value="normal">通常</button><button value="pixel">本編ピクセル</button>
     </nav>
+  </section>
+  <section id="aka" hidden aria-label="アカテガニ第1版">
+    <nav id="compare" aria-label="並べて比較">
+      <button value="solo">単体</button><button value="models">精細と軽量</button>
+      <button value="render">描画を比較</button><button value="photos">実写と比較</button>
+    </nav>
+    <div class="playback">
+      <button id="move" aria-pressed="false">関節を再生</button>
+      <input type="range" id="phase" aria-label="関節の再生位置" min="0" max="1800" step="10" value="0">
+      <output id="seconds" for="phase">0.00 秒</output>
+    </div>
+    <p id="akaStatus" role="status"></p>
   </section>
   <section id="reference" hidden aria-label="原本の確認">
     <div class="refbar">
@@ -55,10 +67,13 @@
   </div>
   <div class="grid">
     <div>
+      <div id="panels">
       <div class="stage">
         <canvas aria-label="カニの比較。ドラッグまたは矢印キーで回転" tabindex="0"></canvas>
         <div id="labels"></div>
         <div class="hud"><span id="metrics"></span><span id="guide">ドラッグで回転</span></div>
+      </div>
+      <div id="pairedPhoto" hidden><a target="_blank" rel="noopener"><img alt=""></a><span></span></div>
       </div>
       <div class="tools">
         <nav id="angles" aria-label="向き">
@@ -73,6 +88,9 @@
         <div class="meta"><i id="taxon"></i><span id="width"></span></div>
         <p id="note"></p>
       </div>
+      <nav id="photoChoice" aria-label="基準個体の写真" hidden>
+        <button value="top">M1 背面</button><button value="front">M2 正面</button><button value="belly">M3 腹面</button>
+      </nav>
       <figure><button id="expand" aria-label="実物写真を大きく表示"><img id="ref" alt=""></button>
         <figcaption>実物写真　<a id="credit" target="_blank" rel="noopener"></a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></figcaption>
       </figure>
@@ -100,12 +118,26 @@
       <button id="molt">脱皮時の再生</button>
     </div>
   </section>
+  <section id="akaSources" hidden>
+    <h2>アカテガニ 第1版　｜　実写と立体標本</h2>
+    <p>基準は福岡県糸島市の雄 <a href="https://ffish.asia/s/49421">QUYK-09462</a>。甲幅は30 mmと仮定しています。写真と模型で腕や脚の姿勢は異なります。実写は撮影時の色を比較するため通常表示のままです。</p>
+    <p><b>雄の標本 S1</b>　<a href="https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3">立体を見る</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>。配布あり。ダウンロードには認証が必要で、制作時は実ファイルを取得せず、公開ビューアで側面・腹側・後方を確認しました。</p>
+    <p><b>雌の標本 S3</b>　<a href="https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586">立体を見る</a> · 掲載はCC0。<a href="https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-000/0422cebe7a454498b870e3aa83aa5586.glb">同一IDの配布GLB（約27 MB）</a>を取得し、ファイル内に明記された <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> を採用しました。</p>
+    <p><b>再構成した理由</b>　取得できた雌は腹部と鋏が基準の雄と異なります。甲の丸みは雌の13断面から補い、雄の写真に合わせて甲、左右の鋏、歩脚と腹節を組み直しました。関節を独立して動かし、同じ65骨で精細版と軽量版を比較できます。</p>
+    <p>ffish.asia / floraZia.com · <a href="https://ffish.asia/f/73086">M1</a>、<a href="https://ffish.asia/f/73084">M2</a>、<a href="https://ffish.asia/f/73085">M3</a>。写真は縮小・WebP変換。模型は部分投影、色調整と断面の補間を含みます。写真と模型は <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。比較専用で本編の保存には影響しません。</p>
+  </section>
   <footer>
     <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
     <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。本編の「音と設定」でクラシック・リアルの赤褐色型と青灰色型を選択できます。「配布リグの開閉」は左右の開度を各骨格の可動域に合わせて再生します。</p>
     <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
   </footer>
 </main>
-<script type="module" src="./src/aquarium/crabLab/lab.ts"></script>
+<script type="module">
+  if (new URLSearchParams(location.search).get('species') === 'akategani') {
+    import('./src/aquarium/crabLab/Akategani.ts');
+  } else {
+    import('./src/aquarium/crabLab/lab.ts');
+  }
+</script>
 </body>
 </html>

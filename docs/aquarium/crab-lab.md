@@ -2,6 +2,25 @@
 
 2026-12-13　基準は main `fbd9ac9`。[スマホでサワガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler) ／ [旧台帳](model-ledger.md)
 
+## アカテガニ 第1版（比較専用）
+
+[アカテガニを比較する](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani) ｜ 制作元 `458905a` のGLBをそのまま使用。比較室だけで読み込み、本編の模型・セーブ・ゲーム内の縮尺は変更しない。
+
+- 「精細と軽量」は同じ照明・甲幅・再生時刻で動かす。「描画を比較」は選択した版を通常と本編の PixelPipeline で並べる。縦画面は上下、横長の画面は左右。再生位置で止め、視点・倍率・版を切り替えられる。
+- 「実写と比較」は基準の雄 [QUYK-09462](https://ffish.asia/s/49421) の [M1 背面](https://ffish.asia/f/73086)・[M2 正面](https://ffish.asia/f/73084)・[M3 腹面](https://ffish.asia/f/73085)。写真は幅1440 pxのWebPに縮小し、ピクセル処理を通さない。姿勢・遠近・尺度は模型と異なる。側面と後方は同一個体の実写がないため、写真は直前の方向を維持する。
+- 甲幅30 mmは仮定。精細版は128,278三角形、2048²の基本色と法線。軽量版は27,978三角形、1024²の基本色。65骨の1.8秒の確認動作で鋏、前の歩脚と眼柄を動かす。ゲームの歩行や把持は未実装。
+
+### 標本と再構成の判断
+
+| 標本 | 取得・利用条件 | 制作に使った範囲 |
+|---|---|---|
+| [S1 雄](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。ダウンロード可の表示。制作時の未認証APIはHTTP 401で実ファイル未取得 | 公開ビューアで側面・腹側・後方を回転照合。原形状の数値を計測していない |
+| [S3 雌](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) | 現行表示はCC0。[Objaverseで取得した同一IDのGLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-000/0422cebe7a454498b870e3aa83aa5586.glb) は内部にCC BY 4.0と明記。取得版の表記を採用 | 校正用の立方体を除いた478,863三角形から正中の13断面を計測。甲の丸みに使用 |
+
+雌の腹部・鋏や固定された姿勢を直接加工すると、採用した雄の形態と一致しない。M1〜M3に合わせて輪郭・腹節・鋏・歩脚を再構成し、左右の腕・指・歩脚に独立した支点を置いた。S3の断面は雄の甲長に合わせて補間した。S2は候補にとどまり、制作入力に使用していない。
+
+写真とモデルの出典は ffish.asia / floraZia.com。写真の部分投影、色調整、断面の補間と姿勢の変更を含む。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。公開対象は比較用GLBと縮小写真。標本原本は同梱しない。
+
 ## 正式採用
 
 2026-12-13、起点は PR #114 の統合先 `7769f35`。[通常プレイ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html)の「音と設定 → 操作するサワガニ」でクラシック（既定）、リアル・赤褐色型、リアル・青灰色型を選択できる。常設の操作ボタンは追加しない。[比較室](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?skins)と[保存しない操作比較](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?crabtrial&nosave)も同じ形状・操作を使う。
