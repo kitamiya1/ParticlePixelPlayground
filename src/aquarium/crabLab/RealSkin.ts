@@ -1,200 +1,272 @@
-import { Matrix4, Quaternion, Vector3, NoColorSpace, type SkinnedMesh, type MeshStandardMaterial, type BufferGeometry } from 'three';
+import { AnimationMixer, Matrix4, Quaternion, Vector3, NoColorSpace, type SkinnedMesh, type MeshStandardMaterial, type BufferGeometry } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { legBone, legTip, clawShape, type CrabShape } from '../crabModel';
-import type { TriMesh } from '../../render/pixelmesh/MeshBuild';
+import { CRAB_BONE_COUNT, LEGACY_SHAPE, legBone, type CrabShape } from '../crabModel';
+import type { CrabSurface } from '../AquariumRenderer';
+import type { CrabDimensions } from '../AquaCrabBody';
+import { clamp } from '../../core/math';
 import url from './sawagani-rig.glb?url';
 
 type V = Vector3;
+type Point = [number,number,number];
 const v = (x=0,y=0,z=0) => new Vector3(x,y,z);
 const unit = .58 / 1.90;
+const center = v(-.015,.32,.195);
+const level = new Matrix4().makeRotationX(.465);
+const convert = (p:V) => p.sub(center).applyMatrix4(level).multiplyScalar(unit);
+const rows = [[89,94],[96,101],[102,107],[108,113],[139,144],[145,150],[151,156],[157,161]];
+const sides = ['R','L'] as const;
+const axes = (z:V,y:V) => {
+  const x=y.clone().cross(z).normalize();
+  return new Matrix4().makeBasis(x,z.clone().cross(x).normalize(),z.normalize());
+};
 
-// 原本のバインド姿勢の節軸を、操作用の骨の局所座標へ移す。軸に直交する断面は実測のまま。
-function align(a:V,b:V,start:V,end:V,thickness=unit) {
-  const from=b.clone().sub(a), to=end.clone().sub(start);
-  const length=to.length()/from.length();
-  const q=new Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
-  return (p:V) => {
-    const d=p.clone().sub(a);
-    const height=from.dot(d);
-    return d.multiplyScalar(thickness).addScaledVector(from,(length-thickness)*height)
-      .applyQuaternion(q).add(start);
-  };
-}
-
-export async function realSkin(shape:CrabShape) {
-  const {scene}=await new GLTFLoader().loadAsync(url);
+// 指先を含む各節のバインド位置を保存。初期コマは折り畳まれた節の「ねじれ」の基準だけに使う。
+export async function realSkin() {
+  const {scene,animations}=await new GLTFLoader().loadAsync(url);
   const mesh=scene.getObjectByProperty('isSkinnedMesh',true) as SkinnedMesh<BufferGeometry,MeshStandardMaterial>;
   const g=mesh.geometry, texture=mesh.material.map!;
-  const {position,uv,skinIndex,skinWeight}=g.attributes;
+  const {position,normal,uv,skinIndex,skinWeight}=g.attributes;
   const image=texture.image as {width:number;height:number};
-  if(position.count!==20869 || g.index?.count!==38322 || mesh.skeleton.bones.length!==183 ||
-    image.width!==2048 || image.height!==2048) throw Error('サワガニ原本の版が違います');
-  texture.colorSpace=NoColorSpace; // 本編の照明入力は表示用 RGB
-  const ids=mesh.skeleton.bones.map(b=>Number(b.name.slice(4)));
-  const joint=(id:number)=>v().setFromMatrixPosition(mesh.skeleton.boneInverses[ids.indexOf(id)].clone().invert());
-  const body=new Matrix4().makeRotationX(.41);
-  const map=Array.from({length:183},()=>({bone:0,local:(p:V)=>p.clone().sub(v(-.015,.34,.225)).applyMatrix4(body).multiplyScalar(unit)}));
-  function part(first:number,last:number,bone:number,local:(p:V)=>V) {
-    for(let i=first;i<=last;i++)map[i]={bone,local};
-  }
-
-  // 各列の基節、膝、指節、爪先。原本で折り畳まれた脚を節ごとに伸ばす。
-  const feet=[
-    [89,92,94,-.93,-1.02,.66],[96,99,101,-1.05,-1.5,-.66],
-    [102,105,107,-.51,-.94,-1.4],[108,111,113,-.07,-.39,-1.67],
-    [139,142,144,2.51,-.30,.63],[145,148,150,2.48,-.93,-.26],
-    [151,154,156,2.21,-.54,-1.31],[157,159,161,1.79,-.13,-1.54],
-  ];
-  feet.forEach(([hip,knee,toe,x,y,z],i)=>{
-    const s=i<4?-1:1, l=shape.legs[i%4], tip=legTip(l), upper=legBone(s,i%4,false);
-    const ankle=knee+1;
-    const base=knee-1;
-    part(hip,base-1,upper,align(joint(hip),joint(base),v(),v(s*.051)));
-    part(base,base,upper,align(joint(base),joint(knee),v(s*.051),v(s*l.l1)));
-    const mid=v(s*.39*l.a,.003);
-    part(knee,knee,upper+1,align(joint(knee),joint(ankle),v(),mid,.255));
-    part(ankle,ankle,upper+1,align(joint(ankle),joint(toe),mid,v(s*l.a),.245));
-    part(toe,toe,upper+1,align(joint(toe),v(x,y,z),v(s*l.a),v(s*tip.u,tip.v),.198));
+  const skeleton=mesh.skeleton;
+  const ids=skeleton.bones.map(b=>Number(b.name.slice(4)));
+  if(position.count!==20869 || g.index?.count!==38322 || new Set(ids).size!==183 ||
+    animations[0].tracks.length!==549 || image.width!==2048 || image.height!==2048)
+    throw Error('サワガニ原本の版が違います');
+  texture.colorSpace=NoColorSpace;
+  const mixer=new AnimationMixer(scene);
+  mixer.clipAction(animations[0]).play();
+  mixer.setTime(0);
+  scene.updateMatrixWorld(true);
+  const bind:V[]=[], initial:Quaternion[]=[];
+  const tilt=new Quaternion().setFromRotationMatrix(level);
+  ids.forEach((id,i)=>{
+    const inverse=skeleton.boneInverses[i];
+    bind[id]=convert(v().setFromMatrixPosition(inverse.clone().invert()));
+    const rotation=skeleton.bones[i].matrixWorld.clone().multiply(inverse);
+    initial[id]=new Quaternion().setFromRotationMatrix(rotation).premultiply(tilt).multiply(tilt.clone().invert()).normalize();
   });
 
-  for(const left of [false,true]){
-    const arm=left?1:4, claw=clawShape(shape,left?'L':'R');
-    const shoulder=left?164:64, wrist=left?168:67, hinge=left?172:77;
-    const hand=joint(wrist), pivot=joint(hinge), root=joint(shoulder);
-    const fixed=left?v(.69,-1.03,1.48):v(-2.60,-.37,1.99);
-    const moving=left?v(.49,-.96,1.86):v(-2.97,.08,2.19);
-    const elbow=joint(wrist-1), mid=v(left?.017:-.017,.013,claw.armLength*.67);
-    part(shoulder,wrist-2,arm,align(root,elbow,v(),mid,.245));
-    part(wrist-1,wrist-1,arm,align(elbow,hand,mid,v(0,0,claw.armLength),.235));
-    // 掌の平面を手首・蝶番・不動指で決め、左右別々に噛み合わせる。
-    const forward=fixed.clone().sub(hand), lift=pivot.clone().sub(hand);
-    const width=lift.clone().cross(forward).normalize();
-    const basis=new Matrix4().makeBasis(width,lift,forward).invert();
-    const h=v(...claw.fingerHinge);
-    const goal=new Matrix4().makeBasis(v(left?.21:.19),h,v(0,-claw.gripContact,claw.pinchZ)).multiply(basis);
-    const palm=(p:V)=>{
-      const q=p.clone().sub(hand).applyMatrix4(goal);
-      const t=Math.min(1,Math.max(0,q.z/claw.pinchZ));
-      // 掌心を膨らませて腹側に丸みを戻す。支点と接触端は固定する。
-      q.y+=(q.y-h.y*t)*Math.sin(t*Math.PI)*.58;
-      return q;
-    };
-    part(wrist,left?176:85,arm+1,palm);
-    part(hinge,left?173:79,arm+2,align(pivot,moving,v(),v(0,claw.gripContact,claw.pinchZ).sub(h),.2));
-  }
-  for(const s of [1,-1]){
-    const first=s===1?127:130;
-    const [x,y,z]=shape.mouthHinge;
-    const local=map[0].local;
-    part(first,first+2,s===1?23:24,p=>local(p).sub(v(s*x,y,z)));
-  }
-
-  // 同一骨内は原本の混合ウェイトで曲面を保つ。切断境界でだけ頂点を分け、
-  // マスクされた脚と生きている甲をつなぐ三角形を残さない。
-  const pos:number[]=[], coords:number[]=[], bones:number[]=[], indices:number[]=[];
-  const lookup=new Map<number,number>();
-  const points=Array.from({length:position.count},(_,i)=>v().fromBufferAttribute(position,i));
-  const weights=points.map((_,i)=>Array.from({length:4},(_,k)=>({
-    ...map[ids[skinIndex.getComponent(i,k)]],w:skinWeight.getComponent(i,k)
-  })).filter(t=>t.w>0));
-  // 同位置の UV 分割は法線と輪郭検査だけで溶接。画像座標は各面の原本値を残す。
-  const welded=new Map<string,number>(), smooth:number[]=[];
-  const vertex=(i:number,bone:number,near:number)=>{
-    const key=i*25+bone, existing=lookup.get(key);
-    if(existing!==undefined)return existing;
-    const dest=v(), p=points[i];
-    let total=0;
-    for(const t of weights[i])if(t.bone===bone){dest.addScaledVector(t.local(p),t.w);total+=t.w;}
-    if(total)dest.divideScalar(total);
-    else {
-      // ごく細い境界面で隣の骨しか影響しない頂点は最寄りの縁に寄せる。
-      const edge=weights[near].find(t=>t.bone===bone)!;
-      dest.copy(edge.local(p));
-    }
-    const index=bones.length;
-    lookup.set(key,index);
-    const weldKey=bone+':'+p.toArray().join(',');
-    if(!welded.has(weldKey))welded.set(weldKey,index);
-    smooth.push(welded.get(weldKey)!);
-    pos.push(dest.x,dest.y,dest.z);coords.push(uv.getX(i),uv.getY(i));bones.push(bone);
-    return index;
+  // 原本の全ウェイトを保持。胴に固定する細部と掌の補助骨だけを同じ変換にまとめる。
+  const slot=new Uint8Array(ids.length), part=new Uint8Array(ids.length);
+  let count=CRAB_BONE_COUNT;
+  const group=(first:number,last:number,bodyPart:number)=>{
+    slot.fill(count++,first,last+1);
+    part.fill(bodyPart,first,last+1);
   };
-  const score=new Float32Array(25);
-  for(let i=0;i<g.index.count;i+=3) {
+  rows.forEach(([start,end],k)=>{
+    for(let i=start;i<=end;i++)group(i,i,legBone(k<4?-1:1,k%4,i>=end-2));
+  });
+  for(const [a,w,h,last,arm] of [[64,67,77,85,4],[164,168,172,176,1]]){
+    for(let i=a;i<w;i++)group(i,i,arm);
+    group(w,last,arm+1);
+    group(h,h+(arm===4?2:1),arm+2);
+  }
+  group(127,129,23);
+  group(130,132,24);
+  const shellSlot=count++;
+  const tips=new Map<number,V>();
+  for(const id of [...rows.map(r=>r[1]),68,79,170,173])tips.set(id,bind[id]);
+  const source=Array.from({length:position.count},(_,i)=>{
+    const p=convert(v().fromBufferAttribute(position,i));
+    const id=ids[skinIndex.getX(i)];
+    const prev=tips.get(id);
+    if(prev&&p.distanceToSquared(bind[id])>prev.distanceToSquared(bind[id]))tips.set(id,p);
+    return p;
+  });
+
+  // 部位境界でだけ同じ頂点を複製。両側とも同じ4ウェイトなので健常時は継ぎ目が開かない。
+  const pos:number[]=[],nrm:number[]=[],coords:number[]=[],bones:number[]=[],indices:number[]=[];
+  const weights:number[]=[],joints:number[]=[],red:number[]=[],blue:number[]=[];
+  const lookup=new Map<number,number>(),score=new Float32Array(CRAB_BONE_COUNT);
+  for(let f=0;f<g.index.count;f+=3){
+    const face=[g.index.getX(f),g.index.getX(f+1),g.index.getX(f+2)];
     score.fill(0);
-    const face=[g.index.getX(i),g.index.getX(i+1),g.index.getX(i+2)];
-    for(const k of face)for(const t of weights[k])score[t.bone]+=t.w;
+    for(const i of face)for(let j=0;j<4;j++)score[part[ids[skinIndex.getComponent(i,j)]]]+=skinWeight.getComponent(i,j);
     const bone=score.indexOf(Math.max(...score));
-    const near=face.find(k=>weights[k].some(t=>t.bone===bone))!;
-    for(const k of face)indices.push(vertex(k,bone,near));
-  }
-
-  // 指の先・足先の実測誤差を先端側だけで吸収。根元と関節の切り口は動かさない。
-  function contact(bone:number,axis:0|2,sign:number,tip:V) {
-    let last=-1;
-    for(let i=0;i<bones.length;i++)if(bones[i]===bone &&
-      (last<0||sign*pos[3*i+axis]>sign*pos[3*last+axis]))last=i;
-    const delta=tip.sub(v().fromArray(pos,last*3)),length=pos[last*3+axis];
-    for(let i=0;i<bones.length;i++)if(bones[i]===bone) {
-      const t=Math.max(0,(pos[3*i+axis]/length-.61)/.39);
-      for(let k=0;k<3;k++)pos[i*3+k]+=t*delta.getComponent(k);
-    }
-  }
-  for(const side of [1,-1] as const) {
-    shape.legs.forEach((l,i)=>{
-      const {u,v:y}=legTip(l);
-      contact(legBone(side,i,true),0,side,v(side*u,y));
-    });
-    const c=clawShape(shape,side===1?'L':'R'), hand=side===1?2:5;
-    contact(hand,2,1,v(0,-c.gripContact,c.pinchZ));
-    contact(hand+1,2,1,v(0,c.gripContact,c.pinchZ).sub(v(...c.fingerHinge)));
-  }
-
-  // 各骨の切り口を閉じる。元の面には手を加えず、境界を一周して内側に扇を張る。
-  const boundary=new Map<number,[number,number]>(), stride=bones.length;
-  for(let i=0;i<indices.length;i+=3)for(let j=0;j<3;j++) {
-    const x=indices[i+j], y=indices[i+(j+1)%3], a=smooth[x], b=smooth[y];
-    if(!boundary.delete(b*stride+a))boundary.set(a*stride+b,[x,y]);
-  }
-  const edges=[...boundary.values()];
-  while(edges.length) {
-    const loop=[edges.pop()!];
-    while(smooth[loop[0][0]]!==smooth[loop[loop.length-1][1]]) {
-      const end=smooth[loop[loop.length-1][1]];
-      // 一点で接する二つの切り口には別々の中心を作る（一本の辺に四面を集めない）。
-      const repeat=loop.findIndex(e=>smooth[e[0]]===end);
-      if(repeat>=0) {
-        edges.push(...loop.splice(0,repeat));
-        break;
+    for(const i of face){
+      const key=i*CRAB_BONE_COUNT+bone;
+      let dest=lookup.get(key);
+      if(dest===undefined){
+        dest=bones.length;
+        lookup.set(key,dest);
+        const p=source[i];
+        pos.push(p.x,p.y,p.z);
+        v().fromBufferAttribute(normal,i).transformDirection(level).toArray(nrm,nrm.length);
+        coords.push(uv.getX(i),uv.getY(i));
+        bones.push(bone);
+        for(let j=0;j<4;j++){
+          joints.push(slot[ids[skinIndex.getComponent(i,j)]]||shellSlot);
+          weights.push(skinWeight.getComponent(i,j));
+        }
+        const dorsal=!bone&&p.y>-.026;
+        const pale=bone===3||bone===6||bone>=23||!bone&&!dorsal;
+        red.push(...(dorsal?[212,79,40]:pale?[233,193,149]:[255,105,28]));
+        blue.push(...(dorsal?[99,159,186]:pale?[241,230,198]:[226,198,149]));
       }
-      const next=edges.findIndex(e=>smooth[e[0]]===end);
-      if(next<0)throw Error('サワガニの切断境界が閉じません');
-      loop.push(edges.splice(next,1)[0]);
-    }
-    const center=v(),face=v(),a=v(),b=v();
-    for(const [x] of loop)center.add(a.fromArray(pos,x*3));
-    center.divideScalar(loop.length);
-    for(const [x,y] of loop)face.add(a.fromArray(pos,y*3).sub(center).cross(b.fromArray(pos,x*3).sub(center)));
-    center.addScaledVector(face.normalize(),.009);
-    const hub=bones.length;
-    for(const [x,y] of loop) {
-      indices.push(y,x,bones.length);
-      bones.push(bones[x]);smooth.push(hub);
-      pos.push(center.x,center.y,center.z);
-      coords.push((coords[2*x]+coords[2*y])*.5,(coords[2*x+1]+coords[2*y+1])*.5);
+      indices.push(dest);
     }
   }
-  const n=bones.length, normal=new Float32Array(pos.length);
-  const ab=v(),ac=v(),a=v();
-  for(let i=0;i<indices.length;i+=3){
-    a.fromArray(pos,3*indices[i]);
-    ab.fromArray(pos,3*indices[i+1]).sub(a).cross(ac.fromArray(pos,3*indices[i+2]).sub(a));
-    for(let k=i;k<i+3;k++)for(let j=0;j<3;j++)normal[3*smooth[indices[k]]+j]+=ab.getComponent(j);
-  }
-  for(let i=0;i<n;i++)a.fromArray(normal,3*smooth[i]).normalize().toArray(normal,3*i);
-  const tri:TriMesh={vertexCount:n,triCount:indices.length/3,pos:new Float32Array(pos),nrm:normal,
-    index:new Uint32Array(indices),bone:new Uint8Array(bones),misc:Uint8Array.from({length:n*2},(_,i)=>i%2?0:255),
-    col:new Uint8Array(n*3).fill(154)};
+  // 脚先8点、右の不動指・可動指、左の不動指・可動指。描画後の接地・把持検査にも使う。
+  const contacts=[...tips.values()].map(p=>{
+    const index=source.indexOf(p);
+    const dest=lookup.get(index*CRAB_BONE_COUNT+part[ids[skinIndex.getX(index)]]);
+    if(dest===undefined)throw Error('サワガニの接触端が見つかりません');
+    return dest;
+  });
+  const skin={texture,uv:new Float32Array(coords),joints:new Uint8Array(joints),weights:new Float32Array(weights),count};
+  const tri:CrabSurface={skin,vertexCount:bones.length,triCount:indices.length/3,pos:new Float32Array(pos),
+    nrm:new Float32Array(nrm),index:new Uint32Array(indices),bone:new Uint8Array(bones),
+    col:new Uint8Array(red),misc:Uint8Array.from({length:bones.length*2},(_,i)=>i%2?0:255)};
+  const cool={...tri,col:new Uint8Array(blue)};
   g.dispose();mesh.material.dispose();
-  return {tri,uv:new Float32Array(coords),texture};
+
+  function shape(scale:number,d:CrabDimensions):CrabShape {
+    const shell=d.shellThickness??1, leg=scale*(d.legLength??1);
+    const bodyPoint=(p:V)=>v(p.x,p.y*shell,p.z).multiplyScalar(scale);
+    const legs=rows.map(([first,end],k)=>{
+      const base=end-3, side=k<4?-1:1, row=k%4;
+      const root=bodyPoint(bind[first]);
+      const hip=bind[base].clone().sub(bind[first]).multiplyScalar(leg).add(root);
+      const lengths=[base,base+1,base+2,end].map(i=>bind[i].distanceTo(i===end?tips.get(i)!:bind[i+1])*leg);
+      const reach=lengths.reduce((a,b)=>a+b);
+      const yaw=[.44,.115,-.25,-.78][row];
+      const span=reach*[.755,.765,.76,.74][row];
+      return {first,end,base,side,root,hip,lengths,yaw,span};
+    });
+    const arms=sides.map((side,k)=>{
+      const left=side==='L', sign=left?1:-1;
+      const first=left?164:64, wrist=left?168:67, hinge=left?172:77;
+      const size=scale*(d[`clawSize${side}`]??1), length=scale*(d[`armLength${side}`]??1);
+      const root=bodyPoint(bind[first]);
+      const fixed=tips.get(left?170:68)!, moving=tips.get(left?173:79)!;
+      const forward=fixed.clone().sub(bind[wrist]),lift=bind[hinge].clone().sub(bind[wrist]);
+      const pinchZ=forward.length()*size;
+      const palm=axes(forward,lift).invert();
+      const pivot=lift.applyMatrix4(palm).multiplyScalar(size);
+      const axis=moving.clone().sub(bind[hinge]).applyMatrix4(palm);
+      const closed=v(0,0,pinchZ).sub(pivot);
+      const shut=new Quaternion().setFromUnitVectors(axis.clone().normalize(),closed.clone().normalize());
+      // 掌は一様倍率。可動指は支点を中心に回し、実測した左右の先端差は残す。
+      const finger=new Matrix4().makeRotationFromQuaternion(shut).multiply(palm);
+      const shoulder:Point=[sign*root.x,root.y,root.z];
+      // 基節側を外に出した状態で、長節と腕節に少し曲げ代を残す。
+      let lateral=0;
+      for(let i=first;i<wrist-2;i++)lateral+=bind[i].distanceTo(bind[i+1]);
+      const reach=bind[wrist-2].distanceTo(bind[wrist-1])+bind[wrist-1].distanceTo(bind[wrist]);
+      const projected=reach*(left?.978:.93);
+      const armLength=length*Math.sqrt(projected*projected-lateral*lateral);
+      const spec={armLength,pinchZ,fingerHinge:pivot.toArray() as Point,gripLever:axis.length()*size,
+        gripContact:Math.abs(closed.length()-axis.length()*size)*.5};
+      return {first,wrist,hinge,size,length,root,palm,finger,shoulder,spec};
+    });
+    const hinge=bodyPoint(bind[127]);
+    const probes=legs.map(({hip,side,span,yaw,lengths})=>{
+      const [l1,a,b,c]=lengths;
+      const x=side*hip.x;
+      return {hip:[x,hip.y,hip.z] as Point,l1,a:a+b,b:c,bend:.68,
+        rest:{out:x+span*Math.cos(yaw),fwd:hip.z+span*Math.sin(yaw)}};
+    });
+    const shape:CrabShape={
+      ...LEGACY_SHAPE,streamGait:true,bodyHeight:.233*scale*shell,radius:.267*scale*(1+(shell-1)*.25),
+      legs:probes.slice(0,4),leftLegs:probes.slice(4),
+      mouthHinge:hinge.toArray() as Point,mouth:{x:.014*scale,y:-.045*scale,z0:.285*scale,dz:.053*scale},
+      shoulder:arms[0].shoulder,shoulders:{L:arms[1].shoulder,R:arms[0].shoulder},
+      claws:{L:arms[1].spec,R:arms[0].spec},palm:{L:1,R:1},armYaw:.39,armPitch:-.07,
+      clawFold:.17,idleOpen:.12,maxOpen:{L:.61,R:.55},maxFold:2.72,
+      pressRadius:{L:.011*arms[1].size,R:.016*arms[0].size},
+      articulate(pose){
+        while(pose.length<count)pose.push(new Matrix4());
+        const body=pose[0], mat=(i:number)=>pose[slot[i]];
+        const matrix=new Matrix4(),rotation=new Quaternion(),direction=v(),unitScale=v();
+        const normal=v(),deltaAxis=v(),segmentPoints=Array.from({length:7},()=>v());
+        // 先頭コマから最短の回転で各節の軸を合わせる。節長を目標距離に合わせて伸ばさない。
+        function segment(i:number,start:V,finish:V,length:number,width:number){
+          const dir=direction.subVectors(tips.get(i)??bind[i+1],bind[i]).normalize();
+          normal.copy(dir).applyQuaternion(initial[i]);
+          rotation.setFromUnitVectors(normal,deltaAxis.subVectors(finish,start).normalize()).multiply(initial[i]);
+          const m=mat(i).compose(start,rotation,unitScale.setScalar(width));
+          if(width!==length){
+            const stretch=matrix.identity(), delta=length/width-1;
+            for(let a=0;a<3;a++)for(let b=0;b<3;b++)stretch.elements[4*a+b]+=delta*dir.getComponent(a)*dir.getComponent(b);
+            m.multiply(stretch);
+          }
+          m.multiply(matrix.makeTranslation(-bind[i].x,-bind[i].y,-bind[i].z)).premultiply(body);
+        }
+        return {
+          leg(sx,row,target){
+            const {first,base,hip,root,lengths,yaw}=legs[row+(sx===1?4:0)];
+            const width=scale*(d.legThickness??1);
+            const [a,b,c,e]=lengths;
+            let start=root;
+            for(let i=first;i<base;i++){
+              const next=segmentPoints[i-first].subVectors(bind[i+1],bind[first]).multiplyScalar(leg).add(root);
+              segment(i,start,next,leg,width);
+              start=next;
+            }
+            const dx=sx*(target.x-hip.x), dz=target.z-hip.z, dy=target.y-hip.y;
+            const angle=clamp(Math.atan2(dz,dx),yaw-.49,yaw+.49);
+            const horizontal=v(sx*Math.cos(angle),0,Math.sin(angle));
+            const span=Math.max(.14*leg,dx*Math.cos(angle)+dz*Math.sin(angle));
+            const reach=Math.hypot(span,dy);
+            // 伸展時は腕節と指節を少しずつ伸ばす。下の三節を合成し、長節の角を余弦定理で解く。
+            const flex=clamp((1-reach/(a+b+c+e))*4.8,.26,1.25);
+            const carpus=.34*flex,toe=carpus+.69*flex;
+            const u=b+c*Math.cos(carpus)+e*Math.cos(toe), h=c*Math.sin(carpus)+e*Math.sin(toe);
+            const lower=Math.hypot(u,h), distance=clamp(reach,Math.abs(a-lower)+.001*leg,(a+lower)*.998);
+            const incline=Math.atan2(dy,span);
+            const lift=clamp(incline+Math.acos(clamp((a*a+distance*distance-lower*lower)/(2*a*distance),-1,1)),-.64,1.16);
+            const down=incline-Math.acos(clamp((lower*lower+distance*distance-a*a)/(2*lower*distance),-1,1))+Math.atan2(h,u);
+            let joint=hip;
+            for(const [j,pitch] of [lift,down,down-carpus,down-toe].entries()){
+              const next=segmentPoints[2+j].copy(joint).addScaledVector(horizontal,lengths[j]*Math.cos(pitch));
+              next.y+=lengths[j]*Math.sin(pitch);
+              segment(base+j,joint,next,leg,width);
+              // 被食・接触・切り離しの共通座標も実際の長節と腕節に追従。
+              if(j<2)pose[legBone(sx,row,j===1)].copy(body).multiply(matrix.makeTranslation(joint.x,joint.y,joint.z))
+                .multiply(matrix.makeRotationY(-sx*angle)).multiply(matrix.makeRotationZ(sx*pitch));
+              joint=next;
+            }
+          },
+          claw(sx){
+            const k=sx===1?1:0, arm=k?1:4;
+            const {first,wrist,hinge,size,length,root,palm,finger,spec}=arms[k];
+            const width=scale*(d[k?'armThicknessL':'armThicknessR']??1);
+            const local=matrix.copy(body).invert().multiply(pose[arm]);
+            const wristPos=v(0,0,spec.armLength).applyMatrix4(local);
+            const outside=v(sx,0,0).transformDirection(local);
+            let start=root;
+            for(let i=first;i<wrist-2;i++){
+              const next=start.clone().addScaledVector(outside,bind[i+1].distanceTo(bind[i])*length);
+              segment(i,start,next,length,width);
+              start=next;
+            }
+            const a=bind[wrist-2].distanceTo(bind[wrist-1])*length;
+            const b=bind[wrist-1].distanceTo(bind[wrist])*length;
+            const line=wristPos.clone().sub(start), dist=line.length();
+            const along=(a*a+dist*dist-b*b)/(2*dist);
+            line.normalize();
+            outside.addScaledVector(line,-outside.dot(line)).normalize();
+            const elbow=start.clone().addScaledVector(line,along).addScaledVector(outside,Math.sqrt(Math.max(0,a*a-along*along)));
+            segment(wrist-2,start,elbow,length,width);
+            segment(wrist-1,elbow,wristPos,length,width);
+            for(const [id,control,basis] of [[wrist,arm+1,palm],[hinge,arm+2,finger]] as const){
+              const p=bind[id];
+              mat(id).copy(pose[control]).multiply(basis).scale(unitScale.setScalar(size))
+                .multiply(matrix.makeTranslation(-p.x,-p.y,-p.z));
+            }
+          },
+          mouth(){
+            pose[shellSlot].copy(body).scale(unitScale.set(scale,scale*shell,scale));
+            for(const id of [127,130]){
+              const p=bind[id];
+              mat(id).copy(pose[part[id]]).scale(unitScale.setScalar(scale))
+                .multiply(matrix.makeTranslation(-p.x,-p.y,-p.z));
+            }
+          }
+        };
+      }
+    };
+    return shape;
+  }
+  return {shape,texture,contacts,mesh:(blue:boolean)=>blue?cool:tri};
 }

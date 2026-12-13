@@ -194,7 +194,8 @@ export class EnemySystem {
       for (let i = 0; i < 3; i++) out[i] = S[i] + (P[i] - S[i]) * 0.7;
       return out;
     }
-    const l = legOf(id)!, L = this.d.shape().legs[l.i];
+    const l = legOf(id)!, shape = this.d.shape();
+    const L = (l.sx === 1 && shape.leftLegs || shape.legs)[l.i];
     this.v.set(l.sx * L.a * 0.55, 0, 0).applyMatrix4(rig.bones[legBone(l.sx, l.i, true)]).applyMatrix4(rig.root);
     out[0] = this.v.x;
     out[1] = this.v.y;

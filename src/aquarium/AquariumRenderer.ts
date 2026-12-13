@@ -72,11 +72,33 @@ import { sandFlowRef } from './AquaSand';
 import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, ZONES } from './AquaScale';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
-type CrabSurface = TriMesh & { skin?: { uv: Float32Array; texture: THREE.Texture } };
+export type CrabSurface = TriMesh & { skin?: {
+  uv: Float32Array; texture: THREE.Texture;
+  joints: Uint8Array; weights: Float32Array; count: number;
+} };
+
+// aBone は部位の表示マスク。関節番号にはビット演算を使わない。
+export const crabSkinVertex = `
+attribute vec4 aJoint, aWeight;
+mat4 blendedPose(mat4 visiblePart) {
+  if (dot(visiblePart[0].xyz, visiblePart[0].xyz) < 0.000001) return mat4(0.);
+  ivec4 j = ivec4(aJoint);
+  return aWeight.x * uBones[j.x] + aWeight.y * uBones[j.y]
+       + aWeight.z * uBones[j.z] + aWeight.w * uBones[j.w];
+}
+`;
+
+// 写真の明暗と斑点を保ち、淡い指先と腹面には彩色を弱くかける。
+export const crabPigment = `
+vec3 crabPigment(vec3 photo, vec3 tint) {
+  float light = dot(photo, vec3(.30,.56,.14));
+  return mix(photo, min(vec3(1.), tint * (light * 1.72 + .09)), .78);
+}
+`;
 
 function setSurface(mat: THREE.ShaderMaterial, tri: CrabSurface) {
-  if (!!mat.defines.CRAB_PHOTO !== !!tri.skin) {
-    if (tri.skin) mat.defines.CRAB_PHOTO = 1;
+  if (mat.defines.CRAB_PHOTO !== tri.skin?.count) {
+    if (tri.skin) mat.defines.CRAB_PHOTO = tri.skin.count;
     else delete mat.defines.CRAB_PHOTO;
     mat.needsUpdate = true;
   }
@@ -89,7 +111,11 @@ export function triGeometry(m: CrabSurface): THREE.BufferGeometry {
   g.setAttribute('normal', new THREE.BufferAttribute(m.nrm, 3));
   g.setAttribute('aColor', new THREE.BufferAttribute(m.col, 3, true));
   g.setAttribute('aMisc', new THREE.BufferAttribute(m.misc, 2, true));
-  if (m.skin) g.setAttribute('uv', new THREE.BufferAttribute(m.skin.uv, 2));
+  if (m.skin) {
+    g.setAttribute('uv', new THREE.BufferAttribute(m.skin.uv, 2));
+    g.setAttribute('aJoint', new THREE.BufferAttribute(m.skin.joints, 4));
+    g.setAttribute('aWeight', new THREE.BufferAttribute(m.skin.weights, 4));
+  }
   if (m.bone) g.setAttribute('aBone', new THREE.BufferAttribute(m.bone, 1));
   g.setIndex(new THREE.BufferAttribute(m.index, 1));
   return g;
@@ -152,7 +178,7 @@ function palVecs(p: PalSpec | null): THREE.Vector4[] {
 }
 
 function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[] {
-  return src.map((m, i) => (mask & (1 << i) ? new THREE.Matrix4().makeScale(0, 0, 0) : m.clone()));
+  return src.map((m, i) => (i < CRAB_BONE_COUNT && mask & (1 << i) ? new THREE.Matrix4().makeScale(0, 0, 0) : m.clone()));
 }
 
 /** E 側のメッシュ：aMisc = (日照, 細かな明暗の強さ)。光は画素ごと（方式 E と同じ考え方） */
@@ -164,7 +190,12 @@ attribute vec3 aColor;
 attribute vec2 aMisc;
 #ifdef USE_BONES
 attribute float aBone;
+#ifdef CRAB_PHOTO
+uniform mat4 uBones[CRAB_PHOTO];
+${crabSkinVertex}
+#else
 uniform mat4 uBones[${CRAB_BONE_COUNT}];
+#endif
 varying float vBone;
 varying vec3 vBind;
 #endif
@@ -206,6 +237,9 @@ void main() {
   vBone = aBone;
   vBind = position;
   mat4 bm = uBones[int(aBone + 0.5)];
+  #ifdef CRAB_PHOTO
+    bm = blendedPose(bm);
+  #endif
   p = (bm * vec4(p, 1.0)).xyz;
   n = mat3(bm) * n;
 #endif
@@ -266,6 +300,7 @@ uniform float uCap;
 // カメラがカニのすぐ近く（地下の近い視点・狭い所）にあるとき、体と脚をディザで透かす（x = 体・脚, y = 鋏。視界を塞がない）
 #ifdef CRAB_PHOTO
 uniform sampler2D uCrabPhoto;
+${crabPigment}
 varying vec2 vCrabUV;
 #endif
 uniform vec2 uCrabFade;
@@ -312,7 +347,7 @@ void main() {
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
   #ifdef CRAB_PHOTO
-    base = texture2D(uCrabPhoto, vCrabUV).rgb;
+    base = min(vec3(1.), 1.19 * crabPigment(texture2D(uCrabPhoto, vCrabUV).rgb, vColor));
   #endif
 #ifdef KIT_FISH
   vec4 kitTex = texture2D(uKitMap, vKitUv);
@@ -2649,6 +2684,7 @@ export class AquariumRenderer {
     }
     for (let i = 1; i <= 6; i++) if (this.crabMiss & (1 << i)) B[i].makeScale(0, 0, 0);
     else B[i].copy(src[i]);
+    for (let i = CRAB_BONE_COUNT; i < src.length; i++) B[i].copy(src[i]);
     return B;
   }
 
@@ -2656,7 +2692,7 @@ export class AquariumRenderer {
   private masked(): THREE.Matrix4[] {
     const B = this.maskBones, src = this.rig.bones;
     while (B.length < src.length) B.push(new THREE.Matrix4());
-    for (let i = 0; i < src.length; i++) if (this.crabMiss & (1 << i)) B[i].makeScale(0, 0, 0);
+    for (let i = 0; i < src.length; i++) if (i < CRAB_BONE_COUNT && this.crabMiss & (1 << i)) B[i].makeScale(0, 0, 0);
     else B[i].copy(src[i]);
     return B;
   }

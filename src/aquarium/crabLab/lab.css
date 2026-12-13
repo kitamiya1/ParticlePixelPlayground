@@ -33,6 +33,9 @@ canvas:active{cursor:grabbing}
 #labels{display:flex;top:14px;font-weight:bold}
 #labels span{flex:1;padding-left:18px}
 .tools{margin-top:10px}
+#pairOptions[hidden]{display:none}
+#pairOptions{justify-content:flex-start;flex-wrap:wrap;gap:6px 20px;margin:8px 0 12px}
+#pairOptions select{width:auto;font-size:13px}
 label{display:flex;align-items:center;gap:8px;font-size:13px;min-height:36px;white-space:nowrap}
 input{accent-color:var(--ink);min-width:0;width:7.8rem;flex:1}
 #ready{width:18px;height:18px;flex:none}

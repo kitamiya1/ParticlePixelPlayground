@@ -18,7 +18,7 @@
   </section>
   <section class="bar">
     <nav id="view" aria-label="比較対象">
-      <button value="skins" id="skins">標準とリアル</button>
+      <button value="skins" id="skins">骨格を比較</button>
       <button value="original" id="original">原本 GLB</button><button value="old">旧モデル</button><button value="new">直接メッシュ</button>
       <button value="scan">断面転写</button><button value="both">新旧を並べる</button>
       <button value="compare">直接と転写</button><button value="photo">実物</button>
@@ -50,6 +50,10 @@
   <div id="options" hidden>
     <nav id="finish" aria-label="CC0の表面"><button value="color">頂点色</button><button value="map">写真テクスチャ</button></nav>
     <span id="status" role="status"></span>
+  </div>
+  <div id="pairOptions" class="tools" hidden>
+    <label>比較元 <select id="baseline"><option>クラシック</option><option>標準候補</option></select></label>
+    <label>リアル <select id="pigment"><option>赤褐色型</option><option>青灰色型</option></select></label>
   </div>
   <div class="grid">
     <div>
@@ -94,7 +98,7 @@
   </section>
   <footer>
     <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
-    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。サワガニは断面転写・頂点色を改良した標準モデルと、原本を使うリアルスキンを本編試作で切り替えられます。「配布リグの開閉」は可動サワガニの左右の指の動きを本編の25ボーンで再生します。</p>
+    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。保存なしの本編でクラシック・標準候補・リアルを切り替えられます。「配布リグの開閉」は左右の開度を各骨格の可動域に合わせて再生します。</p>
     <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
   </footer>
 </main>
