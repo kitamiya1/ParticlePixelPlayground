@@ -123,6 +123,8 @@ const SEEK = {
 export interface GaitSync {
   readonly phase: number;
   readonly stride: number;
+  readonly lift?: number;
+  readonly swing?: number;
 }
 
 /** 足場の複雑さ（CrabFeet.rough）の決め方：足先の高さのずれ・高さの差・面の向きの差（1 − 内積）の、0 → 1 になる範囲と、足場が消えた後に 1 のままにする秒 */
@@ -305,7 +307,8 @@ export class CrabFeet {
     // ハイブリッド：歩いている間は、従来の足運び A の歩幅・位相に合わせる（A と B を混ぜても、同じ組の脚が同じ時に上がる）
     const synced = !!sync && speed > GAIT.moveV;
     if (synced) S = sync!.stride;
-    const dur = Math.max(GAIT.swingMin, Math.min(GAIT.swingMax, veff > 1e-3 ? (S / veff) * GAIT.swingFrac : GAIT.swingMax));
+    const swingFrac = synced && sync.swing ? 2 * sync.swing : GAIT.swingFrac;
+    const dur = Math.max(GAIT.swingMin, Math.min(GAIT.swingMax, veff > 1e-3 ? (S / veff) * swingFrac : GAIT.swingMax));
     // 先読み：踏み替えを始める時に探す所は、理想の位置（休みの位置）より、踏み替えの間に胴体が進む分 + 接地の間に進む分の半分だけ前
     // （= 接地の間、足先が理想の位置の前後に同じだけ振れる）。止まっている間は 0
     const T = veff > 1e-3 ? (2 * S) / veff : 1;
@@ -313,7 +316,7 @@ export class CrabFeet {
     const vlL = Math.hypot(vl[0], vl[1]) || 1;
     const leadW: V3 = [0, 0, 0];
     for (let j = 0; j < 3; j++) leadW[j] = (side[j] * vl[0] + fwd[j] * vl[1]) / vlL * lead;
-    const lift = Math.min(GAIT.liftMax, GAIT.lift + speed * GAIT.liftRun);
+    const lift = (synced && sync.lift) || Math.min(GAIT.liftMax, GAIT.lift + speed * GAIT.liftRun);
     // 付け根・理想の位置（休みの位置。先読みは探すときだけ足す）
     for (const sx of [1, -1] as const) {
       (sx === 1 ? leftLegs : legs).forEach((L, i) => {

@@ -79,6 +79,7 @@ export function clawReach(shape: CrabShape, side: 'L' | 'R'): number {
 // 個体ごとに生成する可動部。先頭の従来スロットは部位判定・欠損・接触用。
 // 描画関節の本数や各節の解き方は個々の模型が決める。
 export interface CrabArticulation {
+  gait?: import('./crabLab/SawaganiGait').SawaganiGait;
   leg(side: 1|-1, row: number, target: import('three').Vector3): void;
   claw(side: 1|-1): void;
   mouth(): void;

@@ -3,7 +3,7 @@ import { PixelPipeline } from '../../render/PixelPipeline';
 import { triGeometry, crabSkinVertex, crabPigment, type CrabSurface } from '../AquariumRenderer';
 import { AquariumWorld } from '../AquariumWorld';
 import { CrabRig } from '../CrabRig';
-import { CrabController } from '../CrabController';
+import { CrabController, strideLen } from '../CrabController';
 import { limbMask } from '../AquaEnemy';
 import { Limbs } from '../AquaLimbs';
 import { CRAB_BONE_COUNT } from '../crabModel';
@@ -71,10 +71,12 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},at
   pivot.add(mesh);
   const bytes=tri.pos.byteLength+tri.nrm.byteLength+tri.col.byteLength+tri.misc.byteLength+tri.index.byteLength+tri.bone!.byteLength;
   return {pivot,pose,rig,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
-    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean){
-      crab.state=walk?'walk':'idle';
-      crab.stridePhase=t*5;
-      crab.localVX=crab.speed=walk?.72:0;
+    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false){
+      crab.state=run?'run':walk?'walk':'idle';
+      crab.localVX=crab.speed=run?4:walk?.72:0;
+      // 比較室では同一の移動速度を与え、模型ごとの歩幅で位相を決める。
+      crab.stridePhase=floor!==undefined&&crab.speed ? t*crab.speed/(.64*strideLen(crab.speed)) : t*5;
+      if(shape.articulate)crab.x+=crab.speed*dt;
       const lift=wave&&parts.has('clawR')?(1-Math.cos(t*3.6))*.5:0;
       rig.armAim.y=lift;
       rig.armAim.x=.6*lift;
