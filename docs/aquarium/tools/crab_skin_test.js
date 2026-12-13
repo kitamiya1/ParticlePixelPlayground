@@ -1,6 +1,9 @@
-// Vite の crab-lab.html?skins で checkSkins()。ブラウザの記録には触れない。
-import { prepareCrabTrial } from '/src/aquarium/crabLab/Trial.ts';
-import { legBone, legTip, clawShape } from '/src/aquarium/crabModel.ts';
+// Vite の crab-lab.html?skins で checkSkins()。保存には触れない。
+import { Vector3 } from 'three';
+import { realSkin } from '/src/aquarium/crabLab/RealSkin.ts';
+import { anatomy } from '/src/aquarium/crabLab/Anatomy.ts';
+import { Scan, loadScan } from '/src/aquarium/crabLab/Scan.ts';
+import { studyCrab } from '/src/aquarium/StudyCrabs.ts';
 import { LIMB_IDS, Limbs } from '/src/aquarium/AquaLimbs.ts';
 import { limbMask } from '/src/aquarium/AquaEnemy.ts';
 import { model } from '/src/aquarium/crabLab/Studio.ts';
@@ -9,94 +12,87 @@ function assert(test, message) {
   if (!test) throw Error(message);
 }
 
-function closed(tri) {
-  const { pos, bone, index } = tri;
-  const ids = new Map(), edges = new Map(), vertex = [];
-  for (let i=0; i<bone.length; i++) {
-    const key = bone[i] + ':' + pos.subarray(3*i,3*i+3).join();
-    if (!ids.has(key)) ids.set(key, ids.size);
-    vertex.push(ids.get(key));
+// 描画と同じ4ウェイトで頂点の到達位置を検査。IK に渡した目標値では代用しない。
+function point(tri,pose,i){
+  const {joints,weights}=tri.skin;
+  const [x,y,z]=tri.pos.subarray(i*3,i*3+3), out=[0,0,0];
+  for(let k=i*4;k<i*4+4;k++){
+    const e=pose[joints[k]].elements;
+    for(let j=0;j<3;j++)out[j]+=weights[k]*(x*e[j]+y*e[j+4]+z*e[j+8]+e[j+12]);
   }
-  for (let i=0; i<index.length; i+=3) for (let j=0; j<3; j++) {
-    const x=index[i+j], y=index[i+(j+1)%3], a=vertex[x], b=vertex[y];
-    assert(bone[x]===bone[y] && a!==b, '関節をまたぐ面・縮退');
-    const key = Math.min(a,b)*ids.size + Math.max(a,b);
-    const edge = edges.get(key) ?? { count:0, balance:0 };
-    edge.count++;edge.balance+=a<b?1:-1;
-    edges.set(key,edge);
-  }
-  for (const edge of edges.values()) assert(edge.count===2 && !edge.balance, '境界の開口・重複');
+  return out;
 }
+const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 
-export async function checkSkins() {
-  const trial = await prepareCrabTrial();
+export async function checkSkins(){
+  const real=await realSkin(), tri=real.mesh(false), scan=await loadScan('sawagani');
+  const classic=studyCrab(), standard=anatomy('sawagani',{},new Scan(scan,false));
   const report=[];
-  trial.mount(()=>{});
-  const bar=document.getElementById('crab-trial');
-  try {
-    for (const scale of [1,.55,1.35]) {
+  try{
+    assert(tri.triCount===12774&&tri.skin.uv.length===tri.vertexCount*2,'原本の面とUV');
+    assert(tri.pos.every(Number.isFinite)&&tri.nrm.every(Number.isFinite),'有限値');
+    assert(real.mesh(true).pos===tri.pos&&real.mesh(true).col!==tri.col,'色型');
+    for(let k=0;k<tri.index.length;k+=3){
+      const part=tri.bone[tri.index[k]];
+      assert([1,2].every(j=>part===tri.bone[tri.index[k+j]]),'欠損部位の境界');
+    }
+    for(let i=0;i<tri.vertexCount;i++){
+      const {weights,joints,count}=tri.skin;
+      assert(Math.abs(weights.subarray(i*4,i*4+4).reduce((a,b)=>a+b)-1)<1e-5,'ウェイト');
+      assert(joints.subarray(i*4,i*4+4).every(j=>j<count),'関節番号');
+    }
+    for(const scale of [1,.55,1.35]){
       const d=scale===1?{}:{legLength:1.24,legThickness:1.28,armLengthR:1.35,clawSizeL:.75,clawSizeR:1.35,shellThickness:1.24};
-      const shape=trial.shape(scale,d);
-      const limbs=new Limbs();
-      const actors=[];
-      try {
-        for (const [i,button] of [...bar.querySelectorAll('button')].entries()) {
-          button.click();
-          const tri=trial.mesh(scale,d);
-          assert(!!tri.skin===!!i && JSON.stringify(trial.shape(scale,d))===JSON.stringify(shape),'外見と身体の分離');
-          assert(tri.pos.every(Number.isFinite)&&tri.nrm.every(Number.isFinite),'頂点');
-          assert(new Set(tri.bone).size===25,'25骨');
-          if (scale===1) closed(tri);
-          if (i) assert(tri.skin.uv.length===2*tri.vertexCount&&tri.skin.uv.every(Number.isFinite),'UV');
-          const max=(b,axis,s=1)=>{
-            let m=-Infinity;
-            tri.bone.forEach((id,k)=>{if(id===b)m=Math.max(m,s*tri.pos[3*k+axis]);});
-            return m;
-          };
-          assert(Math.abs(max(0,0)+max(0,0,-1)-.58*scale)<.002,'甲幅');
-          for (const s of [1,-1]) {
-            const c=clawShape(shape,s===1?'L':'R'),hand=s===1?2:5;
-            assert(Math.abs(max(hand,2)-c.pinchZ)<.006,'不動指');
-            assert(Math.abs(max(hand+1,2)+c.fingerHinge[2]-c.pinchZ)<.006,'可動指');
-            shape.legs.forEach((l,j)=>assert(Math.abs(max(legBone(s,j,true),0,s)-legTip(l).u)<.004,'歩脚'));
+      const shape=real.shape(scale,d),limbs=new Limbs();
+      const actor=model({shape,tri,uv:tri.skin.uv},real.texture,limbs);
+      const actors=[actor,...(scale===1?[model(classic,undefined,limbs),model(standard,undefined,limbs)]:[])];
+      const {pose,rig}=actor, at=k=>point(tri,pose,real.contacts[k]);
+      try{
+        assert(pose.length===tri.skin.count&&pose.length>25,'可変骨格');
+        const probe=new Vector3();
+        let planted=0,slip=0,low=0,high=0,pinch=0,closed=0;
+        let prev=[];
+        for(let j=0;j<180;j++){
+          actor.step(.01,j*.01,true,0,0,false,false);
+          if(j<50)continue;
+          for(let i=0;i<8;i++){
+            const [x,y,z]=at(i);
+            low=Math.min(low,y);high=Math.max(high,y);
+            if(prev[i]&&Math.abs(y)<1e-5&&Math.abs(prev[i].y)<1e-5){
+              slip=Math.max(slip,Math.hypot(x-prev[i].x+.64*.075*.05,z-prev[i].z));
+              planted++;
+            }
+            prev[i]={x,y,z};
           }
-          actors.push(model({shape,tri,uv:tri.skin?.uv},tri.skin?.texture,limbs));
-          report.push([scale,tri.triCount]);
         }
-        const step=(t,mask)=>{
-          for (const actor of actors) actor.step(1/60,t,true,.2,.8,true,false);
-          actors[0].pose.forEach((m,b)=>{
-            assert(m.equals(actors[1].pose[b]),'骨の不一致');
-            assert((m.determinant()===0)===!!(mask&(1<<b)),'欠損マスク');
-          });
-        };
-        for(let k=0;k<90;k++)step(k/60,0);
-        // 平地の等速横歩き。体の揺れが接地中の足先に二重に伝わらないこと。
-        if(scale===1) {
-          const prev=[];
-          let contacts=0;
-          for(let j=0;j<130;j++){
-            const t=1.5+j*.01;
-            for(const a of actors) a.step(.016,t,true,0,0,false,false);
-            for(const s of [1,-1])shape.legs.forEach((l,i)=>{
-              const k=legBone(s,i,true),m=actors[0].pose[k].elements,{u,v}=legTip(l);
-              const x=m[12]+s*u*m[0]+v*m[4],y=m[13]+s*u*m[1]+v*m[5];
-              assert(y>-.0001&&y<.06,'離地と接地');
-              if(prev[k]&&Math.abs(y)<1e-6&&Math.abs(prev[k].y)<1e-6) {
-                assert(Math.abs(x-prev[k].x+.64*.075*.05)<.001,'支持中の横滑り');
-                contacts++;
-              }
-              prev[k]={x,y};
+        for(let j=0;j<60;j++){
+          actor.step(.016,2+j*.016,false,0,0,true,false);
+          const inv=rig.root.clone().invert();
+          for(const [k,target] of [[8,rig.pinch],[10,rig.pinchL]]){
+            const p=probe.fromArray(target).applyMatrix4(inv).toArray();
+            pinch=Math.max(pinch,distance(at(k),p));
+            if(j===59)closed=Math.max(closed,distance(at(k),at(k+1)));
+          }
+        }
+        const maskStep=(mask)=>{
+          for(const a of actors){
+            a.step(.016,3,true,.2,.8,true,false);
+            a.pose.forEach((m,i)=>{
+              assert(m.elements.every(Number.isFinite),'行列');
+              assert((m.determinant()===0)===(i<25&&!!(mask&(1<<i))),'欠損マスク');
             });
           }
-          assert(contacts>400,'支持脚の不足');
-        }
+        };
         for(const id of LIMB_IDS){
-          limbs.lose(id,'autotomy');step(1.5,limbMask(id));
-          limbs.regenerate(0);step(1.6,0);
+          limbs.lose(id,'autotomy');maskStep(limbMask(id));
+          limbs.regenerate(0);maskStep(0);
         }
-      } finally { actors.forEach(a=>a.dispose()); }
+        assert(planted>440 && slip<.001, '支持不足・横滑り');
+        assert(low>-.0001 && high<.06, '地中への貫入・持ち上げ過多');
+        assert(pinch<.0001 && closed<.011*scale*(d.clawSizeR??1), '鋏の接触端・閉鎖');
+        report.push({scale,planted,slip,low,high,pinch,closed});
+      }finally{actors.forEach(a=>a.dispose());}
     }
-  } finally { bar.remove(); }
+  }finally{real.texture.dispose();}
   return report;
 }

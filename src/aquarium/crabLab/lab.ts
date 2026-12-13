@@ -4,7 +4,7 @@ import { LIMB_IDS,LIMB_LABEL,type LimbId } from '../AquaLimbs';
 import { anatomy,type Species } from './Anatomy';
 import { Studio,limbs,model } from './Studio';
 import { realSkin } from './RealSkin';
-import { crabBodyMesh } from '../CrabBodyGeometry';
+import { bodyClawShape, crabBodyMesh } from '../CrabBodyGeometry';
 import { loadOriginal } from './Original';
 import { Texture, LinearFilter } from 'three';
 import { Scan,loadMotion,loadScan } from './Scan';
@@ -30,7 +30,7 @@ let id:Species=query.get('species')==='fiddler'?'fiddler':'sawagani';
 let current:ReturnType<typeof model>,legacy:ReturnType<typeof model>;
 let view=id==='sawagani'?(query.has('skins')?'skins':'original'):'new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
 const labels:Record<string,string[]>={new:['直接メッシュ'],old:['旧モデル'],both:['直接メッシュ','旧モデル'],
-  skins:['標準','リアルスキン'],original:['原本 GLB'],scan:['断面転写'],compare:['直接メッシュ','断面転写'],photo:['実物写真']};
+  skins:['クラシック','リアル・赤褐色型'],original:['原本 GLB'],scan:['断面転写'],compare:['直接メッシュ','断面転写'],photo:['実物写真']};
 let scan:Awaited<ReturnType<typeof loadScan>>|undefined,atlas:Texture|undefined;
 let processed:typeof current|undefined,photo=false,revision=0;
 let motion:Awaited<ReturnType<typeof loadMotion>>|undefined;
@@ -82,6 +82,9 @@ async function ensureOriginal(){
     console.error(error);
   }
 }
+const baseline=el<HTMLSelectElement>('baseline'),pigment=el<HTMLSelectElement>('pigment');
+const classic=studyCrab();
+baseline.onchange=pigment.onchange=()=>{rebuildScan();};
 const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw')});
 function counts(){
   const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
@@ -94,7 +97,7 @@ function counts(){
     return;
   }
   if(view==='skins'&&processed&&realistic){
-    el('counts').innerHTML=row('標準',processed)+row('リアル',realistic)+'<div>リアルの内蔵写真<b>2048 × 2048</b></div>';
+    el('counts').innerHTML=row(labels.skins[0],processed)+row('リアル',realistic)+'<div>リアルの内蔵写真<b>2048 × 2048</b></div>';
     return;
   }
   el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'転写 写真':'転写 頂点色',processed):'')
@@ -103,10 +106,18 @@ function counts(){
 function rebuildScan(){
   processed?.dispose();
   realistic?.dispose();realistic=undefined;
-  const base=scan&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
-  processed=base?model(base,atlas):undefined;
-  if(view==='skins'&&skin&&base){
-    realistic=model({tri:crabBodyMesh(skin.tri,1,dimensions()),shape:base.shape,uv:skin.uv},skin.texture);
+  const useClassic=view==='skins'&&!baseline.selectedIndex;
+  const base=scan&&!useClassic&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
+  const floor=view==='skins'?-.21:undefined;
+  processed=base?model(base,atlas,limbs,floor):undefined;
+  if(view==='skins'&&skin&&scan){
+    if(useClassic){
+      processed=model({tri:crabBodyMesh(classic.tri,1,dimensions()),shape:bodyClawShape(classic.shape,dimensions())},undefined,limbs,floor);
+    }
+    labels.skins=[baseline.value,'リアル・'+pigment.value];
+    el('labels').innerHTML=labels.skins.map(x=>'<span>'+x+'</span>').join('');
+    const tri=skin.mesh(!!pigment.selectedIndex);
+    realistic=model({tri,shape:skin.shape(1,dimensions()),uv:tri.skin!.uv},skin.texture,limbs,floor);
   }
   counts();
   dirty=poseChanged=true;
@@ -127,7 +138,7 @@ async function prepare(){
     if(ticket!==revision)return;
     scan=source;
     if(view==='skins'&&!skin){
-      const next=await realSkin(anatomy('sawagani',{},new Scan(source,false)).shape);
+      const next=await realSkin();
       if(ticket!==revision){next.texture.dispose();return;}
       skin=next;
     }
@@ -164,6 +175,7 @@ function updateView(v:string){
     studio.pitch=.98;studio.yaw=.12;
   }
   view=v;choose('view',v);
+  el('pairOptions').hidden=v!=='skins';
   poseChanged=true;
   if(v==='skins'){
     photo=false;choose('finish','color');
@@ -189,7 +201,7 @@ function updateView(v:string){
     void ensureOriginal();
   }else{
     playback(false);
-    el('note').textContent=v==='skins'?'左右は同じ姿勢と歩行位相です。歩行・鋏の開閉・成長・欠損を切り替えて比較できます。':data[id].note;
+    el('note').textContent=v==='skins'?'同じ甲幅・歩行位相・照明で、各骨格の動きを比べます。歩行・鋏の開閉・成長・欠損を切り替えて比較できます。':data[id].note;
   }
   canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
@@ -212,7 +224,7 @@ function species(){
   el('clip').hidden=id!=='sawagani'||!motion;
   if(action==='clip'&&id!=='sawagani')choose('action',action='pause');
   legacy?.dispose();
-  legacy=model(studyCrab(id==='fiddler'?morphs.fiddler:undefined));
+  legacy=model(id==='fiddler'?studyCrab(morphs.fiddler):classic);
   const d=data[id];
   el('taxon').textContent=d.latin;el('width').textContent='雄　甲幅 '+d.mm+' mm';
   el('note').textContent=d.note;
@@ -323,7 +335,7 @@ function tick(now:number){
       for(const m of models)m.step(poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave');
       poseChanged=false;
     }
-    calls=studio.draw(models,mode==='pixel');
+    calls=studio.draw(models,mode==='pixel',view==='skins');
   }
   frames++;
   if(dirty||now-since>750){

@@ -9,37 +9,46 @@ import './trial.css';
 export async function prepareCrabTrial() {
   const data = await loadScan('sawagani');
   const standard = anatomy('sawagani', {}, new Scan(data, false));
-  const original = await realSkin(standard.shape).catch(error => {
-    console.error('サワガニのリアルスキンを読み込めません', error);
+  const real = await realSkin().catch(error => {
+    console.error('サワガニ原本を読み込めません', error);
     return null;
   });
-  const real = original && { ...original.tri, skin: { texture: original.texture, uv: original.uv } };
-  let selected = false;
+  const choices = ['クラシック', '標準候補', 'リアル・赤', 'リアル・青'];
+  let selected = 0;
   return {
+    get key() { return selected; },
     shape(scale: number, d: CrabDimensions) {
-      return scaleCrabShape(bodyClawShape(standard.shape, d), scale);
+      if (selected >= 2 && real) return real.shape(scale, d);
+      if (selected === 1) return scaleCrabShape(bodyClawShape(standard.shape, d), scale);
+      // クラシックは通常版と同じ生成経路。
+      return undefined;
     },
     mesh(scale: number, d: CrabDimensions) {
-      return crabBodyMesh(selected && real ? real : standard.tri, scale, d);
+      if (selected >= 2 && real) return real.mesh(selected === 3);
+      if (selected === 1) return crabBodyMesh(standard.tri, scale, d);
+      return undefined;
     },
     mount(refresh: () => void) {
       const bar = document.createElement('div');
       bar.id = 'crab-trial';
       bar.setAttribute('role', 'group');
-      bar.setAttribute('aria-label', 'サワガニの外見');
-      bar.innerHTML = '<span>保存なし</span><button aria-pressed="true">標準</button><button aria-pressed="false">リアル</button>';
-      const [normal, photo] = bar.querySelectorAll('button');
-      if (!real) {
-        photo.disabled = true;
-        photo.textContent = '原本読込失敗';
-      }
-      for (const button of [normal, photo]) button.onclick = () => {
-        selected = button === photo;
-        normal.setAttribute('aria-pressed', String(!selected));
-        photo.setAttribute('aria-pressed', String(selected));
-        refresh();
-        button.blur();
-      };
+      bar.setAttribute('aria-label', 'サワガニの模型と体色');
+      bar.innerHTML = '<span>保存なし</span>';
+      const buttons = choices.map((label, i) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.disabled = i >= 2 && !real;
+        if (button.disabled) button.title = '原本読込失敗';
+        button.setAttribute('aria-pressed', String(i === selected));
+        button.onclick = () => {
+          selected = i;
+          buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+          refresh();
+          button.blur();
+        };
+        bar.appendChild(button);
+        return button;
+      });
       document.body.appendChild(bar);
     },
   };

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { PixelPipeline } from '../../render/PixelPipeline';
-import { triGeometry } from '../AquariumRenderer';
+import { triGeometry, crabSkinVertex, crabPigment, type CrabSurface } from '../AquariumRenderer';
 import { AquariumWorld } from '../AquariumWorld';
 import { CrabRig } from '../CrabRig';
 import { CrabController } from '../CrabController';
 import { limbMask } from '../AquaEnemy';
 import { Limbs } from '../AquaLimbs';
-import type { TriMesh } from '../../render/pixelmesh/MeshBuild';
+import { CRAB_BONE_COUNT } from '../crabModel';
 import type { CrabShape } from '../crabModel';
 
 const post={palette:'aquarium55',dither:.4,ditherMatrix:4,colorLevels:6,outline:.75,outlineThresh:.35,outlineDarken:.55};
@@ -21,38 +21,41 @@ export function displayColor(material:THREE.MeshStandardMaterial){
   };
 }
 
-// 比較用25骨の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
+// 比較用の可変長の骨格の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
 function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture){
   const material=new THREE.MeshStandardMaterial({metalness:.6,roughness:1,side:THREE.DoubleSide});
   displayColor(material);
   const output=material.onBeforeCompile;
-  material.customProgramCacheKey=()=>atlas?'lab-atlas':'lab-color';
+  const real=pose.length>CRAB_BONE_COUNT;
+  material.customProgramCacheKey=()=>(atlas?'lab-atlas':'lab-color')+pose.length;
   material.onBeforeCompile=(shader,renderer)=>{
     output(shader,renderer);
-    shader.uniforms.pose={value:pose};
+    shader.uniforms.uBones={value:pose};
     shader.vertexShader=`attribute float aBone;
       attribute vec3 aColor;
       varying vec3 baseRGB;
       varying vec2 patchUV;
-      uniform mat4 pose[25];
+      uniform mat4 uBones[${pose.length}];
+      ${real?crabSkinVertex:''}
     `+shader.vertexShader
       .replace('#include <beginnormal_vertex>',`
-        mat4 part=pose[int(aBone+.5)];
+        mat4 part=uBones[int(aBone+.5)];
+        ${real?'part=blendedPose(part);':''}
         vec3 objectNormal=mat3(part)*normal;
         baseRGB=aColor;
         patchUV=uv;`)
       .replace('#include <begin_vertex>','vec3 transformed=(part*vec4(position,1.)).xyz;');
     shader.uniforms.atlas={value:atlas??null};
-    shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas;\n`+
+    shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas; ${real?crabPigment:''}\n`+
       shader.fragmentShader.replace('#include <color_fragment>',`
         vec3 pigment=baseRGB;
-        ${atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
+        ${real?'pigment=crabPigment(texture2D(atlas,patchUV).rgb,baseRGB);':atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
         diffuseColor.rgb=sRGBTransferEOTF(vec4(pigment,1.)).rgb;`);
   };
   return material;
 }
 
-export function model(data:{tri:TriMesh,shape:CrabShape,uv?:Float32Array},atlas?:THREE.Texture,parts=limbs) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},atlas?:THREE.Texture,parts=limbs, floor?:number) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};
@@ -64,10 +67,10 @@ export function model(data:{tri:TriMesh,shape:CrabShape,uv?:Float32Array},atlas?
   if(data.uv) mesh.geometry.setAttribute('uv',new THREE.BufferAttribute(data.uv,2));
   mesh.frustumCulled=false;
   const pivot=new THREE.Group();
-  mesh.position.set(0,-shape.bodyHeight,-.04);
+  mesh.position.set(0,floor ?? -shape.bodyHeight,-.04);
   pivot.add(mesh);
   const bytes=tri.pos.byteLength+tri.nrm.byteLength+tri.col.byteLength+tri.misc.byteLength+tri.index.byteLength+tri.bone!.byteLength;
-  return {pivot,pose,bytes:bytes+(data.uv?.byteLength??0),triangles:tri.triCount,
+  return {pivot,pose,rig,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
     step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean){
       crab.state=walk?'walk':'idle';
       crab.stridePhase=t*5;
@@ -82,7 +85,7 @@ export function model(data:{tri:TriMesh,shape:CrabShape,uv?:Float32Array},atlas?
       }
       rig.update(dt,crab);
       const mask=parts.lost.reduce((bits,id)=>bits|limbMask(id),0);
-      pose.forEach((p,i)=>{if(mask&(1<<i)) p.makeScale(0,0,0);else p.copy(rig.bones[i]);});
+      pose.forEach((p,i)=>{if(i<CRAB_BONE_COUNT&&mask&(1<<i)) p.makeScale(0,0,0);else p.copy(rig.bones[i]);});
     },
     dispose(){pivot.removeFromParent();mesh.geometry.dispose();material.dispose();}
   };

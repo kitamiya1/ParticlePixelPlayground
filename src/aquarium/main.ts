@@ -250,7 +250,7 @@ async function boot() {
     dimensions(),
   );
   const sawaganiKey = () => JSON.stringify(sawagani);
-  const meshKey = () => JSON.stringify([model.kind === 1 ? sawaganiKey() : effScale(), dimensions()]);
+  const meshKey = () => JSON.stringify([model.kind === 1 ? sawaganiKey() : effScale(), dimensions(), crabTrial?.key]);
   let shape = readShape();
   let legacyMesh: ReturnType<typeof buildCrabMesh> | null = null;
   let sawaganiMesh: { key: string; mesh: ReturnType<typeof buildSawaganiMesh> } | null = null;
@@ -272,7 +272,8 @@ async function boot() {
     return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
   };
   const meshForModel = () => {
-    if (crabTrial) return crabTrial.mesh(effScale(), dimensions());
+    const preview = crabTrial?.mesh(effScale(), dimensions());
+    if (preview) return preview;
     return model.kind === 1
       ? crabBodyMesh(readSawaganiMesh(), lowPolyScale(), dimensions())
       : crabBodyMesh(trial?.mesh ?? readLegacyMesh(), effScale(), dimensions());
@@ -3834,8 +3835,8 @@ async function boot() {
     camera.adventure.yaw = crab.heading + .35;
     camera.adventure.pitch = .58;
     camera.adventure.zoom = window.innerWidth < window.innerHeight ? 2.55 : 1.85;
-    // 同じ実体・同じ時刻のまま、描画だけを差し替える。支持脚や把持の IK はリセットしない。
-    crabTrial.mount(() => view.setCrabMesh(meshForModel()));
+    // 同じ個体・歩行相・把持を保ち、次の更新で体型・接触判定・描画を一緒に切り替える。
+    crabTrial.mount(() => { modelDirty = true; });
   }
   if (trial) {
     // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。

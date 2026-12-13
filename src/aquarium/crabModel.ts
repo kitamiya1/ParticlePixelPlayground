@@ -76,13 +76,28 @@ export function clawReach(shape: CrabShape, side: 'L' | 'R'): number {
   return (claw.armLength + claw.pinchZ) * shape.palm[side];
 }
 
+// 個体ごとに生成する可動部。先頭の従来スロットは部位判定・欠損・接触用。
+// 描画関節の本数や各節の解き方は個々の模型が決める。
+export interface CrabArticulation {
+  leg(side: 1|-1, row: number, target: import('three').Vector3): void;
+  claw(side: 1|-1): void;
+  mouth(): void;
+}
+
 export interface CrabShape {
-  /** 断面転写サワガニ。姿勢と足運びは両外観で共有。 */
+  articulate?: (pose: import('three').Matrix4[]) => CrabArticulation;
+  shoulders?: Record<'L'|'R',Point3>;
+  armPitch?: number;
+  maxFold?: number;
+  maxOpen?: Record<'L'|'R',number>;
+  /** サワガニ試作の歩行位相。 */
   streamGait?: boolean;
   claws?: Record<'L' | 'R', ClawShape>;
   radius: number;
   bodyHeight: number;
   legs: readonly LegSpec[];
+  /** 左右非対称のとき、legs は右列。 */
+  leftLegs?: readonly LegSpec[];
   mouthHinge: Point3;
   mouth: { x: number; y: number; z0: number; dz: number };
   mouthRestAngle: number;
