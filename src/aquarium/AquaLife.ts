@@ -196,6 +196,11 @@ export class AquaLife {
     return this.world.surfaceBelow(x, yFrom, z);
   }
 
+  /** 底の高さ（yFrom から下へ探す）。描画の差し替え（配布のエビの脚の接地：KitShrimp）が読む */
+  floorBelow(x: number, z: number, yFrom: number): number {
+    return this.floorAt(x, z, yFrom);
+  }
+
   /** 遠くの小魚の更新を間引く距離（0 = 間引かない。画質の設定）・間引いた数（検証） */
   lodSkipped = 0;
   private frameNo = 0;

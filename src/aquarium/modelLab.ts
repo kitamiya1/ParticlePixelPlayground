@@ -1,28 +1,38 @@
-// 生き物の模型の比較ページ（model-lab.html）。旧（本編の今の形）・新（写真から作る工程）・配布（キットの原本）・資料を並べ、
-// 三角形・テクスチャ・描画回数・描画時間を同じ条件で測る。通常セーブは開かない。
-// 本編での見え方は aquarium.html?nosave&kitfish=medaka などで確かめる（下のリンク）。
+// 生き物の模型の比較ページ（model-lab.html）。旧（本編の今の形）・配布（キットのコードと材質のまま）・修正（同じキットの形と動きを
+// 本編の描画へつないだもの）・不採用（以前の簡略化した作り）・資料を、同じ動き・同じ向き・同じ大きさで並べ、
+// 三角形・テクスチャ・描画回数・描画時間を測る。通常セーブは開かない。
+// 本編での見え方は aquarium.html?nosave&kitfish=medaka・?redbee（下のリンク）。
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildFishMesh, buildShrimpMesh } from './AquariumBuild';
 import { triGeometry } from './AquariumRenderer';
 import { CREATURE_SCALE } from './AquaCreatureSize';
-import { KIT_SWIM_GLSL, kitFishUniforms, loadKitFish, type KitFishAsset } from './KitFish';
+import { KIT_FISH_FRAG_HEAD, kitFishModel, loadKitFishKit, type KitFishModel } from './KitFish';
+import { KIT_SHRIMP_FRAG, KIT_SHRIMP_FRAG_HEAD, KIT_SHRIMP_VERT, loadKitShrimpHerd, type HerdShrimp, type KitShrimpHerd } from './KitShrimp';
 import { buildRedBeeMesh, loadRedBeePhotos, redBeeGlsl, type RedBeePhotos } from './RedBeeModel';
+import type { FishActor } from '../vendor/creature-kit/fish-kit';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 
 const BASE = './creature-kit/';
-/** 配布の原本（比較のためだけに読む。リポジトリには入れない。CC0・CORS 可） */
+/** なちゃっと水族館（CC0・CORS 可）。グラスキャットだけ外から読む */
 const KIT_SITE = 'https://cda-social.github.io/aquarium/';
 
-type Kind = 'oldFish' | 'oldShrimp' | 'kit' | 'redbee' | 'kitShrimp';
+type Kind = 'oldFish' | 'oldShrimp' | 'kitFix' | 'kitOrig' | 'redbee' | 'shrimpOrig' | 'shrimpFix';
 interface Panel {
   label: string;
   note: string;
   kind: Kind;
   make: () => Promise<Built>;
 }
+/** 個体を自分で動かして描く（キットの FishActor・Shrimp） */
+interface Actors {
+  /** n 個体にそろえる */
+  ensure(n: number): Promise<void>;
+  /** 動き（体長あたりの速さ・曲がる速さ・状態）を渡して進める */
+  step(dt: number, t: number, m: Motion, place: (i: number) => THREE.Vector3): void;
+  tris(): number;
+}
 interface Built {
-  geo: THREE.BufferGeometry | THREE.BufferGeometry[];
+  geo?: THREE.BufferGeometry | THREE.BufferGeometry[];
   uniforms?: Record<string, THREE.IUniform>;
   glsl?: string;
   stats: { tris: number; verts: number; tex: string; gpu: number; file: string };
@@ -30,6 +40,12 @@ interface Built {
   length: number;
   glass?: boolean;
   textures?: THREE.Texture[];
+  /** 修正（キットの魚）：1 匹ごとの動きを作る */
+  kit?: KitFishModel;
+  /** 配布・修正（キットの個体をそのまま置く） */
+  actors?: Actors;
+  /** 場面に足す物（個体の入れ物・光） */
+  extra?: THREE.Object3D[];
 }
 interface Subject {
   id: string;
@@ -37,8 +53,9 @@ interface Subject {
   real: { src: string; caption: string; link?: [string, string] };
   game?: string;
   panels: Panel[];
-  swim: boolean;
 }
+/** 比べる動き：体長あたりの速さ（/s）・曲がる速さ（rad/s）・旧の形の位相の速さと強さ・エビの状態 */
+interface Motion { bl: number; turn: number; rate: number; act: number; walk: number; shrimp: HerdShrimp['state']; air: number }
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 const fmtKB = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
@@ -51,109 +68,166 @@ function triStats(m: TriMesh) {
 let texMax = Number(params.get('tex') ?? 512);
 let thick = Number(params.get('thick') ?? 2.2);
 let photos: Promise<RedBeePhotos> | null = null;
+const FISH_LEN = CREATURE_SCALE.fish.model, SHRIMP_LEN = CREATURE_SCALE.shrimp.model;
 
-async function kitFish(id: string): Promise<Built> {
-  const a: KitFishAsset = await loadKitFish(`${BASE}fish/${id}.glb`, { length: CREATURE_SCALE.fish.model, loUrl: `${BASE}fish/${id}_lo.glb`, maxTex: texMax });
-  const s = a.stats;
+/** 修正：キットが準備した形・頂点シェーダー・FishActor の値を、本編と同じインスタンス描画で */
+async function kitFix(id: string, base: string): Promise<Built> {
+  const f = await loadKitFishKit(id, base);
+  const kit = kitFishModel(f, { length: FISH_LEN, capacity: 256, maxTex: texMax });
+  const s = kit.stats;
   return {
-    geo: a.geo, uniforms: kitFishUniforms(a), length: a.length, glass: !!a.swim.glass, textures: [a.map],
-    stats: { tris: s.tris, verts: s.verts, tex: `${s.texW}×${s.texH}（元 ${s.srcW}×${s.srcH}）`, gpu: s.gpuBytes, file: `${fmtKB(s.fileBytes)}（遠景 ${s.loTris} 三角形を含む）` },
-  };
-}
-async function kitFishRemote(id: string): Promise<Built> {
-  const a = await loadKitFish(`${KIT_SITE}fish/v2/${id}.glb`, { length: CREATURE_SCALE.fish.model, maxTex: texMax });
-  const s = a.stats;
-  return {
-    geo: a.geo, uniforms: kitFishUniforms(a), length: a.length, glass: !!a.swim.glass, textures: [a.map],
-    stats: { tris: s.tris, verts: s.verts, tex: `${s.texW}×${s.texH}（元 ${s.srcW}×${s.srcH}）`, gpu: s.gpuBytes, file: fmtKB(s.fileBytes) },
+    geo: kit.geo, uniforms: kit.uniforms, glsl: kit.glsl, kit, length: FISH_LEN, glass: !!f.raw.swim.glass, textures: [kit.map],
+    stats: { tris: s.tris, verts: s.verts, tex: `${s.texW}×${s.texH}（元 ${s.srcW}×${s.srcH}）`, gpu: s.gpuBytes, file: `${s.fileBytes ? fmtKB(s.fileBytes) : 'glb'}（遠景 ${s.loTris} 三角形）。動きは配布の FishActor、形の準備と頂点シェーダーは配布の fish-kit.js のまま` },
   };
 }
 
-/** キットのレッドビー（骨つき glb）を静止姿勢で読む。殻は写真を投影（キットの shellMaterial と同じ対応）、他は頂点色 */
-async function kitShrimp(): Promise<Built> {
-  const res = await fetch(`${KIT_SITE}shrimp/redbee.glb`);
-  const buf = await res.arrayBuffer();
-  const g = await new GLTFLoader().parseAsync(buf, '');
-  g.scene.updateMatrixWorld(true);
-  const parts: THREE.BufferGeometry[] = [];
-  let tris = 0, verts = 0, all = 0;
-  g.scene.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    const name = (m.material as THREE.Material).name;
-    const t = (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3;
-    all += t;
-    if (/Far$/.test(name)) return;
-    tris += t; verts += m.geometry.getAttribute('position').count;
-    const geo = m.geometry.clone();
-    geo.applyMatrix4(m.matrixWorld);
-    const n = geo.getAttribute('position').count;
-    if (!geo.getAttribute('color')) geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
-    const shell = name === 'body' ? 1 : 0;
-    geo.setAttribute('aShell', new THREE.BufferAttribute(new Float32Array(n).fill(shell), 1));
-    if (!geo.getAttribute('_arest')) geo.setAttribute('_arest', geo.getAttribute('position').clone());
-    parts.push(geo);
-  });
-  // 口先 +X → 本編の軸（頭 +z）と長さ
-  // 体（殻）の前後の中央を原点に。触角と尾扇は外へはみ出してよい
-  const box = new THREE.Box3();
-  for (const p of parts) if (p.getAttribute('aShell').getX(0) > 0) { p.computeBoundingBox(); box.union(p.boundingBox!); }
-  // （キットのエビの glb は mm。全長 26 mm）
-  const len = CREATURE_SCALE.shrimp.model, k = len / 26;
-  const m = new THREE.Matrix4().makeRotationY(-Math.PI / 2).premultiply(new THREE.Matrix4().makeScale(k, k, k));
-  const cx = (box.min.x + box.max.x) / 2;
-  for (const p of parts) { p.translate(-cx, 0, 0); p.applyMatrix4(m); }
-  const tl = new THREE.TextureLoader();
-  const [side, top] = await Promise.all(['body_side.webp', 'body_top.webp'].map((f) => tl.loadAsync(`${BASE}shrimp/${f}`)));
-  for (const t of [side, top]) t.colorSpace = THREE.NoColorSpace;
+/** 配布：キットの createFish（材質・柔らかいひれ・口とえら・頭の写真まで配布のまま）を個体ごとに */
+async function kitOrig(id: string, base: string): Promise<Built> {
+  const f = await loadKitFishKit(id, base);
+  const holder = new THREE.Group();
+  const list: FishActor[] = [];
+  const st = f.kit.fishStats(id);
+  const g = f.raw.hi, tris = Math.round((g.index ? g.index.count : g.getAttribute('position').count) / 3);
+  const actors: Actors = {
+    async ensure(n) {
+      n = Math.min(n, 64);
+      while (list.length < n) {
+        const A = f.kit.FishActor;
+        A.softFins = true;
+        const a = f.kit.createFish(id, f.lengthCm);
+        a.drive = { speed: 0, turnRate: 0 };
+        const g = new THREE.Group();
+        g.scale.setScalar(FISH_LEN / a.length);
+        g.add(a.object);
+        holder.add(g);
+        list.push(a);
+      }
+      list.forEach((a, i) => (a.object.parent!.visible = i < n));
+    },
+    step(dt, _t, m, place) {
+      list.forEach((a, i) => {
+        if (!a.object.parent!.visible) return;
+        a.drive!.speed = m.bl * a.length;
+        a.drive!.turnRate = m.turn;
+        a.update(dt);
+        a.object.parent!.position.copy(place(i));
+      });
+    },
+    tris: () => tris * Math.min(instances, 64),
+  };
   return {
-    geo: parts, length: len, textures: [side, top],
-    uniforms: { tSide: { value: side }, tTop: { value: top } },
-    stats: { tris, verts, tex: '写真 1942×809・1983×793（殻へ投影）', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3), file: `${fmtKB(buf.byteLength)}（遠景を含め ${all} 三角形、脚の IK はキットのコード）` },
+    actors, extra: [holder, ...lights()], length: FISH_LEN,
+    stats: { tris, verts: g.getAttribute('position').count, tex: `${st?.texture ?? '?'}（配布の材質）`, gpu: 0, file: `配布の fish-kit.js そのまま（MeshStandardMaterial・柔らかいひれの別の描画・64 匹まで。glb は ${st?.hiTris ?? '?'} 三角形で、読み込み時にひれを細分）` },
+  };
+}
+
+/** 比較ページの光（配布の材質用。修正・旧の簡単な光と同じ向き） */
+function lights(): THREE.Object3D[] {
+  const d = new THREE.DirectionalLight(0xffffff, 2.2);
+  d.position.copy(shared.uLightDir.value).multiplyScalar(5);
+  return [new THREE.HemisphereLight(0xdfe8ff, 0x46413a, 1.6), d];
+}
+
+/** エビの道すじ：歩くときは小さな円、逃げるときは 3 秒ごとに後ろへ跳ねる（配布・修正とも同じ） */
+function shrimpPath(list: HerdShrimp[], n: number, t: number, m: Motion, place: (i: number) => THREE.Vector3) {
+  list.length = n;
+  for (let i = 0; i < n; i++) {
+    const c = place(i), s = (list[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 1 });
+    const R = SHRIMP_LEN * 0.45, w = m.walk > 0 ? 1.4 : 0, a = w * t + i * 1.3;
+    s.x = c.x + R * Math.cos(a); s.z = c.z + R * Math.sin(a); s.y = 0;
+    s.heading = w ? Math.atan2(-Math.sin(a), Math.cos(a)) : i * 0.7;
+    s.state = m.shrimp; s.airborne = false; s.scale = 1;
+    if (m.shrimp === 'dart') {
+      const k = (t + i * 0.4) % 3;
+      if (k < 0.9) {
+        // 頭を前へ向けたまま後ろへ（本編の AquaLife と同じ向き）
+        s.x = c.x - Math.sin(s.heading) * SHRIMP_LEN * 1.2 * Math.sin(k / 0.9 * Math.PI / 2);
+        s.z = c.z - Math.cos(s.heading) * SHRIMP_LEN * 1.2 * Math.sin(k / 0.9 * Math.PI / 2);
+        s.y = Math.sin(k / 0.9 * Math.PI) * SHRIMP_LEN * 0.35;
+        s.airborne = true;
+      } else { s.x = c.x - Math.sin(s.heading) * SHRIMP_LEN * 1.2; s.z = c.z - Math.cos(s.heading) * SHRIMP_LEN * 1.2; s.state = 'idle'; }
+    }
+  }
+}
+
+/** 配布（材質もキットのまま）・修正（本編と同じ色の決め方）のレッドビー：どちらもキットの骨つき glb・逆運動学・触角 */
+async function kitShrimp(gameLook: boolean): Promise<Built> {
+  const herd: KitShrimpHerd = await loadKitShrimpHerd(BASE, SHRIMP_LEN, 1);
+  herd.floor = () => 0;
+  if (gameLook) {
+    herd.setMaterials((o) => new THREE.ShaderMaterial({
+      uniforms: { ...shared, ...o.uniforms },
+      defines: { KIT_SHRIMP: '', ...o.defines },
+      vertexShader: KIT_SHRIMP_VERT,
+      fragmentShader: SHRIMP_FRAG,
+      vertexColors: !!o.vertexColors,
+      side: o.side ?? THREE.FrontSide,
+    }));
+  }
+  const list: HerdShrimp[] = [];
+  let want = 1;
+  const actors: Actors = {
+    async ensure(n) { want = n; await herd.ready(Math.min(n, 64)); },
+    step(dt, t, m, place) {
+      shrimpPath(list, Math.min(want, herd.count), t, m, place);
+      herd.update(dt, list);
+    },
+    tris: () => herd.triangles,
+  };
+  const glb = performance.getEntriesByType('resource').find((e) => e.name.includes('redbee.glb')) as PerformanceResourceTiming | undefined;
+  return {
+    actors, extra: gameLook ? [herd.group] : [herd.group, ...lights()], length: SHRIMP_LEN,
+    stats: { tris: 0, verts: 0, tex: '写真 1942×809・1983×793（殻へ投影）＋頂点色', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3), file: `redbee.glb ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : '1.8 MB'}（骨つき・近景と遠景）。脚・触角・腹肢は配布の shrimp-kit.js（逆運動学）${gameLook ? '、色は本編の決め方' : '、材質も配布のまま'}` },
   };
 }
 
 async function redBee(): Promise<Built> {
   photos ??= loadRedBeePhotos(`${BASE}shrimp/`);
   const t0 = performance.now();
-  const m = buildRedBeeMesh(await photos, { thick, length: CREATURE_SCALE.shrimp.model });
+  const m = buildRedBeeMesh(await photos, { thick, length: SHRIMP_LEN });
   const ms = performance.now() - t0;
   const g = triGeometry(m);
-  return { geo: g, glsl: redBeeGlsl(CREATURE_SCALE.shrimp.model), length: CREATURE_SCALE.shrimp.model, stats: { ...triStats(m), file: `写真 170 KB から ${ms.toFixed(0)} ms で生成` } };
+  return { geo: g, glsl: redBeeGlsl(SHRIMP_LEN), length: SHRIMP_LEN, stats: { ...triStats(m), file: `写真 170 KB から ${ms.toFixed(0)} ms で生成（不採用：脚がベジェ曲線の管で節も関節も無く、接地しない）` } };
 }
+const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return { geo: triGeometry(m), length: FISH_LEN, stats: triStats(m) }; };
+const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: SHRIMP_LEN, stats: triStats(m) }; };
 
 const SUBJECTS: Subject[] = [
   {
-    id: 'medaka', name: 'メダカ（配布モデルの移植）', swim: true, game: 'aquarium.html?nosave&kitfish=medaka',
-    real: { src: 'atlas:', caption: '配布 glb のテクスチャ（写真から作った体の皮とひれ。2048×1280 を縮小表示）', link: ['国交省 大戸川の調査（メダカの全長）', 'https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43'] },
+    id: 'medaka', name: 'メダカ（配布モデル）', game: 'aquarium.html?nosave&kitfish=medaka',
+    real: { src: 'atlas:', caption: '配布 glb のテクスチャ（キットがひれの付け根を塗り足した後。2048×1280 を縮小表示）', link: ['国交省 大戸川の調査（メダカの全長）', 'https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43'] },
     panels: [
-      { label: '旧', note: '本編の小魚（SDF・頂点色）', kind: 'oldFish', make: async () => { const m = buildFishMesh(); return { geo: triGeometry(m), length: CREATURE_SCALE.fish.model, stats: triStats(m) }; } },
-      { label: '新', note: '配布メダカを本編の軸・光・動きへ移植', kind: 'kit', make: () => kitFish('medaka') },
+      { label: '旧', note: '本編の小魚（SDF・頂点色）', kind: 'oldFish', make: oldFish },
+      { label: '配布', note: 'fish-kit.js の createFish そのまま', kind: 'kitOrig', make: () => kitOrig('medaka', `${BASE}fish/`) },
+      { label: '修正', note: '配布の形・シェーダー・動きを本編の描画へ', kind: 'kitFix', make: () => kitFix('medaka', `${BASE}fish/`) },
     ],
   },
   {
-    id: 'takahaya', name: 'タカハヤ（制作キットで新規制作）', swim: true, game: 'aquarium.html?nosave&kitfish=takahaya',
+    id: 'takahaya', name: 'タカハヤ（制作キットで新規制作）', game: 'aquarium.html?nosave&kitfish=takahaya',
     real: { src: `${BASE}ref/takahaya_ref.jpg`, caption: 'Codex の生成画像（制作の基準。実物の写真ではない）', link: ['Honda 釣魚図鑑（タカハヤ：通常 10 cm）', 'https://www.honda.co.jp/fishing/picture-book/takahaya/'] },
     panels: [
-      { label: '旧', note: '本編の小魚（同じ大きさで比較）', kind: 'oldFish', make: async () => { const m = buildFishMesh(); return { geo: triGeometry(m), length: CREATURE_SCALE.fish.model, stats: triStats(m) }; } },
-      { label: '新', note: '生成画像 2 枚 → Blender（キットの fishgen）', kind: 'kit', make: () => kitFish('takahaya') },
+      { label: '旧', note: '本編の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
+      { label: '配布', note: 'fish-kit.js で動かす（キットの一覧へ足して）', kind: 'kitOrig', make: () => kitOrig('takahaya', `${BASE}fish/`) },
+      { label: '修正', note: '同じ形・動きを本編の描画へ', kind: 'kitFix', make: () => kitFix('takahaya', `${BASE}fish/`) },
     ],
   },
   {
-    id: 'redbee', name: 'レッドビーシュリンプ（高品質モデル）', swim: false, game: 'aquarium.html?nosave&redbee',
-    real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。新モデルの殻の色はこの写真と上からの写真の投影', link: ['配布キットのギャラリー', `${KIT_SITE}models-gallery.html#other`] },
+    id: 'redbee', name: 'レッドビーシュリンプ（配布モデル）', game: 'aquarium.html?nosave&redbee',
+    real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。殻の色はこの写真と上からの写真の投影', link: ['配布キットのギャラリー', `${KIT_SITE}models-gallery.html#other`] },
     panels: [
-      { label: '旧', note: '本編のエビ（SDF・頂点色）', kind: 'oldShrimp', make: async () => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: CREATURE_SCALE.shrimp.model, stats: triStats(m) }; } },
-      { label: '新', note: '実測の輪郭＋写真の焼き込み＋部位の動き', kind: 'redbee', make: redBee },
-      { label: '配布', note: 'キットの骨つき glb（静止姿勢・外部から読む）', kind: 'kitShrimp', make: kitShrimp },
+      { label: '旧', note: '本編のエビ（SDF・頂点色）', kind: 'oldShrimp', make: oldShrimp },
+      { label: '不採用', note: '輪郭のロフト＋ベジェ曲線の管の脚', kind: 'redbee', make: redBee },
+      { label: '配布', note: 'shrimp-kit.js の骨つき glb と材質のまま', kind: 'shrimpOrig', make: () => kitShrimp(false) },
+      { label: '修正', note: '同じ骨と動きを本編の色の決め方で', kind: 'shrimpFix', make: () => kitShrimp(true) },
     ],
   },
   {
-    id: 'glasscat', name: 'グラスキャット（透明感の試験）', swim: true,
+    id: 'glasscat', name: 'グラスキャット（透明感の試験）',
     real: { src: 'atlas:', caption: '配布 glb のテクスチャ（体の透明度を持つ。ディザで描く）', link: ['キットのギャラリー', `${KIT_SITE}models-gallery.html`] },
     panels: [
-      { label: '旧', note: '本編の小魚', kind: 'oldFish', make: async () => { const m = buildFishMesh(); return { geo: triGeometry(m), length: CREATURE_SCALE.fish.model, stats: triStats(m) }; } },
-      { label: '配布', note: 'キットのグラスキャット（外部から読む）', kind: 'kit', make: () => kitFishRemote('glasscat') },
+      { label: '旧', note: '本編の小魚', kind: 'oldFish', make: oldFish },
+      { label: '配布', note: 'fish-kit.js そのまま（外部から読む）', kind: 'kitOrig', make: () => kitOrig('glasscat', `${KIT_SITE}fish/v2/`) },
+      { label: '修正', note: '本編の描画へ（体の透明度はディザ）', kind: 'kitFix', make: () => kitFix('glasscat', `${KIT_SITE}fish/v2/`) },
     ],
   },
 ];
@@ -168,67 +242,63 @@ varying vec3 vColor, vN, vW;
 varying float vPart;
 `;
 function vertexShader(kind: Kind, glsl = ''): string {
-  const body: Record<Kind, string> = {
-    kit: 'kitSwim(p, n, ph / 6.2831853, uAct); vKitUv = uv;',
+  const body: Partial<Record<Kind, string>> = {
+    kitFix: 'kitSwim(iAnim.x, p, n);',
     oldFish: `float tail = aMisc.y; float sw = sin(ph + p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + uAct * 0.8); p.x += sw; n.x += cos(ph + p.z * 16.0) * tail * 0.6;`,
     oldShrimp: `float tail = aMisc.y; float bob = sin(ph) * 0.006 * (1.0 - uAct); p.y += bob * (0.5 + tail) - tail * tail * uAct * 0.07 * (0.6 + 0.4 * sin(ph * 2.0)); p.z += tail * uAct * 0.035;`,
     redbee: 'redBee(p, n, ph, uAct, uWalk); vPart = aBone;',
-    kitShrimp: 'vRest = _arest; vShell = aShell; vColor = color;',
   };
-  const pre = kind === 'kit' ? KIT_SWIM_GLSL : kind === 'kitShrimp' ? 'attribute vec3 _arest; attribute float aShell; attribute vec3 color; varying vec3 vRest; varying float vShell;' : glsl;
-  return `${kind === 'kitShrimp' ? 'attribute vec2 iAnim; uniform float uTime, uAct, uWalk, uRate; varying vec3 vColor, vN, vW; varying float vPart;' : COMMON_V}
-${pre}
+  return `${COMMON_V}
+${glsl}
 void main() {
   vec3 p = position, n = normal;
   float ph = uTime * uRate + iAnim.x;
-  ${kind === 'kitShrimp' ? '' : 'vColor = aColor;'}
+  vColor = aColor;
   vPart = 0.0;
-  ${body[kind]}
+  ${body[kind] ?? ''}
   vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
   vW = wp.xyz;
   vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 }
-const FRAG = /* glsl */ `
-uniform float uPixel, uGlass;
+const LIGHT = /* glsl */ `
+uniform float uPixel;
 uniform vec3 uLightDir;
-varying vec3 vColor, vN, vW;
-varying float vPart;
-#ifdef KIT
-uniform sampler2D uKitMap;
-varying vec2 vKitUv;
-#endif
-#ifdef KITSHRIMP
-uniform sampler2D tSide, tTop;
-varying vec3 vRest;
-varying float vShell;
-#endif
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+vec3 labLit(vec3 base, vec3 n) {
+  float sun = max(dot(n, normalize(uLightDir)), 0.0);
+  float hemi = 0.5 + 0.5 * n.y;
+  vec3 c = base * (0.42 + 0.35 * hemi + 0.55 * sun);
+  // 水の色へ少し寄せる（本編の水中の霞の代わり）
+  c = mix(c, vec3(0.16, 0.36, 0.42), 0.12);
+  if (uPixel > 0.5) c = floor(c * 7.0 + bayer4(gl_FragCoord.xy) - 0.5 + 0.5) / 7.0;
+  return c;
+}
+`;
+const FRAG = /* glsl */ `
+uniform float uGlass;
+varying vec3 vColor, vN, vW;
+varying float vPart;
+${LIGHT}
+#ifdef KIT
+${KIT_FISH_FRAG_HEAD}
+#endif
 void main() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 base = vColor;
 #ifdef KIT
   vec4 t = texture2D(uKitMap, vKitUv);
-  // ひれの形は透明度：0.5 で切り抜く（キットの決まり）。ガラスの体は透明度をディザで（本編の減色でも透けて見える）
-  // 縁（視線とかすめる所）は濃く：薄い膜が重なって見える分。中央の骨と内臓は絵の透明度のまま
-  if (uGlass > 0.5) {
+  float d = bayer4(gl_FragCoord.xy) * 0.96 + 0.02;
+  // ガラスの体は透明度をディザで。縁（視線とかすめる所）は濃く：薄い膜が重なって見える分
+  if (uGlass > 0.5 && kvPart < 0.5) {
     float rim = 1.0 - abs(dot(n, normalize(cameraPosition - vW)));
-    if (min(t.a * 1.3 + rim * rim * 0.7, 1.0) < bayer4(gl_FragCoord.xy) * 0.9 + 0.05) discard;
+    if (min(t.a * 1.3 + rim * rim * 0.7, 1.0) < d) discard;
   }
-  else if (t.a < 0.5) discard;
+  else if (kitFishAlpha(t.a, d) < 0.5) discard;
   base = t.rgb;
-#endif
-#ifdef KITSHRIMP
-  if (vShell > 0.5) {
-    vec2 uvS = vec2((712.0 - 55.0 * vRest.x) / 1942.0, 1.0 - (785.0 - 55.0 * vRest.y) / 809.0);
-    vec2 uvT = vec2((765.2 - 53.46 * vRest.x) / 1983.0, 1.0 - (393.0 - 53.46 * vRest.z) / 793.0);
-    vec4 cS = texture2D(tSide, uvS), cT = texture2D(tTop, uvT);
-    float wT = smoothstep(0.2, 0.45, abs(n.y)) * cT.a, wS = (1.0 - wT) * (0.15 + 0.85 * cS.a) + 0.001;
-    base = (cS.rgb * wS + cT.rgb * wT) / (wS + wT);
-  }
 #endif
 #ifdef REDBEE
   // 付属肢（10 以上）の白く透ける所はディザで抜く（赤い帯は残す）。殻は不透明
@@ -237,29 +307,33 @@ void main() {
     if (pale * 0.55 > bayer4(gl_FragCoord.xy)) discard;
   }
 #endif
-  float sun = max(dot(n, normalize(uLightDir)), 0.0);
-  float hemi = 0.5 + 0.5 * n.y;
-  vec3 c = base * (0.42 + 0.35 * hemi + 0.55 * sun);
-  // 水の色へ少し寄せる（本編の水中の霞の代わり）
-  c = mix(c, vec3(0.16, 0.36, 0.42), 0.12);
-  if (uPixel > 0.5) {
-    float d = bayer4(gl_FragCoord.xy) - 0.5;
-    c = floor(c * 7.0 + d + 0.5) / 7.0;
-  }
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(labLit(base, n), 1.0);
+}`;
+/** 修正のレッドビー：本編の meshFragment と同じ色の決め方（KIT_SHRIMP_FRAG）に、比較ページの光 */
+const SHRIMP_FRAG = /* glsl */ `
+varying vec3 vColor;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec2 vMisc;
+${LIGHT}
+${KIT_SHRIMP_FRAG_HEAD}
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 base = vColor;
+${KIT_SHRIMP_FRAG}
+  gl_FragColor = vec4(labLit(base, n), 1.0);
 }`;
 
-function material(kind: Kind, b: Built, shared: Record<string, THREE.IUniform>) {
+function material(kind: Kind, b: Built) {
   const defines: Record<string, string> = {};
-  if (kind === 'kit') defines.KIT = '';
+  if (kind === 'kitFix') defines.KIT = '';
   if (kind === 'redbee') defines.REDBEE = '';
-  if (kind === 'kitShrimp') defines.KITSHRIMP = '';
   return new THREE.ShaderMaterial({
     uniforms: { ...shared, ...(b.uniforms ?? {}), uGlass: { value: b.glass ? 1 : 0 } },
     defines,
     vertexShader: vertexShader(kind, b.glsl),
     fragmentShader: FRAG,
-    side: kind === 'kit' || kind === 'kitShrimp' ? THREE.DoubleSide : THREE.FrontSide,
+    side: kind === 'kitFix' ? THREE.DoubleSide : THREE.FrontSide,
   });
 }
 
@@ -293,22 +367,29 @@ let yaw = Number(params.get('yaw') ?? 0.55), pitch = Number(params.get('pitch') 
 let motion = params.get('motion') ?? 'swim';
 let pixel = params.has('pixel') ? Number(params.get('pixel')) || 4 : 0;
 
-function placeInstances(l: Live) {
-  const m4 = new THREE.Matrix4();
+/** i 番の個体の置き場所（格子） */
+function placeOf(l: Live) {
   const n = instances, side = Math.ceil(Math.sqrt(n));
   const gap = (l.built?.length ?? 0.4) * 1.25;
+  const v = new THREE.Vector3();
+  return (i: number) => v.set(((i % side) - (side - 1) / 2) * gap * 0.9, 0, (Math.floor(i / side) - (side - 1) / 2) * gap * 0.55);
+}
+
+function placeInstances(l: Live) {
+  const m4 = new THREE.Matrix4(), at = placeOf(l);
   for (const im of l.meshes) {
-    im.count = n;
+    im.count = instances;
     const ph = im.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
-    for (let i = 0; i < n; i++) {
-      const gx = (i % side) - (side - 1) / 2, gz = Math.floor(i / side) - (side - 1) / 2;
-      m4.makeTranslation(gx * gap * 0.9, 0, gz * gap * 0.55);
-      im.setMatrixAt(i, m4);
-      ph.setXY(i, i * 1.7, 0);
+    for (let i = 0; i < instances; i++) {
+      const p = at(i);
+      im.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z));
+      // 修正の魚は iAnim.x = 1 匹ごとの値の行（個体の番号）
+      ph.setXY(i, l.built?.kit ? i : i * 1.7, 0);
     }
     im.instanceMatrix.needsUpdate = true;
     ph.needsUpdate = true;
   }
+  l.built?.actors?.ensure(instances);
 }
 
 async function buildPanel(p: Panel): Promise<Live> {
@@ -318,24 +399,27 @@ async function buildPanel(p: Panel): Promise<Live> {
   try {
     const b = await p.make();
     live.built = b;
-    const geos = Array.isArray(b.geo) ? b.geo : [b.geo];
+    for (const o of b.extra ?? []) scene.add(o);
+    const geos = b.geo ? (Array.isArray(b.geo) ? b.geo : [b.geo]) : [];
     for (const g of geos) {
       g.setAttribute('iAnim', new THREE.InstancedBufferAttribute(new Float32Array(400 * 2), 2));
-      const im = new THREE.InstancedMesh(g, material(p.kind, b, shared), 400);
+      const im = new THREE.InstancedMesh(g, material(p.kind, b), 400);
       im.frustumCulled = false;
       scene.add(im);
       live.meshes.push(im);
     }
     placeInstances(live);
+    if (b.actors) await b.actors.ensure(instances);
   } catch (e) {
     live.error = String((e as Error).message ?? e);
+    console.error(e);
   }
   return live;
 }
 
 async function loadSubject(s: Subject) {
   subject = s;
-  for (const l of lives) for (const m of l.meshes) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+  for (const l of lives) for (const m of l.meshes) (m.material as THREE.Material).dispose();
   lives = [];
   $('#title').textContent = s.name;
   $('#panels').innerHTML = s.panels.map((p, i) => `<div class="tag" data-i="${i}"><b>${p.label}</b> ${p.note}<span class="err"></span></div>`).join('');
@@ -348,7 +432,7 @@ async function loadSubject(s: Subject) {
   g.hidden = !s.game;
   if (s.game) g.href = `./${s.game}`;
   lives = await Promise.all(s.panels.map(buildPanel));
-  // 資料が「atlas:」なら、新の形のテクスチャ（写真から作った皮とひれ）をそのまま見せる
+  // 資料が「atlas:」なら、修正の形のテクスチャ（キットが準備した皮とひれ）をそのまま見せる
   const tex = s.real.src.startsWith('atlas:') ? lives.map((l) => l.built?.textures?.[0]).find(Boolean) : null;
   if (tex) {
     const img = tex.image as CanvasImageSource & { width: number; height: number };
@@ -371,7 +455,8 @@ function writeStats() {
   const rows = lives.map((l) => {
     const s = l.built?.stats;
     if (!s) return `<tr><th>${l.panel.label}</th><td colspan="6">—</td></tr>`;
-    return `<tr><th>${l.panel.label}</th><td>${s.tris.toLocaleString()}</td><td>${s.verts.toLocaleString()}</td><td>${s.tex}</td><td>${s.gpu ? fmtKB(s.gpu) : '0'}</td><td>${l.calls * 1}</td><td>${l.gpuMs ? l.gpuMs.toFixed(2) : timerExt ? '計測中' : '—'}</td></tr>`;
+    const tris = l.built?.actors ? Math.round(l.built.actors.tris() / Math.max(1, Math.min(instances, 64))) : s.tris;
+    return `<tr><th>${l.panel.label}</th><td>${tris.toLocaleString()}</td><td>${s.verts ? s.verts.toLocaleString() : '—'}</td><td>${s.tex}</td><td>${s.gpu ? fmtKB(s.gpu) : '0'}</td><td>${l.calls}</td><td>${l.gpuMs ? l.gpuMs.toFixed(2) : timerExt ? '計測中' : '—'}</td></tr>`;
   });
   $('#stats').innerHTML = rows.join('') + `<tr><td colspan="7" class="small">${lives.map((l) => l.built ? `${l.panel.label}：${l.built.stats.file}` : '').filter(Boolean).join('　／　')}</td></tr>`;
 }
@@ -404,24 +489,42 @@ function layout() {
 let lastW = 0;
 new ResizeObserver(() => { const w = $('#stage').clientWidth; if (w !== lastW) { lastW = w; layout(); } }).observe($('#stage'));
 
+/** 動きの選択 → 速さ・曲がる速さ・状態（配布・修正・旧で同じ） */
+function motionOf(t: number): Motion {
+  switch (motion) {
+    case 'turn': return { bl: 1.5, turn: 0.9 * Math.cos(t * 0.45), rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
+    case 'dart': return { bl: 6, turn: 0, rate: 13, act: 1, walk: 0, shrimp: 'dart', air: 1 };
+    case 'still': return { bl: 0, turn: 0, rate: 1.2, act: 0, walk: 0, shrimp: 'idle', air: 0 };
+    default: return { bl: 1.5, turn: 0, rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
+  }
+}
+
 let last = performance.now(), frames = 0, acc = 0;
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   shared.uTime.value += dt;
-  shared.uAct.value = motion === 'dart' ? 1 : motion === 'swim' ? 0.35 : 0;
-  shared.uWalk.value = motion === 'walk' ? 1 : 0;
-  shared.uRate.value = motion === 'still' ? 1.2 : motion === 'dart' ? 13 : 6;
+  const m = motionOf(shared.uTime.value);
+  shared.uAct.value = m.act;
+  shared.uWalk.value = m.walk;
+  shared.uRate.value = m.rate;
   const H = renderer.domElement.height / renderer.getPixelRatio();
   renderer.setScissorTest(true);
   for (let i = 0; i < lives.length; i++) {
     const l = lives[i], r = rects[i];
     if (!r) continue;
+    const b = l.built;
+    // 修正の魚：個体ごとの FishActor に同じ動きを渡し、値をテクスチャへ
+    if (b?.kit) {
+      for (let k = 0; k < instances; k++) b.kit.school.drive(k, m.bl, m.turn);
+      b.kit.school.step(dt, instances);
+    }
+    b?.actors?.step(dt, shared.uTime.value, m, placeOf(l));
     const y = H - r.y - r.h;
     renderer.setViewport(r.x, y, r.w, r.h);
     renderer.setScissor(r.x, y, r.w, r.h);
     l.cam.aspect = r.w / r.h;
-    const len = l.built?.length ?? 0.4;
+    const len = b?.length ?? 0.4;
     const span = len * (instances > 1 ? Math.ceil(Math.sqrt(instances)) * 1.1 : 1);
     const dist = span * 2.9 / zoom;
     l.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist + len * 0.1, Math.cos(yaw) * Math.cos(pitch) * dist);
