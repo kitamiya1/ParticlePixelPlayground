@@ -3,6 +3,7 @@ import { CREATURE_SCALE, STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS,LIMB_LABEL,type LimbId } from '../AquaLimbs';
 import { anatomy,type Species } from './Anatomy';
 import { Studio,limbs,model } from './Studio';
+import { loadOriginal } from './Original';
 import { Texture, LinearFilter } from 'three';
 import { Scan,loadMotion,loadScan } from './Scan';
 import stream from './sawagani.jpg';
@@ -25,18 +26,72 @@ const ref=el<HTMLImageElement>('ref'),loss=el<HTMLSelectElement>('loss');
 const query=new URLSearchParams(location.search);
 let id:Species=query.get('species')==='fiddler'?'fiddler':'sawagani';
 let current:ReturnType<typeof model>,legacy:ReturnType<typeof model>;
-let view='new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
+let view=id==='sawagani'?'original':'new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
 const labels:Record<string,string[]>={new:['直接メッシュ'],old:['旧モデル'],both:['直接メッシュ','旧モデル'],
-  scan:['CC0 加工'],compare:['直接メッシュ','CC0 加工'],photo:['実物写真']};
+  original:['原本 GLB'],scan:['断面転写'],compare:['直接メッシュ','断面転写'],photo:['実物写真']};
 let scan:Awaited<ReturnType<typeof loadScan>>|undefined,atlas:Texture|undefined;
 let processed:typeof current|undefined,photo=false,revision=0;
 let motion:Awaited<ReturnType<typeof loadMotion>>|undefined;
-const scanning=()=>view==='scan'||view==='compare';
+const match=el<HTMLSelectElement>('match'),frame=el<HTMLInputElement>('frame');
+const manualGrip=el<HTMLInputElement>('manual');
+const message=el('referenceStatus');
+let original:Awaited<ReturnType<typeof loadOriginal>>|undefined;
+let pending:ReturnType<typeof loadOriginal>|undefined;
+let play=false,cursor=frame.valueAsNumber;
+if(Array.from(match.options).some(o=>o.value===query.get('match')))match.value=query.get('match')!;
+const reference=()=>view==='original';
+const transfer=()=>reference()&&['map','color'].includes(match.value);
+const scanning=()=>view==='scan'||view==='compare'||transfer();
+function showTime(){
+  frame.value=String(Math.min(250,Math.round(cursor)));
+  el('time').textContent=frame.value+' / 250';
+}
+function playback(on:boolean){
+  play=on;
+  el('play').textContent=on?'一時停止':'再生';
+  dirty=true;
+}
+el('play').onclick=()=>playback(!play);
+frame.oninput=()=>{playback(false);cursor=frame.valueAsNumber;showTime();poseChanged=true;};
+manualGrip.onchange=()=>{dirty=true;};
+for(const key of ['openL','openR'])el(key).oninput=()=>{manualGrip.checked=true;dirty=true;};
+match.onchange=()=>{
+  updateView('original');
+  if(location.protocol!=='file:')history.replaceState(null,'','?species=sawagani&match='+match.value);
+};
+function referenceInfo(){
+  const label=match.value==='solo'?'原本の歩行・関節・鋏を再生できます。':
+    match.value==='control'?'同じ原本を同期再生します。操作を有効にすると試作側の指だけが変わります。':
+    '原本の動きと25骨の歩行・開閉近似を比較します。姿勢は一致しません。';
+  message.textContent=label;
+  el('note').textContent='可動版サワガニの原本。内蔵写真と183関節の動きをそのまま表示します。野外写真は別個体です。';
+}
+async function ensureOriginal(){
+  if(original)return;
+  message.textContent='原本 GLB を読み込み中…';
+  try{
+    pending??=loadOriginal();
+    original=await pending;
+    if(reference()){referenceInfo();counts();dirty=true;}
+  }catch(error){
+    pending=undefined;
+    message.textContent='原本を読み込めません。「原本 GLB」で再試行してください。';
+    console.error(error);
+  }
+}
 const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw')});
 function counts(){
   const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
-  el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'CC0 写真':'CC0 頂点色',processed):'')
-    +'<div>モデル画像（展開時）<b>'+(processed&&photo?'CC0 のみ 1 MiB':'0 B')+'</b></div>';
+  if(reference()){
+    const source='<div><b>原本 GLB</b><span>12,774 三角形 · 183 関節</span></div>'+
+      '<div>内蔵 JPEG <b>2,048 × 2,048</b></div><div>原本の動き <b>250 コマ · 24 fps</b></div>';
+    el('counts').innerHTML=source+(match.value==='control'?'<div>操作試作 <b>原本の形状・材質を共有</b></div>':
+      match.value==='old'?row('旧モデル',legacy):match.value==='new'?row('直接',current):
+      processed?row('転写',processed):'');
+    return;
+  }
+  el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'転写 写真':'転写 頂点色',processed):'')
+    +'<div>モデル画像（展開時）<b>'+(processed&&photo?'転写のみ 1 MiB':'0 B')+'</b></div>';
 }
 function rebuildScan(){
   processed?.dispose();
@@ -46,7 +101,7 @@ function rebuildScan(){
 }
 async function prepare(){
   const ticket=++revision;
-  el('options').hidden=!scanning();
+  el('options').hidden=!scanning()||reference();
   if(!scanning()||!photo){atlas?.dispose();atlas=undefined;}
   if(!scanning()){
     processed?.dispose();processed=undefined;counts();
@@ -72,7 +127,7 @@ async function prepare(){
     status.textContent=photo?'512 × 512 · 写真の模様を表示':'画像なし · 断面ごとに色を補間';
   }catch(error){
     if(ticket!==revision)return;
-    status.textContent='CC0 の読み込みに失敗しました。表面を選び直してください。';
+    (reference()?message:status).textContent='転写データの読み込みに失敗しました。比較対象を選び直してください。';
     console.error(error);
   }
 }
@@ -86,14 +141,39 @@ function buttons(group:string,selected:string,change:(value:string)=>void){
   for(const b of el(group).querySelectorAll('button')) b.onclick=()=>{choose(group,b.value);change(b.value);};
 }
 function updateView(v:string){
+  const entering=v==='original'&&!reference();
+  if(entering||(v==='original'&&!original)){
+    studio.pitch=.98;studio.yaw=.12;
+  }
   view=v;choose('view',v);
   poseChanged=true;
-  const pair=v==='both'||v==='compare';
+  const pair=v==='both'||v==='compare'||reference()&&match.value!=='solo';
+  el('reference').hidden=!reference();
+  el('controls').hidden=reference();
+  el('drive').hidden=match.value!=='control';
+  el('original').hidden=id!=='sawagani';
+  if(reference()){
+    if(entering){
+      action='pause';choose('action',action);
+      // たとえ以前の試作で欠損や成長を試していても、比較は標準個体で始める。
+      loss.value='';limbs.regenerate(0);limbs.events.length=0;
+      for(const name of ['legs','claw'])el<HTMLInputElement>(name).value='100';
+      grow();
+    }
+    labels.original=['原本 GLB'];
+    if(pair)labels.original.push(({control:'操作試作',old:'旧モデル',new:'直接メッシュ',map:'転写・写真',color:'転写・頂点色'} as Record<string,string>)[match.value]);
+    if(transfer()){photo=match.value==='map';choose('finish',match.value);}
+    referenceInfo();
+    void ensureOriginal();
+  }else{
+    playback(false);
+    el('note').textContent=data[id].note;
+  }
   canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
   el('guide').textContent=v==='photo'?'写真を表示中':'ドラッグで回転';
   el('metrics').textContent='';
-  if(pair) {studio.zoom=1;el<HTMLInputElement>('zoom').value='100';}
+  if(pair&&!reference()) {studio.zoom=1;el<HTMLInputElement>('zoom').value='100';}
   void prepare();
 }
 function grow(){
@@ -123,22 +203,23 @@ function species(){
 ref.onload=()=>{studio.setPhoto(ref);dirty=true;};
 buttons('species',id,v=>{
   id=v as Species;
+  match.value='solo';
   if(location.protocol!=='file:')history.replaceState(null,'','?species='+id);
   species();
-  void prepare();
+  updateView(id==='sawagani'?'original':'new');
 });
 buttons('finish','color',v=>{
   photo=v==='map';
   processed?.dispose();processed=undefined;
   void prepare();
 });
-loadMotion().then(fn=>{motion=fn;el('clip').hidden=id!=='sawagani';}).catch(console.error);
+loadMotion().then(fn=>{motion=fn;dirty=poseChanged=true;el('clip').hidden=id!=='sawagani';}).catch(console.error);
 buttons('view',view,updateView);
 buttons('mode',mode,v=>{mode=v;});
 buttons('action',action,v=>{action=v;poseChanged=true;if(v==='clip')t=0;if(view==='photo')updateView('new');});
 buttons('angles','reset',v=>{
-  studio.yaw=v==='side'?-Math.PI/2:v==='reset'?.29:0;
-  studio.pitch=v==='top'?Math.PI/2:v==='reset'?.65:.02;
+  studio.yaw=v==='side'?-Math.PI/2:v==='back'?Math.PI:v==='reset'?(reference()?.12:.29):0;
+  studio.pitch=v==='top'?Math.PI/2:v==='belly'?-Math.PI/2:v==='reset'?(reference()?.98:.65):0;
   if(v==='reset') {studio.zoom=1;el<HTMLInputElement>('zoom').value='100';}
   if(action==='spin') choose('action',action='pause');
   if(view==='photo')updateView('new');
@@ -185,28 +266,43 @@ species();updateView(view);
 let last=0,frames=0,since=0;
 function tick(now:number){
   requestAnimationFrame(tick);
-  if(!dirty&&(action==='pause'||view==='photo'))return;
+  if(!dirty&&!play&&(action==='pause'||view==='photo'))return;
   const dt=Math.min(.05,(now-last)/1000);
   last=now;
   if(dirty){since=now;frames=0;}
   if(action==='spin')studio.yaw+=dt*.52;
   const animate=action==='walk'||action==='wave'||action==='clip';
   if(animate)t+=dt;
-  if(scanning()&&!processed){
+  if((reference()&&!original)||(scanning()&&!processed)){
     canvas.style.visibility='hidden';
     dirty=false;
     return;
   }
   canvas.style.visibility='';
-  const models=view==='photo'?[]:view==='both'?[current,legacy]:view==='compare'?[current,processed!]:
-    [view==='scan'?processed!:view==='old'?legacy:current];
-  if(poseChanged||animate){
-    const clip=action==='clip'?motion?.(t):undefined;
-    const [l,r]=clip??[slider('left'),slider('right')];
-    for(const m of models) m.step(poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave');
+  let calls:number;
+  if(reference()&&original){
+    if(play){cursor=1+(cursor-1+dt*24)%250;showTime();}
+    const input=match.value==='control'&&manualGrip.checked;
+    original.sample(Math.min(cursor,250),input?[slider('openL'),slider('openR')]:undefined);
+    const pair=match.value==='control'?original.control:match.value==='old'?legacy:match.value==='new'?current:processed;
+    if((play||poseChanged)&&pair&&'step' in pair){
+      const seconds=(cursor-1)/24;
+      const [l,r]=motion?.(seconds)??[1,1];
+      pair.step(play?dt:.25,seconds,true,l,r,true,false);
+    }
     poseChanged=false;
+    calls=studio.draw(pair?[original.source,pair]:[original.source],mode==='pixel',true);
+  }else{
+    const models=view==='photo'?[]:view==='both'?[current,legacy]:view==='compare'?[current,processed!]:
+      [view==='scan'?processed!:view==='old'?legacy:current];
+    if(poseChanged||animate){
+      const clip=action==='clip'?motion?.(t):undefined;
+      const [l,r]=clip??[slider('left'),slider('right')];
+      for(const m of models)m.step(poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave');
+      poseChanged=false;
+    }
+    calls=studio.draw(models,mode==='pixel');
   }
-  const calls=studio.draw(models,mode==='pixel');
   frames++;
   if(dirty||now-since>750){
     const fps=dirty?'':Math.round(frames*1000/(now-since))+' fps · ';

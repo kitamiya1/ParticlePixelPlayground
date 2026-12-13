@@ -81,3 +81,28 @@ footer p{font-size:12px;color:#435a51}
   .stage.pair canvas{height:125vw;max-height:660px}
   .pair #labels{inset:12px 0 0;flex-direction:column}
 }
+
+[hidden]{display:none!important}
+#original[aria-pressed=true],#play{background:var(--accent);color:white}
+#reference{margin-bottom:10px}
+.refbar,#drive:not([hidden]){display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#match{border:1px solid #bdc9bc;padding:5px}
+#play{min-width:76px}
+.timeline,#drive label:has(input[type=range]){flex:1;min-width:0}
+#manual{width:17px;height:17px;flex:none}
+#time{font-variant-numeric:tabular-nums;min-width:63px;text-align:right}
+#referenceStatus{display:block;color:#405c52;line-height:1.6;margin-top:4px}
+#angles{flex-wrap:wrap}
+@media(max-width:620px){
+  #view{grid-template-columns:repeat(4,1fr)}
+  #view button,#angles button{font-size:12px}
+  #original{grid-column:span 2}
+  .refbar,#drive:not([hidden]){gap:3px 9px}
+  .timeline{flex-basis:100%}
+  #referenceStatus{font-size:12px}
+  #match{font-size:13px;width:50vw}
+  #drive input[type=range]{width:50px}
+  #play{margin-left:auto}
+  .stage.pair canvas{height:137vw}
+  #angles button{padding-inline:2px}
+}

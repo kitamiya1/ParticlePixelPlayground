@@ -13,50 +13,44 @@ const post={palette:'aquarium55',dither:.4,ditherMatrix:4,colorLevels:6,outline:
 const world=new AquariumWorld();
 export const limbs=new Limbs();
 
-// 両世代に同じ照明。座標は骨ごとのローカルなので斑点が歩行に追従する。
-const vertexShader=`
-  attribute vec3 aColor;
-  attribute float aBone;
-  uniform mat4 pose[25];
-  #ifdef SCAN_PHOTO
-    varying vec2 tex;
-  #endif
-  varying vec3 albedo, n, localPos;
-  void main(){
-    mat4 bone=pose[int(aBone+.5)];
-    n=normalMatrix*mat3(bone)*normal;
-    localPos=position;
-    albedo=aColor;
-    #ifdef SCAN_PHOTO
-      tex=uv;
-    #endif
-    gl_Position=projectionMatrix*modelViewMatrix*bone*vec4(position,1.);
-  }`;
-const fragmentShader=`
-  #ifdef SCAN_PHOTO
-    uniform sampler2D atlas;
-    varying vec2 tex;
-  #endif
-  varying vec3 albedo, n, localPos;
-  float hash(vec3 p){
-    p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
-  }
-  void main(){
-    vec3 N=normalize(n);
-    float grit=hash(floor(localPos*400.))-.5;
-    float light=max(0.,dot(N,normalize(vec3(-.54,.85,.48))));
-    float rim=max(0.,dot(N,normalize(vec3(.75,.54,-.38))));
-    float shine=max(0.,dot(N,normalize(vec3(-.31,.44,.85))));
-    float gloss=pow(shine,43.)*.24+pow(shine,155.)*.37;
-    vec3 base=albedo;
-    #ifdef SCAN_PHOTO
-      if(tex.x>=0.) base=texture2D(atlas,tex).rgb;
-    #endif
-    vec3 c=base*(vec3(.55,.53,.56)+vec3(.62,.59,.55)*light+.09*grit);
-    c+=vec3(.78,.92,1.)*(gloss*(1.+grit*.5)+.31*rim*rim);
-    c+=.1*pow(1.-abs(N.z),4.);
-    gl_FragColor=vec4(c,1.);
-  }`;
+// PixelPipeline が受け取る色は表示用 RGB。標準材質も画面と中間ターゲットで同じ変換を1回だけ行う。
+export function displayColor(material:THREE.MeshStandardMaterial){
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',
+      'gl_FragColor = sRGBTransferOETF(gl_FragColor);');
+  };
+}
+
+// 比較用25骨の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
+function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture){
+  const material=new THREE.MeshStandardMaterial({metalness:.6,roughness:1,side:THREE.DoubleSide});
+  displayColor(material);
+  const output=material.onBeforeCompile;
+  material.customProgramCacheKey=()=>atlas?'lab-atlas':'lab-color';
+  material.onBeforeCompile=(shader,renderer)=>{
+    output(shader,renderer);
+    shader.uniforms.pose={value:pose};
+    shader.vertexShader=`attribute float aBone;
+      attribute vec3 aColor;
+      varying vec3 baseRGB;
+      varying vec2 patchUV;
+      uniform mat4 pose[25];
+    `+shader.vertexShader
+      .replace('#include <beginnormal_vertex>',`
+        mat4 part=pose[int(aBone+.5)];
+        vec3 objectNormal=mat3(part)*normal;
+        baseRGB=aColor;
+        patchUV=uv;`)
+      .replace('#include <begin_vertex>','vec3 transformed=(part*vec4(position,1.)).xyz;');
+    shader.uniforms.atlas={value:atlas??null};
+    shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas;\n`+
+      shader.fragmentShader.replace('#include <color_fragment>',`
+        vec3 pigment=baseRGB;
+        ${atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
+        diffuseColor.rgb=sRGBTransferEOTF(vec4(pigment,1.)).rgb;`);
+  };
+  return material;
+}
 
 export function model(data:{tri:TriMesh,shape:CrabShape,uv?:Float32Array},atlas?:THREE.Texture,parts=limbs) {
   const {tri,shape}=data;
@@ -65,8 +59,7 @@ export function model(data:{tri:TriMesh,shape:CrabShape,uv?:Float32Array},atlas?
   crab.heading=0;
   crab.limbGrowth=parts.mul;
   const pose=rig.bones.map(()=>new THREE.Matrix4());
-  const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,
-    defines:atlas?{SCAN_PHOTO:1}:{},uniforms:{pose:{value:pose},atlas:{value:atlas??null}}});
+  const material=comparisonMaterial(pose,atlas);
   const mesh=new THREE.Mesh(triGeometry(tri),material);
   if(data.uv) mesh.geometry.setAttribute('uv',new THREE.BufferAttribute(data.uv,2));
   mesh.frustumCulled=false;
@@ -128,6 +121,11 @@ export class Studio {
     this.camera.position.z=5;
     this.backdrop.frustumCulled=false;
     this.scene.add(this.backdrop,this.photo);
+    const key=new THREE.DirectionalLight(0xfff1df,2.6);
+    key.position.set(-3,5,4);
+    const rim=new THREE.DirectionalLight(0xd9ecff,2.1);
+    rim.position.set(3,4,-4);
+    this.scene.add(new THREE.HemisphereLight(0xffffff,0xffeadb,2.5),key,rim);
   }
   setPhoto(image:HTMLImageElement) {
     const pic=this.photo.material.uniforms.pic;
@@ -135,7 +133,7 @@ export class Studio {
     pic.value=new THREE.Texture(image);
     pic.value.needsUpdate=true;
   }
-  draw(models:ReturnType<typeof model>[],pixel:boolean){
+  draw(models:{pivot:THREE.Group}[],pixel:boolean,reference=false){
     const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
     const pair=models.length===2, stack=pair && h>w;
     const r=this.renderer, aspect=w/h;
@@ -157,7 +155,9 @@ export class Studio {
       const dx=pair&&!stack?aspect*.5:aspect,dy=stack?.5:1;
       pivot.position.set(pair&&!stack?(2*i-1)*dx:0,stack?(.5-i):0,0);
       pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
-      pivot.scale.setScalar(this.zoom*Math.min(dx*1.38,dy*1.7));
+      // 全250コマで原点から最遠の頂点は1.016。文字と輪郭用の余白も残す。
+      const fit=reference?Math.min(dx*.88,dy*.91):Math.min(dx*1.38,dy*1.7);
+      pivot.scale.setScalar(this.zoom*fit);
       this.scene.add(pivot);
     });
     r.info.reset();
