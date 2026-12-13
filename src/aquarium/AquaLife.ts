@@ -27,6 +27,11 @@ const FLOW = { c: flowC, head: flowH, tail: flowT };
 const curTmp = [0, 0, 0];
 const ZERO3 = [0, 0, 0];
 
+/** 魚が見つけた本物の餌：今の位置（消えた・取られた = null）と、食べた時の処理（main が餌粒・淡水の生き物から作る） */
+export interface FishMeal { at(): readonly [number, number, number] | null; eat(): void }
+/** 魚の口に入る餌を探す（中心・気づく距離・口に入る半径）。main が書く */
+export type FishMeals = (x: number, y: number, z: number, reach: number, gape: number) => FishMeal | null;
+
 export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading' | 'pitch'>> {
   recovery?: MovementRecovery;
   /** 種（泳ぎ方 SWIM_STYLE・実寸 fishScale・模型）。無し = 水槽の小魚の種（AquaLife.fishSpecies。標準はメダカ） */
@@ -40,6 +45,9 @@ export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading'
   alarm?: number;
   /** 採食：つつく所・残りの回数・突く／休む時間 */
   tgt?: [number, number, number];
+  /** 本物の餌（SWIM_STYLE.hunts の種）：狙っている餌・満腹の残り（秒） */
+  meal?: FishMeal;
+  fed?: number;
   picks?: number;
   pickT?: number;
   restT?: number;
@@ -185,6 +193,11 @@ export class AquaLife {
   fishSpecies: SwimSpecies = 'medaka';
   /** 比較ページの餌（レッドビーが匂いで寄って食べる。本編では未使用） */
   food?: RedBeeFood[];
+  /** 本物の餌を探す（SWIM_STYLE.hunts のある種：タカハヤ）。main が餌粒・淡水の生き物から書く */
+  meals: FishMeals | null = null;
+  readonly mealStats = { found: 0, eaten: 0 };
+  /** 満腹の長さ（秒。食べた後しばらく本物の餌を追わない） */
+  static FED_T = 25;
   private goneT = 0;
 
   /** layout：本編以外（比較ページ）で群れの配置を決める（省略 = 本編・別の水槽の配置） */
@@ -464,6 +477,11 @@ export class AquaLife {
     if (st.nocturnal) night = !night;
     if ((f.alarm ?? 0) > 0.35) { f.act = 'school'; f.actT = 2 + r * 2; return; }
     if (night) { [f.act, f.actT] = r < 0.85 ? ['rest', 12 + r * 18] : ['hover', 5 + r * 5]; return; }
+    // 本物の餌に気づいたら採食へ（満腹の間は除く）
+    if (st.hunts && !(f.fed! > 0) && this.meals) {
+      const L = this.fishLength(f), m = this.meals(f.x, f.y, f.z, st.hunts * L, (st.gape ?? 0.1) * L);
+      if (m) { f.act = 'forage'; f.actT = 14; f.picks = 1; f.meal = m; this.mealStats.found++; return; }
+    }
     const a = st.acts;
     if (r < a.school) { f.act = 'school'; f.actT = 6 + this.rng() * 9; }
     else if (r < a.school + a.hover) { f.act = 'hover'; f.actT = 3 + this.rng() * 5; }
@@ -525,6 +543,7 @@ export class AquaLife {
         this.sinkEaten(dtF, f, 0.03 * vs);
         continue;
       }
+      if (f.fed) f.fed = Math.max(0, f.fed - dtF);
       if (f.speed === undefined) Object.assign(f, newSwimBody());
       const b = f as Fish & SwimBody;
       const st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
@@ -611,6 +630,11 @@ export class AquaLife {
         want = st.flee * L * Math.max(alarm, 0.5) * (LIFE_TUNE.fishFear / 9);
       } else {
         // 採食：近づいて、口を寄せて小さく突き、少し止まってまた近くを探す
+        // 本物の餌を狙っている時は、その今の位置へ（動く獲物を追う。消えた・取られたら諦める）
+        if (f.meal) {
+          const at = f.meal.at();
+          if (at) f.tgt = [at[0], at[1], at[2]]; else { f.meal = undefined; f.tgt = undefined; f.picks = 0; }
+        }
         f.tgt ??= this.forageTarget(f, L);
         if (!f.tgt) f.picks = 0;
         else {
@@ -624,7 +648,11 @@ export class AquaLife {
             f.restT! -= dtF; want = st.hover * L; turnK = 0.3;
           } else {
             want = clamp((tl / L) * 0.9, 0.35, 1.8) * L;
-            if (tl < 0.55 * L) f.pickT = 0.16;
+            // 口（頭の先）が届いたら突く。本物の餌はこの時に食べる
+            if (tl < (f.meal ? 0.62 : 0.55) * L) {
+              f.pickT = 0.16;
+              if (f.meal) { f.meal.eat(); f.meal = undefined; f.fed = AquaLife.FED_T; this.mealStats.eaten++; }
+            }
           }
         }
       }

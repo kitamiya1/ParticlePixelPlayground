@@ -38,7 +38,7 @@ import { buildBottomFish } from './bottomFishModel';
 import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
 import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
-import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, registerFreshTunables, type Critter } from './AquaFresh';
+import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, freshRadius, registerFreshTunables, type Critter } from './AquaFresh';
 import { createTankPopulation, FISH_KINDS, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
@@ -73,6 +73,8 @@ import { CRAB_SKINS, SawaganiSkins, type CrabSkin } from './AquaSawagani';
 import { PlantField, type Pusher } from './AquaPlants';
 import { FootDiag } from './AquaFootDiag';
 import { AlgaeBeds, LifeGrab, PlantGrab, WeedPieces, type Detach, type TwistResult } from './AquaCatch';
+import { NewtRig } from './NewtRig';
+import { buildKawaninaNear, KAWANINA_SIMPLE_DETAIL } from './KawaninaSpecimen';
 import { diag, diagLog, IS_APP, selftestMode } from './AquaPlatform';
 // 最近のエラー（開発用設定ボードの不具合報告に入れる。画面には出さない）
 const recentErrors: string[] = [];
@@ -343,6 +345,8 @@ async function boot() {
   }, population);
   const newts = new NewtLife(world, lighting.sample, population);
   const bottomLife = new BottomFishLife(world, lighting.sample, population);
+  // ドジョウが空気を吸う波紋（カエルと同じ水面の描画へ）
+  bottomLife.surface = event => view.swimmerSurface(event);
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
@@ -403,6 +407,19 @@ async function boot() {
     for (const k of Object.keys(propMeshes) as (keyof typeof propMeshes)[]) lodInst.set(propMeshes[k], keepCoarse(propMeshes[k], [p2[k], p4[k]]));
   });
   const freshMeshes = { case: withLod(buildCaddisCaseMesh), caddis: withLod(buildCaddisLarvaMesh), mayfly: withLod(buildMayflyMesh), snail: withLod(buildSnailMesh), planaria: withLod(buildPlanariaMesh) };
+  // カワニナ：近くは造形承認済みの標本の殻（KawaninaSpecimen）、遠くは簡易版とその粗い段（共通の詳細度 InstLod が画面上の細かさで選ぶ）。
+  // ?kawanina=old で簡易版だけ。読めなければ簡易版のまま
+  if (params.get('kawanina') !== 'old' && population.count('snail') > 0) {
+    const simple = freshMeshes.snail;
+    const near = await buildKawaninaNear(`${import.meta.env.BASE_URL}creature-kit/specimen/kawanina.glb`, simple)
+      .catch((e) => { diag(`カワニナの標本を読めない：${e}`); return undefined; });
+    if (near) {
+      freshMeshes.snail = near;
+      // 簡易版の見た目の細かさは三角形（0.005）ではなく殻の段・縞（KAWANINA_SIMPLE_DETAIL）。標本の殻はその粒度より細かい
+      lodJobs.push(() => lodInst.set(near, [simple, ...(lodInst.get(simple) ?? lodLevels(simple, buildSnailMesh))]
+        .map((t) => Object.assign(t, { lodDetail: KAWANINA_SIMPLE_DETAIL }))));
+    }
+  }
   const frogMesh = buildFrog();
   lodJobs.push(() => lodInst.set(frogMesh, [buildFrog(true)]));
   const newtMesh = buildNewt();
@@ -412,6 +429,10 @@ async function boot() {
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
   // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
   const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, population.fishGroups.map(g => g.species), population.count('loach') > 0);
+  // アカハライモリの承認済み可動モデル（NewtRig。?newt=old で従来の形）。この水槽にイモリが居るときだけ読む
+  const newtRig = params.get('newt') === 'old' || population.count('newt') <= 0 ? undefined
+    : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
+  let newtRigLoading = !!newtRig;
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
   life.redBee = !!redBee;
   life.fishSpecies = fishSpecies;
@@ -426,7 +447,7 @@ async function boot() {
     shrimpMesh,
     fishModel, fishModels, loachModel,
     shrimpModel,
-    life, bottomLife, bottomMeshes, newts, newtMesh, frogs, frogMesh,
+    life, bottomLife, bottomMeshes, newts, newtMesh, newtRig, frogs, frogMesh,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
     props: { sys: props, meshes: propMeshes },
     worms,
@@ -566,9 +587,12 @@ async function boot() {
   // 両方のハサミで同じ株を挟む（引き裂く）：互いの窓口を組にする
   plantGrabR.partner = plantGrabL;
   plantGrabL.partner = plantGrabR;
-  // 挟める獲物の大きさはカニの今の甲幅で決まる（AquaCatch.PREY_MAX_RATIO。育つと大きい魚も挟める）
+  // 挟めるかは獲物の部位の太さと指の開きで決まる（AquaCatch.LifeGrab）。カニの甲幅は、口元へ運べる獲物の重さの基準
   const crabMm = () => CREATURE_SCALE.sawagani.mm * growthScale;
   const lifeGrabR = new LifeGrab(life, world, crabMm), lifeGrabL = new LifeGrab(life, world, crabMm);
+  // 同じ魚を両方の鋏で挟める（2 本目の力は 1 本目へ渡す）
+  lifeGrabR.partner = lifeGrabL;
+  lifeGrabL.partner = lifeGrabR;
   grab.creatures.push(lifeGrabR, plantGrabR);
   grabL.creatures.push(lifeGrabL, plantGrabL);
   // 淡水の小さな生き物：巣のトビケラは引き抜く・付いているカワニナは剥がす・ほかは捕まえる（左右の鋏とも）
@@ -786,6 +810,25 @@ async function boot() {
       at: () => pr.p,
     }));
   const eatPellet = (p: Prop) => { propFood(p).finish(); saver.markDirty(); };
+  // 魚の本物の餌（SWIM_STYLE.hunts の種：タカハヤ）：沈んだ餌粒と、口に入る大きさの淡水の生き物（カゲロウの幼虫・プラナリア）。
+  // イモリ・カエルと同じ一覧から、生きていて隠れていない物だけを選ぶ（2 匹が同じ餌を食べない：食べる時にもう一度確かめる）
+  life.meals = (x, y, z, reach, gape) => {
+    let best = reach, meal: import('./AquaLife').FishMeal | null = null;
+    for (const p of equip.pellets) {
+      const d = Math.hypot(p.p[0] - x, p.p[1] - y, p.p[2] - z);
+      if (p.held || p.p[1] > TANK.waterY || d >= best) continue;
+      best = d;
+      meal = { at: () => (p.held || !equip.pellets.includes(p) ? null : p.p), eat: () => { if (!p.held && equip.pellets.includes(p)) eatPellet(p); } };
+    }
+    for (const list of [fresh.mayflies, fresh.planaria]) for (const c of list) {
+      const ok = () => fresh.active(c) && !c.eat && !fresh.caught.has(c) && c.state !== 'hidden';
+      const d = Math.hypot(c.x - x, c.y - y, c.z - z);
+      if (d >= best || !ok() || freshRadius(c) > gape || c.y > TANK.waterY) continue;
+      best = d;
+      meal = { at: () => (ok() ? [c.x, c.y, c.z] : null), eat: () => { if (ok()) { fresh.eaten(c); saver.markDirty(); } } };
+    }
+    return meal;
+  };
   /** 捕まえたエビ・小魚（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
   const holdingLife = (b: Fish | Shrimp) => [lifeGrabR, lifeGrabL].find((g) => g.held?.c === b);
   const critterFood = (kind: 'fish' | 'shrimp', b: Fish | Shrimp): Food =>
@@ -813,8 +856,7 @@ async function boot() {
         b.eat ??= { left: 0, gone: true, vy: 0 };
         b.eat.left = 0;
         b.eat.gone = true;
-        const arm = holdingLife(b);
-        if (arm) clawHolding(arm)?.consume();
+        for (const arm of [lifeGrabR, lifeGrabL]) if (arm.held?.c === b) clawHolding(arm)?.consume();
       },
       at: () => [b.x, b.y + (kind === 'shrimp' ? 0.04 * CREATURE_SIZE.shrimp : 0), b.z],
     }));
@@ -916,7 +958,8 @@ async function boot() {
         },
       };
     }
-    if (cr === LG && LG.held) return { kind: 'food', food: critterFood(LG.held.kind, LG.held.c) };
+    // 大きく暴れている獲物は口元へ運べない（挟み続けて弱らせる。挟む・保持する・捕食するを分ける）
+    if (cr === LG && LG.held) return LG.tooLively ? { kind: 'refuse', why: 'lively', bring: false, name: cr.name } : { kind: 'food', food: critterFood(LG.held.kind, LG.held.c) };
     const FG = cr === freshGrabR ? freshGrabR : cr === freshGrabL ? freshGrabL : null;
     if (FG?.held) return FG.anchored ? { kind: 'refuse', why: 'anchored', bring: false, name: SPECIES[FG.held.kind].name } : { kind: 'food', food: freshFood(FG.held) };
     const w = worms.worms.find((x) => x === cr);
@@ -2422,6 +2465,7 @@ async function boot() {
     companion: (n) => `${n}は仲間なので食べない`,
     inedible: (n) => `${n}は食べられない（口元で確かめて押し戻した）`,
     anchored: (n) => `${n}はまだ隙間に踏ん張っている（引き抜いてから）`,
+    lively: (n) => `${n}が暴れていて口元へ運べない（挟み続けて弱らせる）`,
     rooted: (n) => `${n}は根が付いている（ちぎる・抜くと食べられる）`,
     nothing: () => 'ここには食べられる藻が無い（苔の付いた水中の岩・流木をつかむ）',
   };
@@ -4486,7 +4530,13 @@ async function boot() {
       view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
       if (life.update(dt, threat, dt, equip.lightOn)) saver.markMoved();
       if (frogs.update(dt, threat, fresh, equip.pellets, eatPellet)) saver.markMoved();
+      // 標準でイモリの居ない水槽でも、開発用の生成などでイモリが現れたら可動版を読んで差し込む（読むまでは従来の形）
+      if (!newtRig && !newtRigLoading && params.get('newt') !== 'old' && newts.animals.some((f) => newts.active(f))) {
+        newtRigLoading = true;
+        NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).then((r) => view.attachNewtRig(r)).catch((e) => diag(`イモリの可動版を読めない：${e}`));
+      }
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
+      bottomLife.aerated = !!equip.airOn && air.curK > 0.05;
       if (bottomLife.update(dt, threat, undefined, equip.pellets)) saver.markMoved();
       freshGrabR.crab.x = freshGrabL.crab.x = crab.x;
       freshGrabR.crab.z = freshGrabL.crab.z = crab.z;

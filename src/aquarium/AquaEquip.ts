@@ -598,7 +598,6 @@ export class BagSealGrip implements GrabCreature {
     const k = dt > 0 ? 1 / dt : 0;
     const out: V3 = [0, 0, 0];
     const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k, (a1[2] - a0[2]) * k, 0.5, this.grip, out);
-    if (this.ripped) return { force: [0, 0, 0] as V3, over: 0, tugOver: 0, stretch: 0, done: true };
     const [axx, axy] = B.axis();
     // 袋の高さの向き（口の向き）の張力
     const tension = Math.max(0, out[0] * axx + out[1] * axy);
@@ -612,16 +611,18 @@ export class BagSealGrip implements GrabCreature {
     }
     // 開封の力を越えて張っている間だけ破れが進む（挟んだ直後の 0.35 秒は数えない）
     this.heldT += dt;
-    if (tension > T.bagTear && this.heldT > 0.35) B.tear += (dt / Math.max(0.05, T.bagTearT)) * Math.min(2, tension / T.bagTear);
+    const tearF = T.bagTear * CLAW_TUNE.tear;
+    if (B.open || this.ripped) B.tear = 0;
+    else if (tension > tearF && this.heldT > 0.35) B.tear += (dt / Math.max(0.05, T.bagTearT)) * Math.min(2, tension / tearF);
     // （緩めたとき（張力が開封の力の半分より下）だけ戻る：引き続けている間の小さな緩みでは戻らない）
-    else if (tension < T.bagTear * 0.5) B.tear = Math.max(0, B.tear - dt * 0.6);
+    else if (tension < tearF * 0.5) B.tear = Math.max(0, B.tear - dt * 0.6);
     if (B.tear >= 1) {
       B.tear = 0;
       B.open = true;
       this.ripped = true;
       this.onRip();
-      // 破れた瞬間：抵抗が消えて鋏が外れる（後ろへ転ぶ）
-      return { force: out, over: 0, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: true };
+      // 破れた瞬間：封の抵抗が消える。鋏は破れた封の縁を挟んだまま（把持を保つ原則。以前はここで鋏が外れた）
+      return { force: out, over: 0, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
     }
     return { force: out, over: raw / this.grip, tugOver: 0, stretch: Math.hypot(ex, ey, ez), done: false };
   }

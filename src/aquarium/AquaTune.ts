@@ -16,6 +16,9 @@ import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
 import { CLAW_TUNE, PROP_TUNE } from './AquaGrab';
 import { BUDDY_TUNE } from './AquaBuddy';
 import { LIFE_TUNE } from './AquaLife';
+import { LOACH_AIR } from './AquaBottomFish';
+import { SWIM_STYLE } from './AquaSwim';
+import { PREY_TUNE } from './AquaCatch';
 import { REDBEE_TUNE } from './AquaRedBee';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
@@ -422,10 +425,26 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- つかむ力 ----------------
   const GR = 'つかむ力';
   P.bind(CLAW_TUNE, 'claw', {
-    grip: { label: '把持力', cat: GR, min: 0.3, max: 1.5, desc: '摩擦で支えられる力の倍率（小さいほど滑る）' },
-    arm: { label: '腕の筋力', cat: GR, min: 0.4, max: 2, desc: 'ばねの力の上限の倍率（重い物を持ち上げる・引きずる力）' },
-    slipT: { label: '滑り落ちるまでの時間', cat: GR, min: 0.05, max: 1.5, unit: '秒', desc: '伸びすぎ・届かない状態がこれだけ続くと滑り落ちる（滑りやすさ）' },
-    slipStretch: { label: '滑り始める伸び', cat: GR, min: 0.08, max: 0.6, unit: 'm' },
+    grip: { label: '把持力（摩擦）', cat: GR, min: 0.3, max: 1.5, desc: '挟んだ所が物の表面・生き物の体の上を滑らない摩擦の倍率（小さいほど挟んだ所がずれる。離しはしない）' },
+    pinch: { label: '挟む力', cat: GR, min: 0.2, max: 3, desc: '指で締める力の倍率。生き物の体の上で滑らない摩擦に掛かる（弱いと尾びれの先・吻端から抜けることがある）' },
+    arm: { label: '腕の力', cat: GR, min: 0.4, max: 2, desc: 'ばねの力の上限の倍率（物を引く・引きずる・生き物を引き寄せる力）' },
+    lift: { label: '持ち上げる力', cat: GR, min: 0.1, max: 1.5, desc: '腕の力に対する上向きの力の上限の割合（小さいほど、挟めても持ち上がらない物が増える）' },
+    brace: { label: '踏ん張り（引かれにくさ）', cat: GR, min: 0.5, max: 8, unit: '倍', desc: '接地中のカニの重さの倍率。大きな生き物・重い物と腕の伸びの上限で引き合うとき、小さいほどカニが引きずられる' },
+    reachSlack: { label: '腕が伸びきってからの余裕', cat: GR, min: 0, max: 0.1, step: 0.005, unit: 'm', desc: 'つかんだ所が腕の長さ＋これより遠くなると、つかんだ所を支点にカニの体が引かれる（固定物・重い物・大きな生き物）' },
+    holdMax: { label: '生き物を挟んだ鋏の伸びの上限', cat: GR, min: 0.02, max: 0.2, step: 0.005, unit: 'm', desc: '暴れる生き物がこれより離れようとしたら、重さの比で生き物とカニを寄せる（抜けない）' },
+    tear: { label: '対象の耐久力（千切れにくさ）', cat: GR, min: 0.3, max: 3, unit: '倍', desc: '袋の封・両方の鋏で水草を引き裂く力の倍率。千切れた部分は挟んだまま' },
+    slipT: { label: '滑りの警告が強まるまでの時間', cat: GR, min: 0.05, max: 1.5, unit: '秒', desc: '伸びすぎ・届かない状態の鋏の震え・きしみの音（2026-12-14 から離しはしない）' },
+    slipStretch: { label: '滑りの警告が出る伸び', cat: GR, min: 0.08, max: 0.6, unit: 'm' },
+  });
+  // 獲物の抵抗（暴れる・泳いで逃げる力と体力）。抵抗が強くても鋏は離さず、カニが引きずられる・獲物が弱るまで口へ運べない
+  const PR = { cat: GR, group: '獲物の抵抗' };
+  P.bind(PREY_TUNE, 'prey', {
+    resist: { label: '獲物の抵抗（暴れる力）', ...PR, min: 0, max: 3, unit: '倍', desc: '挟まれた小魚・エビが暴れる力と、尾を挟まれた魚が泳いで逃げる力の倍率' },
+    tire: { label: '暴れて弱る速さ', ...PR, min: 0, max: 0.4, step: 0.005, unit: '/秒' },
+    recover: { label: '放した後に体力が戻る速さ', ...PR, min: 0, max: 0.2, step: 0.005, unit: '/秒' },
+    weak: { label: '口へ運べる弱り方', ...PR, min: 0, max: 1, step: 0.01, desc: '重い獲物は体力がこれ未満になるまで口元へ運べない（1 = いつでも運べる）' },
+    bring: { label: '弱らせずに運べる重さ', ...PR, min: 0, max: 3, step: 0.05, unit: 'カニの重さの倍' },
+    squash: { label: '魚の体への指の食い込み', ...PR, min: 1, max: 3, step: 0.05, unit: '倍', desc: '挟める太さ = 開ききった指の間 × これ（大きな魚は尾びれ・尾柄など細い所だけ挟める）' },
   });
   P.bind(RIG_TUNE, 'rig', { softSink: { label: '柔らかい物への指の食い込み', cat: GR, min: 0, max: 0.6, desc: '触れた開きに対する割合（ゴカイ・エビ・水草）' } });
   // ---------------- 集中モードの体 ----------------
@@ -577,6 +596,17 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     flowLose: { label: 'レッドビー：踏ん張っても流される速さ', ...RB, min: 0.5, max: 12, step: 0.1, unit: '体長/秒', desc: 'これを超えると流され方が増える（未評価）' },
     smell: { label: 'レッドビー：匂いが届く距離', ...RB, min: 0, max: 20, step: 0.5, unit: '体長' },
     space: { label: 'レッドビー：仲間と保つ間', ...RB, min: 0.3, max: 2, step: 0.05, unit: '体長' },
+  });
+  // ドジョウの腸呼吸・タカハヤの採餌（2026-12-14）
+  P.bind(LOACH_AIR, 'loachAir', {
+    airTime: { label: 'ドジョウ：空気を吸いに上がる間隔', cat: LF, min: 5, max: 600, step: 5, unit: '秒', desc: '個体ごとに 0.6〜1.4 倍に揺らぐ' },
+    lowAir: { label: 'ドジョウ：エアレーション停止中の間隔', cat: LF, min: 0.1, max: 1, step: 0.05, unit: '倍', desc: '酸素の少ない水では頻繁に上がる' },
+    gulp: { label: 'ドジョウ：水面にいる時間', cat: LF, min: 0.1, max: 2, step: 0.05, unit: '秒' },
+    rise: { label: 'ドジョウ：浮上・潜る速さ', cat: LF, min: 0.2, max: 3, step: 0.05, unit: 'm/秒' },
+  });
+  P.bind(SWIM_STYLE.takahaya, 'takahayaFood', {
+    hunts: { label: 'タカハヤ：餌に気づく距離', cat: LF, min: 0, max: 20, step: 0.5, unit: '体長', desc: '沈んだ餌粒・カゲロウの幼虫・プラナリアを探して食べる（0 = つつく動きだけ）' },
+    gape: { label: 'タカハヤ：口に入る獲物の大きさ', cat: LF, min: 0.02, max: 0.3, step: 0.01, unit: '体長', desc: '獲物の半径の上限（全長に対する割合）' },
   });
   P.bind(BUDDY_TUNE, 'buddy', {
     peekR: { label: 'スナモグリ：顔を出す距離', cat: LF, min: 1, max: 10, unit: 'm' },

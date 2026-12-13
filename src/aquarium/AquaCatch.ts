@@ -9,17 +9,20 @@
 //   そのまま挟んで運べ、その先（長い葉の先）は離れたかけらとして漂う（消さない）。離すと水中を漂ってゆっくり沈む。
 //   長い葉は柔らかく大きくしなり、有茎草は中くらい、シダ・葉の広い草は硬く・根が強い（抜くには強く引く）。
 // - エビ・小魚（LifeGrab）：近づくと逃げる（AquaLife の従来の動き）。ハサミが届けば挟める。挟まれた生き物は体を動かして抵抗し
-//   （エビ = 尾で跳ねる強い一打ち、小魚 = 尾を振る小刻みな力）、その力がハサミを越えるとハサミから逃れる。離すと従来の動きへ戻る
-//   （逃げる）。地形・ガラスにはめり込ませない。
+//   （エビ = 尾で跳ねる強い一打ち、小魚 = 尾を振る小刻みな力・尾を挟まれた魚は泳いで逃げようとする）。2026-12-14 から、挟んだら
+//   ハサミを開くまで離さない。挟めるかは獲物全体の大きさではなく、挟む部位の太さ（体の軸の上の幅）と指の開き：大きな魚でも尾柄・
+//   尾びれなら挟める。力の差は重さの比で引きずり合う（大きな魚にはカニが引かれる）。暴れると弱り、弱るまで大きな魚は口へ運べない。
+//   弱く挟むと、挟んだ所が体の上を滑り、尾びれの先・吻端から抜けることがある。離すと従来の動きへ戻る（逃げる）。
+//   地形・ガラスにはめり込ませない。
 // 名前や「挟める」は常には出さない（触れて・挟んでみると、動き・抵抗・音で分かる）。
 
 import * as THREE from 'three';
-import { GRIP_FORCE, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
+import { CLAW_TUNE, clawSpring, GRIP_FORCE, HOLD_CTX, holdLimit, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
 import { newSwimBody } from './AquaSwim';
 import { redBeeStartle } from './AquaRedBee';
 import { FISH_KINDS } from './AquaPopulation';
-import { CREATURE_SCALE, CREATURE_SIZE, preyPhysicsSize, WORLD_PER_MM } from './AquaCreatureSize';
+import { CREATURE_SCALE, CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
@@ -192,7 +195,7 @@ export class PlantGrab implements GrabCreature {
     if (P && P.holding && P.i === i && S.cut) {
       const pa = P.lastA, sep = Math.hypot(a1[0] - pa[0], a1[1] - pa[1], a1[2] - pa[2]);
       if (this.sep0 < 0) this.sep0 = sep;
-      if (sep - this.sep0 > TEAR_D) {
+      if (sep - this.sep0 > TEAR_D * CLAW_TUNE.tear) {
         const lo = Math.min(this.fg, P.fg), hi = Math.max(this.fg, P.fg);
         const ry = T.root[i * 3 + 1], cutY = ry + ((lo + hi) / 2) * T.height[i];
         if (cutY - ry >= S.cutAbove * 0.5 && cutY < ry + this.field.cutH[i] - 0.03) {
@@ -668,113 +671,226 @@ export class AlgaeBeds {
 
 type Critter = { kind: 'fish'; c: Fish } | { kind: 'shrimp'; c: Shrimp };
 
-/** 生き物ごとの、体の半径・重さ・握られる力（これを越えて暴れるとハサミから逃れる）・暴れる強さ */
+/**
+ * 生き物ごとの、体の半径・重さ・暴れる強さ（2026-12-14：握られる力 grip は使わない。挟んだら開くまで離さない。力の差は
+ * 腕の伸びの上限と、重さの比で引きずり合う：AquaGrab.holdLimit）。swim = 尾を握られた魚が泳いで逃げようとする力（大きさの 2 乗）
+ */
 const CRITTER = {
-  shrimp: { name: 'エビ', r: 0.07, mass: 0.06, grip: GRIP_FORCE * 0.52, kick: 8.5, kickT: 0.07, every: [0.45, 1.0] as const },
-  fish: { name: '小魚', r: 0.08, mass: 0.08, grip: GRIP_FORCE * 0.5, kick: 4.2, kickT: 0.28, every: [0.25, 0.6] as const },
+  shrimp: { name: 'エビ', r: 0.07, mass: 0.06, kick: 8.5, kickT: 0.07, every: [0.45, 1.0] as const, swim: 0 },
+  fish: { name: '小魚', r: 0.08, mass: 0.08, kick: 4.2, kickT: 0.28, every: [0.25, 0.6] as const, swim: 1.4 },
 };
 /**
- * 挟める獲物の大きさの上限：獲物の全長がカニの甲幅の何倍までか（2026-12-14）。メダカ 40 mm／甲幅 25 mm＝1.6 は挟め、
- * タカハヤ 90 mm（3.6 倍）は初期のカニでは挟めない。カニが育つ（脱皮で甲幅が増える）と届くようになる。作画・遊びの値（実測ではない）
+ * 魚の体の半分の幅（全長に対する割合）。s = 吻端 0 … 尾びれの先 1。メダカ・タカハヤとも、胴の最も太い所で全長の約 12%、
+ * 尾柄（尾の付け根の細い所）で約 3.6%、尾びれは薄い膜（2026-12-14。体長あたりの幅は図鑑の側面・背面の図から。種ごとの実測ではない）
  */
-export const PREY_MAX_RATIO = 2.5;
+const FISH_HALF_W: readonly (readonly [number, number])[] = [[0, 0.022], [0.08, 0.055], [0.25, 0.062], [0.5, 0.054], [0.68, 0.03], [0.78, 0.018], [0.86, 0.008], [1, 0.004]];
+export function fishHalfWidth(s: number): number {
+  const P = FISH_HALF_W;
+  if (s <= 0) return P[0][1];
+  for (let i = 1; i < P.length; i++) if (s <= P[i][0]) {
+    const [s0, w0] = P[i - 1], [s1, w1] = P[i];
+    return w0 + (w1 - w0) * (s - s0) / (s1 - s0);
+  }
+  return P[P.length - 1][1];
+}
+/** 挟んだ所が滑って止まる体の端（吻端の口先・尾びれの縁。全長に対する位置） */
+const FISH_EDGE = [0.02, 0.97] as const;
+/** 体の上で挟んだ所を探す刻み（吻端〜尾びれの先を何等分するか） */
+const FISH_SAMPLES = 28;
+/**
+ * 獲物の体力（暴れる強さ。挟まれて暴れ続けると減り、放すとゆっくり戻る）：減る速さ（/秒）・戻る速さ（/秒）。
+ * 口元へ運べるのは、カニに対して軽い獲物か、弱った（PREY_TUNE.weak 未満の）獲物だけ（暴れる大きな魚を口へ運べない）
+ */
+/**
+ * 獲物の抵抗の調整値（開発用設定ボード「つかむ力」）：resist = 暴れる・泳いで逃げる力の倍率・tire = 体力の減る速さ（/秒）・
+ * recover = 放した後に戻る速さ（/秒）・weak = 口元へ運べる弱り方（体力がこれ未満）・bring = 弱らせずに運べる重さ（カニの重さに対する割合）・
+ * squash = 魚の体に指が食い込む割合（挟める太さ = 開ききった指の間 × これ）
+ */
+export const PREY_TUNE = { resist: 1, tire: 0.06, recover: 0.02, weak: 0.25, bring: 0.5, squash: 1.35 };
+/** 2 本目の鋏が、1 本目と同じ魚を挟むときに空ける間（全長に対する割合） */
+const SECOND_GAP = 0.15;
 
 export class LifeGrab implements GrabCreature {
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
-  get rb(): number { const c = this.held ?? this.cand; return 0.07 * (c ? this.sizeOf(c) : CREATURE_SIZE.shrimp); }
-  grip = CRITTER.shrimp.grip;
+  get rb(): number { const c = this.held ?? this.cand?.c; return 0.07 * (c ? this.sizeOf(c) : CREATURE_SIZE.shrimp); }
+  /** （互換のため残す。2026-12-14 から把持の頭打ちは腕の力 HOLD_CTX.arm） */
+  grip = GRIP_FORCE;
   readonly bonus = 0;
   /** 獲物（狙いで優先・少し遠くから挟める）・柔らかさ・接触の音（柔らかく湿った音） */
   readonly prey = true;
   readonly soft = 0.6;
   readonly touchSound = 'soft' as const;
-  private cand: Critter | null = null;
+  private cand: { c: Critter; s: number } | null = null;
   held: Critter | null = null;
-  /** 挟まれた生き物の速さ・暴れの残り時間と次の暴れまで・暴れる向き */
+  /** 挟んでいる所（魚：吻端 0 … 尾びれの先 1。エビは体の中心 0.5） */
+  s = 0.5;
+  /** 挟まれた生き物の速さ（つかみ点）・暴れの残り時間と次の暴れまで・暴れる向き */
   private readonly v: V3 = [0, 0, 0];
   private kickT = 0;
   private nextT = 0.3;
   private readonly kd: V3 = [0, 0, 0];
   private t = 0;
-  readonly stats = { grabs: 0, escapes: 0, releases: 0, kicks: 0 };
+  readonly stats = { grabs: 0, escapes: 0, releases: 0, kicks: 0, slid: 0, maxDrag: 0, tailGrabs: 0 };
   /**
    * 口元へ運ばれている（AquaEat。main が毎フレーム書く）：暴れない（1 口目の前にやめれば、離すと生きたまま逃げる）
    */
   subdued = false;
+  /** もう 1 本の鋏（main が組にする）。同じ魚を両方の鋏で挟める：後から挟んだ方（secondary）は力を 1 本目へ渡す */
+  partner: LifeGrab | null = null;
+  secondary = false;
+  /** 2 本目から渡された力（次の stepHeld で体に掛ける）・寄せる量 */
+  private readonly extF: V3 = [0, 0, 0];
+  private readonly extShift: V3 = [0, 0, 0];
+  /** 獲物ごとの体力と、放した時刻（ゆっくり戻る） */
+  private static readonly stamina = new WeakMap<object, { v: number; at: number }>();
+  private static clock = 0;
 
-  /** crabMm：カニの今の甲幅（mm。成長・脱皮で変わる）。挟める獲物の大きさの上限 PREY_MAX_RATIO に使う */
+  /** crabMm：カニの今の甲幅（mm）。口元へ運べる獲物の重さの基準 */
   constructor(private readonly life: AquaLife, private readonly world: AquariumWorld, private readonly crabMm: () => number = () => CREATURE_SCALE.sawagani.mm) {}
 
   /** 獲物の大きさ（倍率）：小魚は種と個体差（AquaLife.fishSize）、エビは種の倍率 */
   private sizeOf(c: Critter): number { return c.kind === 'fish' ? this.life.fishSize(c.c) : CREATURE_SIZE.shrimp; }
   /** 表示の名前：小魚は種の名前（メダカ・タカハヤ） */
   private nameOf(c: Critter): string { return c.kind === 'fish' ? FISH_KINDS[this.life.fishKind(c.c)].name : CRITTER[c.kind].name; }
-  /** 獲物の全長（mm） */
-  private lengthMm(c: Critter): number {
-    return (c.kind === 'fish' ? this.life.fishLength(c.c) : CREATURE_SCALE.shrimp.model * CREATURE_SIZE.shrimp) / WORLD_PER_MM;
+  /** 物理の大きさ（重さ・暴れる力）。基準はメダカの調整値 */
+  private physOf(c: Critter): number { return preyPhysicsSize(c.kind) * this.sizeOf(c) / CREATURE_SIZE[c.kind]; }
+  /** 重さ（把持のつなぎで、カニと分け合う） */
+  get mass(): number | undefined {
+    const c = this.held;
+    return c ? CRITTER[c.kind].mass * this.physOf(c) ** 3 * (c.c.eat ? Math.max(0.05, c.c.eat.left) : 1) : undefined;
   }
+  /** 食べかけの縮み */
+  private eatScale(c: Critter): number { return c.c.eat ? Math.cbrt(Math.max(0.05, c.c.eat.left)) : 1; }
+  /** 魚の全長（世界） */
+  private lengthOf(c: Critter): number { return this.life.fishLength(c.c as Fish) * this.eatScale(c); }
+  /** 体の前の向き（世界） */
+  private fwd(b: { heading: number; pitch?: number }): V3 {
+    const cp = Math.cos(b.pitch ?? 0);
+    return [Math.sin(b.heading) * cp, Math.sin(b.pitch ?? 0), Math.cos(b.heading) * cp];
+  }
+  /** 魚の体の上の点（s：吻端 0 … 尾びれの先 1。体の中心は全長の中ほど） */
+  private bodyPoint(c: Critter, s: number, out: V3 = [0, 0, 0]): V3 {
+    const b = c.c, f = this.fwd(b), k = this.lengthOf(c) * (0.5 - s);
+    out[0] = b.x + f[0] * k; out[1] = b.y + f[1] * k; out[2] = b.z + f[2] * k;
+    return out;
+  }
+  /** 体力（0..1） */
+  private staminaOf(c: Critter): number {
+    const st = LifeGrab.stamina.get(c.c);
+    return st ? Math.min(1, st.v + (LifeGrab.clock - st.at) * PREY_TUNE.recover) : 1;
+  }
+  /** 暴れていて口元へ運べない（大きく、まだ弱っていない） */
+  get tooLively(): boolean {
+    const c = this.held, m = this.mass;
+    if (!c || c.c.eat || m === undefined) return false;
+    const crabM = (this.crabMm() / CREATURE_SCALE.sawagani.mm) ** 3;
+    return m > PREY_TUNE.bring * crabM && this.staminaOf(c) >= PREY_TUNE.weak;
+  }
+  /** 体力（表示・検証用） */
+  get vigor(): number { return this.held ? this.staminaOf(this.held) : 1; }
 
   grabbable(): boolean {
     return true;
   }
 
-  nearest(from: readonly number[]): { p: V3; d: number } | null {
-    let best: { p: V3; d: number; c: Critter } | null = null;
-    const L = this.life;
+  nearest(from: readonly number[], gap?: number): { p: V3; d: number; } | null {
+    let best: { p: V3; d: number; c: Critter; s: number } | null = null;
+    const L = this.life, P = this.partner;
+    const allow = (gap ?? HOLD_CTX.gap) * PREY_TUNE.squash;
+    const pt: V3 = [0, 0, 0];
     const test = (c: Critter) => {
-      const b = c.c, r = CRITTER[c.kind].r * this.sizeOf(c) * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1);
-      if (L.caught.has(b) || b.eat?.gone) return;
-      // 体より大きすぎる獲物は挟まない（食べかけ・動かない物は小さくなっているので、残りの大きさで見る）
-      if (this.lengthMm(c) * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1) > PREY_MAX_RATIO * this.crabMm()) return;
-      const y = c.kind === 'shrimp' ? b.y + 0.04 * CREATURE_SIZE.shrimp : b.y;
-      const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
-      if (d > 0.35 || (best && d >= best.d)) return;
-      best = { p: [b.x, y, b.z], d: Math.max(0, d), c };
+      const b = c.c;
+      // もう 1 本の鋏が 1 本目として挟んでいる魚は、別の所を挟める（両方の鋏で持つ）。それ以外の捕まっている個体は挟まない
+      const shared = !!P && !P.secondary && P.held?.c === b && c.kind === 'fish';
+      if ((L.caught.has(b) && !shared) || b.eat?.gone) return;
+      if (c.kind === 'shrimp') {
+        const r = CRITTER.shrimp.r * this.sizeOf(c) * this.eatScale(c);
+        const y = b.y + 0.04 * CREATURE_SIZE.shrimp;
+        const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
+        if (d > 0.35 || (best && d >= best.d)) return;
+        best = { p: [b.x, y, b.z], d: Math.max(0, d), c, s: 0.5 };
+        return;
+      }
+      // 小魚：体の軸（吻端〜尾びれの先）の上で、鋏の指が開いて挟める太さの所のうち、いちばん近い所
+      const Lw = this.lengthOf(c);
+      if (Math.hypot(b.x - from[0], b.y - from[1], b.z - from[2]) > Lw * 0.5 + 0.4) return;
+      for (let i = 0; i <= FISH_SAMPLES; i++) {
+        const s = i / FISH_SAMPLES, hw = fishHalfWidth(s) * Lw;
+        if (2 * hw > allow) continue;
+        if (shared && Math.abs(s - P!.s) < SECOND_GAP) continue;
+        this.bodyPoint(c, s, pt);
+        const d = Math.hypot(pt[0] - from[0], pt[1] - from[1], pt[2] - from[2]) - hw;
+        if (d > 0.35 || (best && d >= best.d)) continue;
+        best = { p: [pt[0], pt[1], pt[2]], d: Math.max(0, d), c, s };
+      }
     };
     for (const f of L.fish) if (L.fishActive(f)) test({ kind: 'fish', c: f });
     for (const s of L.shrimp) if (L.shrimpOn || s.debug) test({ kind: 'shrimp', c: s });
     if (!best) return null;
-    const B = best as { p: V3; d: number; c: Critter };
-    this.cand = B.c;
+    const B = best as { p: V3; d: number; c: Critter; s: number };
+    this.cand = { c: B.c, s: B.s };
     if (!this.held) this.name = this.nameOf(B.c);
     return { p: B.p, d: B.d };
   }
 
   gripPoint(): readonly number[] {
-    const c = this.held ?? this.cand;
+    const c = this.held ?? this.cand?.c;
+    const s = this.held ? this.s : this.cand?.s ?? 0.5;
     if (c) {
-      this.p[0] = c.c.x;
-      this.p[1] = c.kind === 'shrimp' ? c.c.y + 0.04 * CREATURE_SIZE.shrimp : c.c.y;
-      this.p[2] = c.c.z;
+      if (c.kind === 'fish') this.bodyPoint(c, s, this.p);
+      else {
+        this.p[0] = c.c.x;
+        this.p[1] = c.c.y + 0.04 * CREATURE_SIZE.shrimp;
+        this.p[2] = c.c.z;
+      }
     }
     return this.p;
   }
 
   aim(_at: readonly number[]) {
-    // 狙った時点の生き物（閉じる間に逃げても、届けば挟む）
+    // 狙った時点の生き物と部位（閉じる間に逃げても、届けば挟む）
   }
 
   onGrab() {
-    const c = this.cand;
-    if (!c) return;
+    const cand = this.cand;
+    if (!cand) return;
+    const c = cand.c;
     this.held = c;
+    this.s = cand.s;
+    const P = this.partner;
+    this.secondary = !!P && !P.secondary && P.held?.c === c.c;
     this.life.caught.add(c.c);
-    const C = CRITTER[c.kind];
-    // 食べかけ（動かない）はしっかり持てる
-    this.grip = c.c.eat ? GRIP_FORCE * 1.5 : C.grip;
     this.name = this.nameOf(c);
     this.v[0] = this.v[1] = this.v[2] = 0;
+    this.extF.fill(0);
+    this.extShift.fill(0);
     this.kickT = 0;
     this.nextT = 0.15;
     this.stats.grabs++;
+    if (c.kind === 'fish' && this.s > 0.62) this.stats.tailGrabs++;
+    if (!this.secondary) LifeGrab.stamina.set(c.c, { v: this.staminaOf(c), at: LifeGrab.clock });
   }
 
   onRelease(kind: 'release' | 'slip' | 'pop') {
     const c = this.held;
     this.held = null;
     if (!c) return;
+    const P = this.partner;
+    if (this.secondary) {
+      // 2 本目を離した：魚は 1 本目が持ったまま
+      this.secondary = false;
+      return;
+    }
+    // 1 本目を離した：もう 1 本が同じ魚を挟んでいれば、そちらが 1 本目になる（魚は逃げない）
+    if (P && P.secondary && P.held?.c === c.c) {
+      P.secondary = false;
+      P.v[0] = this.v[0]; P.v[1] = this.v[1]; P.v[2] = this.v[2];
+      return;
+    }
     this.life.caught.delete(c.c);
+    const st = LifeGrab.stamina.get(c.c);
+    if (st) LifeGrab.stamina.set(c.c, { v: this.staminaOf(c), at: LifeGrab.clock });
     if (kind === 'slip') this.stats.escapes++;
     else this.stats.releases++;
     const b = c.c;
@@ -810,25 +926,53 @@ export class LifeGrab implements GrabCreature {
     }
   }
 
+  /** 2 本目の鋏：つかみ点（1 本目が動かす魚の体の上）と鋏の構えをばねでつなぎ、その力を 1 本目へ渡す */
+  private stepSecondary(dt: number, a0: readonly number[], a1: readonly number[]) {
+    const c = this.held!, P = this.partner;
+    const g = this.gripPoint();
+    const ex = a1[0] - g[0], ey = a1[1] - g[1], ez = a1[2] - g[2];
+    const k = dt > 0 ? 1 / dt : 0;
+    const out: V3 = [0, 0, 0];
+    const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k, (a1[2] - a0[2]) * k, this.mass ?? 0.1, HOLD_CTX.arm, out);
+    let drag: V3 = [0, 0, 0];
+    if (P && P.held?.c === c.c) {
+      for (let j = 0; j < 3; j++) P.extF[j] += out[j];
+      // 腕の伸びの上限：越えた分は重さの比で、魚を 2 本目の鋏へ寄せる（次の 1 本目の更新）とカニを寄せる
+      const gp = { x: g[0], y: g[1], z: g[2] };
+      drag = holdLimit(a1, gp, null, this.mass ?? 0.1);
+      for (let j = 0; j < 3; j++) P.extShift[j] += [gp.x, gp.y, gp.z][j] - g[j];
+    }
+    return { force: out, over: raw / HOLD_CTX.arm, tugOver: 0, stretch: Math.min(CLAW_TUNE.holdMax, Math.hypot(ex, ey, ez)), done: !P || P.held?.c !== c.c, drag };
+  }
+
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
+    LifeGrab.clock += this.secondary ? 0 : dt;
+    if (this.secondary) return this.stepSecondary(dt, a0, a1);
     const c = this.held!, C = CRITTER[c.kind], b = c.c;
     // 小魚は種と個体差の大きさ（重さ・暴れる強さ・半径が大きさに合う。基準はメダカの調整値）
-    const size = this.sizeOf(c), physicsSize = preyPhysicsSize(c.kind) * size / CREATURE_SIZE[c.kind];
+    const size = this.sizeOf(c), physicsSize = this.physOf(c);
     this.t += dt;
+    // 体力：暴れるほど減り、弱ると暴れる力・泳ぐ力が落ちる
+    const st = LifeGrab.stamina.get(b) ?? { v: 1, at: LifeGrab.clock };
+    const dead = !!b.eat || this.subdued;
+    if (!dead) st.v = Math.max(0, st.v - dt * PREY_TUNE.tire * (this.kickT > 0 ? 2 : 1));
+    st.at = LifeGrab.clock;
+    LifeGrab.stamina.set(b, st);
+    const vigor = dead ? 0 : 0.25 + 0.75 * st.v;
     // 暴れる：エビは間をおいて尾で強く跳ね（後ろ・上へ）、小魚は尾を左右に振り続けて、ときどき強く身をよじる
     // （食べられ始めた個体・口元へ運ばれている間は動かない）
-    const dead = !!b.eat || this.subdued;
     this.nextT -= dt;
     if (dead) {
       this.nextT = 1;
       this.kickT = 0;
     }
+    const g = this.gripPoint();
     if (this.nextT <= 0) {
-      this.nextT = C.every[0] + Math.random() * (C.every[1] - C.every[0]);
+      this.nextT = (C.every[0] + Math.random() * (C.every[1] - C.every[0])) / Math.max(0.4, vigor);
       this.kickT = C.kickT;
       const a = Math.random() * Math.PI * 2;
       // 向き：鋏から離れる向き + 横へ（体を振る）
-      const ax = b.x - a1[0], az = b.z - a1[2], al = Math.hypot(ax, az) || 1;
+      const ax = g[0] - a1[0], az = g[2] - a1[2], al = Math.hypot(ax, az) || 1;
       this.kd[0] = (ax / al) * 0.6 + Math.cos(a) * 0.8;
       this.kd[1] = c.kind === 'shrimp' ? 0.6 : (Math.random() - 0.5) * 0.4;
       this.kd[2] = (az / al) * 0.6 + Math.sin(a) * 0.8;
@@ -839,28 +983,72 @@ export class LifeGrab implements GrabCreature {
     let kick = 0;
     if (this.kickT > 0) {
       this.kickT -= dt;
-      kick = C.kick * physicsSize ** 2;
+      kick = C.kick * physicsSize ** 2 * vigor * PREY_TUNE.resist;
     }
-    const wig = (dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6) * physicsSize ** 2;
+    const wig = (dead ? 0 : c.kind === 'fish' ? Math.sin(this.t * 55) * 1.6 : Math.sin(this.t * 30) * 0.6) * physicsSize ** 2 * vigor;
+    const fw = this.fwd(b);
+    // 尾・尾柄を挟まれた魚は頭の向きへ泳いで逃げようとし、頭の側を挟まれた魚は体をよじって後ろへ下がろうとする
+    const swim = dead ? 0 : C.swim * physicsSize ** 2 * vigor * PREY_TUNE.resist * (0.75 + 0.25 * Math.sin(this.t * 7)) * (this.s >= 0.5 ? 1 : -0.35);
+    const resistance: V3 = [
+      this.kd[0] * kick + this.kd[2] * wig + fw[0] * swim + this.extF[0],
+      this.kd[1] * kick + fw[1] * swim + this.extF[1],
+      this.kd[2] * kick - this.kd[0] * wig + fw[2] * swim + this.extF[2],
+    ];
+    this.extF.fill(0);
+    // つかみ点を体として進める（魚の体の向き・位置は、つかみ点から決め直す）。エビは体の中心を挟む
+    const fish = c.kind === 'fish';
+    const L = fish ? this.lengthOf(c) : 0;
+    const hw = fish ? fishHalfWidth(this.s) * L : 0;
     const lift = c.kind === 'shrimp' ? 0.04 * size : 0;
-    const resistance: V3 = [this.kd[0] * kick + this.kd[2] * wig, this.kd[1] * kick, this.kd[2] * kick - this.kd[0] * wig];
-    const r = stepPreySpring(dt, a0, a1, b, this.v, [0, lift, 0], resistance, this.world, {
-      mass: C.mass * physicsSize ** 3, grip: this.grip, radius: C.r * size, lift,
+    const body = fish ? { x: g[0] + this.extShift[0], y: g[1] + this.extShift[1], z: g[2] + this.extShift[2] } : b;
+    if (!fish) { b.x += this.extShift[0]; b.y += this.extShift[1]; b.z += this.extShift[2]; }
+    this.extShift.fill(0);
+    const r = stepPreySpring(dt, a0, a1, body, this.v, [0, lift, 0], resistance, this.world, {
+      mass: C.mass * physicsSize ** 3, grip: HOLD_CTX.arm, radius: fish ? Math.max(0.02, hw + 0.01) : C.r * size, lift,
     });
-    // 体の向き：暴れる向きへ少しずつ（小魚は頭を振る）
-    if (dead) {
-      // 動かない
-    } else if (c.kind === 'fish') {
+    this.stats.maxDrag = Math.max(this.stats.maxDrag, Math.hypot(...r.drag));
+    const slip = false;
+    if (fish) {
       const f = b as Fish;
-      f.heading += Math.sin(this.t * 22) * 0.25;
-      f.phase += dt * 30;
+      // 体の向き：挟まれた所から、鋏と反対の側へ体が伸びる（尾を挟まれたら頭が外へ、頭を挟まれたら尾が外へ）。ゆっくり回る
+      const ax = body.x - a1[0], az = body.z - a1[2];
+      const away = Math.hypot(ax, az) > 1e-4 ? Math.atan2(ax, az) : f.heading;
+      const want = (this.s >= 0.5 ? away : away + Math.PI) + (dead ? 0 : Math.sin(this.t * 22) * 0.25 * vigor);
+      const dh = Math.atan2(Math.sin(want - f.heading), Math.cos(want - f.heading));
+      const turn = Math.min(1, dt * 5 / Math.sqrt(Math.max(1, physicsSize)));
+      const h0 = f.heading, p0 = f.pitch;
+      const place = (h: number, pt: number) => {
+        f.heading = h; f.pitch = pt;
+        const fv = this.fwd(f), k = L * (0.5 - this.s);
+        f.x = body.x - fv[0] * k; f.y = body.y - fv[1] * k; f.z = body.z - fv[2] * k;
+        return this.world.contactSolid(f.x, f.y, f.z) >= 0.4 * fishHalfWidth(0.3) * L;
+      };
+      if (!place(h0 + dh * turn, p0 + (0 - p0) * Math.min(1, dt * 3))) place(h0, p0);
+      f.phase += dt * 30 * Math.max(0.3, vigor);
       f.fear = 1;
+      // 挟んだ所が体の上を滑る：体の軸に沿って引く力が、挟む力の摩擦（HOLD_CTX.friction）を越えた分だけ。
+      // 尾びれの縁・吻端で止まる（閉じた指が膜・口先を挟んだまま。抜けはしない：把持を保つ原則）。それ以上の引きはカニを引きずる
+      const clamped = Math.hypot(...r.drag) > 1e-5;
+      const pull = clamped ? resistance[0] * fw[0] + resistance[1] * fw[1] + resistance[2] * fw[2] : -(r.force[0] * fw[0] + r.force[1] * fw[1] + r.force[2] * fw[2]);
+      const fr = HOLD_CTX.friction;
+      if (!dead && Math.abs(pull) > fr) {
+        let ds = ((Math.abs(pull) - fr) / fr) * 0.35 * dt * Math.sign(pull);
+        const ns = this.s + ds;
+        // 太すぎる所へは滑らない（指がそれ以上開かない）。体の端（尾びれの縁・吻端）で止まる
+        const edge = Math.min(FISH_EDGE[1], Math.max(FISH_EDGE[0], ns));
+        if (edge !== this.s && 2 * fishHalfWidth(edge) * L <= HOLD_CTX.gap * PREY_TUNE.squash) {
+          ds = edge - this.s;
+          this.s = edge;
+          this.s = ns;
+          this.stats.slid += Math.abs(ds);
+        }
+      }
     } else {
       const s = b as Shrimp;
       s.phase += dt * 24;
       s.heading += kick > 0 ? 0.3 : 0;
     }
-    // 暴れて握る力を越えた分：over（GrabSystem が滑らせる）
-    return { ...r, tugOver: kick > 0 ? r.over : 0, done: false };
+    // 暴れて握る力を越えた分：over（鋏の震え）
+    return { ...r, tugOver: kick > 0 ? r.over : 0, done: slip, slip };
   }
 }

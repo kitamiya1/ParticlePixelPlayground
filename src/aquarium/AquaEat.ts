@@ -95,7 +95,7 @@ export interface Food {
 }
 
 /** 食べない理由：仲間・食べられない物・根の付いた物・まだ隙間（巣穴）に踏ん張っている・つまむ物が無い（藻の無い岩） */
-export type EatRefuse = 'companion' | 'inedible' | 'rooted' | 'anchored' | 'nothing';
+export type EatRefuse = 'companion' | 'inedible' | 'rooted' | 'anchored' | 'lively' | 'nothing';
 
 export type EatTarget =
   | { kind: 'food'; food: Food }

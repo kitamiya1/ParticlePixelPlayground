@@ -76,7 +76,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     habitat: { water: 'fresh', slot: 'fish', zone: '渓流の淵・岩陰の底層' }, status: 'introduced', lab: 'takahaya', game: 'aquarium.html?nosave',
     body: '底層を緩い群れで泳ぎ、強い流れにも頭を向けて留まる（走流性 1・逆らえる流れ 8 体長/秒）',
     todo: '実機で泳ぎと渓流の流れへの反応・大きさを評価。カニの幼体や小さな生き物を食べる側の行動は未（今は食べられる側だけ）',
-    place: { tank: '主水槽（淡水・渓流）。2026-12-14 導入：滝壺の下流の深みに 3 匹（AquaPopulation の fishGroups・保存の番号 24〜26）', size: '全長 90 mm（CREATURE_SCALE.takahaya）× 個体差 0.88〜1.12。描画・当たり・泳ぐ速さ・把持・食べる大きさに同じ倍率', system: 'AquaLife の小魚の枠に同居する別種の群れ＋SWIM_STYLE.takahaya（底層・緩い群れ・走流性 1）。模型は配布キットの手順の takahaya', need: 'カニの甲幅の 2.5 倍を超える獲物は挟めない（AquaCatch.PREY_MAX_RATIO）ので、初期のカニには挟めない。育つと挟める' },
+    place: { tank: '主水槽（淡水・渓流）。2026-12-14 導入：滝壺の下流の深みに 3 匹（AquaPopulation の fishGroups・保存の番号 24〜26）', size: '全長 90 mm（CREATURE_SCALE.takahaya）× 個体差 0.88〜1.12。描画・当たり・泳ぐ速さ・把持・食べる大きさに同じ倍率', system: 'AquaLife の小魚の枠に同居する別種の群れ＋SWIM_STYLE.takahaya（底層・緩い群れ・走流性 1）。模型は配布キットの手順の takahaya', need: '2026-12-14：挟めるかは部位の太さで決まる（AquaCatch の FISH_HALF_W）。初期のカニでも尾柄・尾びれは挟めるが、胴は挟めない。尾を挟むと泳いで引きずる・弱るまで口へ運べない。採餌（沈んだ餌粒・カゲロウの幼虫・プラナリア）は SWIM_STYLE.takahaya.hunts。カニの幼体の捕食・成長は未実装' },
   },
   {
     id: 'dojou', ja: 'ドジョウ', sci: 'Misgurnus anguillicaudatus', mm: CREATURE_SCALE.loach.mm, measure: '全長（本編の底魚 loach と同じ若魚。成魚は 10〜14 cm）',
@@ -138,15 +138,15 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     id: 'newt', ja: 'アカハライモリ', sci: 'Cynops pyrrhogaster', mm: CREATURE_SCALE.newt.mm, measure: '全長',
     source: { kind: 'rigged', label: 'ffish 可動モデル（雌。骨 97・動き 1）', url: 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab', license: 'CC0 1.0', credit: 'ffish.asia / floraZia.com「CC0 Japanese Fire-bellied Newt」（https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab）。利用者が Sketchfab から取得した glb（23,030 面・テクスチャ 2048² × 2・メダカと組の動き）を変えずに同梱' },
     existing: '本編のイモリ（AquaNewt・newtModel。泳ぎ・歩き・捕食つき）', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'approved', provisional: true, lab: 'newt',
-    body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。本編は今の四肢と尾の動き・接地・捕食（PR #74）を続けて使う',
-    todo: '2026-12-14 実機レビューで可動版の造形・質感を暫定承認。採用するなら、配布の骨（四肢の逆運動学の目標 4 つ・尾の骨の鎖）へ本編の歩く・泳ぐ・捕食を渡すつなぎ方を作る（配布の動きはメダカと組の 1 本だけ。歩く・泳ぐの動きは無い）',
+    body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。2026-12-14 から本編でも可動版を描く（NewtRig：背骨・尾のくねりと四肢の歩幅・泳ぎの畳みを配布の骨へ渡す。動き・接地・捕食・当たり判定は AquaNewt（PR #74）のまま。?newt=old で従来の形）',
+    todo: '2026-12-14 実機レビューで可動版の造形・質感を暫定承認。本編の動きのつなぎは実機で未評価（色・骨の向き・挟まれた暴れ方）',
   },
   {
     id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: CREATURE_SCALE.snail.mm, specimenMm: 36, measure: '殻高（本編の枠 snail の基準個体。標本は 36 mm。どちらも資料の 20〜50 mm の範囲）',
     source: { kind: 'specimen', label: 'ffish 標本', url: 'https://sketchfab.com/3d-models/5255dea89c4a4c69bdea79aa9cbda09d', license: 'CC BY 4.0', credit: FFISH('カワニナ Freshwater Snail, Semisulcospira libertina', '5255dea89c4a4c69bdea79aa9cbda09d') },
     existing: '本編のカワニナ（AquaFresh の snail）', habitat: { water: 'fresh', slot: 'snail', zone: '淡水槽の石の上' }, status: 'approved', lab: 'kawanina',
-    body: '本編では数画素の小さな生き物なので既存の形を維持。標本は 4,000 三角形・512² で図鑑・比較用',
-    todo: '本編へ使うなら殻だけ標本へ差し替え、軟体部と殻口のつながりを補う',
+    body: '2026-12-14：近くは標本の殻（テクスチャの色を頂点の色へ）＋簡易版の柔らかい体、遠くは簡易版（KawaninaSpecimen。共通の詳細度 InstLod で殻が画面で約 17 ドットを越えると標本）。?kawanina=old で簡易版だけ',
+    todo: '空の殻（挟める物 snailShell）は簡易版の形のまま',
     place: { tank: '主水槽（淡水。カワニナの枠 snail が今ある）', size: '本編の枠は殻高 23 mm（標本は 36 mm。どちらも資料の 20〜50 mm の範囲）。枠の 23 mm に合わせて縮める', system: 'FreshLife の snail（面に沿って這う・殻に引っ込む・食べると空の殻 snailShell が残る）', need: '殻だけ標本の形へ差し替え、軟体部（今の形）と殻口をつなぐ。空の殻（挟める物）も同じ形に。主水槽では数画素なので遠景は今の形のまま' },
   },
   {
