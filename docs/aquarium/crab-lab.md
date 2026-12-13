@@ -2,11 +2,32 @@
 
 2026-12-13　基準は main `fbd9ac9`。[スマホでサワガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler) ／ [旧台帳](model-ledger.md)
 
-**直接メッシュ版と断面転写版は造形品質により不採用。** サワガニの比較基準は [可動版の原本 GLB](../../src/aquarium/crabLab/sawagani-rig.glb)。本編のモデルやセーブを置き換えない。シオマネキには今回の検証を適用していない。
+## 採用方針と操作試作（2026-12-13、main da29d36 統合）
+
+[標準とリアルを同時表示](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?skins) ／ [保存なしで操作](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?crabtrial&nosave)
+
+比較の右側にあった断面転写版を標準の土台に選び直した。赤褐色の雄サワガニ。鋏と脚を除いた甲の左右の最大幅25 mmを0.58 wuに合わせる。部位比率は写真と標本からの近似。別個体の色や性差は今回の対象外。[種別の資料・原本とライセンス](#サワガニの品質確認)は以下の従来記録に記載。
+
+### 造形と接続の手順
+
+1. [サワガニの実写](https://animals.lumisia.world/ja/sawa-gani)の8〜14秒で、濡れた暗褐色の甲、外へ張る橙色の歩脚、淡色の鋏先、左右の構えを確認。[野外写真](https://commons.wikimedia.org/wiki/File:Geothelphusa_dehaani_(male).jpg)とCC0標本も参照する。別種の[オカガニの動画](https://commons.wikimedia.org/wiki/File:Blackback_land_crab_(Gecarcinus_lateralis)_in_San_Salvador.webm)は0〜10秒と61秒付近で脚の屈伸と姿勢の参考にした。速度・寸法は転用していない。歩行の組は[カニの陸上歩行の研究](https://repository.lsu.edu/gradschool_theses/1349/)も参照。映像は配布しない。
+2. **標準**は高精細標本由来の断面を使う。[Scan](../../src/aquarium/crabLab/Scan.ts)で脚の写り込みをならし、甲の前縁を起こし、甲溝と眼窩を成形。頂点色で節の境と斑を補う。[Carapace](../../src/aquarium/crabLab/Carapace.ts)で短い眼柄・角膜、ひげと動く顎脚、胸板に沿う雄の腹節と尾節を重ねる。[Anatomy](../../src/aquarium/crabLab/Anatomy.ts)で左右4対の基節を胸板下の弧に並べて、前後の列を開く。掌の背稜、蝶番、歯と湾曲指を作り、指先の断面を接触位置に揃える。眼と節の色の境界は縮小表示向けに強調した。
+3. **リアル**は ffish.asia / floraZia.com の[CC0可動版](https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6)を同梱のまま読む。[RealSkin](../../src/aquarium/crabLab/RealSkin.ts)で183関節のバインド姿勢を参照し、節ごとに軸を合わせる。掌は手首、可動指の支点、不動指の先の3点で位置を決める。各面のウェイト合計で所属を決め、同じ操作骨に属する重みを補間。境界の頂点を分け、UVの継ぎ目を座標で照合して切り口を閉じる。一点で接する輪は別々に閉じる。元の12,774面・各面のUV・内蔵2048² JPEGを維持し、切り口958面を足す。関節の姿勢、接触端、断面の一部と法線は調整済み。停止標本の完全な複製ではない。元の183関節・250コマは比較室の「原本 GLB」で検査できる。
+4. **共通の動作**は25骨を使う。歩脚は長節とその先の2剛体。指節の曲がりは造形で表す。平地では四脚ずつ交互に支持し、列ごとに少し時差をつける。移動距離に合わせて支持脚を戻し、遊脚は緩やかに上げ下げする。胴の揺れと重心の横移動を抑え、脚の目標を胸板の逆行列で戻してから解く。壁・凹凸は既存の足場探索と接地IKを保つ。大鋏をやや高くして呼吸・歩行時の左右差をつけ、操作と把持を優先する。
+5. [Trial](../../src/aquarium/crabLab/Trial.ts)で左右別の成長と全身倍率を描画、接触点、把持距離に反映。切替時は同じ個体でメッシュと写真だけを交換する。操作試作はメモリ保存先、自動保存停止、セーブボタン非表示。試作の照明は点灯、初期カメラは正面寄り。通常版の既存個体、NPC、セーブ形式、シオマネキには適用しない。
+
+### 再検査
+
+- Vite の比較室で [checkSkins](tools/crab_skin_test.js) を実行する。甲幅、接触端、有限値、切り口、成長倍率0.55・1・1.35、左右の鋏と歩脚計10部位の欠損・再生、歩行90コマの行列一致を検査する。標準14,904面、リアル13,732面。両方を並べて背景込み通常3描画、ピクセル5描画。
+- 同じ画角で静止、横歩き、鋏の開閉、腹側、側面と上面を確認する。試作では段差と壁、把持、脱皮中の殻も見る。今回、右鋏を失った状態から脱皮させ、倍率1→1.12、右鋏の再生、保存先への書き込み0を確認した。小石を挟んだまま標準→リアル→標準と切り替え、同じ小石を保持し、鋏先から表面までの符号付き距離が各回とも約−0.007 wuであることも確認した。
+
+---
+
+以下は前回の試作・比較記録。採否と本編接続の判断は上の方針を優先する。
 
 ## サワガニの品質確認
 
-[原本を表示](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [操作試作を並べる](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani&match=control) ／ [前回の断面転写と比較](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani&match=map)
+[原本を表示](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [操作試作を並べる](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani&match=control) ／ [写真転写と比較](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani&match=map)
 
 1. 「原本 GLB」の「再生」で配布された歩行・各節・左右の開閉を見る。一時停止し、コマを送る。原本が左または上。正面・側面・背面（真上）・腹面（真下）・後方の順に切り替え、拡大して眼・顎・掌と指の境目、脚の折れと足先を観察する。
 2. 比較対象「操作試作」で「鋏を操作」を切り、同じ姿勢で輪郭、斑点、関節のしわ、腹節と脚の前後関係を見る。通常表示を先に判定し、本編 PixelPipeline でも輪郭の消失、鋏と背景の混同、減色時の明暗を確認。1・14・54・110・180・217コマ付近と連続再生を使う。開閉と一歩の間に関節が外れたり、片側だけ色・支点が飛んだりする場合は差し戻す。

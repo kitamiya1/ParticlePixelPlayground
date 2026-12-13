@@ -72,12 +72,24 @@ import { sandFlowRef } from './AquaSand';
 import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, ZONES } from './AquaScale';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
-export function triGeometry(m: TriMesh): THREE.BufferGeometry {
+type CrabSurface = TriMesh & { skin?: { uv: Float32Array; texture: THREE.Texture } };
+
+function setSurface(mat: THREE.ShaderMaterial, tri: CrabSurface) {
+  if (!!mat.defines.CRAB_PHOTO !== !!tri.skin) {
+    if (tri.skin) mat.defines.CRAB_PHOTO = 1;
+    else delete mat.defines.CRAB_PHOTO;
+    mat.needsUpdate = true;
+  }
+  if (tri.skin) mat.uniforms.uCrabPhoto = { value: tri.skin.texture };
+}
+
+export function triGeometry(m: CrabSurface): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(m.nrm, 3));
   g.setAttribute('aColor', new THREE.BufferAttribute(m.col, 3, true));
   g.setAttribute('aMisc', new THREE.BufferAttribute(m.misc, 2, true));
+  if (m.skin) g.setAttribute('uv', new THREE.BufferAttribute(m.skin.uv, 2));
   if (m.bone) g.setAttribute('aBone', new THREE.BufferAttribute(m.bone, 1));
   g.setIndex(new THREE.BufferAttribute(m.index, 1));
   return g;
@@ -145,6 +157,9 @@ function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[]
 
 /** E 側のメッシュ：aMisc = (日照, 細かな明暗の強さ)。光は画素ごと（方式 E と同じ考え方） */
 const meshVertex = /* glsl */ `
+#ifdef CRAB_PHOTO
+varying vec2 vCrabUV;
+#endif
 attribute vec3 aColor;
 attribute vec2 aMisc;
 #ifdef USE_BONES
@@ -197,6 +212,9 @@ void main() {
   vec4 wp = modelMatrix * vec4(p, 1.0);
   vWorld = wp.xyz;
   vNormal = normalize(mat3(modelMatrix) * n);
+  #ifdef CRAB_PHOTO
+    vCrabUV = uv;
+  #endif
   vColor = aColor;
   vMisc = aMisc;
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -246,6 +264,10 @@ uniform float uCap;
 #endif
 #ifdef USE_BONES
 // カメラがカニのすぐ近く（地下の近い視点・狭い所）にあるとき、体と脚をディザで透かす（x = 体・脚, y = 鋏。視界を塞がない）
+#ifdef CRAB_PHOTO
+uniform sampler2D uCrabPhoto;
+varying vec2 vCrabUV;
+#endif
 uniform vec2 uCrabFade;
 // ソフトシェル（脱皮の直後）：rgb = 寄せる色、w = 強さ（硬化につれて 0 へ）
 uniform vec4 uCrabSoft;
@@ -289,6 +311,9 @@ void main() {
 #endif
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
+  #ifdef CRAB_PHOTO
+    base = texture2D(uCrabPhoto, vCrabUV).rgb;
+  #endif
 #ifdef KIT_FISH
   vec4 kitTex = texture2D(uKitMap, vKitUv);
   if (kitFishAlpha(kitTex.a, bayer4(gl_FragCoord.xy) * 0.96 + 0.02) < 0.5) discard;
@@ -1198,6 +1223,7 @@ export class AquariumRenderer {
     ZONES.length = 0;
     this.crabTri = crab;
     this.crabMesh = new THREE.Mesh(this.acquireGeo(crab), this.meshMaterial(true));
+    setSurface(this.crabMesh.material as THREE.ShaderMaterial, crab);
     this.crabMesh.frustumCulled = false;
     this.crabMesh.matrixAutoUpdate = false;
     this.meshScene.add(this.crabMesh);
@@ -1421,6 +1447,7 @@ export class AquariumRenderer {
     if (portrait) {
       material.uniforms.uCrabFade = { value: new THREE.Vector2() };
       material.uniforms.uBones = { value: this.crabMiss ? this.masked() : this.rig.bones };
+      setSurface(material, this.crabTri);
     }
     const mesh = new THREE.Mesh(frame ?? this.crabMesh.geometry, material);
     mesh.frustumCulled = false;
@@ -1926,6 +1953,7 @@ export class AquariumRenderer {
     const oldTri = this.crabTri, old = this.crabMesh.geometry;
     this.crabTri = mesh;
     this.crabMesh.geometry = this.acquireGeo(mesh);
+    setSurface(this.crabMesh.material as THREE.ShaderMaterial, mesh);
     this.stats.tris += mesh.triCount - (old.index?.count ?? 0) / 3;
     // （抜け殻が同じ形を使っていれば、その殻が消えるまで残る）
     this.releaseGeo(oldTri);
@@ -1981,6 +2009,7 @@ export class AquariumRenderer {
     }
     if (Number.isFinite(y0)) open4.set(open, y0 + (y1 - y0) * 0.52, z0 + (z1 - z0) * 0.78, 0);
     mat.uniforms.uShed = { value: open4 };
+    setSurface(mat, T);
     const mesh = new THREE.Mesh(this.acquireGeo(T), mat);
     mesh.userData.tri = T;
     mesh.frustumCulled = false;
@@ -2642,6 +2671,7 @@ export class AquariumRenderer {
     mat.uniforms.uCrabFade = { value: new THREE.Vector2(0, 0) };
     mat.uniforms.uCrabSoft = { value: new THREE.Vector4(1, 1, 1, 0) };
     mat.uniforms.uCrabPal = { value: palVecs(null) };
+    setSurface(mat, tri);
     const mesh = new THREE.Mesh(this.acquireGeo(tri), mat);
     mesh.userData.tri = tri;
     mesh.frustumCulled = false;

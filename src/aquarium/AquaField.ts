@@ -166,7 +166,7 @@ export interface FieldStart {
  * ?nosave（自動検証）では常に標準
  */
 export const FIELD = (() => {
-  const test = readSession(FIELD_TEST_KEY) === '1' && !new URLSearchParams(globalThis.location?.search).has('nosave');
+  const test = readSession(FIELD_TEST_KEY) === '1' && !query.has('nosave') && !query.has('crabtrial');
   let start: FieldStart | null = null;
   if (test) {
     try {

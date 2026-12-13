@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // 操作の説明の欄。右上の「×」ですぐ閉じ、右上のメニューの「？」でいつでも開き直せる（PC は H キーでも切り替え）。
 // - 初めて（閉じたことが無い）：短い案内（brief）を出す（第 6 段階で PC も短い案内に。以前は PC は詳しい説明 full）
 // - 一度閉じたら、その端末のブラウザに覚えて（localStorage）、次からは自動で出さない（「？」・H で開ける）
@@ -109,7 +111,7 @@ function readDismissed(): boolean {
 
 function writeDismissed() {
   try {
-    localStorage.setItem(HELP_KEY, 'closed');
+    savePreference(HELP_KEY, 'closed');
   } catch {
     /* 覚えられない環境（プライベートブラウズ等）では、次もまた初回の案内が出るだけ */
   }

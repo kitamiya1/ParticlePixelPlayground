@@ -9,7 +9,7 @@ header a{text-decoration:none}
 .top{padding:24px 0}
 h1{font:700 clamp(24px,3vw,38px)/1.35 "Yu Mincho",serif;letter-spacing:.04em}
 h2{font-size:14px;margin:0 0 12px}
-nav{display:flex;gap:2px}
+nav{display:flex;gap:2px;flex-wrap:wrap}
 #action,#view{flex-wrap:wrap}
 #options:not([hidden]){display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #finish{background:#e2e7dd;border-radius:7px}

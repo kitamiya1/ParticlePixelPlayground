@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // 左上の表示（HUD）。ふだんは小さな 1〜2 行だけ（いまいる場所・手持ちの砂・必要なときだけの操作の状態と警告）。
 // 区画・カメラ・カニの状態・発見の数・遊泳・FPS・三角形の数・区画の作り直しの時間・画面（ページの倍率）の診断は、
 // 「詳細」で開く欄（#hud-detail）へ移した。
@@ -210,7 +212,7 @@ function readOpen(): boolean {
 
 function writeOpen(on: boolean) {
   try {
-    localStorage.setItem(HUD_KEY, on ? 'detail' : 'compact');
+    savePreference(HUD_KEY, on ? 'detail' : 'compact');
   } catch {
     /* 覚えられない環境では、次もまた小さな表示で始まるだけ */
   }

@@ -9,7 +9,7 @@
 </head>
 <body>
 <main>
-  <header><a href="./atlas.html">← 標本室</a><span>水槽探検　/　形態研究</span></header>
+  <header><a href="./atlas.html">← 標本室</a><a href="./aquarium.html?crabtrial&nosave">サワガニを操作して比較（保存なし） →</a></header>
   <section class="top">
     <h1>カニの形をくらべる</h1>
     <nav id="species" aria-label="種類">
@@ -18,6 +18,7 @@
   </section>
   <section class="bar">
     <nav id="view" aria-label="比較対象">
+      <button value="skins" id="skins">標準とリアル</button>
       <button value="original" id="original">原本 GLB</button><button value="old">旧モデル</button><button value="new">直接メッシュ</button>
       <button value="scan">断面転写</button><button value="both">新旧を並べる</button>
       <button value="compare">直接と転写</button><button value="photo">実物</button>
@@ -33,8 +34,8 @@
         <option value="control">操作試作（原本リグ）</option>
         <option value="old">旧モデル</option>
         <option value="new">直接メッシュ（不採用）</option>
-        <option value="map">断面転写・写真（不採用）</option>
-        <option value="color">断面転写・頂点色（不採用）</option>
+        <option value="map">断面転写・写真</option>
+        <option value="color">標準候補・断面転写</option>
       </select></label>
       <button id="play">再生</button>
       <label class="timeline"><input id="frame" type="range" aria-label="原本のフレーム" min="1" max="250" value="1"><output id="time">1 / 250</output></label>
@@ -82,7 +83,7 @@
       <label>左<input type="range" id="left" value="18" aria-label="左鋏の開き"></label>
       <label>右<input type="range" id="right" value="22" aria-label="右鋏の開き"></label>
     </div>
-    <div><h2>成長（直接・転写）</h2>
+    <div><h2>成長（旧モデルを除く）</h2>
       <label>歩脚長<input type="range" id="legs" min="100" max="124" value="100"></label>
       <label>右鋏の大きさ<input type="range" id="claw" min="75" max="135" value="100"></label>
     </div>
@@ -93,7 +94,7 @@
   </section>
   <footer>
     <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
-    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。直接メッシュと断面転写は不採用の比較資料です。「配布リグの開閉」は可動サワガニの左右の指の動きを本編の25ボーンで再生します。</p>
+    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。サワガニは断面転写・頂点色を改良した標準モデルと、原本を使うリアルスキンを本編試作で切り替えられます。「配布リグの開閉」は可動サワガニの左右の指の動きを本編の25ボーンで再生します。</p>
     <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
   </footer>
 </main>

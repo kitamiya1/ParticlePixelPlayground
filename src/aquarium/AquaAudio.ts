@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // 効果音（Web Audio API でその場で合成する。音の素材ファイルは使わない = すべてこのゲームのための音）。
 // - 引っ張っている間：砂のこすれる音（ノイズを帯域フィルターに通す。張力・こすれ・引き出しの速さで大きく・明るく）と、
 //   踏ん張る低い唸り（張力が高いほど音程が上がる）。生き物が引き戻した・暴れた瞬間に短い「ぐっ」
@@ -651,7 +653,7 @@ function readPrefs(): AudioPrefs {
 
 function writePrefs(p: AudioPrefs) {
   try {
-    localStorage.setItem(AUDIO_KEY, JSON.stringify(p));
+    savePreference(AUDIO_KEY, JSON.stringify(p));
   } catch {
     /* 覚えられない環境では、このページの間だけ */
   }
