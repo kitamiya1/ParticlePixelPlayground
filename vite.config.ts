@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-// ブラウザ版は浮き島・水槽探検・観察窓とモデルの比較ページ
+// ブラウザ版は浮き島・水槽探検・観察窓とモデルの比較ページ・生き物の模型の比較（model-lab）
 // `vite build --mode app`（npm run build:app）はアプリ版（Tauri）用：ゲームの aquarium.html だけを dist-app/ へ出す
 export default defineConfig(({ mode }) => {
   const app = mode === 'app';
@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: app ? { aquarium: page('./aquarium.html') } : {
           main: page('./index.html'), aquarium: page('./aquarium.html'), meshUi: page('./mesh-ui.html'),
-          atlas: page('./atlas.html'), pcTank: page('./pc-tank.html'),
+          atlas: page('./atlas.html'), pcTank: page('./pc-tank.html'), modelLab: page('./model-lab.html'),
         },
       },
     },
