@@ -1,8 +1,10 @@
 # 水槽探検：未解決事項（探索機能の追加時点）
 
-## 2026-12-13　カニ6種の作業ツリー整理
+## 2026-12-13　カニ6種の作業ツリー整理（解決済み）
 
-`%USERPROFILE%\.codex\worktrees\crab-species-batch\ParticlePixelPlayground` 約626 MiB（共有する node_modules 参照先を除く）。今回の `試し` 約461 MiB に取得標本、面の計測データ、ブラウザ検証結果がある。ゴミ箱係の対象外であるホーム直下のドットフォルダ内のため保留。公開後に今回のツリーに限った解除の許可を得て、未保存の作業がないことを確認し、共有先を保護して接続を解除したうえで Git でツリーを整理したら解決とする。ブランチは保持。
+[PR #122](https://github.com/kitamiya1/ParticlePixelPlayground/pull/122) の統合、未保存差分・使用中プロセス・ファイルロックがないことを確認。[再制作手順・原本の取得先・利用条件](crab-lab.md#六種の可動標本)と[支点の計測値・変換スクリプト](creature-model-method/making/scripts/crabs/)は main に保存済み。原本GLBは6点とも配布元から再取得し、手元のファイルと SHA-256 が一致した。
+
+許可された `crab-species-batch/ParticlePixelPlayground`（共有先を除き約625 MiB）だけを整理。`試し` と Python キャッシュ（計約461 MiB）は Windows 標準のごみ箱への移動を確認した。共有 `node_modules` の接続を外し、強制指定なしの `git worktree remove` で解除。共有先、他の作業ツリー、ローカルとリモートの `codex/crab-species-batch` は保持した。
 
 ## 探索機能の追加時点
 
