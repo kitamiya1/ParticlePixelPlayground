@@ -18,6 +18,7 @@
 //   初期の体・別の体色）を作る。個体の体色（colors：甲羅・ハサミ・歩脚）は保存し、子は親の体色を受け継ぐ。
 
 import * as THREE from 'three';
+import type { CrabSkin } from './AquaSawagani';
 import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { sdSphere } from '../visual/sdf/sdf';
 import { noise3 } from '../core/math';
@@ -128,7 +129,7 @@ export type DeathWhy = 'eaten' | 'debug' | 'unknown';
 export const DEATH_LABEL: Record<DeathWhy, string> = { eaten: 'ザリガニに食べられた', debug: 'テストで死亡', unknown: '原因不明' };
 
 export interface CrabAppearance {
-  model: 'legacy' | 'lowPoly';
+  model: CrabSkin | 'lowPoly';
   carapaceMm: number;
 }
 

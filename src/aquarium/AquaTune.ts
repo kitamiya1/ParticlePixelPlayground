@@ -11,6 +11,7 @@ import { SCALE } from './AquaScale';
 import type { DevParams, ParamSpec } from '../dev/DevParams';
 import { TOUCH_TUNE } from '../ui/TouchControls';
 import { CAM_TUNE, FP_TUNE, type AquaCamera } from './AquaCamera';
+import { DISPLAY_TUNE } from './AquaThreat';
 import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
 import { CLAW_TUNE, PROP_TUNE } from './AquaGrab';
 import { BUDDY_TUNE } from './AquaBuddy';
@@ -38,7 +39,7 @@ export const CRAB_MODEL_CATEGORIES = { select: 'カニのモデル', legacy: '�
 export function registerCrabModelTunables(P: DevParams, model: { kind: number; legacyScale: number }, sawagani: SawaganiSettings, apply: () => void) {
   const { select, legacy, sawagani: cat } = CRAB_MODEL_CATEGORIES;
   P.bind(model, 'crabModel', {
-    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[0, '従来モデル（標準）'], [1, 'ローポリ サワガニ（不採用・比較用）']], apply, desc: '通常のプレイは従来モデル（SDF）。ローポリは比較用に残している' },
+    kind: { cat: select, label: 'モデル', kind: 'enum', options: [[0, 'プレイ設定に従う'], [1, 'ローポリ サワガニ（不採用・比較用）']], apply, desc: '音と設定のモデル選択と、開発用のローポリを比較する' },
     legacyScale: { cat: legacy, label: '全体の大きさ', min: 0.8, max: 1.25, step: 0.01, unit: '倍', apply },
   });
 
@@ -390,7 +391,14 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     aimSmooth: { label: '腕の向きの追従', cat: CR, min: 4, max: 60, unit: '1/秒', desc: '通常のモードでマウス・右スティックの向きを追う速さ' },
     openMax: { label: '開ききった指の角度', cat: CR, min: 0.4, max: 1.2, unit: 'rad', desc: '遠くからでも開いているのが形で分かる大きさ' },
   });
+  P.bind(DISPLAY_TUNE, 'displayThreat', {
+    range: { label: '威嚇が届く距離（基準個体）', cat: CR, min: 1, max: 4, step: .05, unit: 'm' },
+    fish: { label: '威嚇への反応：小魚', cat: CR, min: 0, max: 2, step: .05, unit: '倍' },
+    shrimp: { label: '威嚇への反応：エビ', cat: CR, min: 0, max: 2, step: .05, unit: '倍' },
+    crayfish: { label: '威嚇への反応：ザリガニ', cat: CR, min: 0, max: 2, step: .05, unit: '倍' },
+  });
   P.bind(FOCUS_TUNE, 'focus', {
+    displayLift: { label: '集中：リアルの空いた鋏の高さ上限', cat: CR, min: .6, max: 1.3, step: .01, unit: '倍', desc: '面に沿う操作で、同側の腕の到達長に掛ける倍率' },
     speed: { label: '集中：腕の速さ', cat: CR, min: 0.1, max: 1.5, unit: 'm/秒', desc: 'スティックを倒しきったときの鋏の速さ' },
     accel: { label: '集中：腕の加速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '60 = すぐ（加速しない）' },
     decel: { label: '集中：腕の減速', cat: CR, min: 3, max: 60, unit: '1/秒', desc: '離したとき・向きを変えたときに止まる速さ（60 以上 = すぐ止まる。以前の標準値 70 と同じ挙動）' },

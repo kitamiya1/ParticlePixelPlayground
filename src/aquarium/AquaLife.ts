@@ -10,7 +10,7 @@
 //   カニが近づくと後ろへ跳ねて逃げる（エビの尾の一打ちのような、短く速い後退 + 小さな跳ね上がり）。
 
 import { clamp, lerp, mulberry32, type Rng } from '../core/math';
-import { perceivedDisplay, type Display } from './AquaThreat';
+import { DISPLAY_TUNE, perceivedDisplay, type Display } from './AquaThreat';
 import type { AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
@@ -485,7 +485,7 @@ export class AquaLife {
       const ex = f.x - t.x, ey = f.y - t.y, ez = f.z - t.z;
       const ed = Math.hypot(ex, ey, ez);
       const resting = f.act === 'rest';
-      const show = perceivedDisplay(t.display, ex, ey, ez, f.heading);
+      const show = DISPLAY_TUNE.fish * perceivedDisplay(t.display, ex, ey, ez, f.heading);
       const alarmGain = show * (.95 + .22 * Math.cos(seed)) * (.93 / L);
       const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) + 1.65 * alarmGain;
       f.alertT = ed < fr ? (f.alertT ?? 0) + dtF * (1 + 3 * alarmGain) : 0;
@@ -690,7 +690,7 @@ export class AquaLife {
       let nx = s.x, nz = s.z;
       const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
       const ed = Math.hypot(ex, ey, ez);
-      const show = perceivedDisplay(t.display, ex, ey, ez, s.heading);
+      const show = DISPLAY_TUNE.shrimp * perceivedDisplay(t.display, ex, ey, ez, s.heading);
       const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) + 1.9 * show / size;
       s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {

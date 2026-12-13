@@ -1,5 +1,6 @@
 import { readCrabDevelopment } from './AquaCrabBody';
 import { readCrabRemnant } from './AquaCrabRemnant';
+import { isRealSkin } from './AquaSawagani';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
 import type { Materials, MoltChange } from './AquaMoltDevelopment';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
@@ -594,7 +595,7 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0) attributes[key] = lifeNumber(value);
     }
     const a = c.appearance;
-    const appearance = isObj(a) && (a.model === 'legacy' || a.model === 'lowPoly') && lifeNumber(a.carapaceMm) > 0
+    const appearance = isObj(a) && (a.model === 'legacy' || a.model === 'lowPoly' || isRealSkin(a.model)) && lifeNumber(a.carapaceMm) > 0
       ? { model: a.model, carapaceMm: lifeNumber(a.carapaceMm) } as const : undefined;
     out.push({
       ...meta, name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id,

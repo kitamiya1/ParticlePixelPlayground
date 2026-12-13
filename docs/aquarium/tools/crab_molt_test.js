@@ -28,6 +28,7 @@ const active = data => data.lineage.crabs.find(r => r.id === data.lineage.active
 export async function testCrabMolt(a = window.__aqua) {
   check(location.search.includes('nosave') && a?.board && a.growth.molts === 0, '新規の開発用セーブなしページ');
   const body = a.captureBody().growth;
+  const initialRadius = a.crab.radius, count = a.rig.bones.length;
   const id = a.lineage.activeId;
   const [dig, carry, move, eat, compact] = Array.from({ length: 5 }, (_, i) => planMolt(id, body, comparisonLife(i)));
   check(dig.development.acquired.dig > 1 && dig.development.dimensions.armThicknessL > 1 && !dig.development.dimensions.armThicknessR, '左で掘る個体');
@@ -65,13 +66,19 @@ export async function testCrabMolt(a = window.__aqua) {
   const during = validated(a, a.save.gather());
   const shed = during.player.growth.sheds[0];
   check(during.player.growth.molts === 1 && during.player.growth.soft > 0 && active(during).life.molts === 1, '殻が外れた時点で確定');
-  check(moltNutrition(active(during).life) === 0 && shed?.pose?.bones.length === 25, '材料を締め、殻の姿勢を保存');
+  check(moltNutrition(active(during).life) === 0 && shed?.pose?.bones.length === count, '材料を締め、殻の姿勢を保存');
+  if (count > 25) {
+    check(shed.pose.skin === a.uiPrefs.prefs.crabSkin, '脱皮時の色型を保存');
+    const invalid = copy(during);
+    invalid.player.growth.sheds[0].pose.bones.pop();
+    check(!validated(a, invalid).player.growth.sheds[0].pose, '不正な姿勢だけを除外');
+  }
   const change = active(during).life.growthChanges[0];
   check(change.reasons.some(r => r.includes('砂を掘った')) && change.after.effective.dig > change.before.effective.dig, '脱皮差分と理由を保存');
   check(!shed.pose.dimensions.armThicknessL && during.player.growth.development.dimensions.armThicknessL > 1, '抜け殻は脱皮前の形');
   a.molt.t = 1;
   await until(() => a.molt.t < 0);
-  check(a.growth.molts === 1 && a.lineage.active.life.molts === 1 && equal(a.crab.radius / 0.24, growthSize(a.growth) * (1 + ((a.growth.development.dimensions.shellThickness ?? 1) - 1) * .25)), '完了時の二重適用なし、当たり判定も追従');
+  check(a.growth.molts === 1 && a.lineage.active.life.molts === 1 && equal(a.crab.radius / initialRadius, growthSize(a.growth) * (1 + ((a.growth.development.dimensions.shellThickness ?? 1) - 1) * .25)), '完了時の二重適用なし、当たり判定も追従');
   a.startMolt();
   check(a.molt.t < 0, '続けて同じ栄養を使えない');
   recordButton.click();
@@ -114,11 +121,14 @@ export async function testMoltReload(a = window.__aqua) {
   const restored = validated(a, a.save.gather());
   const molt = active(restored).life.growthChanges[0];
   check(molt.number === 1 && active(restored).life.molts === 1 && equal(molt.after.size, growthSize(a.growth)), '結果を再抽選しない');
-  check(restored.player.growth.sheds[0].pose.bones.length === 25, '抜け殻を実際に復元');
+  const savedPose = a.save.loaded.data.player.growth.sheds[0].pose;
+  const restoredPose = restored.player.growth.sheds[0].pose;
+  check(restoredPose.bones.length === (savedPose.skin ? 87 : 25) && restoredPose.skin === savedPose.skin, '抜け殻を実際に復元');
   a.killActive('eaten');
   const death = validated(a, a.save.gather());
   const corpse = death.lineage.corpses[0];
-  check(corpse?.remnant?.bones.length === 25 && corpse.remnant.dimensions.armThicknessL > 1, '死亡時の姿勢と成長形状を保存');
+  check(death.lineage.dead[0]?.appearance?.model === a.uiPrefs.prefs.crabSkin, '死亡記録のモデルと色型');
+  check(corpse?.remnant?.bones.length === a.rig.bones.length && corpse.remnant.dimensions.armThicknessL > 1, '死亡時の姿勢と成長形状を保存');
   check(death.lineage.dead[0].life.growthChanges[0].number === 1, '死亡記録に脱皮を引き継ぐ');
   return { death, corpseLeft: round(corpse.remnant.dimensions.armThicknessL) };
 }

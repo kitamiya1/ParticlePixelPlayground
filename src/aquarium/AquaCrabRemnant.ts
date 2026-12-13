@@ -1,5 +1,6 @@
 import { Matrix4 } from 'three';
 import { CRAB_BONE_COUNT } from './crabModel';
+import { isRealSkin, SAWAGANI_POSE_COUNT, type RealSkinColor } from './AquaSawagani';
 import { readCrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import { sawaganiSettings, type SawaganiSettings } from './SawaganiModel';
 import type { PalSpec } from './AquariumRenderer';
@@ -11,6 +12,7 @@ export interface CrabRemnant {
   bones: number[][];
   off: [number, number, number];
   lowPoly?: SawaganiSettings;
+  skin?: RealSkinColor;
   pal?: PalSpec;
 }
 
@@ -42,8 +44,10 @@ const vector = (v: unknown, size: number): v is number[] => Array.isArray(v) && 
 export function readCrabRemnant(value: unknown): CrabRemnant | undefined {
   if (!value || typeof value !== 'object') return;
   const v = value as Partial<CrabRemnant>;
+  const skin = isRealSkin(v.skin) ? v.skin : undefined;
+  if (v.skin !== undefined && (!skin || v.lowPoly !== undefined)) return;
   if (typeof v.scale !== 'number' || !Number.isFinite(v.scale) || v.scale < .05 || v.scale > 8
-    || !Array.isArray(v.bones) || v.bones.length !== CRAB_BONE_COUNT || !v.bones.every(b => vector(b, 16))
+    || !Array.isArray(v.bones) || v.bones.length !== (skin ? SAWAGANI_POSE_COUNT : CRAB_BONE_COUNT) || !v.bones.every(b => vector(b, 16))
     || !vector(v.off, 3)) return;
   const pal = v.pal && Array.isArray(v.pal.c) && v.pal.c.length === 3
     && v.pal.c.every(c => Number.isInteger(c) && c >= 0 && c <= 0xffffff)
@@ -51,5 +55,5 @@ export function readCrabRemnant(value: unknown): CrabRemnant | undefined {
     ? { c: v.pal.c, k: v.pal.k, ...(Array.isArray(v.pal.p) && v.pal.p.length === 4 && v.pal.p.every(Number.isFinite) && v.pal.p[0] >= 0 && v.pal.p[0] <= 3
       ? { p: v.pal.p } : {}) } : undefined;
   return { scale: v.scale, dimensions: readCrabDevelopment({ dimensions: v.dimensions }).dimensions, bones: v.bones, off: v.off,
-    lowPoly: remnantLowPoly(v.lowPoly), pal };
+    lowPoly: remnantLowPoly(v.lowPoly), skin, pal };
 }

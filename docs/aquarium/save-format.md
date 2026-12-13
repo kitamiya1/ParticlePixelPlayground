@@ -396,6 +396,11 @@ IndexedDB を開けない起動は、init script で `window.indexedDB` を消�
 
 - 脱皮間の作業・材料・成長の前後と、抜け殻・遺体の個別の形状と姿勢を保存する（[育成・身体パラメータ設計](growth/report.md)）。
 
+### サワガニのモデル選択（2026-12-13、版18の任意項目）
+
+- 表示設定 `ppp-aquarium:ui` の `crabSkin` は `legacy`（既定）、`red`、`blue`。水槽の進捗と独立し、未設定・未知の値ではクラシックを使う。
+- 抜け殻の `player.growth.sheds[].pose` と遺体の `lineage.corpses[].remnant` は、`skin` がない場合は従来の25行列、`red` または `blue` なら87行列。各行列は16要素。未知の色や不整合は姿勢だけを破棄する。死亡記録の `appearance.model` も2色に対応。旧版のデータに色型を補完しない。
+
 ### 版 18（2026-12-11、繁殖・遺伝・突然変異）
 
 - `lineage.crabs[]` と `lineage.dead[]` に任意の `genes`（両親の ID `parents` 最大2個、卵の ID `egg`、生まれつきの形 `innate`、受け継いだ特殊能力と出どころ `traits`、産卵時に選んだ特徴と結果 `chosen`、突然変異 `mutations`）と、甲羅の模様 `pattern`（`kind` 1 斑点・2 帯・3 まだら、`scale`・`strength`・`seed`）を保存する。素質と生まれつきの寸法は従来の `growth.development` に入る。

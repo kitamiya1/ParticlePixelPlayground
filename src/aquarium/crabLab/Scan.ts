@@ -1,11 +1,8 @@
 import { noise2 } from '../../core/math';
 import { Vector3 } from 'three';
-import type { Species } from './Anatomy';
 import { tint, type Surface } from './Surface';
-import stream from './sawagani.bin?url';
 import mud from './fiddler.bin?url';
 import animation from './grip.bin?url';
-import streamMap from './sawagani.webp';
 import mudMap from './fiddler.webp';
 
 type Patch={x:number,y:number,w:number,h:number,n:number,k:number,samples:Uint8Array};
@@ -16,8 +13,8 @@ async function binary(url:string){
   return response.arrayBuffer();
 }
 
-export async function loadScan(id:Species){
-  const bytes=await binary(id==='fiddler'?mud:stream);
+export async function loadScan(){
+  const bytes=await binary(mud);
   const patches=new Map<number,Patch>();
   for(let offset=0;offset<bytes.byteLength;){
     const [key,x,y,w,h,n,k]=new Uint16Array(bytes,offset,7);
@@ -26,7 +23,7 @@ export async function loadScan(id:Species){
     patches.set(key,{x,y,w,h,n,k,samples});
     offset+=samples.length;
   }
-  return {patches,url:id==='fiddler'?mudMap:streamMap};
+  return {patches,url:mudMap};
 }
 
 export async function loadMotion(){

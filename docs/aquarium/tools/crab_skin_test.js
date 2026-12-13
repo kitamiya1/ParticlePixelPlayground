@@ -2,8 +2,6 @@
 import { Vector3 } from 'three';
 import { legBone } from '/src/aquarium/crabModel.ts';
 import { realSkin } from '/src/aquarium/crabLab/RealSkin.ts';
-import { anatomy } from '/src/aquarium/crabLab/Anatomy.ts';
-import { Scan, loadScan } from '/src/aquarium/crabLab/Scan.ts';
 import { studyCrab } from '/src/aquarium/StudyCrabs.ts';
 import { LIMB_IDS, Limbs } from '/src/aquarium/AquaLimbs.ts';
 import { limbMask } from '/src/aquarium/AquaEnemy.ts';
@@ -27,8 +25,8 @@ function point(tri,pose,i){
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 
 export async function checkSkins(){
-  const real=await realSkin(), tri=real.mesh(false), scan=await loadScan('sawagani');
-  const classic=studyCrab(), standard=anatomy('sawagani',{},new Scan(scan,false));
+  const real=await realSkin(), tri=real.mesh(false);
+  const classic=studyCrab();
   const report=[];
   try{
     assert(tri.triCount===11736&&tri.skin.uv.length===tri.vertexCount*2,'小鋏の鏡映とUV');
@@ -56,7 +54,7 @@ export async function checkSkins(){
       const d=scale===1?{}:{legLength:1.24,legThickness:1.28,armLengthR:1.35,clawSizeL:.75,clawSizeR:1.35,shellThickness:1.24};
       const shape=real.shape(scale,d),limbs=new Limbs();
       const actor=model({shape,tri,uv:tri.skin.uv},real.texture,limbs);
-      const actors=[actor,...(scale===1?[model(classic,undefined,limbs),model(standard,undefined,limbs)]:[])];
+      const actors=[actor,...(scale===1?[model(classic,undefined,limbs)]:[])];
       const {pose,rig}=actor, at=k=>point(tri,pose,real.contacts[k]);
       try{
         assert(pose.length===tri.skin.count&&pose.length>25,'可変骨格');

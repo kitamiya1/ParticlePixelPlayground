@@ -442,6 +442,10 @@ body.aqua:not(.aqua-guides) #climb-cue, body.aqua:not(.aqua-guides) #act-prompt,
 #audio-panel .sec { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(160, 220, 210, 0.2); font-size: 12px; font-weight: 700; color: #9fe3d4; }
 #audio-panel .row span[data-k] { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
 #audio-panel .seg { flex-wrap: wrap; gap: 4px; }
+#audio-panel .seg[data-k="crabSkin"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#audio-panel [data-k="crabSkin"] button:first-child { grid-column: 1 / -1; }
+#audio-panel .seg[data-k="crabSkin"] button { padding-inline: 4px; }
+#audio-panel .skin-hint { margin: 4px 0 10px; font-size: 12px; line-height: 1.6; color: #c5e8dc; }
 #audio-panel .seg button, #audio-panel button[data-k="reset"] { min-height: 36px; padding: 2px 10px; border-radius: 6px; font-size: 13px; background: rgba(46, 94, 90, 0.6);
   color: #f2fff9; border: 1px solid rgba(255, 255, 255, 0.2); }
 #audio-panel .seg button.on { background: #2e8079; border-color: rgba(255, 255, 255, 0.6); font-weight: 700; }

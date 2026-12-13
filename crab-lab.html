@@ -34,8 +34,6 @@
         <option value="control">操作試作（原本リグ）</option>
         <option value="old">旧モデル</option>
         <option value="new">直接メッシュ（不採用）</option>
-        <option value="map">断面転写・写真</option>
-        <option value="color">標準候補・断面転写</option>
       </select></label>
       <button id="play">再生</button>
       <label class="timeline"><input id="frame" type="range" aria-label="原本のフレーム" min="1" max="250" value="1"><output id="time">1 / 250</output></label>
@@ -52,7 +50,7 @@
     <span id="status" role="status"></span>
   </div>
   <div id="pairOptions" class="tools" hidden>
-    <label>比較元 <select id="baseline"><option>クラシック</option><option>標準候補</option><option>リアル・初期</option></select></label>
+    <label>比較元 <select id="baseline"><option>クラシック</option><option>リアル・初期</option></select></label>
     <label>リアル <select id="pigment"><option>赤褐色型</option><option>青灰色型</option></select></label>
   </div>
   <div class="grid">
@@ -104,7 +102,7 @@
   </section>
   <footer>
     <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
-    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。保存なしの本編でクラシック・標準候補・リアルを切り替えられます。「配布リグの開閉」は左右の開度を各骨格の可動域に合わせて再生します。</p>
+    <p>サワガニの原本は ffish.asia / floraZia.com の <a href="https://sketchfab.com/3d-models/cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6" target="_blank" rel="noopener">可動版 GLB</a>（<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>）。原本の再生では内蔵の歩行と鋏の開閉を確認できます。本編の「音と設定」でクラシック・リアルの赤褐色型と青灰色型を選択できます。「配布リグの開閉」は左右の開度を各骨格の可動域に合わせて再生します。</p>
     <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
   </footer>
 </main>

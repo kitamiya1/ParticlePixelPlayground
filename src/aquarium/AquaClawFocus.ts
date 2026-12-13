@@ -76,6 +76,7 @@ export const FOCUS_TUNE = {
   mouseK: 0.0013,
   rollSpeed: 2.2,
   liftK: 0.8,
+  displayLift: 1.06,
   follow: 0.2,
   followStart: 0.5,
   followDelay: 0.06,
@@ -397,7 +398,7 @@ export class ClawFocus {
       if (this.scheme === 'ground') p[1] += lift;
       else {
         // 空の鉗脚を眼より上へ。荷物を持つ時の持ち上げ上限と衝突制約は維持する。
-        const high = this.crab.shape.articulate && !holding ? G.armReach * 1.06 : .35;
+        const high = this.crab.shape.articulate && !holding ? G.armReach * FOCUS_TUNE.displayLift : .35;
         S.lift = clamp(S.lift + lift, -.06, high);
       }
     }
