@@ -52,7 +52,7 @@
     <span id="status" role="status"></span>
   </div>
   <div id="pairOptions" class="tools" hidden>
-    <label>比較元 <select id="baseline"><option>クラシック</option><option>標準候補</option></select></label>
+    <label>比較元 <select id="baseline"><option>クラシック</option><option>標準候補</option><option>リアル・初期</option></select></label>
     <label>リアル <select id="pigment"><option>赤褐色型</option><option>青灰色型</option></select></label>
   </div>
   <div class="grid">
@@ -92,7 +92,12 @@
       <label id="leftSize" hidden>左鋏の大きさ<input type="range" id="clawL" min="75" max="135" value="100"></label>
       <label>右鋏の大きさ<input type="range" id="claw" min="75" max="135" value="100"></label>
     </div>
-    <div><h2>欠損と再生</h2>
+    <div><div id="displayControls" hidden>
+      <h2>リアルの構え</h2>
+      <label>腕の広がり<input type="range" id="stance" min="-15" max="25" value="0"></label>
+      <label>威嚇<input type="range" id="display" value="0"></label>
+      <output id="poseScore"></output>
+    </div><h2>欠損と再生</h2>
       <select id="loss" aria-label="欠損させる部位"><option value="">欠損なし</option></select>
       <button id="molt">脱皮時の再生</button>
     </div>

@@ -219,6 +219,7 @@ export class EnemySystem {
     const pull = T.crabPull * GROWTH_MUL.grip * GROWTH_MUL.legStrength * LIMB_MUL.pull * (1 - soft * T.softBonus / GROWTH_MUL.shellHardness) * (run ? T.runPull : 1);
     return {
       x: crab.x, y: crab.y, z: crab.z, cy: crab.y + crab.radius, r: crab.radius, speed: crab.speed,
+      display: this.d.rig.display,
       inTank: crab.region === 'tank', size, soft, parts, pull, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
       grippingCray: this.gripR.held || this.gripL.held,
     };

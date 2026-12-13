@@ -33,8 +33,8 @@ export function digAimFromOffset(dx: number, dy: number, radius: number): { x: n
 export interface PointerClaim {
   /** 動いた（window で受ける） */
   move?: (e: PointerEvent) => void;
-  /** 終わった（離した・取り消した・見失った・ページが隠れた）。1 回だけ呼ばれる */
-  end: () => void;
+  /** 終了時に1回。released は pointerup のみ true。取り消し・見失い・非表示では false。 */
+  end: (released: boolean) => void;
 }
 
 interface ActivePointer {
@@ -166,7 +166,7 @@ export class Input {
 
     // ポインターの動き・終わり：window の捕捉段階で受ける（要素が通知を受け損ねても、ここには届く）
     window.addEventListener('pointermove', (e) => this.onPointerMove(e), true);
-    window.addEventListener('pointerup', (e) => this.release(e.pointerId), true);
+    window.addEventListener('pointerup', (e) => this.release(e.pointerId, true), true);
     window.addEventListener('pointercancel', (e) => this.release(e.pointerId), true);
     // 捕捉が外れても指は続いている（動き・終わりは window で受け続ける）。マウスはボタンが離れていれば終わり
     window.addEventListener('lostpointercapture', (e) => {
@@ -290,11 +290,11 @@ export class Input {
   }
 
   /** ポインターを終わらせる（持ち主の end を 1 回だけ呼ぶ）。知らない番号なら何もしない */
-  release(id: number) {
+  release(id: number, released = false) {
     const p = this.pointers.get(id);
     if (!p) return;
     this.pointers.delete(id);
-    p.claim.end();
+    p.claim.end(released);
   }
 
   /** 押している物をすべて終わらせ、画面上の入力・キーを離した状態に戻す */

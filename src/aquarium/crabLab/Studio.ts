@@ -85,7 +85,10 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array},at
         g.on=(ready||wave&&side==='clawR')&&parts.has(side);
         g.close=1-open;g.analog=true;
       }
+      crab.digLeft=parts.has('clawL');
+      crab.digRight=parts.has('clawR');
       rig.update(dt,crab);
+      rig.updateDisplay(crab,shape.radius/.267,1,1);
       const mask=parts.lost.reduce((bits,id)=>bits|limbMask(id),0);
       pose.forEach((p,i)=>{if(i<CRAB_BONE_COUNT&&mask&(1<<i)) p.makeScale(0,0,0);else p.copy(rig.bones[i]);});
     },

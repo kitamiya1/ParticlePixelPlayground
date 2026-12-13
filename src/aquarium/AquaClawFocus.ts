@@ -395,7 +395,11 @@ export class ClawFocus {
       p[2] += rz * sx + fz * sy;
       // （面に沿う：自動の高さより下へも少し押し下げられる＝挟んだ物を面に押し当てて置く）
       if (this.scheme === 'ground') p[1] += lift;
-      else S.lift = clamp(S.lift + lift, -0.06, 0.35);
+      else {
+        // 空の鉗脚を眼より上へ。荷物を持つ時の持ち上げ上限と衝突制約は維持する。
+        const high = this.crab.shape.articulate && !holding ? G.armReach * 1.06 : .35;
+        S.lift = clamp(S.lift + lift, -.06, high);
+      }
     }
     // 鋏の下の面（挟んでいる物は除く）。挟んでいる物があれば、その物の下の広がり（中心と縁の 4 点）でいちばん高い面
     // （物の端が先に積んだ物へ引っかからない：鋏の真下だけを見ると、横から近づいたときに物の端が積み木の角に当たった）

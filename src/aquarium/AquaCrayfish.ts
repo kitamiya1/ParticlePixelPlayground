@@ -25,6 +25,7 @@
 // 見た目は crayfishModel（SDF の部位・ボーン）と CrayView（main）。関節・当たり判定・把持の位置は、ここの体の座標の計算を共有する。
 
 import { clamp, lerp, mulberry32 } from '../core/math';
+import { perceivedDisplay, type Display } from './AquaThreat';
 import type { DevParams } from '../dev/DevParams';
 import { clawSpring, gripFriction, type GrabCreature, type V3 } from './AquaGrab';
 import type { AquariumWorld } from './AquariumWorld';
@@ -111,6 +112,7 @@ const GRIP_PARTS: readonly CrayPartId[] = ['clawL', 'clawR', ...LEG_IDS, 'body',
 
 /** main が毎フレーム渡すカニの状態 */
 export interface CrabSense {
+  display?: Display;
   x: number;
   y: number;
   z: number;
@@ -207,6 +209,7 @@ export class Crayfish {
   readonly swimV: V3 = [0, 0, 0];
   swimming = false;
   private strokeT = 0;
+  private displayCooldown = 0;
   private strokes = 0;
   private strokeHeading = 0;
   private testSwim = false;
@@ -297,6 +300,7 @@ export class Crayfish {
     this.extF.fill(0);
     this.drag.fill(0);
     this.curl = this.raise = this.slope = this.speed = this.restraint = 0;
+    this.displayCooldown = 0;
     this.prey = this.warned = this.attackT = this.holdSum = 0;
     for (const c of this.claws) {
       c.hold = null;
@@ -825,11 +829,22 @@ export class Crayfish {
     const homeD = Math.hypot(c.x - this.home[0], c.z - this.home[2]);
     const meHome = Math.hypot(this.x - this.home[0], this.z - this.home[2]);
     const ratio = this.ratio(c);
-    const afraid = ratio > T.courage || !this.canHunt;
+    const shown = this.sees && c.inTank ? perceivedDisplay(c.display, -dx, this.y - c.y, -dz, this.heading) : 0;
+    const pressure = ratio * (1 + shown * (.95 - .4 * this.hunger) / Math.max(.5, T.clawSize));
+    const afraid = pressure > T.courage || !this.canHunt;
     const inTerr = homeD < T.territory;
     // 痛み：挟まれて痛い（力関係で我慢の限度が変わる）→ 放して逃げる
     if (this.pain > T.painFlee / Math.max(0.5, ratio) && this.state !== 'flee') this.startFlee('pain');
 
+    // 構えに驚いて一拍止まり、退くか示し返す。攻撃中・捕獲中や逃走は中断しない。
+    this.displayCooldown = Math.max(0, this.displayCooldown - dt);
+    if (shown > .32 && this.displayCooldown === 0 && !c.grippingCray && !this.holding
+        && ['rest','patrol','forage','home','alert','approach','chase'].includes(this.state)) {
+      if (afraid || pressure > T.courage * .66) {
+        this.setState('notice');
+        this.displayCooldown = T.noticeT + T.threatTime + 2;
+      }
+    }
     // 体を起こす角の目標。
     let raiseT = 0;
     const st = this.state;

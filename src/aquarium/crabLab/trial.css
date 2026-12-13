@@ -27,7 +27,13 @@
 }
 #crab-trial button[aria-pressed=true] { background: #ffdb99; color: #362518; }
 body:has(#crab-trial) #place-banner { top: calc(env(safe-area-inset-top) + 66px); }
+@media (min-width: 801px) and (max-width: 1010px) {
+  #crab-trial { font-size: 12px; left: 48%; }
+  #crab-trial button { padding: 9px 5px; }
+  #crab-trial span { margin: 0 3px; }
+}
 @media (max-width: 800px) {
+  body:has(#crab-trial) #focus-tag { top: calc(env(safe-area-inset-top) + 98px); }
   body:has(#crab-trial) #place-banner { top: calc(env(safe-area-inset-top) + 104px); }
   #crab-trial button { padding: 9px 5px; }
   #crab-trial span { margin: 0 3px; }

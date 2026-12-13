@@ -8,6 +8,7 @@ import { studyCrab } from '/src/aquarium/StudyCrabs.ts';
 import { LIMB_IDS, Limbs } from '/src/aquarium/AquaLimbs.ts';
 import { limbMask } from '/src/aquarium/AquaEnemy.ts';
 import { model } from '/src/aquarium/crabLab/Studio.ts';
+import { displayPose, perceivedDisplay } from '/src/aquarium/AquaThreat.ts';
 
 function assert(test, message) {
   if (!test) throw Error(message);
@@ -43,7 +44,8 @@ export async function checkSkins(){
       assert(joints.subarray(i*4,i*4+4).every(j=>j<count),'関節番号');
     }
     const {L,R}=real.shape(1,{}).claws;
-    assert(Math.abs(L.pinchZ-R.pinchZ)<1e-7 && Math.abs(L.gripLever-R.gripLever)<1e-7 && L.pinchZ<.42*.58,'初期の鋏');
+    assert(Math.abs(L.pinchZ-R.pinchZ)<1e-7 && Math.abs(L.gripLever-R.gripLever)<1e-7
+      && L.pinchZ/.58>.47 && L.pinchZ/.58<.50 && L.armLength/.58>.42 && L.armLength/.58<.47,'初期の鋏');
     for(const side of ['L','R']){
       const grown=real.shape(1,{['clawSize'+side]:1.35,['armThickness'+side]:1.4});
       const other=side==='L'?'R':'L';
@@ -110,9 +112,34 @@ export async function checkSkins(){
         assert(contacts>130*8*(run ? .46 : .55) && planted>340 && slip<.001, '支持不足・横滑り');
         assert(low>-.0001 && high<.16*scale*(d.legLength??1), '地中への貫入・持ち上げ過多');
         assert(pinch<.0001 && closed<.0001, '鋏の接触端・閉鎖');
+        if(!run){
+          const settle=()=>{for(let n=0;n<80;n++)actor.step(dt,n*dt,false,1,1,false,false);};
+          settle();
+          const base=pose[0].elements[13];
+          assert(rig.display.power===0,'待機中に誤認');
+          rig.displayTarget=1;
+          actor.step(dt,0,false,1,1,false,false);
+          assert(pose[0].elements[13]-base<.01*scale,'威嚇開始時に跳ぶ');
+          settle();
+          const full=rig.display.power, up=pose[0].elements[13];
+          assert(full>.6 && up>base+.045*scale,'威嚇・胴上げ');
+          for(const k of [8,10])assert(at(k)[1]>up && Math.abs(at(k)[0])>.27*scale,'威嚇の高さ・広がり');
+          limbs.lose('clawL','autotomy');settle();
+          assert(rig.display.power>0 && rig.display.power<full,'片鋏');
+          limbs.lose('clawR','autotomy');settle();
+          assert(rig.display.power===0,'両方欠損');
+          limbs.regenerate(0);settle();
+          assert(Math.abs(rig.display.power-full)<.03,'再生後');
+          rig.displayTarget=0;settle();
+          assert(!rig.display.power && Math.abs(pose[0].elements[13]-base)<.01,'解除');
+        }
         report.push({scale,run,range,flex,contacts,planted,slip,low,high,pinch,closed});
       }finally{actors.forEach(a=>a.dispose());}
     }
   }finally{real.texture.dispose();}
+  const d={heading:0,power:1,size:1};
+  assert(perceivedDisplay(d,0,0,1,Math.PI)>.8 && !perceivedDisplay(d,0,0,-1,0)
+    && !perceivedDisplay(d,0,0,3,Math.PI),'距離・方向');
+  assert(!displayPose(.1,.4,1)&&!displayPose(.7,0,1)&&!displayPose(.7,.4,.1),'高さ・広がり・開き');
   return report;
 }

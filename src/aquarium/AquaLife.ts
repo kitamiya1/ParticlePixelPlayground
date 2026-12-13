@@ -10,6 +10,7 @@
 //   カニが近づくと後ろへ跳ねて逃げる（エビの尾の一打ちのような、短く速い後退 + 小さな跳ね上がり）。
 
 import { clamp, lerp, mulberry32, type Rng } from '../core/math';
+import { perceivedDisplay, type Display } from './AquaThreat';
 import type { AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
@@ -123,6 +124,7 @@ export interface Shrimp {
 
 /** カニの位置（体の中心） */
 export interface Threat {
+  display?: Display;
   x: number;
   y: number;
   z: number;
@@ -483,12 +485,14 @@ export class AquaLife {
       const ex = f.x - t.x, ey = f.y - t.y, ez = f.z - t.z;
       const ed = Math.hypot(ex, ey, ez);
       const resting = f.act === 'rest';
-      const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1);
-      f.alertT = ed < fr ? (f.alertT ?? 0) + dtF : 0;
+      const show = perceivedDisplay(t.display, ex, ey, ez, f.heading);
+      const alarmGain = show * (.95 + .22 * Math.cos(seed)) * (.93 / L);
+      const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) + 1.65 * alarmGain;
+      f.alertT = ed < fr ? (f.alertT ?? 0) + dtF * (1 + 3 * alarmGain) : 0;
       let alarm = Math.max(0, (f.alarm ?? 0) - dtF * 0.1);
       let fear = 0;
       if (ed < fr && f.alertT > LIFE_TUNE.noticeFish * (resting ? 2 : 1)) {
-        fear = 1 - ed / LIFE_TUNE.fleeFish;
+        fear = Math.max(0, 1 - ed / LIFE_TUNE.fleeFish);
         if (alarm < 0.7 || (ed < fr * 0.4 && b.escT < 0 && rng() < dtF * 2)) {
           startEscape(b, Math.atan2(ex, ez) + (rng() - 0.5) * 0.9);
           f.act = 'flee'; f.actT = 1.2 + rng() * 1.5;
@@ -684,11 +688,13 @@ export class AquaLife {
       const flowOn = this.world.currents.anyCurrent();
       const flow = flowOn ? this.world.currents.currentAt(s.x, s.y + lift, s.z, curTmp) : ZERO3;
       let nx = s.x, nz = s.z;
+      const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
+      const ed = Math.hypot(ex, ey, ez);
+      const show = perceivedDisplay(t.display, ex, ey, ez, s.heading);
+      const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) + 1.9 * show / size;
+      s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {
         // 試作（?redbee）：レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
-        const ex = s.x - t.x, ez = s.z - t.z, ed = Math.hypot(ex, s.y - t.y, ez);
-        const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
-        s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
         [nx, nz] = redBeeThink(s, dt, {
           flow, threatD: ed, threatX: ex, threatZ: ez, noticed: s.alertT > LIFE_TUNE.noticeShrimp, fleeR: sr,
           others: this.shrimp, food: this.food, rng,
@@ -699,10 +705,6 @@ export class AquaLife {
         nx += flow[0] * drift * dt;
         nz += flow[2] * drift * dt;
       } else {
-        const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
-        const ed = Math.hypot(ex, ey, ez);
-        const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
-        s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
         if (ed < sr && s.alertT > LIFE_TUNE.noticeShrimp && s.state !== 'dart') {
           // 頭をカニへ向けたまま、尾の方（後ろ）へ跳ねて逃げる
           const l = Math.hypot(ex, ez) || 1;
