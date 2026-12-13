@@ -238,7 +238,7 @@ function species(){
 }
 ref.onload=()=>{studio.setPhoto(ref);dirty=true;};
 buttons('species',id,v=>{
-  if(v==='akategani'){location.search='?species=akategani';return;}
+  if(v!=='sawagani'){location.search='?species='+v;return;}
   id=v as Species;
   match.value='solo';
   if(location.protocol!=='file:')history.replaceState(null,'','?species='+id);

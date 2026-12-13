@@ -20,7 +20,20 @@ select,#molt{border:1px solid #b8c9bf;width:100%;padding:7px}
 button:hover{background:#e4e7dd}
 button[aria-pressed=true]{background:var(--ink);color:white}
 #species{border:1px solid #bdc9bc;padding:3px;border-radius:9px}
-#species button{font-size:16px;padding:9px 24px}
+#species button{font-size:14px;padding:9px 10px}
+@media(max-width:1220px){.top{flex-wrap:wrap}}
+.specimen #counts{grid-column:auto}
+.specimen #counts p{font-size:12px}
+.specimen #note{margin-block:12px}
+.specimen .bar a{font-size:13px;align-self:center;padding:8px}
+.specimen .stage canvas{height:clamp(340px,38vw,540px)}
+@media(max-width:620px){
+  .specimen #view{display:flex}
+  .specimen .stage canvas{height:82vw}
+  .specimen .stage.pair canvas{height:135vw}
+  .specimen #counts{grid-column:1/-1}
+  .specimen aside>div:first-child{grid-column:1/-1}
+}
 #species button[aria-pressed=true]{background:var(--accent)}
 .bar{margin-bottom:12px;flex-wrap:wrap}
 #mode{background:#e2e7dd;border-radius:7px}

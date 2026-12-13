@@ -1,5 +1,35 @@
 # カニの形態比較と制作手順
 
+## 六種の可動標本
+
+2026-12-13　起点 `e30f62b`。比較室専用。各種を開き「可動標本」「標本の姿勢」「サワガニと比較」を切り替える。動作を選び、一時停止してから向きを変えるか、1/60秒ずつ進める。小球は左右の接触点の目印。保持中に片方を欠損させてから再生すると、残った鋏と再生側を区別できる。[シオマネキの旧試作](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&legacy)も引き続き参照可能。
+
+**取得版と改変**　[素材台帳](model-ledger.md#カニの素材)の ffish.asia / floraZia.com の6点。Sketchfab の公開表示は CC0。下表の面数のリンク先は各原本の Objaverse 版で、GLB の `asset.extras.license` は全件 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。メッシュと写真を加工した配布物にもこの条件を適用する。ガザミ雄の公式取得は HTTP 401、Objaverse の同一IDも見つからず、[同種の雌](https://sketchfab.com/3d-models/b0a61a9b9e654739acc43a18ac7b9129)を使用した。
+
+[寸法の根拠](model-ledger.md#標本室の比較対象)は従来の代表成体を踏襲。脚と鋏を除く甲幅（mm）で、標本個体の実測値ではない。比較室はサワガニと同じ甲幅0.58に正規化し、本編と旧標本室の縮尺や配置は変更しない。原本から校正立方体12面とその画像を除いた数を示す。写真は各1024²。可動版には切り口・癒着部の補完面も含む。
+
+| 比較室 | 個体・甲幅 | 原本の面数 | 写真数 | 可動版の面数 | 加工と見るところ |
+|---|---|---:|---:|---:|---|
+| [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler) | 雄・35 | [920,544](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-045/290ed6a2d8b74bf491662aad3ecb0465.glb) | 2 | 34,284 | 全身を鏡映し右大鋏・左小鋏・両眼柄を分離。招きと採餌の切替、大鋏が顔を横切る位置 |
+| [ガザミ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer) | 雌・150 | [1,403,482](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-154/b0a61a9b9e654739acc43a18ac7b9129.glb) | 2 | 34,761 | 側棘込み。最後の一対は接地させず、付け根の往復と先端の返しを分離。側棘と腕の重なり |
+| [モクズガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten) | 雌・60 | [1,273,526](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-021/8f689be8a2734d6c905050c1da06f0a1.glb) | 4 | 34,276 | 毛束は掌に残し、指先でつまむ。左右の開きと掌の反転 |
+| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box) | 性別未確認・120 | [1,278,842](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-008/01ccc4a955334f30b3529555d27d71c6.glb) | 3 | 37,020 | 密着した甲と鋏を分離。防御時に原姿勢へ戻す。腹側の脚の境界と鋏の隙間 |
+| [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge) | 雄・100 | [1,143,990](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-148/6d53b6fe69ff4f88afa40658e022e3b2.glb) | 4 | 33,630 | 前二対で歩き、後二対を背面に向ける。支持脚の左右差と前脚の接地 |
+| [イソガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore) | 雌・28 | [358,663](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-030/7fead18e47bc467a9a91f933ac807b26.glb) | 1 | 36,713 | 標本で欠けた左第2歩脚のみ右側を鏡映して補完。脚の縞と踏ん張り時の支持幅 |
+
+[イソガニの縞](https://kamo-kurage.jp/shonaizukan/isogani/)と[モクズガニの鋏の毛](https://ioworld.jp/guide/guide-13223)は原写真を維持。固有動作の周期・角度は比較用の推定。6種ともスキン・動作クリップなし。シオマネキの眼柄を含め、各節の中心線と太さを原標本の背・腹・正面から推定した。
+
+### 軽量化と動作の再現
+
+1. 原本を上表の種ID（比較URLの `species`）に合わせて `fiddler.glb` 等と名付ける。Python（NumPy、Pillow）とプロジェクト既存の Three.js を使用。リポジトリ直下から `python -B docs/aquarium/creature-model-method/making/scripts/crabs/specimen.py 原本フォルダ`。末尾に種IDを並べると対象を絞れる。出力先は `src/aquarium/crabLab/specimens/`。
+2. [変換処理](creature-model-method/making/scripts/crabs/specimen.py)は材質ごとのUVの整数オフセットを取り除いてから画像をまとめる。Meshopt で位置と法線を基に元の面を縮約。異なるUVの島をまたぐ面ができるため、[最近面の探索](creature-model-method/making/scripts/crabs/simplify.mjs)で原本の三角形と写真を参照し直し、2048² WebP 1枚に焼く。断面からの再造形はしていない。
+3. [支点表](creature-model-method/making/scripts/crabs/landmarks.py)と面の隣接関係で各肢を分離。切り口と露出する歩脚の内側を同じ節の写真で補う。標本の姿勢ではこの補完面を隠す。可動版は [種別の骨格](../../src/aquarium/crabLab/SpecimenRig.ts)で元の節を制御し、従来の部位IDで欠損を扱う。歩行は CrabController、CrabRig、SawaganiGait、把持は左右の RigGrip、欠損と再生は Limbs を使う。
+4. 通常表示は背景込み2描画、サワガニとの並列で3描画。1種につき約2〜3 MBを選択時に取得。比較ページのバッファ表示は頂点・索引・スキン分で写真は別。リアルサワガニは11,736面のため本編への採用には追加の負荷評価が必要。
+
+**検証範囲**　Edge ヘッドレスで6種の歩行・固有動作・成長・欠損再生・小球・ピクセル表示・コマ送りを確認。標準姿勢の歩脚の最下点は床から約0.004 wu以内。動く支持脚の全コマや起伏のある地形は未判定。特にトラフカラッパの腹側、毛束の下の指、重なった後脚には分離の推定と補完面が見える。背負う物の物理支持、遊泳による移動、餌や物体との実把持、本編のセーブ・脱皮進行はこの比較に含めない。
+
+## これまでの比較
+
 2026-12-13　基準は main `fbd9ac9`。[スマホでサワガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler) ／ [旧台帳](model-ledger.md)
 
 ## アカテガニのクラシック系とリアル系　2026-12-13
