@@ -58,7 +58,7 @@ import { CRAB_BONE, CRAB_BONE_COUNT } from './crabModel';
 import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { KIT_FISH_FRAG_HEAD } from './KitFish';
 import type { SwimSpecies } from './AquaSwim';
-import { KIT_SHRIMP_FRAG, KIT_SHRIMP_FRAG_HEAD, KIT_SHRIMP_VERT, type HerdShrimp, type KitShrimpHerd } from './KitShrimp';
+import { KIT_SHRIMP_FRAG, KIT_SHRIMP_FRAG_HEAD, KIT_SHRIMP_VERT, type HerdShrimp, type KitMaterialMaker, type KitShrimpHerd } from './KitShrimp';
 import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
@@ -70,7 +70,8 @@ import { AquaRenderCompare, COMPARE } from './AquaRenderCompare';
 import { STIR_TUNE } from './AquaStir';
 import { AquaSiltFx } from './AquaSiltFx';
 import { sandFlowRef } from './AquaSand';
-import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, ZONES } from './AquaScale';
+import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, simTier, ZONES } from './AquaScale';
+import type { NewtRig } from './NewtRig';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
 export type CrabSurface = TriMesh & { skin?: {
@@ -993,6 +994,7 @@ export class AquariumRenderer {
   private readonly frogMesh: THREE.InstancedMesh;
   private readonly newts: NewtLife;
   private readonly newtMesh: THREE.InstancedMesh;
+  private newtRig?: NewtRig;
   private readonly bottomLife: BottomFishLife;
   private readonly bottomMeshes = new Map<BottomKind, THREE.InstancedMesh>();
   private bubbleMat!: THREE.ShaderMaterial;
@@ -1174,7 +1176,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; fishModels?: Partial<Record<SwimSpecies, CreatureModel>>; loachModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; fishModels?: Partial<Record<SwimSpecies, CreatureModel>>; loachModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; newtRig?: NewtRig; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
     private readonly lighting: AquaLighting,
   ) {
@@ -1275,6 +1277,8 @@ export class AquariumRenderer {
     this.newts = explore.newts;
     this.frogs = explore.frogs;
     this.newtMesh = this.amphibianMesh(explore.newtMesh, this.newts.animals.length, 'NEWT', NEWT_BODY, newtSkin());
+    // アカハライモリの承認済み可動モデル（NewtRig）：あれば従来の形（インスタンスの束）の代わりに描く。?newt=old で従来の形
+    if (explore.newtRig) this.attachNewtRig(explore.newtRig);
     this.frogMesh = this.amphibianMesh(explore.frogMesh, this.frogs.animals.length, 'FROG', FROG_BODY, frogSkin());
     this.bottomLife = explore.bottomLife;
     for (const kind of BOTTOM_KINDS) {
@@ -1317,14 +1321,7 @@ export class AquariumRenderer {
     const herd = explore.shrimpModel?.herd;
     if (herd) {
       // 本編の光の材質（meshFragment）で、キットの骨つきの形を描く
-      herd.setMaterials((o) => new THREE.ShaderMaterial({
-        uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...o.uniforms },
-        defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', KIT_SHRIMP: '', ...o.defines },
-        vertexShader: KIT_SHRIMP_VERT,
-        fragmentShader: meshFragment,
-        vertexColors: !!o.vertexColors,
-        side: o.side ?? THREE.FrontSide,
-      }));
+      herd.setMaterials((o) => this.kitMaterial(o));
       herd.floor = (x, z, y) => explore.life.floorBelow(x, z, y);
       this.meshScene.add(herd.group);
       this.shrimpHerd = herd;
@@ -1527,6 +1524,26 @@ export class AquariumRenderer {
     return new THREE.ShaderMaterial({ uniforms, defines, vertexShader: meshVertex, fragmentShader: meshFragment, side: THREE.FrontSide });
   }
 
+  /** 配布キット・glb の骨つきの形を、本編の光（meshFragment）で描く材質（レッドビー・アカハライモリの可動版） */
+  /** イモリの可動版（NewtRig）を描く。起動の後に読み込んだ物も差し込める（イモリが現れた時に main が読む） */
+  attachNewtRig(rig: NewtRig) {
+    if (this.newtRig) return;
+    this.newtRig = rig;
+    rig.setMaterial((o) => this.kitMaterial(o));
+    this.meshScene.add(rig.group);
+  }
+
+  private kitMaterial(o: Parameters<KitMaterialMaker>[0]): THREE.Material {
+    return new THREE.ShaderMaterial({
+      uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...o.uniforms },
+      defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', KIT_SHRIMP: '', ...o.defines },
+      vertexShader: KIT_SHRIMP_VERT,
+      fragmentShader: meshFragment,
+      vertexColors: !!o.vertexColors,
+      side: o.side ?? THREE.FrontSide,
+    });
+  }
+
   private amphibianMesh(base: TriMesh, natural: number, species: string, body: typeof NEWT_BODY, skin: THREE.Texture) {
     const capacity = natural + DEBUG_EXTRA;
     const mesh = this.creatureMesh(base, capacity, false, { BOTTOM_FISH: '', [species]: '' });
@@ -1589,7 +1606,8 @@ export class AquariumRenderer {
       if (!lods.length || sp.done) continue;
       sp.done = true;
       const coarse = lods.map((t) => this.coarseInst(im, triGeometry(t)));
-      this.instLods.push(new InstLod(im, coarse, [base, ...lods].map(meanEdge), instRadius(im)));
+      // 段の細かさ：三角形の辺の平均。見た目の細かさが三角形より粗い形（色の模様・形の段で作った簡易形）は、その値を持てる（lodDetail）
+      this.instLods.push(new InstLod(im, coarse, [base, ...lods].map((t) => Math.max(meanEdge(t), (t as { lodDetail?: number }).lodDetail ?? 0)), instRadius(im)));
     }
     this.instLodSpecs.length = 0;
   }
@@ -1721,7 +1739,12 @@ export class AquariumRenderer {
   }
 
   private updateCreatures(crab: CrabController, dt:number, time:number) {
-    this.updateAmphibians(this.newts,this.newtMesh);
+    if (this.newtRig) {
+      // 可動版：位置・向き・くねり・四肢を骨へ（遠い個体は姿勢を作る回を間引く：共通の更新の細かさ simTier）
+      this.newtRig.update(this.newts.animals, (f) => this.newts.active(f),
+        (f) => [1, 2, 4][simTier(Math.hypot(f.x - crab.x, f.z - crab.z), f.held)], gripRoll);
+      this.newtMesh.count = 0;
+    } else this.updateAmphibians(this.newts,this.newtMesh);
     this.updateFrogs(dt,time);
     for (const [kind, mesh] of this.bottomMeshes) {
       const anim = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;

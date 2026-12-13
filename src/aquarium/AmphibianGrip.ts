@@ -1,4 +1,4 @@
-import { clawSpring, GRIP_FORCE, type GrabCreature, type V3 } from './AquaGrab';
+import { clawSpring, GRIP_FORCE, HOLD_CTX, holdLimit, type GrabCreature, type HeldStep, type V3 } from './AquaGrab';
 import type { AmphibiousBody, AmphibiousMotion } from './AmphibiousMotion';
 
 interface GrippedAmphibian extends AmphibiousBody { held: boolean; phase: number; activity: number }
@@ -13,6 +13,8 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
     readonly name: string, private readonly width: number, private readonly struggle: () => number,
     private readonly release: (f: T) => void) {}
   get rb() { return this.width * this.animal.size; }
+  /** 重さ（把持を保つつなぎで、カニと分け合う） */
+  get mass() { return .11 * this.animal.size ** 3; }
   get p(): V3 { const f = this.animal; return [f.x,f.y,f.z]; }
   grabbable() { return this.life.active(this.animal); }
   nearest(from: readonly number[]) {
@@ -32,15 +34,17 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
     const f = this.animal;
     f.held = false; this.release(f);
   }
-  stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
-    const f = this.animal, v = this.velocity, mass = .11 * f.size ** 3, force: V3 = [0,0,0];
+  stepHeld(dt: number, a0: readonly number[], a1: readonly number[]): HeldStep {
+    const f = this.animal, v = this.velocity, mass = this.mass, force: V3 = [0,0,0];
+    // （2026-12-14：ばねの上限は腕の力。暴れても鋏から抜けず、腕の伸びの上限で重さの比に引き合う）
+    const grip = Math.max(this.grip, HOLD_CTX.arm);
     const steps = Math.max(1,Math.ceil(dt*120)), t = dt/steps;
     this.life.motion.separate(f);
     let over = 0, stretch = 0;
     for (let i=1; i<=steps; i++) {
       const e = this.p.map((p,j) => a0[j]+(a1[j]-a0[j])*i/steps-p);
       const rv = v.map((u,j) => (a1[j]-a0[j])/Math.max(.001,dt)-u);
-      over = Math.max(over,clawSpring(e[0],e[1],e[2],rv[0],rv[1],rv[2],mass,this.grip,force)/this.grip);
+      over = Math.max(over,clawSpring(e[0],e[1],e[2],rv[0],rv[1],rv[2],mass,grip,force)/grip);
       stretch = Math.hypot(...e);
       const phase = (f.phase + t*17) % (2 * Math.PI);
       const kick = Math.sin(phase) * .85 * this.struggle() * f.size ** 2;
@@ -56,6 +60,7 @@ export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
         v.fill(0);
       }
     }
-    return {force,over,tugOver: over*Math.abs(Math.sin(f.phase)),stretch,done:false};
+    const drag = holdLimit(a1, f, v, mass, undefined, (x,y,z) => this.life.motion.fits(f,x,y,z,f.heading,f.pitch));
+    return {force,over,tugOver: over*Math.abs(Math.sin(f.phase)),stretch,done:false,drag};
   }
 }

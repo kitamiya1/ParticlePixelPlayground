@@ -90,6 +90,10 @@ varying vec2 vKitUv;
 export const KIT_SHRIMP_FRAG = /* glsl */ `
   {
     float ka = vKitA;
+#ifdef KIT_TEX
+    // 配布の glb のテクスチャの色そのまま（アカハライモリの可動版：NewtRig）
+    base = texture2D(uKitMap, vKitUv).rgb;
+#endif
 #ifdef KIT_SHELL
     vec3 rn = normalize(vRestN);
     vec2 uvS = vec2((uKitSide.x - uKitSide.z * vRest.x) / uKitWH.x, 1.0 - (uKitSide.y - uKitSide.z * vRest.y) / uKitWH.y);
