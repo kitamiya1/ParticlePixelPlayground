@@ -1711,6 +1711,7 @@ export class AquariumRenderer {
       L.shrimp.forEach((s, i) => {
         const h = (hl[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 0 });
         h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : s.state; h.airborne = s.airborne;
+        h.rb = s.eat ? undefined : s.rb;
         h.scale = L.shrimpOn || s.debug ? eatScale(s.eat) : 0;
       });
       herd.update(dt, hl);

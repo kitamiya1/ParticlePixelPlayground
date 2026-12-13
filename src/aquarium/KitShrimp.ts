@@ -9,9 +9,18 @@
 // 位置・向きへ毎フレーム渡す（キット自身の歩き回りの計画 plan は使わない）。地面の高さは本編の底（AquaLife.floorBelow）から。
 // 色と光は本編の meshFragment：殻はキットと同じ写真の投影（横と上）、脚などの付属肢はキットの頂点色と透明度（ディザ）。
 // 遠い個体はキットの遠景の形（bodyFar・appFar）。視野外・遠近は本編の共通の仕組み（AquaScale の ScaleView・pickLevel）で決める。
+//
+// 2026-12-13 の改善版（improved。?redbee の既定。従来版は ?redbee=prev）：docs/aquarium/redbee/report.md
+// - 行動はレッドビーの習性（AquaRedBee）。HerdShrimp.rb の行動・浮き・触角の向け・流れを、体の上乗せ（RedBeeBody）でキットへ渡す
+// - 底：体のまわり 3×3 点の高さの格子（岩・流木の丸みに脚が沿う）。動いたら測り直す（毎フレーム 5 点測っていたのより少ない）
+// - 多数飼う時の負荷：骨（キットの Object3D 347 個）を場面の木から外し、姿勢を作った回だけ行列と骨の値を計算する。
+//   姿勢は画面の大きさで間引く（近景は毎回・遠景は 2 回に 1 回・小さい・視野外は 4 回に 1 回：AquaScale の SimClock）。
+//   作らない回は、最後の姿勢の皮を今の位置・向きへ動かして描く（皮の束ね方を detached にして、骨の値はそのまま）。
 import * as THREE from 'three';
-import { meanEdge, pickLevel, SCALE, type ScaleView } from './AquaScale';
-import type { ShrimpActor } from '../vendor/creature-kit/shrimp-kit';
+import { meanEdge, pickLevel, SCALE, SimClock, type ScaleView } from './AquaScale';
+import type { RedBeeMind } from './AquaRedBee';
+import { newBodyMemo, postPose, preDrive, type BodyMemo, type KitBody } from './RedBeeBody';
+import type { KitShrimpBody, ShrimpActor } from '../vendor/creature-kit/shrimp-kit';
 
 type Kit = typeof import('../vendor/creature-kit/shrimp-kit');
 let kitP: Promise<Kit> | null = null;
@@ -112,9 +121,22 @@ export interface HerdShrimp {
   airborne: boolean;
   /** 0 なら描かない（食べ終えた・出していない）。食べられている間は小さく */
   scale: number;
+  /** 改善版：レッドビーの行動（AquaRedBee。無ければ state から） */
+  rb?: RedBeeMind;
 }
 
-interface Drive { speed: number; turn: number; px: number; pz: number; ph: number; seen: boolean; base: number; level: number }
+interface Drive {
+  speed: number; turn: number; px: number; pz: number; ph: number; seen: boolean; base: number; level: number;
+  /** 改善版：皮の入れ物（場面の木に入れるのはこちら。骨の木は外す）・骨の値を作り直す回か */
+  skin?: THREE.Group; dirty?: boolean;
+  /** 改善版：姿勢を作った時の位置・向き（キットの座標）・間引きの時計と段（0 近景・1 遠景・2 小さい／視野外） */
+  ux?: number; uz?: number; uy?: number; uh?: number; clock?: SimClock; tier?: 0 | 1 | 2;
+  /** 改善版：底の高さの格子（本編の座標。中心・間隔・9 点） */
+  gx?: number; gz?: number; gh?: number; grid?: Float32Array;
+  memo?: BodyMemo;
+  /** 改善版：今の位置（本編の座標。視野の判定用） */
+  nx?: number; nz?: number;
+}
 
 const ACT: Record<HerdShrimp['state'], string> = { idle: 'graze', walk: 'walk', dart: 'flip' };
 
@@ -135,8 +157,13 @@ export class KitShrimpHerd {
   /** 地面の高さ（本編の座標）：x, z, 探し始める高さ */
   floor: (x: number, z: number, yFrom: number) => number = () => 0;
 
-  /** worldPerM = キットの 1 m が本編の何単位か（模型の長さ ÷ キットのエビの全長） */
-  constructor(private readonly kit: Kit, private readonly base: string, readonly worldPerM: number) {
+  /** 改善版の刻み（間引きの通し番号） */
+  private frame = 0;
+  /** 改善版の統計：この刻みで姿勢を作った数・作らずに皮を動かした数 */
+  readonly stats = { posed: 0, moved: 0 };
+
+  /** worldPerM = キットの 1 m が本編の何単位か（模型の長さ ÷ キットのエビの全長）。improved = 改善版（習性・上乗せ・間引き） */
+  constructor(private readonly kit: Kit, private readonly base: string, readonly worldPerM: number, readonly improved = false) {
     this.group.scale.setScalar(worldPerM);
     this.group.name = 'kit-shrimp-herd';
     const tl = new THREE.TextureLoader();
@@ -203,8 +230,30 @@ export class KitShrimpHerd {
       // glb の形は mm（キットの骨の座標）：本編の単位へ
       this.detail = [edge(near), edge(far)].map((e) => e * 0.001 * this.worldPerM);
     }
-    a.object.visible = false;
-    this.group.add(a.object);
+    if (this.improved) {
+      // 皮（SkinnedMesh・線）を入れ物へ移し、骨の木（a.object）は場面に入れない。皮は detached（束ねた時の行列のまま）
+      const skin = new THREE.Group();
+      skin.matrixAutoUpdate = false;
+      skin.visible = false;
+      const parts = [...b.bodyMeshes, ...b.appMeshes, ...b.eyeMeshes, ...b.featherMeshes, ...b.setaeLines] as (THREE.SkinnedMesh)[];
+      for (const m of new Set(parts)) {
+        m.bindMode = THREE.DetachedBindMode;
+        skin.add(m);
+      }
+      const sk = (b.bodyMeshes[0] as THREE.SkinnedMesh).skeleton;
+      const upd = sk.update.bind(sk);
+      // 骨の値は姿勢を作った回だけ（描画のたびに three が呼ぶ）
+      sk.update = () => { if (d.dirty) { upd(); d.dirty = false; } };
+      d.skin = skin;
+      d.dirty = true;
+      d.clock = new SimClock();
+      d.tier = 0;
+      d.memo = newBodyMemo(this.actors.length * 7.31 + 1.7);
+      this.group.add(skin);
+    } else {
+      a.object.visible = false;
+      this.group.add(a.object);
+    }
     this.actors.push(a);
     this.drives.push(d);
   }
@@ -226,6 +275,7 @@ export class KitShrimpHerd {
 
   /** 本編の状態を渡してキットの動きを dt 進める */
   update(dt: number, list: readonly HerdShrimp[]) {
+    if (this.improved) return this.updateImproved(dt, list);
     this.want(list.length);
     this.group.updateMatrixWorld();
     const S = this.worldPerM;
@@ -268,8 +318,116 @@ export class KitShrimpHerd {
     }
   }
 
+  /** 改善版：底の高さ（本編の座標）。体のまわりの 3×3 の格子を、離れたら測り直して双一次で補う */
+  private groundOf(d: Drive, s: HerdShrimp, len: number): (wx: number, wz: number) => number {
+    const h = 0.5 * len * this.worldPerM;
+    const g = (d.grid ??= new Float32Array(9));
+    if (d.gx === undefined || Math.hypot(s.x - d.gx, s.z - (d.gz ?? 0)) > 0.3 * h || Math.abs((d.gh ?? 0) - h) > 1e-6) {
+      d.gx = s.x; d.gz = s.z; d.gh = h;
+      const y0 = s.y + 0.6 * h;
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) g[j * 3 + i] = this.floor(s.x + (i - 1) * h, s.z + (j - 1) * h, y0);
+    }
+    const cx = d.gx, cz = d.gz!;
+    return (wx, wz) => {
+      const u = Math.min(2, Math.max(0, (wx - cx) / h + 1)), v = Math.min(2, Math.max(0, (wz - cz) / h + 1));
+      const i = Math.min(1, Math.floor(u)), j = Math.min(1, Math.floor(v)), fu = u - i, fv = v - j;
+      const a = g[j * 3 + i], b = g[j * 3 + i + 1], c = g[j * 3 + i + 3], e = g[j * 3 + i + 4];
+      return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + e * fu) * fv;
+    };
+  }
+
+  /** 改善版の更新：習性の値をキットの入力へ・姿勢を作る回だけキットを進めて上乗せ・作らない回は皮を動かす */
+  private updateImproved(dt: number, list: readonly HerdShrimp[]) {
+    this.want(list.length);
+    this.frame++;
+    this.stats.posed = this.stats.moved = 0;
+    const S = this.worldPerM;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i], d = this.drives[i], s = list[i];
+      const o = a.object, b = a.body as unknown as KitBody, skin = d.skin!;
+      if (!s || s.scale <= 0) {
+        skin.visible = false;
+        d.seen = false;
+        continue;
+      }
+      skin.visible = true;
+      const kx = s.x / S, kz = s.z / S, kh = s.heading - Math.PI / 2;
+      d.nx = s.x; d.nz = s.z;
+      const step = d.seen && dt > 0 ? d.clock!.step(dt, s.airborne || s.rb?.act === 'flee' ? 0 : d.tier!, i, this.frame) : 0;
+      if (d.seen && step <= 0) {
+        // 姿勢は作らない：最後の姿勢の皮を、今の位置・向きへ動かす（キットの座標で 姿勢の時 → 今）
+        const m = skin.matrix, gy = this.groundOf(d, s, a.length)(s.x, s.z) / S;
+        m.makeTranslation(-d.ux!, -d.uy!, -d.uz!);
+        m.premultiply(_m.makeRotationY(kh - d.uh!));
+        m.premultiply(_m.makeTranslation(kx, gy, kz));
+        m.multiply(_m.copy((b.bodyMeshes[0] as THREE.SkinnedMesh).bindMatrix));
+        skin.matrixWorldNeedsUpdate = true;
+        this.stats.moved++;
+        continue;
+      }
+      const len = a.length;
+      const ground = this.groundOf(d, s, len);
+      const gc = ground(s.x, s.z);
+      b.groundAt = (x, z) => ground(x * S, z * S) / S;
+      // 速さと曲がる速さ：この回までに動いた分を、なめらかに（遠くの個体は間引かれて動きが飛ぶため）
+      if (!d.seen || step <= 0) {
+        d.speed = d.turn = 0;
+        b.baseY = null;
+        d.memo!.vx = d.memo!.vz = 0;
+      } else {
+        const vx = (kx - d.px) / step, vz = (kz - d.pz) / step;
+        const k = 1 - Math.exp(-step / 0.15);
+        d.speed += ((vx * Math.cos(kh) - vz * Math.sin(kh)) * 1000 - d.speed) * k;
+        d.turn += (Math.atan2(Math.sin(kh - d.ph), Math.cos(kh - d.ph)) / step - d.turn) * k;
+        d.memo!.vx += (vx - d.memo!.vx) * k;
+        d.memo!.vz += (vz - d.memo!.vz) * k;
+      }
+      d.px = kx; d.pz = kz; d.ph = kh;
+      o.position.set(kx, gc / S, kz);
+      b.heading = kh;
+      const liftMm = Math.max(0, s.y - gc) / S * 1000;
+      const rb = s.rb;
+      if (rb) preDrive(b, rb, d.memo!, liftMm);
+      else {
+        const act = ACT[s.state];
+        if (b.act !== act) b.startAct(act);
+        b.actLen = 1e9;
+        if (s.airborne) b.lift = liftMm;
+      }
+      // キットの 1 刻みは 0.05 秒まで（間引いて溜めた時間は分けて進める）
+      let left = Math.max(step, 1e-4);
+      while (left > 1e-6) { const h = Math.min(0.05, left); a.update(h); left -= h; }
+      o.position.set(kx, o.position.y, kz);
+      o.rotation.y = b.heading = kh;
+      o.scale.setScalar(d.base * s.scale);
+      o.updateMatrix();
+      if (rb) {
+        // 上乗せ：触角の向け（物の座標 mm）・水に対する速さ・底の高さ
+        _inv.copy(o.matrix).invert();
+        const aim = rb.aimK > 0.02 ? _aim.set(rb.aimX / S, rb.aimY / S, rb.aimZ / S).applyMatrix4(_inv) : null;
+        const c = Math.cos(kh), sn = Math.sin(kh);
+        const wx = d.memo!.vx - rb.flowX / S, wz = d.memo!.vz - rb.flowZ / S;
+        // 物の座標（+x が前）へ：キットの前は (cos h, −sin h)
+        _vrel.set((wx * c - wz * sn) * 1000, 0, (wx * sn + wz * c) * 1000);
+        const oy = o.position.y;
+        postPose(b, rb, d.memo!, b.time, aim, _vrel, (lx, lz) => {
+          const x = kx + (lx * c + lz * sn) * 0.001, z = kz + (-lx * sn + lz * c) * 0.001;
+          return (ground(x * S, z * S) / S - oy) * 1000;
+        });
+      }
+      o.updateMatrixWorld(true);
+      d.dirty = true;
+      d.ux = kx; d.uz = kz; d.uy = gc / S; d.uh = kh;
+      skin.matrix.copy((b.bodyMeshes[0] as THREE.SkinnedMesh).bindMatrix);
+      skin.matrixWorldNeedsUpdate = true;
+      d.seen = true;
+      this.stats.posed++;
+    }
+  }
+
   /** 描く直前：視野外は描かず、画面の大きさで近景・遠景の形を選ぶ（本編の共通の仕組み） */
   applyScale(v: ScaleView, on: boolean) {
+    if (this.improved) return this.applyScaleImproved(v, on);
     const S = this.worldPerM, p = new THREE.Vector3();
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i], d = this.drives[i], o = a.object;
@@ -287,10 +445,101 @@ export class KitShrimpHerd {
     }
   }
 
+  /** 改善版：視野外は描かない（姿勢は 4 回に 1 回作り続ける）。画面の大きさで近景・遠景の形と、姿勢を作る間隔を選ぶ */
+  private applyScaleImproved(v: ScaleView, on: boolean) {
+    const S = this.worldPerM;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i], d = this.drives[i], skin = d.skin!;
+      if (!skin.visible || !d.seen) continue;
+      // 皮の位置 = 今の位置（姿勢の時の位置を皮の行列で動かした先）
+      const p = _p.set(d.nx ?? 0, (d.uy ?? 0) * S, d.nz ?? 0);
+      const r = a.length * S * 0.8;
+      if (on && !v.sphereVisible(p.x, p.y, p.z, r)) {
+        skin.visible = false;
+        d.tier = 2;
+        continue;
+      }
+      const dist = Math.max(0, p.distanceTo(v.cam) - r);
+      const px = v.pxAt(dist);
+      const L = on && this.detail.length ? pickLevel(d.level, this.detail, px, SCALE.bodyPx * SCALE.bias) : 0;
+      if (L !== d.level || !a.body.merged || a.body.merged.far !== (L > 0)) a.setDetail(L > 0 ? 'low' : 'high');
+      d.level = L;
+      // 体長が画面で何画素か：大きいほど毎回、小さいほど間引く
+      const bodyPx = a.length * S * px;
+      d.tier = !on ? 0 : bodyPx > REDBEE_PX.near ? 0 : bodyPx > REDBEE_PX.far ? 1 : 2;
+    }
+  }
+
+  /**
+   * 比較ページの「配布」：キット自身の歩き回り（Shrimp.plan・自動の行動）で n 匹を動かす。住みか homes = [x, z, 範囲]（本編の座標）。
+   * reset = 置き直す。ground・blocked は本編の座標の底の高さ・入れない所
+   */
+  kitAuto(n: number, homes: [number, number, number][], reset: boolean, dt = 0, ground?: (x: number, z: number) => number, blocked?: (x: number, z: number) => boolean, speeds?: number[], bl = 1) {
+    this.want(n);
+    const S = this.worldPerM;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i], b = a.body, o = a.object, h = homes[i];
+      o.visible = i < n && !!h;
+      if (!o.visible) continue;
+      if (reset || !this.drives[i].seen) {
+        b.plan = (Object.getPrototypeOf(b) as KitShrimpBody).plan;
+        b.setMode('auto');
+        b.home.set(h[0] / S, h[1] / S);
+        b.range = h[2] / S;
+        o.position.set(h[0] / S, 0, h[1] / S);
+        b.heading = i * 2.39;
+        b.baseY = null;
+        this.drives[i].seen = true;
+      }
+      if (dt <= 0) continue;
+      if (ground) b.groundAt = (x, z) => ground(x * S, z * S) / S;
+      b.blocked = blocked ? (x, z) => blocked(x * S, z * S) : null;
+      const px = o.position.x, pz = o.position.z;
+      a.update(dt);
+      if (speeds) speeds[i] = Math.hypot(o.position.x - px, o.position.z - pz) * S / (dt * bl);
+    }
+    if (speeds) speeds.length = Math.min(n, this.actors.length);
+  }
+
+  /** 比較ページの「配布」：1 匹目の位置（本編の座標） */
+  kitFocus(out: THREE.Vector3) {
+    const o = this.actors[0]?.object;
+    return o ? out.set(o.position.x, o.position.y, o.position.z).multiplyScalar(this.worldPerM) : out.set(0, 0, 0);
+  }
+
+  /** 比較ページの「配布」：キットの行動の内訳 */
+  kitActs() {
+    const m = new Map<string, number>();
+    for (const a of this.actors) if (a.object.visible) m.set(a.body.act, (m.get(a.body.act) ?? 0) + 1);
+    return m;
+  }
+
   get count() { return this.actors.length; }
-  get triangles() { return this.actors.reduce((n, a) => n + (a.object.visible ? a.triangles : 0), 0); }
+  get triangles() {
+    if (this.improved) {
+      let n = 0;
+      for (const d of this.drives) {
+        if (!d.skin?.visible) continue;
+        for (const m of d.skin.children as THREE.Mesh[]) {
+          if (!m.visible || !(m as THREE.Mesh).isMesh) continue;
+          const g = m.geometry;
+          n += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+        }
+      }
+      return Math.round(n);
+    }
+    return this.actors.reduce((n, a) => n + (a.object.visible ? a.triangles : 0), 0);
+  }
+  /** 描く回数（場面に入っている皮の数） */
+  get drawCalls() {
+    let n = 0;
+    if (this.improved) for (const d of this.drives) { if (d.skin?.visible) for (const m of d.skin.children) if (m.visible) n++; }
+    else for (const a of this.actors) if (a.object.visible) for (const m of a.object.children) if (m.visible && ((m as THREE.Mesh).isMesh || (m as THREE.Line).isLine)) n++;
+    return n;
+  }
 
   dispose() {
+    for (const d of this.drives) d.skin?.removeFromParent();
     for (const a of this.actors) a.dispose();
     for (const m of Object.values(this.mats ?? {})) m.dispose();
     this.sideTex.dispose();
@@ -298,11 +547,16 @@ export class KitShrimpHerd {
   }
 }
 
+/** 改善版：体長が画面で何画素から姿勢を毎回作るか（near より大きい）・2 回に 1 回か（far より大きい）。それ以下は 4 回に 1 回 */
+export const REDBEE_PX = { near: 48, far: 18 };
+
+const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _aim = new THREE.Vector3(), _vrel = new THREE.Vector3(), _p = new THREE.Vector3();
+
 /** 本編のエビを配布のレッドビーにする：模型の長さ length（CREATURE_SCALE.shrimp.model）をキットの全長に合わせる */
-export async function loadKitShrimpHerd(base: string, length: number, first = 4): Promise<KitShrimpHerd> {
+export async function loadKitShrimpHerd(base: string, length: number, first = 4, improved = false): Promise<KitShrimpHerd> {
   const kit = await shrimpKit();
   const mm = kit.SHRIMP_LIST.find((s) => s.id === 'redbee')?.lengthMm ?? 26;
-  const herd = new KitShrimpHerd(kit, base, length / (mm / 1000));
+  const herd = new KitShrimpHerd(kit, base, length / (mm / 1000), improved);
   await herd.ready(first);
   return herd;
 }

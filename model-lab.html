@@ -17,7 +17,7 @@
     <select id="subject" aria-label="比べる生き物"></select>
     <label>動き <select id="motion"><option value="swim">泳ぐ・歩く</option><option value="turn">曲がる</option><option value="dart">逃げる</option><option value="still">止まる</option></select></label>
     <label>表示 <select id="pixel"><option value="0">そのまま</option><option value="3">画素（細）</option><option value="5">画素（本編に近い）</option><option value="8">画素（遠い）</option></select></label>
-    <label>数 <select id="count"><option value="1">1</option><option value="16">16</option><option value="64">64</option><option value="256">256</option></select></label>
+    <label>数 <select id="count"><option value="1">1</option><option value="8">8</option><option value="16">16</option><option value="64">64</option><option value="256">256</option></select></label>
     <label>テクスチャ <select id="tex"><option value="2048">2048</option><option value="512">512</option><option value="256">256</option><option value="128">128</option></select></label>
     <label>不採用の脚の太さ <select id="thick"><option value="1">実寸</option><option value="1.6">1.6倍</option><option value="2.2">2.2倍</option></select></label>
   </div>
@@ -27,6 +27,8 @@
     <label>乱れ <select id="turb"><option value="0">なし</option><option value="0.3">弱い</option><option value="0.8">強い</option></select></label>
     <label>明かり <select id="night"><option value="0">昼</option><option value="1">夜（休む）</option></select></label>
     <button id="scare">驚かす（横切る）</button>
+    <button id="food" hidden>餌を落とす</button>
+    <button id="follow" hidden>1 匹に寄る</button>
   </div>
   <h2 id="title"></h2>
   <div id="stage">
