@@ -4,10 +4,14 @@ import { LIMB_IDS, LIMB_LABEL, type LimbId } from '../AquaLimbs';
 import { Studio, limbs, model } from './Studio';
 import { loadSpecimen, specimens, slot, type Specimen } from './Specimen';
 import { specimenShape } from './SpecimenRig';
+import { tubucaWave, type Wave } from './TubucaWave';
 import { realSkin } from './RealSkin';
 
 const id=new URLSearchParams(location.search).get('species') as Specimen;
-const revised=id==='fiddler'&&new URLSearchParams(location.search).has('rig');
+const query=new URLSearchParams(location.search);
+const reconstruction=id==='rock'||id==='mosaic';
+const firstVersion=id==='fiddler'||id==='mitten'||id==='swimmer';
+const revised=reconstruction||id==='redhand'||(firstVersion&&!query.has('v1'));
 const [name,latin,sex,source,actionName,note]=specimens[id];
 const el=<T extends HTMLElement=HTMLElement>(key:string)=>document.getElementById(key) as T;
 const input=(key:string)=>el<HTMLInputElement>(key);
@@ -19,19 +23,22 @@ document.body.classList.add('specimen');
 document.title=name+' ｜ カニの形をくらべる';
 el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
-el('note').textContent=revised?'改訂版 · 品質確認用　'+note:note;
+el('note').textContent=(reconstruction?'資料復元 · ':revised?'比較用 · ':'旧版 · ')+
+  (id==='fiddler'&&revised?'大鋏を起こし、頂点で手首を返してから下ろします。次の招きまで約6秒休みます。':note);
 document.querySelector('figure')!.hidden=true;
 el('view').innerHTML='<button value="solo">可動標本</button><button value="pair">サワガニと比較</button><button value="raw">標本の姿勢</button>'+
-  (id==='fiddler'?(revised?'<a href="#stages">制作工程を比較 ↓</a><a href="?species=fiddler">改訂前へ</a>':'<a href="?species=fiddler&rig">改訂版を確認 →</a><a href="?species=fiddler&legacy">旧試作へ</a>'):'');
+  (revised?'<a href="#stages">制作工程を比較 ↓</a>':'')+
+  (firstVersion?`<a href="?species=${id}&${revised?'v1':'rig'}">${revised?'改訂前へ':'改訂版へ'}</a>`:'')+
+  (id==='fiddler'&&!revised?'<a href="?species=fiddler&legacy">旧試作へ</a>':'');
 el('action').innerHTML='<button value="pause">静止</button><button value="walk">歩行</button><button value="run">走行（¼速）</button>'+
-  '<button value="special">'+actionName+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
+  '<button value="special">'+(id==='fiddler'&&revised?'招き':actionName)+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
 el('leftSize').hidden=el('displayControls').hidden=false;
 el('leftSize').parentElement!.querySelector('h2')!.textContent='成長';
 el('controls').querySelector('#displayControls h2')!.textContent='構え';
 document.querySelector('footer')!.innerHTML=`<p>比較専用。実寸の差を除き、甲幅・照明・床面をそろえています。左右はカニから見た向きです。${revised?'標本の姿勢は修復後の骨格の初期姿勢です。':'標本の姿勢は軽量化後の静止形状です。'}</p>
-  <p>原標本　ffish.asia / floraZia.com · <a href="https://sketchfab.com/3d-models/${source}">${latin}</a> ·
-  Objaverse 配布版 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。面数削減、写真の再投影、関節分離・補完、姿勢変更を行いました。</p>
-  <p>比較基準　同提供元の<a href="https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6">サワガニ</a>（CC0）
+  ${reconstruction?'<p>実物資料からの独自造形・着色。<a href="https://www.chiba-muse.or.jp/'+(id==='rock'?'umihaku/shizen/iso/kokakurui/iwagani':'UMIHAKU/shizen/iso/kokakurui/subesubemanju')+'.htm">千葉県立中央博物館 分館 海の博物館</a>の写真を形態照合に使用。</p>':`<p>原標本　ffish.asia / floraZia.com · <a href="https://sketchfab.com/3d-models/${source}">${latin}</a> ·
+  Objaverse 配布版 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。面数削減、写真の再投影、関節分離・補完、姿勢変更を行いました。</p>`}
+  <p>比較基準　ffish.asia / floraZia.com の<a href="https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6">サワガニ</a>（CC0）
   <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作記録 ↗</a></p>`;
 function choose(group:string,v:string){
   for(const b of el(group).querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.value===v));
@@ -41,8 +48,8 @@ function bind(group:string,initial:string,fn:(v:string)=>void){
   for(const b of el(group).querySelectorAll('button'))b.onclick=()=>{choose(group,b.value);fn(b.value);};
 }
 bind('species',id,v=>{if(v!==id)location.search='?species='+v;});
-const motion={phase:0,amount:0,control:0};
-const fit={shore:1.58,mitten:1.18,fiddler:1.03,swimmer:1.86,box:1.83,sponge:1.48}[id];
+const motion={phase:0,amount:0,control:0,wave:undefined as Wave|undefined};
+const fit={shore:1.58,mitten:1.18,rock:1.44,mosaic:1.62,redhand:1.30,fiddler:1.03,swimmer:1.86,box:1.83,sponge:1.48}[id];
 const dims=()=>({legLength:value('legs'),clawSizeL:value('clawL'),clawSizeR:value('claw')});
 type Model=ReturnType<typeof model>;
 let sample:Awaited<ReturnType<typeof loadSpecimen>>, current:Model;
@@ -59,6 +66,10 @@ if(revised){
   nav.setAttribute('aria-label','拡大する部位');
   nav.innerHTML='<button value="all">全体</button><button value="hips">歩脚の付け根</button>'+
     '<button value="right">大鋏のみ</button><button value="left">小鋏のみ</button>';
+  if(id!=='fiddler'){
+    nav.querySelector('[value="right"]')!.textContent='右鋏のみ';
+    nav.querySelector('[value="left"]')!.textContent='左鋏のみ';
+  }
   stage.parentElement!.after(nav);
   bind('detail',focus,v=>{focus=v;input('zoom').value='100';dirty=true;});
 }
@@ -72,14 +83,18 @@ function frameSpecimen(){
   const range=arms[index];
   mesh.geometry.setDrawRange(range?.start??0,range?.count??Infinity);
   for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i===index)&&limbs.has(i?'clawL':'clawR');
-  mesh.position.set(0,raw?0:-current.shape.bodyHeight,raw?-.04:-.24);
+  mesh.position.set(0,raw?0:id==='rock'?-.177:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
   if(view==='pair'||focus==='all'){
-    if(!raw)studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
+    if(!raw&&id==='fiddler')studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
+    if(!raw&&id==='fiddler'&&action==='special'&&!baseline){
+      studio.zoom*=.84;
+      mesh.position.y-=.24;
+    }
     return;
   }
   if(focus==='hips'){
     centre.set(0,0,0).applyMatrix4(current.pose[25]);
-    studio.zoom*=2.32;
+    studio.zoom=2.32*value("zoom");
   }else{
     const i=focus==='right'?8:9, chain=sample.chains[i];
     const hand=current.pose[slot(i)+2];
@@ -88,7 +103,7 @@ function frameSpecimen(){
     centre.lerp(tipPoint,.5);
     tipPoint.copy(chain[6]).applyMatrix4(current.pose[slot(i)+3]);
     centre.lerp(tipPoint,.14);
-    studio.zoom*=i===8?1.48:5.45;
+    studio.zoom=value("zoom")*(id==='fiddler'?(i===8?1.52:5.6):id==='swimmer'?3.2:3.05);
   }
   mesh.position.copy(centre).negate();
 }
@@ -188,12 +203,17 @@ new ResizeObserver(()=>{dirty=true;}).observe(canvas);
 function step(m:Model,dt:number){
   const special=action==='special'&&m===current;
   const hold=action==='hold', ready=input('ready').checked;
-  const wave=special&&id==='fiddler';
+  const wave=special&&id==='fiddler'&&!revised;
+  const signal=special&&id==='fiddler'&&revised&&limbs.has('clawR');
+  const display=special&&id==='redhand';
   const open=special&&id==='mitten';
   const a=(1+Math.sin(time*4))*.5;
   const rig=m.rig;
+  if(id==='rock'&&m===current)m.shape.bodyHeight=.177-(special ? .039*motion.amount : 0);
   rig.stanceOffset=value('stance');
-  rig.displayTarget=ready||hold||special?0:value('display');
+  rig.displayTarget=signal ? .67*motion.wave!.body : display ? .65*motion.amount :
+    ready||hold||special ? 0 : value('display');
+  if(special&&id==='mosaic')rig.stanceOffset-=.34*motion.amount;
   m.step(dt,time,action==='walk',wave||open?a:value('left'),open?1-a:value('right'),ready||hold||open,wave,action==='run',r=>{
     r.armAimL!.y=wave?-.9*a:open?.46*a:0;
     if(open)r.armAim.y=.46*(1-a);
@@ -232,13 +252,16 @@ function tick(now:number){
     time+=dt;
     el('elapsed').textContent=time.toFixed(2)+' 秒';
     motion.phase=time;
+    motion.wave=action==='special'&&revised&&id==='fiddler'&&limbs.has('clawR')?tubucaWave(time):undefined;
     const manual=action==='hold'||input('ready').checked||value('display')>0||value('stance')!==0;
     motion.control+=((manual?1:0)-motion.control)*(1-Math.exp(-dt*16));
     motion.amount=action==='special'?(id==='swimmer'?1:.5-.5*Math.cos(time*2.8)):0;
+    if(motion.wave)motion.amount=motion.wave.body;
+    if(action==='special'&&id==='mosaic')motion.amount=Math.min(1,1.45*(1-Math.cos(time*1.4)));
     if(action==='spin')studio.yaw+=dt*.5;
     if(baseline)step(baseline,dt);
     step(current,dt);
-    el('poseScore').textContent='威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
+    el('poseScore').textContent=motion.wave?(time%9.55>3.28?'招きの間休み':'招き · 大鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
   }
   studio.zoom=value('zoom')*(baseline?Math.min(fit,1.04):view==='raw'?Math.min(fit,1.12):fit);
   frameSpecimen();
@@ -254,12 +277,17 @@ loadSpecimen(id,revised).then(data=>{
     const joints=sample.tri.skin!.joints;
     for(const i of [8,9]){
       const start=joints.findIndex((bone,k)=>k%4===0&&bone===slot(i))/4;
-      const end=joints.findIndex((bone,k)=>k%4===0&&bone===slot(i+1))/4;
-      arms.push({start,count:end-start});
+      const end=joints.findIndex((bone,k)=>k>start*4&&k%4===0&&(bone<slot(i)||bone>=slot(i+1)))/4;
+      arms.push({start,count:(end<0?sample.tri.vertexCount:end)-start});
     }
   }
-  rebuild();requestAnimationFrame(tick);
-  if(revised) void import('./TubucaStages').then(({showStages})=>showStages(sample.chains));
+  rebuild();
+  if(query.get('action')==='special'){
+    el('angles').querySelector<HTMLButtonElement>('[value="front"]')!.click();
+    el('action').querySelector<HTMLButtonElement>('[value="special"]')!.click();
+  }
+  requestAnimationFrame(tick);
+  if(revised) void import('./TubucaStages').then(({showStages})=>showStages(sample.chains,id,name));
 }).catch(error=>{
   status.textContent='標本を読み込めません。ページを再読み込みしてください。';
   console.error(error);

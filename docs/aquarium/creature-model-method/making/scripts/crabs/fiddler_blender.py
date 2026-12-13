@@ -1,4 +1,4 @@
-"""Blender production stages for the male Tubuca specimen. Run through Blender-Agent."""
+"""Blender production stages for articulated specimens. Run through Blender-Agent."""
 import os
 import sys
 from pathlib import Path
@@ -11,6 +11,10 @@ sys.path.insert(0, str(Path.home() / 'Documents/Codex/MCP-Tools'))
 from blender_bg_helpers import render_still
 
 out = Path(sys.argv[-2]) if sys.argv[-2]!='--' else Path(os.environ['BLENDER_AGENT_OUT'])
+tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic')
+origin = np.array([247,228,47] if tubuca else [250,250,0])
+sign = np.array([-1 if tubuca else 1,-1,1])
+order = slice(None,None,-1 if tubuca else 1)
 scene = bpy.context.scene
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete()
@@ -36,15 +40,15 @@ def render(stage):
 
 
 def xyz(p):
-    return (p[..., [0,2,1]]-[247,228,47])*[-1,-1,1]
+    return (p[..., [0,2,1]]-origin)*sign
 
 
 def surface(name, p, t, uv, image):
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(xyz(p).tolist(), [], t[:,::-1].tolist(), shade_flat=False)
+    mesh.from_pydata(xyz(p).tolist(), [], t[:,order].tolist(), shade_flat=False)
     mesh.update()
     layer = mesh.uv_layers.new()
-    coords = uv[:,::-1].copy()
+    coords = uv[:,order].copy()
     coords[:,:,1] = 1-coords[:,:,1]
     layer.data.foreach_set('uv', coords.astype('f').ravel())
     mat = bpy.data.materials.new(name)
@@ -64,7 +68,7 @@ def lighten():
     raw = np.load(out/'source.npz')
     p, t = raw['p'], raw['t']
     coords, welded = np.unique(p[:,:3],axis=0,return_inverse=True)
-    ob = surface('Tubuca', coords, welded.reshape(-1)[t], p[t,6:], out/'source.png')
+    ob = surface('Specimen', coords, welded.reshape(-1)[t], p[t,6:], out/'source.png')
     render('source')
     mesh = ob.data
     mesh.uv_layers.remove(mesh.uv_layers.active)
@@ -76,8 +80,8 @@ def lighten():
     mesh.vertices.foreach_get('co',pos)
     faces = np.empty(len(mesh.polygons)*3,'i')
     mesh.polygons.foreach_get('vertices',faces)
-    points = (pos.reshape(-1,3)*[-1,-1,1]+[247,228,47])[:,[0,2,1]]
-    np.savez(out/'light.npz', p=points.astype('f'),t=faces.reshape(-1,3)[:,::-1])
+    points = (pos.reshape(-1,3)*sign+origin)[:,[0,2,1]]
+    np.savez(out/'light.npz', p=points.astype('f'),t=faces.reshape(-1,3)[:,order])
     print('Decimated',len(points),len(mesh.polygons))
 
 
@@ -93,10 +97,11 @@ def textured(name, data, ids):
 def rig():
     import json
     import struct
-    low = np.load(out/'light.npz')
-    ob = textured('Light', low, np.arange(len(low['t'])))
-    render('light')
-    bpy.data.objects.remove(ob,do_unlink=True)
+    if out.name not in ('rock','mosaic'):
+        low = np.load(out/'light.npz')
+        ob = textured('Light', low, np.arange(len(low['t'])))
+        render('light')
+        bpy.data.objects.remove(ob,do_unlink=True)
     parts = np.load(out/'final.npz')
     ob = textured('Shell', parts, np.arange(len(parts['t'])))
     joints = parts['joints']
@@ -114,7 +119,9 @@ def rig():
     data = (out/'fiddler-rig.bin').read_bytes()
     size = struct.unpack_from('<I',data)[0]
     chains = json.loads(data[8:8+size])[1]
-    arm = bpy.data.armatures.new('Tubuca')
+    centre, radius = ([247,47,228],103) if tubuca else json.loads((out/'frame.json').read_text())
+    root = xyz(np.array(centre))
+    arm = bpy.data.armatures.new('Specimen')
     obj = bpy.data.objects.new('Skeleton',arm)
     scene.collection.objects.link(obj)
     bpy.context.view_layer.objects.active = obj
@@ -124,10 +131,10 @@ def rig():
     for key in np.unique(joints).tolist():
         bone = arm.edit_bones.new(str(key))
         if key==25:
-            bone.head,bone.tail = (0,0,0),(0,-45,0)
+            bone.head,bone.tail = root,root+[0,-45,0]
         else:
             i,j = divmod(key-26,4)
-            row = np.array(chains[i])[:,[0,2,1]]*[1,-1,1]*(103/.29)
+            row = np.array(chains[i])[:,[0,2,1]]*[1,-1,1]*(radius/.29)+root
             start,end = [(0,1),(1,2),(2,4),(5,6)][j] if i in (8,9) else (j,j+1)
             bone.head,bone.tail = row[start],row[end]
             bone.parent = arm.edit_bones[str(25 if j==0 else key-1)]
@@ -142,7 +149,7 @@ def rig():
         if img.users and img.source=='FILE':
             img.pack()
             img.filepath = '//' + Path(img.filepath).name
-    bpy.ops.wm.save_as_mainfile(filepath=str(Path(os.environ['BLENDER_AGENT_OUT'])/'Tubuca.blend'),compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(Path(os.environ['BLENDER_AGENT_OUT'])/('Tubuca.blend' if tubuca else out.name+'.blend')),compress=True)
 
 
 def repair():
@@ -156,9 +163,27 @@ def repair():
         ids, f = np.unique(faces[keys==key],return_inverse=True)
         pts = raw['p'][ids]
         f = f.reshape(-1,3)
-        target = round(.91*len(f))
-        if len(ids)-len(f)//2!=2:
-            for voxel in [1.15,1.6,2.1,2.6]:
+        target = round((.91 if tubuca else min(.89,31600/len(faces)))*len(f))
+        if out.name=='swimmer' and key==57:
+            # The left swimming blade is torn through at its thin distal edge.
+            # Close this paddle only using the outer envelope of its own scan.
+            bm = bmesh.new()
+            for co in pts:
+                bm.verts.new(co)
+            bmesh.ops.convex_hull(bm,input=list(bm.verts))
+            bmesh.ops.triangulate(bm,faces=list(bm.faces))
+            bm.verts.index_update()
+            hull = np.array([[v.index for v in face.verts] for face in bm.faces])
+            used,local = np.unique(hull,return_inverse=True)
+            pts,f = pts[used],local.reshape(-1,3)
+            ids = used
+            bm.free()
+        if len(ids)-len(f)//2!=2 or (not tubuca and len(faces)>32768):
+            # S3 left palm carries a thin spur across the photographed tooth seam.
+            sizes = [1.15,1.6,2.1,2.6,3.2,4.0,4.8,5.5,6.2]
+            if out.name=='redhand' and key==64:
+                sizes = sizes[3:]
+            for voxel in sizes:
                 mesh = bpy.data.meshes.new(str(key))
                 mesh.from_pydata(pts.tolist(),[],f.tolist())
                 mesh.update()
@@ -190,7 +215,7 @@ def repair():
                 chi = len(bm.verts)-len(bm.edges)+len(bm.faces)
                 bm.to_mesh(mesh)
                 bm.free()
-                if chi==2 or voxel==2.6:
+                if chi==2 or voxel==6.2:
                     break
                 bpy.data.objects.remove(ob,do_unlink=True)
             smooth = ob.modifiers.new('Subpixel surface','SMOOTH')
@@ -202,7 +227,8 @@ def repair():
             dec.ratio = min(1,target/sum(len(poly.vertices)-2 for poly in mesh.polygons))
             bpy.ops.object.modifier_apply(modifier=dec.name)
             pts = np.array([v.co[:] for v in mesh.vertices])
-            f = np.array([poly.vertices[:] for poly in mesh.polygons])
+            mesh.calc_loop_triangles()
+            f = np.array([poly.vertices[:] for poly in mesh.loop_triangles])
             print('plate', key, voxel, len(pts)-len(f)//2, len(f))
             bpy.data.objects.remove(ob,do_unlink=True)
         triangles.extend(f+len(pos))

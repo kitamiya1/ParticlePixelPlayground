@@ -1,6 +1,8 @@
 # シオマネキ雄の可動標本　第2版
 
-[動作を確認](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig) ／ [制作工程](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig#stages) ／ [不採用の第1版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler)
+[動作を確認](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig) ／ [制作工程](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig#stages) ／ [不採用の第1版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&v1)
+
+2026-12-14　実機で造形・メッシュ・付け根・関節・開閉・歩行・接地・質感を承認。制作工程を正式採用し、[招きのみを改訂](crab-rig-series.md)。以下は PR #126 時点の記録。
 
 2026-12-13。6種の第1版は実機レビューで不合格。今回は *Tubuca arcuata* 雄1体の比較専用。甲幅は標本室の代表値35 mm、比較室では0.58 wu。原本の甲幅の実測ではない。残り5種は承認後に再検討する。
 
@@ -55,7 +57,7 @@ powershell -NoProfile -File $agent run-bg -Factory -Script "$s/fiddler_blender.p
 python -B "$s/fiddler_review.py" $work $renders
 ```
 
-編集用の `Tubuca.blend` は描画先に出力する。Web用のファイルは [tubuca](../../src/aquarium/crabLab/tubuca/) のみに書き出す。開発サーバーの比較ページで次を実行すると360コマの検査を再現できる。
+編集用の `Tubuca.blend` は描画先に出力する。Web用のファイルは [tubuca](../../src/aquarium/crabLab/tubuca/) のみに書き出す。開発サーバーの比較ページで次を実行すると現在は[900コマの検査](crab-rig-series.md#検査)を実行できる。
 
 ```js
 await (await import('/docs/aquarium/creature-model-method/making/scripts/crabs/check-tubuca.mjs')).checkTubuca()
