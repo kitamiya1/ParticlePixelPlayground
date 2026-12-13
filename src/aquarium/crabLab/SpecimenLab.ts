@@ -2,11 +2,12 @@ import { Mesh, MeshStandardMaterial, SphereGeometry, Vector3 } from 'three';
 import { STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS, LIMB_LABEL, type LimbId } from '../AquaLimbs';
 import { Studio, limbs, model } from './Studio';
-import { loadSpecimen, specimens, type Specimen } from './Specimen';
+import { loadSpecimen, specimens, slot, type Specimen } from './Specimen';
 import { specimenShape } from './SpecimenRig';
 import { realSkin } from './RealSkin';
 
 const id=new URLSearchParams(location.search).get('species') as Specimen;
+const revised=id==='fiddler'&&new URLSearchParams(location.search).has('rig');
 const [name,latin,sex,source,actionName,note]=specimens[id];
 const el=<T extends HTMLElement=HTMLElement>(key:string)=>document.getElementById(key) as T;
 const input=(key:string)=>el<HTMLInputElement>(key);
@@ -18,16 +19,16 @@ document.body.classList.add('specimen');
 document.title=name+' ｜ カニの形をくらべる';
 el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
-el('note').textContent=note;
+el('note').textContent=revised?'改訂版 · 品質確認用　'+note:note;
 document.querySelector('figure')!.hidden=true;
 el('view').innerHTML='<button value="solo">可動標本</button><button value="pair">サワガニと比較</button><button value="raw">標本の姿勢</button>'+
-  (id==='fiddler'?'<a href="?species=fiddler&legacy">旧試作へ</a>':'');
+  (id==='fiddler'?(revised?'<a href="#stages">制作工程を比較 ↓</a><a href="?species=fiddler">改訂前へ</a>':'<a href="?species=fiddler&rig">改訂版を確認 →</a><a href="?species=fiddler&legacy">旧試作へ</a>'):'');
 el('action').innerHTML='<button value="pause">静止</button><button value="walk">歩行</button><button value="run">走行（¼速）</button>'+
   '<button value="special">'+actionName+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
 el('leftSize').hidden=el('displayControls').hidden=false;
 el('leftSize').parentElement!.querySelector('h2')!.textContent='成長';
 el('controls').querySelector('#displayControls h2')!.textContent='構え';
-document.querySelector('footer')!.innerHTML=`<p>比較専用。実寸の差を除き、甲幅・照明・床面をそろえています。左右はカニから見た向きです。標本の姿勢は軽量化後の静止形状です。</p>
+document.querySelector('footer')!.innerHTML=`<p>比較専用。実寸の差を除き、甲幅・照明・床面をそろえています。左右はカニから見た向きです。${revised?'標本の姿勢は修復後の骨格の初期姿勢です。':'標本の姿勢は軽量化後の静止形状です。'}</p>
   <p>原標本　ffish.asia / floraZia.com · <a href="https://sketchfab.com/3d-models/${source}">${latin}</a> ·
   Objaverse 配布版 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。面数削減、写真の再投影、関節分離・補完、姿勢変更を行いました。</p>
   <p>比較基準　同提供元の<a href="https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6">サワガニ</a>（CC0）
@@ -51,6 +52,46 @@ const tools=el('pairOptions');
 tools.hidden=false;
 tools.innerHTML='<button id="freeze" aria-pressed="false">一時停止</button><button id="advance">1コマ進める</button><output id="elapsed"></output>';
 let frozen=false,advance=false;
+let focus='all';
+if(revised){
+  const nav=document.createElement('nav');
+  nav.id='detail';
+  nav.setAttribute('aria-label','拡大する部位');
+  nav.innerHTML='<button value="all">全体</button><button value="hips">歩脚の付け根</button>'+
+    '<button value="right">大鋏のみ</button><button value="left">小鋏のみ</button>';
+  stage.parentElement!.after(nav);
+  bind('detail',focus,v=>{focus=v;input('zoom').value='100';dirty=true;});
+}
+// 部位別に索引が連続する改訂版だけ、観察中の鋏脚の範囲を切り出す。
+const arms:{start:number,count:number}[]=[];
+const centre=new Vector3(),tipPoint=new Vector3();
+function frameSpecimen(){
+  if(!revised)return;
+  const raw=view==='raw', mesh=current.mesh;
+  const index=view==='pair'?-1:focus==='right'?0:focus==='left'?1:-1;
+  const range=arms[index];
+  mesh.geometry.setDrawRange(range?.start??0,range?.count??Infinity);
+  for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i===index)&&limbs.has(i?'clawL':'clawR');
+  mesh.position.set(0,raw?0:-current.shape.bodyHeight,raw?-.04:-.24);
+  if(view==='pair'||focus==='all'){
+    if(!raw)studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
+    return;
+  }
+  if(focus==='hips'){
+    centre.set(0,0,0).applyMatrix4(current.pose[25]);
+    studio.zoom*=2.32;
+  }else{
+    const i=focus==='right'?8:9, chain=sample.chains[i];
+    const hand=current.pose[slot(i)+2];
+    centre.copy(chain[2]).applyMatrix4(hand);
+    tipPoint.copy(chain[4]).applyMatrix4(hand);
+    centre.lerp(tipPoint,.5);
+    tipPoint.copy(chain[6]).applyMatrix4(current.pose[slot(i)+3]);
+    centre.lerp(tipPoint,.14);
+    studio.zoom*=i===8?1.48:5.45;
+  }
+  mesh.position.copy(centre).negate();
+}
 function freeze(on:boolean){
   frozen=on;
   el('freeze').setAttribute('aria-pressed',String(on));
@@ -66,7 +107,7 @@ function rebuild(){
   if(!sample)return;
   freeze(false);
   current?.dispose();baseline?.dispose();baseline=undefined;
-  const shape=specimenShape(id,sample.chains,dims(),motion);
+  const shape=specimenShape(id,sample.chains,dims(),motion,revised);
   current=model({...sample,shape},sample.texture,limbs,-shape.bodyHeight);
   if(view==='pair'&&reference){
     const tri=reference.mesh(false);
@@ -83,6 +124,7 @@ function rebuild(){
 let pending:ReturnType<typeof realSkin>|undefined;
 bind('view',view,async v=>{
   view=v;
+  if(revised)el('detail').hidden=v==='pair';
   stage.classList.toggle('pair',v==='pair');
   tools.hidden=el('controls').hidden=v==='raw';
   el('labels').innerHTML=(v==='pair'?'<span>リアルサワガニ</span>':'')+'<span>'+name+(v==='raw'?' · 標本の姿勢':'')+'</span>';
@@ -108,7 +150,7 @@ bind('action',action,v=>{
 bind('angles','reset',v=>{
   studio.pitch=v==='top'?Math.PI/2:v==='belly'?-Math.PI/2:v==='reset'?.64:0;
   studio.yaw=v==='side'?-Math.PI/2:v==='back'?Math.PI:v==='reset'?.24:0;
-  if(v==='reset')input('zoom').value='100';
+  if(v==='reset'){input('zoom').value='100';if(revised)choose('detail',focus='all');}
   if(action==='spin')choose('action',action='pause');
   dirty=true;
 });
@@ -199,14 +241,25 @@ function tick(now:number){
     el('poseScore').textContent='威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
   }
   studio.zoom=value('zoom')*(baseline?Math.min(fit,1.04):view==='raw'?Math.min(fit,1.12):fit);
+  frameSpecimen();
   const calls=studio.draw(baseline?[baseline,current]:[current],pixel,true);
   el('metrics').textContent=calls+' draw calls';
   dirty=false;
 }
 el('labels').innerHTML='<span>'+name+'</span>';
 status.textContent='標本を読み込み中…';
-loadSpecimen(id).then(data=>{
-  sample=data;rebuild();requestAnimationFrame(tick);
+loadSpecimen(id,revised).then(data=>{
+  sample=data;
+  if(revised){
+    const joints=sample.tri.skin!.joints;
+    for(const i of [8,9]){
+      const start=joints.findIndex((bone,k)=>k%4===0&&bone===slot(i))/4;
+      const end=joints.findIndex((bone,k)=>k%4===0&&bone===slot(i+1))/4;
+      arms.push({start,count:end-start});
+    }
+  }
+  rebuild();requestAnimationFrame(tick);
+  if(revised) void import('./TubucaStages').then(({showStages})=>showStages(sample.chains));
 }).catch(error=>{
   status.textContent='標本を読み込めません。ページを再読み込みしてください。';
   console.error(error);

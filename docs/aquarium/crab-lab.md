@@ -2,6 +2,8 @@
 
 ## 六種の可動標本
 
+**実機レビューで以下の6種はすべて不合格。** [シオマネキ雄の改訂版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig)を1種だけ制作し、[工程ごとの比較と検査](crab-tubuca.md)を追加した。以下は第1版の記録。
+
 2026-12-13　起点 `e30f62b`。比較室専用。各種を開き「可動標本」「標本の姿勢」「サワガニと比較」を切り替える。動作を選び、一時停止してから向きを変えるか、1/60秒ずつ進める。小球は左右の接触点の目印。保持中に片方を欠損させてから再生すると、残った鋏と再生側を区別できる。[シオマネキの旧試作](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&legacy)も引き続き参照可能。
 
 **取得版と改変**　[素材台帳](model-ledger.md#カニの素材)の ffish.asia / floraZia.com の6点。Sketchfab の公開表示は CC0。下表の面数のリンク先は各原本の Objaverse 版で、GLB の `asset.extras.license` は全件 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。メッシュと写真を加工した配布物にもこの条件を適用する。ガザミ雄の公式取得は HTTP 401、Objaverse の同一IDも見つからず、[同種の雌](https://sketchfab.com/3d-models/b0a61a9b9e654739acc43a18ac7b9129)を使用した。

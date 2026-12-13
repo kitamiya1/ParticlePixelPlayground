@@ -1,0 +1,16 @@
+#stages{border-block:1px solid var(--line);margin:24px 0;padding:20px 0;scroll-margin:12px}
+#stages h2{font:700 21px "Yu Mincho",serif;margin:0}
+#stages .bar{flex-wrap:wrap;font-size:14px}
+#stages p{font-size:13px;color:#435a51;line-height:1.7}
+.plates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+.plates a{text-decoration:none;color:var(--ink)}
+.plates b{display:flex;justify-content:space-between;align-items:baseline;gap:4px;flex-wrap:wrap;font-size:14px;margin-bottom:6px}
+.plates small{font-size:11px;font-weight:500}
+.plates div{position:relative}
+.plates img{display:block;width:100%;aspect-ratio:1;border-radius:8px;background:#424242;cursor:zoom-in}
+.plates svg{position:absolute;inset:0;width:100%;stroke:#74fff1;stroke-width:3;fill:none;pointer-events:none}
+.plates circle{fill:#143d36}
+@media(max-width:950px){.plates{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#stages input{width:auto}
+#detail{margin:6px 0 12px}
+#detail button{font-size:13px;padding:6px 10px;min-height:36px}

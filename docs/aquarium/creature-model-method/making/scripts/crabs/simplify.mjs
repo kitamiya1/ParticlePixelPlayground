@@ -10,7 +10,11 @@ const p = new Float32Array(bytes.buffer, bytes.byteOffset + 16, n * 8);
 const faces = new Uint32Array(bytes.buffer, bytes.byteOffset + 16 + n*32, count * 3);
 const rgb = bytes.subarray(16 + n*32 + count*12);
 // UVの島は数万個ある。形状と法線を優先して縮約し、異なる島をまたいでUVを補間しない。
-const [indices] = simplifier.simplifyWithAttributes(faces, p, 8, p.subarray(0), 8,
+// Blender で減面した場合は新しい頂点を原本の索引で引かない。
+const external = process.argv[2] === 'reproject';
+const targetPoints = external ? new Float32Array(bytes.buffer, rgb.byteOffset+width*height*3,
+  (rgb.length-width*height*3)/4) : null;
+const [indices] = external ? [{length:targetPoints.length/3}] : simplifier.simplifyWithAttributes(faces, p, 8, p.subarray(0), 8,
   [0,0,0,.008,.008,.008], null, 32000*3, .2, ['Permissive','Prune','RegularizeLight']);
 if (indices.length > 32768*3) throw Error('写真の枠数を超えました');
 
@@ -62,7 +66,11 @@ function search(node) {
 }
 const atlas=Buffer.alloc(2048*2048*3), target=new Triangle();
 for(let f=0;f<indices.length/3;f++){
-  get(target,indices,3*f);
+  if(targetPoints){
+    target.a.fromArray(targetPoints,9*f);
+    target.b.fromArray(targetPoints,9*f+3);
+    target.c.fromArray(targetPoints,9*f+6);
+  }else get(target,indices,3*f);
   const ox=((f>>1)%128)*16,oy=(f>>8)*16;
   for(let y=0;y<16;y++)for(let x=0;x+y<16-(f&1);x++){
     let u=Math.max(0,(x-1)/11),v=Math.max(0,(y-1)/11);
@@ -80,5 +88,5 @@ for(let f=0;f<indices.length/3;f++){
     atlas[dst]=rgb[src];atlas[dst+1]=rgb[src+1];atlas[dst+2]=rgb[src+2];
   }
 }
-process.stdout.write(Buffer.from(indices.buffer,indices.byteOffset,indices.byteLength));
+if(!external) process.stdout.write(Buffer.from(indices.buffer,indices.byteOffset,indices.byteLength));
 process.stdout.write(atlas);
