@@ -29,9 +29,9 @@
 | 同種の候補が未発見 | 未確認 | 未取得 | 未確認 | 未評価 | 保留 |
 | [リアルサワガニ](crab-lab.md#正式採用)・[主水槽のメダカ](fish-swim/report.md#主水槽への正式採用) | 確認済み | 同梱済み | 各原本CC0 | 実機承認済み | 本編に正式採用 |
 | [シオマネキ雄](crab-lab.md#配布モデルの確認) | 確認済み | 同一IDのGLBを解析済み | 公開表示CC0 | 重複範囲のあるメッシュを確認、関節は要再構成 | 転写試作まで |
-| [アカテガニ雄 S1](crab-lab.md) | 公開ビューアで確認 | 未取得（認証が必要） | 公開表示CC0 | 外観のみ確認 | 参照用 |
+| [アカテガニ雄 S1](crab-lab.md) | 公開ビューアで確認 | 未取得（認証が必要、HTTP 401） | 公開表示CC0 | 外観のみ確認 | リアル系の原本候補。手動取得待ち |
 | アカテガニ雌 S3 | 確認済み | Objaverse版を解析済み | 公開表示CC0、取得版CC BY 4.0 | 甲の13断面を計測 | AK-01の形状資料に使用 |
-| [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | 実写との比較用、正式評価は未了 | 比較室のみ。歩行・把持は未実装 |
+| [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | クラシック系は目以外ほぼ合格、目は3案を比較中。リアル系は不採用 | 比較室のみ。歩行・把持は未実装 |
 | [レッドビー](redbee/report.md) | 確認済み | 骨付きGLB・投影画像を同梱 | 配布キットCC0 | 脚の接地・触角などを比較済み | URL指定の試作 |
 
 ### カニの素材
@@ -42,8 +42,8 @@
 |---|---|---|---|---|---|---|
 | サワガニ `sawagani` | *Geothelphusa dehaani* | [ffish 可動雄](https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6) CC0 | 原本12,774面・2048²写真。採用版11,736面 | 原本183関節・動き1、採用版87行列 | 中 | **正式採用**。2色の原形・写真・固有関節を維持。成長、接地と指先の接触を[基準](crab-lab.md#正式採用)にする |
 | サワガニ（参照） | *Geothelphusa dehaani* | [ffish 高密度雄](https://sketchfab.com/3d-models/aaee9bc9d2d94b06aea231c42d8abd16) CC0 | 384,909面・最大8016² | 骨なし・動き0 | 高 | 形の照合用。既に不採用の断面転写を繰り返さない |
-| アカテガニ雄 `redhand` | *Chiromantes haematocheir* | AK-01 第1版 [原写真](https://ffish.asia/f/73086)・[S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 由来、CC BY 4.0 | 精細128,278面・2048²色と法線、軽量27,978面・1024²色 | 65骨・確認動作1（1.8秒） | 中 | [比較室に収録](crab-lab.md)。軽量版を優先。歩行・指の完全閉鎖・把持と陸上の接地は別途接続 |
-| アカテガニ 雄 `redhand` | *Chiromantes haematocheir* | [ffish](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) CC0 | 422,496面・画像2 | 骨未確認・動き0 | 高 | 雄S1は形の照合用。可動試作で足りない箇所だけを補う |
+| アカテガニ雄 `redhand` | *Chiromantes haematocheir* | AK-01 第1版 [原写真](https://ffish.asia/f/73086)・[S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 由来、CC BY 4.0 | 精細128,278面・2048²色と法線、軽量27,978面・1024²色 | 65骨・確認動作1（1.8秒） | 中 | [比較室に収録](crab-lab.md)。2026-12-13 クラシック系の[目3案](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&eyes)を精細・軽量で比較。歩行・指の完全閉鎖・把持と陸上の接地は別途接続 |
+| アカテガニ 雄 `redhand` | *Chiromantes haematocheir* | [ffish](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) CC0 | 422,496面・画像2 | 骨未確認・動き0 | 高 | 2026-12-13 [雄S1の原本参照](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&real)。リアル系はこの雄の原形・質感を優先し、取得後に固有の支点と軽量化を検討 |
 | シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | スキン0・動き0 | 高 | 既存の転写試作と照合し、大鋏・小鋏・眼柄を分けて再構成。右の腕振りと左の採餌で支点を分ける |
 | ガザミ 雄 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/dccae23666244795b75254b8152886cd) CC0 | 519,061面・画像3 | 骨未確認・動き0 | 高 | 標本を軽量化。最後の一対を遊泳脚として独立させ、推進・着底・側棘の干渉を合わせる |
 | モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化して関節を設定。掌の毛束を残し、指先の接触と区別する |

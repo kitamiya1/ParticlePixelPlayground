@@ -126,6 +126,7 @@ export class Studio {
   constructor(private canvas:HTMLCanvasElement){
     this.renderer=new THREE.WebGLRenderer({canvas,antialias:true});
     this.renderer.info.autoReset=false;
+    this.renderer.localClippingEnabled=true;
     this.camera.position.z=5;
     this.backdrop.frustumCulled=false;
     this.scene.add(this.backdrop,this.photo);
