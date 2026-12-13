@@ -608,8 +608,9 @@ export class DebugTools {
       line(f.id,BOTTOM_STATES[f.state],f.recovery,f.state==='rest' || f.state==='burrow');
     }
     if (kind === 'crayfish' && C.cray.present) line(1,CRAY_STATE_LABEL[C.cray.state],C.cray.recovery,C.cray.state==='rest');
+    const FISH_ACTS = { school: '群泳', hover: '定位', forage: '採食', rest: '休息', flee: '退避' } as const;
     if (kind === 'fish') C.life.fish.forEach((f,i) => {
-      if (C.life.fishOn || f.debug) line(i+1,f.eat ? '食べられた' : C.life.caught.has(f) ? '把持' : f.fear>.15 ? '退避' : '群泳',f.recovery,!!f.eat || C.life.caught.has(f));
+      if (C.life.fishOn || f.debug) line(i+1,f.eat ? '食べられた' : C.life.caught.has(f) ? '把持' : f.act==='flee' || f.fear>.15 ? '退避' : FISH_ACTS[f.act ?? 'school'],f.recovery,!!f.eat || C.life.caught.has(f));
     });
     if (kind === 'shrimp') C.life.shrimp.forEach((s,i) => {
       if (C.life.shrimpOn || s.debug) line(i+1,s.eat ? '食べられた' : C.life.caught.has(s) ? '把持'

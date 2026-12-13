@@ -137,6 +137,8 @@ export class KitFishSchool {
   readonly tex: THREE.DataTexture;
   private readonly data: Float32Array;
   private readonly actors: FishActor[] = [];
+  /** 本編の泳ぐ体（AquaSwim）が決めた推進の強さ（undefined = キットに任せる：比較ページの固定の動き） */
+  private readonly thrusts: (number | undefined)[] = [];
   private used = 0;
 
   constructor(private readonly f: KitFishLoaded, readonly capacity: number) {
@@ -156,16 +158,23 @@ export class KitFishSchool {
       a = this.f.kit.createFish(this.f.id, this.f.lengthCm);
       A.softFins = soft;
       a.drive = { speed: 0, turnRate: 0 };
+      // 突進と惰性は本編の泳ぐ体（AquaSwim。キットと同じ式）が決めて、速さと推進の強さを渡す。キットの中で二重に切り替えないよう、
+      // 推進の強さを渡す個体ではキットの種の glide を 0 にする（drive の一部。step で行う）
+      (a as unknown as { glide0: number }).glide0 = (a as unknown as { p: { glide: number } }).p.glide;
       this.actors[i] = a;
     }
     return a;
   }
 
-  /** i 番の個体の今の動き：bl = 体長あたりの速さ（/s）、turn = 向きの変わる速さ（rad/s。+y 軸まわり） */
-  drive(i: number, bl: number, turn: number) {
+  /**
+   * i 番の個体の今の動き：bl = 体長あたりの（水に対する）速さ（/s）、turn = 向きの変わる速さ（rad/s。+y 軸まわり）、
+   * thrust = 推進の強さ（0..1。本編の泳ぐ体が決めた値。渡すと、キットの速さと尾の強さがこの値にそろう = 進み方と尾の打ち方が一致する）
+   */
+  drive(i: number, bl: number, turn: number, thrust?: number) {
     const a = this.actor(i);
     a.drive!.speed = Math.max(0, bl) * a.length;
     a.drive!.turnRate = turn;
+    this.thrusts[i] = thrust;
     this.used = Math.max(this.used, i + 1);
   }
 
@@ -174,6 +183,15 @@ export class KitFishSchool {
     const d = this.data;
     for (let i = 0; i < Math.min(count, this.capacity); i++) {
       const a = this.actor(i);
+      const th = this.thrusts[i];
+      const k = a as unknown as { p: { glide: number }; glide0: number; speed: number; thrust: number };
+      if (th !== undefined) {
+        // キットの drive は速さ・推進の強さをそれぞれ dt*1.5・dt*4 で寄せる。寄せた後がちょうど本編の値になるよう先に置く
+        k.p.glide = 0;
+        k.speed = a.drive!.speed;
+        const g = Math.min(0.95, dt * 4);
+        k.thrust = (th - g) / (1 - g);
+      } else k.p.glide = k.glide0;
       a.update(dt);
       const u = a.mesh.uniforms;
       let o = i * KIT_ROW * 4;
