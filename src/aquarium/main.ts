@@ -387,8 +387,7 @@ async function boot() {
   // 生き物の模型の試作（?kitfish=medaka|takahaya・?redbee のときだけ読む。保存・当たり判定・動きの計算は変えない。AquaModelTrial）
   const trial3d = params.has('kitfish') || params.has('redbee') ? await (await import('./AquaModelTrial')).loadModelTrial(params).catch((e) => (diag(`model trial failed ${e}`), {} as import('./AquaModelTrial').ModelTrial)) : {};
   const fishMesh = withLod(buildFishMesh);
-  const shrimpMesh = trial3d.shrimp ? trial3d.shrimp.mesh : withLod(buildShrimpMesh);
-  if (trial3d.shrimp) { const t = trial3d.shrimp; lodJobs.push(() => lodInst.set(t.mesh, t.lods)); }
+  const shrimpMesh = withLod(buildShrimpMesh);
   for (const index of plants.owners.keys()) plants.anchors.fill(NaN, index * 3, index * 3 + 3);
   const view = new AquariumRenderer(canvas, world, built.meshes, crabMesh, plants.set, rig, {
     finds,

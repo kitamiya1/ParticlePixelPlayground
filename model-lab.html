@@ -10,16 +10,16 @@
 <body>
 <main>
   <header>
-    <h1>生き物の模型の比較 <span>旧・新・配布・資料</span></h1>
+    <h1>生き物の模型の比較 <span>旧・配布・修正・資料（動かして比べる）</span></h1>
     <nav><a href="./atlas.html">標本室</a><a href="./aquarium.html?nosave">本編</a></nav>
   </header>
   <div class="bar">
     <select id="subject" aria-label="比べる生き物"></select>
-    <label>動き <select id="motion"><option value="swim">泳ぐ</option><option value="walk">歩く</option><option value="dart">逃げる</option><option value="still">止まる</option></select></label>
+    <label>動き <select id="motion"><option value="swim">泳ぐ・歩く</option><option value="turn">曲がる</option><option value="dart">逃げる</option><option value="still">止まる</option></select></label>
     <label>表示 <select id="pixel"><option value="0">そのまま</option><option value="3">画素（細）</option><option value="5">画素（本編に近い）</option><option value="8">画素（遠い）</option></select></label>
     <label>数 <select id="count"><option value="1">1</option><option value="16">16</option><option value="64">64</option><option value="256">256</option></select></label>
     <label>テクスチャ <select id="tex"><option value="2048">2048</option><option value="512">512</option><option value="256">256</option><option value="128">128</option></select></label>
-    <label>脚の太さ <select id="thick"><option value="1">実寸</option><option value="1.6">1.6倍</option><option value="2.2">2.2倍</option></select></label>
+    <label>不採用の脚の太さ <select id="thick"><option value="1">実寸</option><option value="1.6">1.6倍</option><option value="2.2">2.2倍</option></select></label>
   </div>
   <h2 id="title"></h2>
   <div id="stage">
@@ -33,7 +33,7 @@
     <tbody id="stats"></tbody>
   </table>
   <figure class="ref"><img id="refimg" alt="資料"><figcaption id="refcap"></figcaption></figure>
-  <p class="note">「GPU ms」は対応端末（PC の Chrome など）だけ。数を 64・256 にすると同じ条件の負荷を比べられる。配布の原本はなちゃっと水族館（cda-social.github.io）の CC0 キットを比較のときだけ読む。制作手法は <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-model-method/report.md">報告</a>。</p>
+  <p class="note">「GPU ms」は対応端末（PC の Chrome など）だけ。数を 64・256 にすると同じ条件の負荷を比べられる。「配布」はなちゃっと水族館（cda-social.github.io）の CC0 キット（fish-kit.js・shrimp-kit.js）をそのまま動かして描いたもの（光だけ比較ページの向きに合わせる）。「修正」は同じキットの形と動きを本編の描画（インスタンス・本編の色の決め方）へつないだもの。「不採用」は以前の簡略化した作り（理由は報告）。制作手法は <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-model-method/report.md">報告</a>。</p>
 </main>
 <script type="module" src="./src/aquarium/modelLab.ts"></script>
 </body>
