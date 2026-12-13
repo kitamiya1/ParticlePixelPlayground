@@ -17,6 +17,7 @@ import { dropFood, kitSim, lifeSim, SHRIMP_LAB, SHRIMP_TANK, shrimpMetrics, shri
 import { REDBEE_BL } from './AquaRedBee';
 import { ScaleView } from './AquaScale';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CREATURE_ROSTER, rosterById, type RosterEntry } from './AquaCreatureRoster';
 import { buildNewt } from './newtModel';
 import { buildCrayfishMesh } from './crayfishModel';
@@ -28,7 +29,7 @@ const BASE = './creature-kit/';
 /** なちゃっと水族館（CC0・CORS 可）。グラスキャットだけ外から読む */
 const KIT_SITE = 'https://cda-social.github.io/aquarium/';
 
-type Kind = 'oldFish' | 'oldShrimp' | 'oldStatic' | 'kitFix' | 'kitOrig' | 'redbee' | 'shrimpOrig' | 'shrimpFix' | 'specimen' | 'squidOrig';
+type Kind = 'oldFish' | 'oldShrimp' | 'oldStatic' | 'kitFix' | 'kitOrig' | 'redbee' | 'shrimpOrig' | 'shrimpFix' | 'specimen' | 'squidOrig' | 'rigged';
 interface Panel {
   label: string;
   note: string;
@@ -344,6 +345,78 @@ async function specimen(file: string, len: number): Promise<Built> {
   };
 }
 
+/**
+ * ffish の可動モデル（Sketchfab から取得した glb をそのまま。骨・動き・材質・テクスチャを変えない）。
+ * アカハライモリ：骨 97（四肢の逆運動学の目標つき）・動き「Animation」12.5 秒（メダカと組。メダカも骨 39 で同じ glb に入る）。
+ * glb は −X が頭・Y が上・単位は無し（NoScaled）。比較ページでは +Z を頭に回し、イモリの長さ（吻端〜尾端）を len にそろえる。
+ * prey = false でメダカを隠す（動きは同じ）。止まる：動きを止める。個体ごとに動きの時刻をずらす。
+ */
+// body = イモリの皮のノード名。それ以外の皮（メダカ「Result.001」。読み込みで名前の . が消える）は prey として扱う
+const RIGGED = { newt: { file: 'ffish/newt.glb', body: 'Result', bones: 97, preyBones: 39 } } as const;
+async function rigged(which: keyof typeof RIGGED, len: number, prey: boolean): Promise<Built> {
+  const spec = RIGGED[which];
+  const url = `${BASE}${spec.file}`;
+  let p = gltfFull.get(url);
+  if (!p) gltfFull.set(url, (p = new GLTFLoader().loadAsync(url)));
+  const g = await p;
+  const body = g.scene.getObjectByName(spec.body) as THREE.SkinnedMesh;
+  const isBody = (o: THREE.Object3D) => o.name === spec.body;
+  // 骨の初期値の姿勢で変形した後の体の箱（皮の形そのものの箱は骨の変形を含まず、見た目の大きさと合わない）。頭は −X
+  g.scene.updateMatrixWorld(true);
+  body.skeleton.update();
+  body.computeBoundingBox();
+  const bb = body.boundingBox!.clone().applyMatrix4(body.matrixWorld);
+  const L = bb.max.x - bb.min.x, k = len / L;
+  let tris = 0, texW = 0, texH = 0;
+  g.scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (!prey && !isBody(o))) return;
+    tris += (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3;
+    const img = (m.material as THREE.MeshStandardMaterial).map?.image as { width: number; height: number } | undefined;
+    if (img) { texW = img.width; texH = img.height; }
+  });
+  const clip = g.animations[0];
+  const holder = new THREE.Group();
+  const list: { o: THREE.Group; mixer: THREE.AnimationMixer }[] = [];
+  const glb = performance.getEntriesByType('resource').find((e) => e.name.includes(spec.file)) as PerformanceResourceTiming | undefined;
+  const actors: Actors = {
+    async ensure(n) {
+      n = Math.min(n, 16);
+      while (list.length < n) {
+        const c = skeletonClone(g.scene);
+        c.traverse((o) => { o.frustumCulled = false; if (!prey && (o as THREE.Mesh).isMesh && !isBody(o)) o.visible = false; });
+        // −X の頭を +Z へ。体の中心を原点・腹（静止姿勢の最も低い所）を y = 0 へ
+        c.position.set(-(bb.max.x + bb.min.x) / 2, -bb.min.y, -(bb.max.z + bb.min.z) / 2);
+        const o = new THREE.Group();
+        const turn = new THREE.Group();
+        turn.rotation.y = Math.PI / 2;
+        turn.scale.setScalar(k);
+        turn.add(c);
+        o.add(turn);
+        const mixer = new THREE.AnimationMixer(c);
+        mixer.clipAction(clip).play();
+        mixer.setTime((list.length * 2.3) % clip.duration);
+        holder.add(o);
+        list.push({ o, mixer });
+      }
+      list.forEach((a, i) => (a.o.visible = i < n));
+    },
+    step(dt, _t, m, place) {
+      list.forEach((a, i) => {
+        if (!a.o.visible) return;
+        a.o.position.copy(place(i));
+        if (m.id !== 'still') a.mixer.update(dt);
+      });
+    },
+    tris: () => tris * Math.min(instances, 16),
+  };
+  return {
+    actors, extra: [holder, ...lights(1.3)], length: len,
+    stats: { tris, verts: 0, tex: `${texW}×${texH} × ${prey ? 2 : 1}（配布の材質のまま）`, gpu: Math.round(texW * texH * 4 * 4 / 3) * (prey ? 2 : 1), file: `${spec.file} ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : ''}（骨 ${spec.bones}${prey ? `＋メダカ ${spec.preyBones}` : ''}・動き ${clip.duration.toFixed(1)} 秒を配布のまま再生。16 匹まで）` },
+  };
+}
+const gltfFull = new Map<string, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>();
+
 /** 配布のアオリイカ：squid-kit.js の createSquid そのまま（輪郭・3 方向の写真・ひれの波・ジェット・墨・体色。自分で泳ぎ、カメラが追う） */
 let squidLoad: Promise<typeof import('../vendor/creature-kit/squid-kit')> | null = null;
 const SQUID_MOTION: Record<string, string> = { swim: 'forward', turn: 'turn', pivot: 'turn', dart: 'escape', still: 'hover' };
@@ -407,7 +480,7 @@ function rosterPanel(r: RosterEntry): Panel {
     case 'crayfish': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('crayfish.glb', FISH_LEN * 1.4)) };
     case 'kawanina': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('kawanina.glb', FISH_LEN)) };
     case 'star': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('star.glb', FISH_LEN * 1.2)) };
-    case 'newt': return { label: r.ja, note, kind: 'oldStatic', make: async () => L(await oldStatic('newt', FISH_LEN * 1.4)) };
+    case 'newt': return { label: r.ja, note, kind: 'rigged', make: async () => L(await rigged('newt', FISH_LEN * 1.4, false)) };
     case 'aori': return { label: r.ja, note, kind: 'squidOrig', make: async () => L(await squid()) };
     default: return fish(r.id);
   }
@@ -430,7 +503,7 @@ function kitFishSubject(id: string, kitName: string): Subject {
 const SUBJECTS: Subject[] = [
   {
     id: 'batch', name: 'カニ以外の生き物 12 種（まとめて比較・2026-12-13）', batch: true,
-    real: { src: '', caption: `各種のいちばん品質の高い形を同じ動き・同じ向きで並べる（キットの魚は本編の描画、テナガエビ・アオリイカは配布のまま、標本は焼き直した軽量版、イモリは本編の既存の形）。「大きさ」を実寸比にすると基準個体の大きさの差が見える。標本のクレジット：${credits(['crayfish', 'kawanina', 'star'])}`, link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-batch/report.md'] },
+    real: { src: '', caption: `各種のいちばん品質の高い形を同じ動き・同じ向きで並べる（キットの魚は本編の描画、テナガエビ・アオリイカは配布のまま、標本は焼き直した軽量版、イモリは ffish の可動版を配布の動きのまま）。「大きさ」を実寸比にすると基準個体の大きさの差が見える。標本のクレジット：${credits(['crayfish', 'kawanina', 'star'])}`, link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-batch/report.md'] },
     panels: CREATURE_ROSTER.map(rosterPanel),
   },
   kitFishSubject('dojou', 'dojou'),
@@ -439,7 +512,7 @@ const SUBJECTS: Subject[] = [
   kitFishSubject('kakurekumanomi', 'kakurekumanomi'),
   kitFishSubject('mahaze', 'mahaze'),
   {
-    id: 'tenaga', name: 'テナガエビ（なちゃっと Squid & Shrimp Kit・試作）',
+    id: 'tenaga', name: 'テナガエビ（なちゃっと Squid & Shrimp Kit・造形承認）',
     real: { src: `${BASE}tenaga/body_top.webp`, caption: '配布キットの写真（上）。殻の色はこの写真と斜めの写真の投影。長い第2胸脚・触角・脚の逆運動学は配布のまま', link: ['国立環境研究所 琵琶湖の標本（テナガエビ）', 'https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57'] },
     panels: [
       // 3 枠とも同じ体長・同じ画角（テナガエビの腕と触角が入るよう体長の 1.7 倍）
@@ -450,12 +523,13 @@ const SUBJECTS: Subject[] = [
   },
   {
     id: 'crayfish', name: 'アメリカザリガニ（本編の外敵と ffish 標本）',
-    real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}。2 枠とも鋏の先〜尾扇の長さをそろえ、斜め上から寄って自動で回す（鋏・歩脚・腹節を見る）` },
+    real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}。体色は赤〜茶の画素だけ色相を赤（0°）の側へ 0.4 倍に縮め、彩度 1.35 倍・明るさ 1.15 倍（掛け算なので模様と濃淡は残る。docs/aquarium/creature-batch/recolor.py）。3 枠とも鋏の先〜尾扇の長さをそろえ、斜め上から寄って自動で回す（鋏・歩脚・腹節を見る）` },
     // 2026-12-13 の再評価用：以前は斜め 0.25 rad の低い角度で画面の 3 分の 1 ほど、暗い茶色が暗い背景に沈んで形が読めなかった
     view: { yaw: 0.9, pitch: 0.62, zoom: 1.35, turn: true },
     panels: [
       { label: '本編', note: '今の外敵の形（20 骨・把持・欠損・再生つき）', kind: 'oldStatic', make: () => oldStatic('crayfish', FISH_LEN * 1.4) },
-      { label: '標本', note: '138 万面 → 3 万三角形・2048² に焼き直し', kind: 'specimen', make: () => specimen('crayfish.glb', FISH_LEN * 1.4) },
+      { label: '標本', note: '138 万面 → 3 万三角形・2048²。体色を赤へ寄せた（模様・濃淡は保つ。2026-12-13）', kind: 'specimen', make: () => specimen('crayfish.glb', FISH_LEN * 1.4) },
+      { label: '標本（前の色）', note: '色を変える前の焼き直し（比べる用）', kind: 'specimen', make: () => specimen('crayfish_prev.glb', FISH_LEN * 1.4) },
     ],
   },
   {
@@ -472,6 +546,16 @@ const SUBJECTS: Subject[] = [
     id: 'aori', name: 'アオリイカ（なちゃっと Squid & Shrimp Kit・造形承認）',
     real: { src: '', caption: '配布キットの輪郭 JSON と背・腹・横の写真から作る形（glb は無い）。動き：泳ぐ＝前へ・曲がる＝その場で回る・逃げる＝墨とジェット・止まる＝ホバリング', link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html#other`] },
     panels: [{ label: '配布', note: 'squid-kit.js の createSquid そのまま', kind: 'squidOrig', make: squid }],
+  },
+  {
+    id: 'newt', name: 'アカハライモリ（本編の形と ffish の可動版・試作）',
+    real: { src: '', caption: `可動版：${rosterById('newt')!.source.credit}。glb の骨・動き・材質・テクスチャはそのまま（動きはメダカと組になった 12.5 秒の 1 本）。3 枠とも吻端〜尾端の長さをそろえる。動き「止まる」で動きを止めて形を見る`, link: ['配布元（Sketchfab・CC0）', 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab'] },
+    view: { yaw: 0.9, pitch: 0.45, zoom: 1.2 },
+    panels: [
+      { label: '本編', note: '今のイモリの形（頂点色。泳ぎ・歩き・捕食は AquaNewt。ここでは静止）', kind: 'oldStatic', make: () => oldStatic('newt', FISH_LEN * 1.4) },
+      { label: '可動版', note: 'ffish の glb をそのまま（骨 97・動き・テクスチャ 2048²）。メダカは隠す', kind: 'rigged', make: () => rigged('newt', FISH_LEN * 1.4, false) },
+      { label: '可動版（配布の場面）', note: '同じ glb のメダカも出す（配布の動きの全体）', kind: 'rigged', make: () => rigged('newt', FISH_LEN * 1.4, true) },
+    ],
   },
   {
     id: 'redbee-life', name: 'レッドビーの暮らし（配布・従来・改善＝本編の標準）', life: true, game: 'aquarium.html?nosave',

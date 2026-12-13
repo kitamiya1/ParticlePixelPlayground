@@ -1,7 +1,7 @@
 // カニ以外の生き物の制作（2026-12-13）の登録表。種ごとの素材・実寸・品質の状態・承認後に置く生息環境を 1 か所にまとめる。
 // 比較ページ（model-lab.html?id=batch）はこの表から「まとめて比較」を作り、本編の試し（?kitfish=）の対象もここで分かる。
 // 品質承認（status: 'adopted'）までは本編の標準の出現・保存・個体数を変えない。承認後は habitat.slot の枠へ入れる。
-// 2026-12-13 の造形レビューで 9 種の形を承認（status: 'approved'）。本編へ置く前に揃えることを place に書く（実寸・水槽・つなぐ仕組み・残り）。
+// 2026-12-13 の造形レビューで 9 種、同日の実機レビューでテナガエビの形を承認（status: 'approved'）。本編へ置く前に揃えることを place に書く（実寸・水槽・つなぐ仕組み・残り）。
 // 資料・数値の理由・未確認点は docs/aquarium/creature-batch/report.md、素材の条件は docs/aquarium/model-ledger.md。
 import type { Habitat, SpeciesId } from './AquaPopulation';
 
@@ -21,8 +21,9 @@ export interface RosterPlace {
 }
 
 export interface RosterSource {
-  /** kit = なちゃっと水族館の配布キット（CC0 1.0）・specimen = ffish.asia / floraZia.com の標本（Objaverse 版。取得物の記載 CC BY 4.0）・existing = 本編の既存の形 */
-  kind: 'kit' | 'specimen' | 'existing';
+  /** kit = なちゃっと水族館の配布キット（CC0 1.0）・specimen = ffish.asia / floraZia.com の標本（Objaverse 版。取得物の記載 CC BY 4.0）・
+   *  rigged = ffish の可動モデル（Sketchfab から取得した glb をそのまま。CC0 1.0）・existing = 本編の既存の形 */
+  kind: 'kit' | 'specimen' | 'rigged' | 'existing';
   label: string;
   url: string;
   license: 'CC0 1.0' | 'CC BY 4.0' | '本プロジェクト';
@@ -112,23 +113,24 @@ export const CREATURE_ROSTER: RosterEntry[] = [
   {
     id: 'tenaga', ja: 'テナガエビ', sci: 'Macrobrachium nipponense', mm: 70, measure: '体長（額角先端〜尾節。長い腕を除く）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Squid & Shrimp Kit「tenaga」（骨つき glb・逆運動学）', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'new', zone: '石・流木の陰（夜行性）' }, status: 'trial', lab: 'tenaga',
-    body: '配布の骨・脚の逆運動学・長い第2胸脚・触角をそのまま。2026-12-13：倍率つきの群れの中で脚の接地点の座標がずれ、すべての歩脚が原点へ伸びていたのを直した（KitShrimpHerd.inKitSpace）',
+    habitat: { water: 'fresh', slot: 'new', zone: '石・流木の陰（夜行性）' }, status: 'approved', lab: 'tenaga',
+    body: '配布の骨・脚の逆運動学・長い第2胸脚・触角をそのまま。2026-12-13：倍率つきの群れの中で脚の接地点の座標がずれ、すべての歩脚が原点へ伸びていたのを直した（KitShrimpHerd.inKitSpace）。同日の実機レビューで直した後の歩行と造形を承認',
     todo: '本編の色の決め方（殻の写真の投影）と習性（夜行性・縄張り・長い腕での威嚇と捕食）が未。カニより大きい捕食者として扱いを決める',
+    place: { tank: '別の淡水槽（湖沼・河川の下流の石や流木の陰。渓流の主水槽はサワガニの住処で、テナガエビの生息域と合わない）', size: '体長 70 mm（サワガニ甲幅の 2.8 倍）。長い第2胸脚はさらに体長ほど張り出す', system: 'KitShrimpHerd（種 tenaga・配布の骨と逆運動学）へ AquaLife のエビの位置・向き・状態を渡す（レッドビーと同じつなぎ方）', need: 'CREATURE_SCALE への種の登録（描画・当たり判定・把持を同じ倍率で）。夜行性・縄張り・長い腕での威嚇と捕食の習性。カニとの捕食・被食。本編の光での殻の色' },
   },
   {
     id: 'crayfish', ja: 'アメリカザリガニ', sci: 'Procambarus clarkii', mm: 94, measure: '体長（額角〜尾節。標本の実測）',
     source: { kind: 'specimen', label: 'ffish 標本（雄）', url: 'https://sketchfab.com/3d-models/2c8fd6e8f66742c48644fe725241c1a8', license: 'CC BY 4.0', credit: FFISH('アメリカザリガニ ♂ Swamp Crayfish, Procambarus clarkii', '2c8fd6e8f66742c48644fe725241c1a8') },
     existing: '本編の外敵（AquaCrayfish・crayfishModel。把持・欠損・再生つき）', habitat: { water: 'fresh', slot: 'crayfish', zone: '水路・池（今の外敵の住処）' }, status: 'specimen', lab: 'crayfish',
-    body: '本編は既存の関節つきの形と動き（鋏・歩脚・腹節・欠損と再生）を再利用。標本は図鑑と比較用',
+    body: '本編は既存の関節つきの形と動き（鋏・歩脚・腹節・欠損と再生）を再利用。標本は図鑑と比較用。2026-12-13 の実機レビューで造形は承認、体色を赤へ寄せた（暖色の画素だけ色相を 0.4 倍へ・彩度 1.35 倍・明るさ 1.15 倍。模様と濃淡は保つ。docs/aquarium/creature-batch/recolor.py）',
     todo: '本編の形を標本へ近づけるには、鋏・歩脚・腹節を部位ごとに再構成して既存の関節へ合わせる（次の段階）',
   },
   {
     id: 'newt', ja: 'アカハライモリ', sci: 'Cynops pyrrhogaster', mm: 75, measure: '全長',
-    source: { kind: 'existing', label: '本編のイモリ（AquaNewt。泳ぎ・歩き・捕食つき）', url: 'docs/aquarium/newt.md', license: '本プロジェクト' },
-    existing: '本編のイモリ', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'reuse', lab: 'batch',
-    body: '本編の四肢と尾の動き・接地・捕食をそのまま再利用（PR #74 で衝突・接地を改善済み）',
-    todo: 'ffish の可動版（CC0・23,030面・動き 1。2026-12-13 に公開情報でダウンロード可を確認）は、Sketchfab のダウンロードに認証が要り（API 401）、Objaverse にも無く未取得。手動で glTF を受け取れば、骨と動きを確かめて本編の四肢・尾の動きと比べる',
+    source: { kind: 'rigged', label: 'ffish 可動モデル（雌。骨 97・動き 1）', url: 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab', license: 'CC0 1.0', credit: 'ffish.asia / floraZia.com「CC0 Japanese Fire-bellied Newt」（https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab）。利用者が Sketchfab から取得した glb（23,030 面・テクスチャ 2048² × 2・メダカと組の動き）を変えずに同梱' },
+    existing: '本編のイモリ（AquaNewt・newtModel。泳ぎ・歩き・捕食つき）', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'trial', lab: 'newt',
+    body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。本編は今の四肢と尾の動き・接地・捕食（PR #74）を続けて使う',
+    todo: '可動版の造形・質感を評価する。採用するなら、配布の骨（四肢の逆運動学の目標 4 つ・尾の骨の鎖）へ本編の歩く・泳ぐ・捕食を渡すつなぎ方を作る（配布の動きはメダカと組の 1 本だけ。歩く・泳ぐの動きは無い）',
   },
   {
     id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: 36, measure: '殻高（標本の実測）',
