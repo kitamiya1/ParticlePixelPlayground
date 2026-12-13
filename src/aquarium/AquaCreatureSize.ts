@@ -50,6 +50,11 @@ export const STUDY_SCALE = {
   redBee: { mm: 25, model: .41 }, cherry: { mm: 23, model: .41 }, medaka: { mm: 35, model: .38 },
   // タカハヤ：配布キットの手順で作った試作（?kitfish=takahaya。docs/aquarium/creature-model-method/report.md）。全長 90 mm の成魚、模型は小魚と同じ長さ
   takahaya: { mm: 90, model: .38 },
+  // 2026-12-13 カニ以外の生き物の制作（AquaCreatureRoster.ts・docs/aquarium/creature-batch/report.md）。キットの魚は比較ページ・?kitfish= で小魚と同じ長さの模型
+  dojou: { mm: 65, model: .38 }, guppyKit: { mm: 35, model: .38 }, cardinal: { mm: 40, model: .38 }, kakurekumanomi: { mm: 100, model: .38 }, mahaze: { mm: 150, model: .38 },
+  // 配布のテナガエビ（glb は mm）・アオリイカ（外套長 m）、ffish 標本（軽量化した glb は cm。標本の実測）
+  tenaga: { mm: 70, model: 70 }, aori: { mm: 300, model: .3 },
+  crayfishSpecimen: { mm: 94, model: 9.4 }, kawaninaSpecimen: { mm: 36, model: 3.59 }, starSpecimen: { mm: 82, model: 8.19 },
   mudskipper: { mm: 80, model: .8 }, hermit: { mm: 10, model: .2 },
   clay: { mm: 28, model: .58 }, ivy: { mm: 24, model: .58 }, flat: { mm: 21, model: .58 },
   titan: { mm: 44, model: .58 }, firefly: { mm: 17, model: .58 }, thorn: { mm: 32, model: .58 },

@@ -152,8 +152,8 @@ export class KitShrimpHerd {
   private feather: THREE.Texture | null = null;
   /** 近景・遠景の形の細かさ（本編の座標の辺の長さ。pickLevel 用） */
   private detail: number[] = [];
-  private readonly sideTex: THREE.Texture;
-  private readonly topTex: THREE.Texture;
+  private readonly sideTex: THREE.Texture | null = null;
+  private readonly topTex: THREE.Texture | null = null;
   /** 地面の高さ（本編の座標）：x, z, 探し始める高さ */
   floor: (x: number, z: number, yFrom: number) => number = () => 0;
 
@@ -163,9 +163,11 @@ export class KitShrimpHerd {
   readonly stats = { posed: 0, moved: 0 };
 
   /** worldPerM = キットの 1 m が本編の何単位か（模型の長さ ÷ キットのエビの全長）。improved = 改善版（習性・上乗せ・間引き） */
-  constructor(private readonly kit: Kit, private readonly base: string, readonly worldPerM: number, readonly improved = false) {
+  /** species = 配布のエビ（redbee・tenaga）。本編の色の決め方（setMaterials）はレッドビーの殻の写真の投影だけ。テナガエビは配布の材質のまま */
+  constructor(private readonly kit: Kit, private readonly base: string, readonly worldPerM: number, readonly improved = false, readonly species: KitShrimpId = 'redbee') {
     this.group.scale.setScalar(worldPerM);
-    this.group.name = 'kit-shrimp-herd';
+    this.group.name = `kit-shrimp-herd-${species}`;
+    if (species !== 'redbee') return;
     const tl = new THREE.TextureLoader();
     const load = (f: string) => {
       const t = tl.load(`${base}shrimp/${f}`);
@@ -178,6 +180,7 @@ export class KitShrimpHerd {
 
   /** 本編の材質で描く（作ってある個体と、これから作る個体の両方） */
   setMaterials(make: KitMaterialMaker) {
+    if (!this.sideTex || !this.topTex) throw new Error(`本編の色の決め方はレッドビーだけ（${this.species} は配布の材質で描く）`);
     const S = PHOTO.side, T = PHOTO.top;
     const shell = { tKitSide: { value: this.sideTex }, tKitTop: { value: this.topTex }, uKitSide: { value: new THREE.Vector4(S.ax, S.by, S.k, 0) }, uKitTop: { value: new THREE.Vector4(T.ax, T.by, T.k, 0) }, uKitWH: { value: new THREE.Vector4(S.W, S.H, T.W, T.H) } };
     const col = (r: number, g: number, b: number, a: number) => ({ uKitColor: { value: new THREE.Vector4(r, g, b, a) } });
@@ -214,7 +217,7 @@ export class KitShrimpHerd {
   }
 
   private async create(): Promise<void> {
-    const a = await this.kit.createShrimp('redbee', { folder: this.base });
+    const a = await this.kit.createShrimp(this.species, { folder: this.base });
     const b = a.body;
     const d: Drive = { speed: 0, turn: 0, px: 0, pz: 0, ph: 0, seen: false, base: a.object.scale.x, level: 0 };
     // キットの歩き回りの計画の代わり：本編の速さ（mm/s）と曲がる速さ（rad/s）
@@ -542,8 +545,8 @@ export class KitShrimpHerd {
     for (const d of this.drives) d.skin?.removeFromParent();
     for (const a of this.actors) a.dispose();
     for (const m of Object.values(this.mats ?? {})) m.dispose();
-    this.sideTex.dispose();
-    this.topTex.dispose();
+    this.sideTex?.dispose();
+    this.topTex?.dispose();
   }
 }
 
@@ -552,11 +555,14 @@ export const REDBEE_PX = { near: 48, far: 18 };
 
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _aim = new THREE.Vector3(), _vrel = new THREE.Vector3(), _p = new THREE.Vector3();
 
-/** 本編のエビを配布のレッドビーにする：模型の長さ length（CREATURE_SCALE.shrimp.model）をキットの全長に合わせる */
-export async function loadKitShrimpHerd(base: string, length: number, first = 4, improved = false): Promise<KitShrimpHerd> {
+/** 配布のエビの種（shrimp-kit.js の SHRIMP_LIST） */
+export type KitShrimpId = 'redbee' | 'tenaga';
+
+/** 本編のエビを配布のレッドビーにする：模型の長さ length（CREATURE_SCALE.shrimp.model）をキットの全長に合わせる。species でテナガエビも（比較ページ） */
+export async function loadKitShrimpHerd(base: string, length: number, first = 4, improved = false, species: KitShrimpId = 'redbee'): Promise<KitShrimpHerd> {
   const kit = await shrimpKit();
-  const mm = kit.SHRIMP_LIST.find((s) => s.id === 'redbee')?.lengthMm ?? 26;
-  const herd = new KitShrimpHerd(kit, base, length / (mm / 1000), improved);
+  const mm = kit.SHRIMP_LIST.find((s) => s.id === species)?.lengthMm ?? 26;
+  const herd = new KitShrimpHerd(kit, base, length / (mm / 1000), improved, species);
   await herd.ready(first);
   return herd;
 }

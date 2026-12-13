@@ -19,6 +19,7 @@
     <label>表示 <select id="pixel"><option value="0">そのまま</option><option value="3">画素（細）</option><option value="5">画素（本編に近い）</option><option value="8">画素（遠い）</option></select></label>
     <label>数 <select id="count"><option value="1">1</option><option value="8">8</option><option value="16">16</option><option value="64">64</option><option value="256">256</option></select></label>
     <label>テクスチャ <select id="tex"><option value="2048">2048</option><option value="512">512</option><option value="256">256</option><option value="128">128</option></select></label>
+    <label hidden>大きさ <select id="size"><option value="same">そろえる</option><option value="real">実寸比</option></select></label>
     <label>不採用の脚の太さ <select id="thick"><option value="1">実寸</option><option value="1.6">1.6倍</option><option value="2.2">2.2倍</option></select></label>
   </div>
   <div class="bar" id="swimbar" hidden>
@@ -42,7 +43,7 @@
     <tbody id="stats"></tbody>
   </table>
   <figure class="ref"><img id="refimg" alt="資料"><figcaption id="refcap"></figcaption></figure>
-  <p class="note">「GPU ms」は対応端末（PC の Chrome など）だけ。数を 64・256 にすると同じ条件の負荷を比べられる。「配布」はなちゃっと水族館（cda-social.github.io）の CC0 キット（fish-kit.js・shrimp-kit.js）をそのまま動かして描いたもの（光だけ比較ページの向きに合わせる）。「修正」は同じキットの形と動きを本編の描画（インスタンス・本編の色の決め方）へつないだもの。「不採用」は以前の簡略化した作り（理由は報告）。制作手法は <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-model-method/report.md">報告</a>。</p>
+  <p class="note">「GPU ms」は対応端末（PC の Chrome など）だけ。数を 64・256 にすると同じ条件の負荷を比べられる。「配布」はなちゃっと水族館（cda-social.github.io）の CC0 キット（fish-kit.js・shrimp-kit.js・squid-kit.js）をそのまま動かして描いたもの（光だけ比較ページの向きに合わせる）。「修正」は同じキットの形と動きを本編の描画（インスタンス・本編の色の決め方）へつないだもの。「不採用」は以前の簡略化した作り（理由は報告）。「標本」は ffish.asia / floraZia.com の高精細標本（取得版の記載 CC BY 4.0）を軽量化して色を焼き直したもの。制作手法は <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-model-method/report.md">報告</a>。</p>
 </main>
 <script type="module" src="./src/aquarium/modelLab.ts"></script>
 </body>

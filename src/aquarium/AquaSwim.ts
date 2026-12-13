@@ -43,6 +43,10 @@ export interface SwimStyle {
   acts: { school: number; hover: number; forage: number };
   /** 採食で水面をつつく割合（残りは底や物の表面） */
   surfacePick: number;
+  /** 底で暮らす魚：体の中心を底から何体長に置くか（定位・休息は底に腹をつけて止まる。行き先も底）。無し = 中層の魚 */
+  bottom?: number;
+  /** 夜に動き、昼に休む（明かりの昼夜を入れ替える） */
+  nocturnal?: boolean;
 }
 
 /**
@@ -62,6 +66,73 @@ export const SWIM_STYLE = {
     sep: 0.9, align: 3, coh: 6,
     acts: { school: 0.55, hover: 0.25, forage: 0.2 },
     surfacePick: 0.7,
+  },
+  // ---- 2026-12-13 カニ以外の生き物の制作（docs/aquarium/creature-batch/report.md 3 章に資料と値の理由）。キットの体と同じ id
+  /** タカハヤ：渓流の淵の底層。緩い群れ、岩陰に寄る。強い正の走流性 */
+  takahaya: {
+    cruise: 1.2, cruiseVar: 0.35, hover: 0.15, burst: 12, flee: 5,
+    glide: 0.2, accel: 2.4, decel: 1.4,
+    turn: 3.2, turnAlarm: 9, turnLag: 0.13,
+    drag: 1.8, rheo: 1, hold: 8,
+    depth: [0.1, 0.45], nightDepth: [0.03, 0.2],
+    sep: 1, align: 2.5, coh: 5,
+    acts: { school: 0.35, hover: 0.35, forage: 0.3 },
+    surfacePick: 0.25,
+  },
+  /** ドジョウ：底に腹をつけて休み、夜に動く。うなぎ型の連続した波。ときどき水面へ上がって空気を吸う（腸呼吸） */
+  dojou: {
+    cruise: 0.6, cruiseVar: 0.5, hover: 0.04, burst: 8, flee: 3,
+    glide: 0.1, accel: 1.6, decel: 2.2,
+    turn: 2.6, turnAlarm: 8, turnLag: 0.16,
+    drag: 1.4, rheo: 0.5, hold: 3,
+    depth: [0, 0.06], nightDepth: [0, 0.1],
+    sep: 1.2, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.6, forage: 0.4 },
+    surfacePick: 0.1, bottom: 0.1, nocturnal: true,
+  },
+  /** グッピー：上層を絶えず泳ぎ、緩く集まる。水面の餌をよくつつく */
+  guppy: {
+    cruise: 1.8, cruiseVar: 0.45, hover: 0.15, burst: 14, flee: 5,
+    glide: 0.25, accel: 2.8, decel: 1.4,
+    turn: 3.8, turnAlarm: 10, turnLag: 0.1,
+    drag: 2.8, rheo: 0.6, hold: 3.5,
+    depth: [0.6, 0.95], nightDepth: [0.3, 0.6],
+    sep: 0.9, align: 2, coh: 5,
+    acts: { school: 0.45, hover: 0.2, forage: 0.35 },
+    surfacePick: 0.6,
+  },
+  /** カージナルテトラ：中・下層で密な群れを作り、向きをそろえる。夜は散って低く休む */
+  cardinal: {
+    cruise: 1.6, cruiseVar: 0.3, hover: 0.12, burst: 15, flee: 5,
+    glide: 0.2, accel: 2.6, decel: 1.4,
+    turn: 3.6, turnAlarm: 11, turnLag: 0.1,
+    drag: 2.8, rheo: 0.6, hold: 4,
+    depth: [0.25, 0.6], nightDepth: [0.08, 0.35],
+    sep: 0.7, align: 3.5, coh: 7,
+    acts: { school: 0.75, hover: 0.15, forage: 0.1 },
+    surfacePick: 0.3,
+  },
+  /** カクレクマノミ：胸びれで漕ぎ、隠れ家（イソギンチャク）のそばで小回りして留まる。群れは作らず数匹が近くにいる */
+  kakurekumanomi: {
+    cruise: 0.9, cruiseVar: 0.3, hover: 0.2, burst: 8, flee: 3.5,
+    glide: 0.1, accel: 3, decel: 2.4,
+    turn: 4.6, turnAlarm: 10, turnLag: 0.08,
+    drag: 1.6, rheo: 0.4, hold: 3,
+    depth: [0.25, 0.6], nightDepth: [0.15, 0.4],
+    sep: 1.4, align: 1, coh: 3,
+    acts: { school: 0.15, hover: 0.6, forage: 0.25 },
+    surfacePick: 0.15,
+  },
+  /** マハゼ：底に腹びれ（吸盤）で止まり、短く突進しては止まる。汽水の砂泥底 */
+  mahaze: {
+    cruise: 0.9, cruiseVar: 0.5, hover: 0.03, burst: 12, flee: 4,
+    glide: 0.9, accel: 4, decel: 3,
+    turn: 3, turnAlarm: 9, turnLag: 0.12,
+    drag: 1.2, rheo: 0.5, hold: 4,
+    depth: [0, 0.05], nightDepth: [0, 0.05],
+    sep: 1.5, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.65, forage: 0.35 },
+    surfacePick: 0, bottom: 0.12,
   },
 } satisfies Record<string, SwimStyle>;
 export type SwimSpecies = keyof typeof SWIM_STYLE;
@@ -126,7 +197,10 @@ export function swimStep(b: SwimBody, st: SwimStyle, cmd: SwimCommand, flow: { c
   const bl = want / Math.max(L, 1e-3);
   const inter = st.glide * (1 - smoothstep(1, 2.5, bl));
   let target = want, accel = want > b.speed ? st.accel : st.decel, thrustT: number;
-  if (inter < 0.05) {
+  if (want <= 0) {
+    // 止まる（底の魚の定位・休息）：尾を打たず、ひれだけで静かに止まる。突進と惰性の切り替えもしない
+    thrustT = 0.05;
+  } else if (inter < 0.05) {
     thrustT = clamp(0.8 + 0.35 * (want - b.speed) / Math.max(0.3 * L, want), 0.15, 1);
   } else {
     b.gaitT -= dt;

@@ -19,7 +19,7 @@ import type { TankPopulation } from './AquaPopulation';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
 import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
-import { newSwimBody, rheotaxis, startEscape, SWIM_STYLE, swimStep, tailHz, type SwimAct, type SwimBody, type SwimSpecies } from './AquaSwim';
+import { newSwimBody, rheotaxis, startEscape, SWIM_STYLE, swimStep, tailHz, type SwimAct, type SwimBody, type SwimSpecies, type SwimStyle } from './AquaSwim';
 
 const DRIFT = { shrimp: 0.6 };
 const flowC = [0, 0, 0], flowH = [0, 0, 0], flowT = [0, 0, 0], velTmp = [0, 0, 0];
@@ -29,7 +29,7 @@ const ZERO3 = [0, 0, 0];
 
 export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading' | 'pitch'>> {
   recovery?: MovementRecovery;
-  /** 種（泳ぎ方 SWIM_STYLE。今はメダカだけ） */
+  /** 種（泳ぎ方 SWIM_STYLE）。無し = 水槽の小魚の種（AquaLife.fishSpecies。標準はメダカ） */
   species?: SwimSpecies;
   /** 今の行動・その残り時間（秒） */
   act?: SwimAct;
@@ -159,6 +159,8 @@ export class AquaLife {
   get shrimpOn() { return this.population.allows('shrimp'); }
   /** エビをレッドビーの習性で動かす（AquaRedBee）。主水槽は標準で true（main.ts）。?redbee=prev・off と、ほかの水槽は前の動き */
   redBee = false;
+  /** 小魚の枠の種（泳ぎ方 SWIM_STYLE）。標準はメダカ。?kitfish=<id> の試しでその種の泳ぎ方と生態にする（AquaModelTrial） */
+  fishSpecies: SwimSpecies = 'medaka';
   /** 比較ページの餌（レッドビーが匂いで寄って食べる。本編では未使用） */
   food?: RedBeeFood[];
   private goneT = 0;
@@ -397,14 +399,21 @@ export class AquaLife {
 
   /** 群れの行き先を選ぶ：住む範囲の中の、好む深さの開けた水（岩・流木の中は避ける）。驚いた後・夜は低い所 */
   private pickGoal(s: School, night: boolean, alarm: number) {
-    const w = this.world, b = w.bounds, rng = this.rng, L = this.fishLen, st = SWIM_STYLE.medaka;
-    const band = night ? st.nightDepth : st.depth;
+    const w = this.world, b = w.bounds, rng = this.rng, L = this.fishLen, st: SwimStyle = SWIM_STYLE[this.fishSpecies];
+    const band = (st.nocturnal ? !night : night) ? st.nightDepth : st.depth;
     for (let k = 0; k < 10; k++) {
       const x = clamp(s.c[0] + (rng() * 2 - 1) * s.rx, b.minX + 2.5 * L, b.maxX - 2.5 * L);
       const z = clamp(s.c[2] + (rng() * 2 - 1) * s.rz, b.minZ + 2.5 * L, b.maxZ - 2.5 * L);
       const g = w.groundAt(x, z), top = b.waterY - 1.2 * L;
       if (top - g < 2.5 * L) continue;
       const f = clamp(lerp(band[0], band[1], rng()) - 0.3 * alarm, 0, 1);
+      // 底で暮らす魚：行き先は底（開けた所）
+      if (st.bottom !== undefined) {
+        const y = g + st.bottom * L;
+        if (w.contactSolid(x, y + 0.5 * L, z) < 1.2 * L) continue;
+        s.g[0] = x; s.g[1] = y; s.g[2] = z;
+        return;
+      }
       // 本編の群れの高さ（設計した中心 c[1]）より大きく下へは行かない（昼）
       const y = Math.max(lerp(g + 1.5 * L, top, f), night || alarm > 0.3 ? g + 1.5 * L : Math.min(top, s.c[1] - s.ry - 2 * L));
       if (w.contactSolid(x, y, z) < 2.5 * L) continue;
@@ -416,8 +425,10 @@ export class AquaLife {
 
   /** 行動を選び直す（メダカ：昼は群泳・定位・採食、夜は低く休む。驚いた後はしばらく固まって泳ぐ） */
   private chooseAct(f: Fish, night: boolean) {
-    const r = this.rng(), st = SWIM_STYLE[f.species ?? 'medaka'];
+    const r = this.rng(), st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
     f.tgt = undefined; f.pickT = f.restT = 0;
+    // 夜に動く種は、明かりの昼と夜を入れ替えて休む・動く
+    if (st.nocturnal) night = !night;
     if ((f.alarm ?? 0) > 0.35) { f.act = 'school'; f.actT = 2 + r * 2; return; }
     if (night) { [f.act, f.actT] = r < 0.85 ? ['rest', 12 + r * 18] : ['hover', 5 + r * 5]; return; }
     const a = st.acts;
@@ -428,13 +439,15 @@ export class AquaLife {
 
   /** 採食でつつく所：水面（メダカの口は上向き）か、前の底・物の表面。開けた所だけ */
   private forageTarget(f: Fish, L: number): [number, number, number] | undefined {
-    const w = this.world, b = w.bounds, rng = this.rng, st = SWIM_STYLE[f.species ?? 'medaka'];
+    const w = this.world, b = w.bounds, rng = this.rng, st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
     for (let k = 0; k < 6; k++) {
       const a = f.heading + (rng() - 0.5) * 2.2, r = (1.2 + rng() * 2.6) * L;
       const x = clamp(f.x + Math.sin(a) * r, b.minX + 1.5 * L, b.maxX - 1.5 * L);
       const z = clamp(f.z + Math.cos(a) * r, b.minZ + 1.5 * L, b.maxZ - 1.5 * L);
-      const y = rng() < st.surfacePick ? b.waterY - 0.55 * L : w.surfaceBelow(x, f.y, z) + 0.5 * L;
-      if (y < w.groundAt(x, z) + 0.3 * L || w.contactSolid(x, y, z) < 0.35 * L) continue;
+      // 底の魚は底の表面のすぐ上（口が下向き）。底床との距離は体の上で測る
+      const lie = st.bottom !== undefined ? st.bottom * 1.5 : 0;
+      const y = rng() < st.surfacePick ? b.waterY - 0.55 * L : w.surfaceBelow(x, f.y, z) + (lie || 0.5) * L;
+      if (y < w.groundAt(x, z) + Math.min(0.3, lie || 0.3) * L || w.contactSolid(x, y + (lie ? 0.5 * L : 0), z) < 0.35 * L) continue;
       return [x, y, z];
     }
     return undefined;
@@ -478,7 +491,8 @@ export class AquaLife {
       }
       if (f.speed === undefined) Object.assign(f, newSwimBody());
       const b = f as Fish & SwimBody;
-      const st = SWIM_STYLE[f.species ?? 'medaka'];
+      const st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
+      const bottom = st.bottom !== undefined;
       const s = this.schools[f.school];
       const seed = (f.seed ??= rng() * 100);
       // ---- 気づく・逃げる（第 5 段階：気づくまでの間・忍び寄ると逃げ始める距離が短い。休んでいる魚は気づくのが遅い）
@@ -553,7 +567,9 @@ export class AquaLife {
         dx += hx * 0.6; dz += hz * 0.6; turnK = 0.35; pitchK = 0.4;
       } else if (act === 'rest') {
         want = st.hover * L * 0.5; dx += hx * 0.5; dz += hz * 0.5; turnK = 0.25; pitchK = 0.3;
-      } else if (act === 'flee') {
+      }
+      // 底の魚の定位・休息：泳がずに底へ腹をつけて止まる（浮き袋が小さく沈む。沈むのは下の「底へ沈む」）
+      if (bottom && (act === 'hover' || act === 'rest')) { want = 0; turnK = 0.15; pitchK = 0; } else if (act === 'flee') {
         const el = Math.hypot(ex, ez) || 1;
         dx += (ex / el) * 2.5 * Math.max(fear, 0.3); dz += (ez / el) * 2.5 * Math.max(fear, 0.3); dy -= 0.3;
         want = st.flee * L * Math.max(alarm, 0.5) * (LIFE_TUNE.fishFear / 9);
@@ -579,7 +595,7 @@ export class AquaLife {
       // ---- 好む深さ（昼は上の方、夜・驚いた後は低い所）
       if (act !== 'forage') {
         const g0 = w.groundAt(f.x, f.z), col = Math.max(L, B.waterY - g0);
-        const band = night ? st.nightDepth : st.depth, fr0 = (f.y - g0) / col, sh = 0.3 * alarm;
+        const band = (st.nocturnal ? !night : night) ? st.nightDepth : st.depth, fr0 = (f.y - g0) / col, sh = 0.3 * alarm;
         if (fr0 < band[0] - sh) dy += (band[0] - sh - fr0) * 3;
         else if (fr0 > band[1] - sh) dy -= (fr0 - band[1] + sh) * 3;
       }
@@ -594,9 +610,11 @@ export class AquaLife {
       // 逃避の最高速で遠くまで見通すと、手前の岩を飛び越えた位置を調べてしまう。
       const cp = Math.cos(f.pitch), look = clamp(b.speed * 0.9, 0.8 * L, 2.5 * L);
       const px = f.x + hx * cp * look, py = f.y + Math.sin(f.pitch) * look, pz = f.z + hz * cp * look;
-      const near = clearance + 1.2 * L, dS = w.contactSolid(px, py, pz);
+      // 底の魚は底床そのものを障害物として見ない（体の少し上で岩・流木を見る）
+      const clr = bottom ? st.bottom! * L * 0.8 : clearance;
+      const near = clr + 1.2 * L, dS = w.contactSolid(px, bottom ? Math.max(py, w.groundAt(px, pz) + 0.6 * L) : py, pz);
       if (dS < near) {
-        const n = w.contactNormal(px, py, pz), k = (1 - Math.max(0, dS - clearance) / (near - clearance)) * 3;
+        const n = w.contactNormal(px, py, pz), k = (1 - Math.max(0, dS - clr) / (near - clr)) * 3;
         dx += n[0] * k; dy += n[1] * k; dz += n[2] * k;
       }
       const m2 = margin + 1.5 * L;
@@ -604,7 +622,7 @@ export class AquaLife {
       if (px < B.minX + m2) dx += ((B.minX + m2 - px) / L) * 1.5;
       if (pz > B.maxZ - m2) dz -= ((pz - B.maxZ + m2) / L) * 1.5;
       if (pz < B.minZ + m2) dz += ((B.minZ + m2 - pz) / L) * 1.5;
-      const gnd = w.groundAt(px, pz) + clearance + L, top = B.waterY - margin - 0.5 * L;
+      const gnd = w.groundAt(px, pz) + (bottom ? clr : clearance + L), top = B.waterY - margin - 0.5 * L;
       if (py < gnd) dy += ((gnd - py) / L) * 2;
       if (py > top && act !== 'forage') dy -= ((py - top) / L) * 2;
       // ---- 動けなくなったら脇へ回る（MovementRecovery）
@@ -635,12 +653,18 @@ export class AquaLife {
       f.x += f.vx * dtF;
       f.y += f.vy * dtF;
       f.z += f.vz * dtF;
+      // 底へ沈む（ドジョウ・ハゼは浮き袋が小さい）：尾を打っていない間は底の高さへ下りる
+      if (bottom) {
+        const rest = w.groundAt(f.x, f.z) + st.bottom! * L;
+        const still = act === 'hover' || act === 'rest';
+        if (f.y > rest) f.y = Math.max(rest, f.y - (still ? 0.7 : 0.6 * (1 - b.thrust) + 0.15) * L * dtF);
+      }
       // 岩・流木・底床・透明な管から押し戻す（頭から当たったら速さを落とす）
       const d = w.contactSolid(f.x, f.y, f.z);
-      if (d < clearance) {
+      if (d < clr) {
         recovery.contact(f.x, f.y, f.z);
         const n = w.contactNormal(f.x, f.y, f.z);
-        const push = clearance - d;
+        const push = clr - d;
         f.x += n[0] * push;
         f.y += n[1] * push;
         f.z += n[2] * push;
@@ -656,7 +680,7 @@ export class AquaLife {
       }
       f.x = clamp(f.x, B.minX + margin, B.maxX - margin);
       f.z = clamp(f.z, B.minZ + margin, B.maxZ - margin);
-      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (radius ?? 0.2 * size), B.waterY - (radius ?? 0.25 * size));
+      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (bottom ? clr : radius ?? 0.2 * size), B.waterY - (radius ?? 0.25 * size));
       if (recovery.watch(f, dtF, want > 0.3 * L, .06 * size, true) && recovery.detourFor === 0) {
         recovery.detour(f, cmdYaw, .8);
       }

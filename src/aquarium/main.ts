@@ -406,9 +406,10 @@ async function boot() {
   const bottomMeshes = { loach: buildBottomFish('loach'), catfish: buildBottomFish('catfish') };
   for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
-  const { fishModel, shrimpModel, redBee } = await loadCreatureModels(params, diag);
+  const { fishModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag);
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
   life.redBee = !!redBee;
+  life.fishSpecies = fishSpecies;
   const fishMesh = fishModel ? buildFishMesh() : withLod(buildFishMesh);
   const shrimpMesh = withLod(buildShrimpMesh);
   for (const index of plants.owners.keys()) plants.anchors.fill(NaN, index * 3, index * 3 + 3);

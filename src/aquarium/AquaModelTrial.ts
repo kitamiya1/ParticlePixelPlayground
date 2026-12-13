@@ -1,6 +1,8 @@
 /**
  * 主水槽の小魚は標準でメダカ。保存・当たり判定・動きの計算は従来の fish 枠を使う。
- *   ?kitfish=medaka は標準と同じ。?kitfish=takahaya でタカハヤの模型を試せる。
+ *   ?kitfish=medaka は標準と同じ。?kitfish=takahaya・dojou・guppy・cardinal・kakurekumanomi・mahaze で、その種の模型と
+ *   泳ぎ方・生態（AquaSwim の SWIM_STYLE）を試せる（2026-12-13 カニ以外の生き物の制作。品質承認前の試し。体長は小魚の枠のまま）。
+ *   承認後に置く水槽は AquaCreatureRoster.ts の habitat。
  * 主水槽のエビは標準でレッドビー（2026-12-13 正式採用）。配布の Squid & Shrimp Kit の骨つき glb・逆運動学・触角・腹肢に、
  *   レッドビーの習性（AquaRedBee）と体の動きの上乗せ（RedBeeBody）を足した改善版。docs/aquarium/redbee/report.md
  *   ?redbee=prev              … 改善前（従来版：本編の今のエビの動きをキットへ渡すだけ）。比べるとき用
@@ -14,14 +16,17 @@
 import type { CreatureModel } from './AquariumRenderer';
 import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { kitFishModel, loadKitFishKit } from './KitFish';
+import type { SwimSpecies } from './AquaSwim';
 
-export const KIT_FISH_IDS = ['medaka', 'takahaya'] as const;
+export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal', 'kakurekumanomi', 'mahaze'] as const satisfies readonly SwimSpecies[];
 
 export interface CreatureModels {
   fishModel?: CreatureModel;
   shrimpModel?: CreatureModel;
   /** エビをレッドビーの習性で動かす（標準。AquaLife.redBee） */
   redBee?: boolean;
+  /** 小魚の枠の種（泳ぎ方・生態。AquaLife.fishSpecies）。模型を読めなかったときはメダカ */
+  fishSpecies: SwimSpecies;
 }
 
 /** 主水槽のエビ：adopted＝正式採用の改善版（標準）・prev＝従来版（?redbee=prev）・off＝旧模型（?redbee=off） */
@@ -48,5 +53,5 @@ export async function loadCreatureModels(params: URLSearchParams, diag: (message
     return { define: 'KIT_SHRIMP', glsl: '', herd };
   }).catch(e => { diag(`redbee model failed, using legacy mesh: ${e}`); return undefined; }) : undefined;
   const [fishModel, shrimpModel] = await Promise.all([fish, shrimp]);
-  return { fishModel, shrimpModel, redBee: mode === 'adopted' && !!shrimpModel };
+  return { fishModel, shrimpModel, redBee: mode === 'adopted' && !!shrimpModel, fishSpecies: fishModel ? id : 'medaka' };
 }
