@@ -1,5 +1,6 @@
 // Vite の crab-lab.html?skins で checkSkins()。保存には触れない。
 import { Vector3 } from 'three';
+import { legBone } from '/src/aquarium/crabModel.ts';
 import { realSkin } from '/src/aquarium/crabLab/RealSkin.ts';
 import { anatomy } from '/src/aquarium/crabLab/Anatomy.ts';
 import { Scan, loadScan } from '/src/aquarium/crabLab/Scan.ts';
@@ -29,7 +30,7 @@ export async function checkSkins(){
   const classic=studyCrab(), standard=anatomy('sawagani',{},new Scan(scan,false));
   const report=[];
   try{
-    assert(tri.triCount===12774&&tri.skin.uv.length===tri.vertexCount*2,'原本の面とUV');
+    assert(tri.triCount===11736&&tri.skin.uv.length===tri.vertexCount*2,'小鋏の鏡映とUV');
     assert(tri.pos.every(Number.isFinite)&&tri.nrm.every(Number.isFinite),'有限値');
     assert(real.mesh(true).pos===tri.pos&&real.mesh(true).col!==tri.col,'色型');
     for(let k=0;k<tri.index.length;k+=3){
@@ -41,7 +42,15 @@ export async function checkSkins(){
       assert(Math.abs(weights.subarray(i*4,i*4+4).reduce((a,b)=>a+b)-1)<1e-5,'ウェイト');
       assert(joints.subarray(i*4,i*4+4).every(j=>j<count),'関節番号');
     }
-    for(const scale of [1,.55,1.35]){
+    const {L,R}=real.shape(1,{}).claws;
+    assert(Math.abs(L.pinchZ-R.pinchZ)<1e-7 && Math.abs(L.gripLever-R.gripLever)<1e-7 && L.pinchZ<.42*.58,'初期の鋏');
+    for(const side of ['L','R']){
+      const grown=real.shape(1,{['clawSize'+side]:1.35,['armThickness'+side]:1.4});
+      const other=side==='L'?'R':'L';
+      assert(grown.claws[side].pinchZ>L.pinchZ*1.34 && grown.claws[other].pinchZ===L.pinchZ,'片側の成長');
+      assert(grown.claws[side].fingerHinge[1]>L.fingerHinge[1]*1.4 && grown.pressRadius[side]>grown.pressRadius[other],'掌の厚みと接触');
+    }
+    for(const scale of [1,.55,1.35])for(const run of [false,true]){
       const d=scale===1?{}:{legLength:1.24,legThickness:1.28,armLengthR:1.35,clawSizeL:.75,clawSizeR:1.35,shellThickness:1.24};
       const shape=real.shape(scale,d),limbs=new Limbs();
       const actor=model({shape,tri,uv:tri.skin.uv},real.texture,limbs);
@@ -50,16 +59,23 @@ export async function checkSkins(){
       try{
         assert(pose.length===tri.skin.count&&pose.length>25,'可変骨格');
         const probe=new Vector3();
-        let planted=0,slip=0,low=0,high=0,pinch=0,closed=0;
+        let contacts=0,planted=0,slip=0,low=0,high=0,pinch=0,closed=0;
         let prev=[];
+        const dt=1/60, speed=run?4:.72, dx=speed*dt;
+        const minPitch=Array(8).fill(Infinity),maxPitch=Array(8).fill(-Infinity);
+        const minX=Array(8).fill(Infinity),maxX=Array(8).fill(-Infinity);
         for(let j=0;j<180;j++){
-          actor.step(.01,j*.01,true,0,0,false,false);
+          actor.step(dt,j*dt,true,0,0,false,false,run);
           if(j<50)continue;
           for(let i=0;i<8;i++){
             const [x,y,z]=at(i);
+            const pitch=Math.asin(pose[legBone(i<4?-1:1,i%4,false)].elements[1]);
+            minPitch[i]=Math.min(minPitch[i],pitch);maxPitch[i]=Math.max(maxPitch[i],pitch);
+            if(Math.abs(y)<1e-5)contacts++;
+            minX[i]=Math.min(minX[i],x);maxX[i]=Math.max(maxX[i],x);
             low=Math.min(low,y);high=Math.max(high,y);
             if(prev[i]&&Math.abs(y)<1e-5&&Math.abs(prev[i].y)<1e-5){
-              slip=Math.max(slip,Math.hypot(x-prev[i].x+.64*.075*.05,z-prev[i].z));
+              slip=Math.max(slip,Math.hypot(x-prev[i].x+dx,z-prev[i].z));
               planted++;
             }
             prev[i]={x,y,z};
@@ -87,10 +103,14 @@ export async function checkSkins(){
           limbs.lose(id,'autotomy');maskStep(limbMask(id));
           limbs.regenerate(0);maskStep(0);
         }
-        assert(planted>440 && slip<.001, '支持不足・横滑り');
-        assert(low>-.0001 && high<.06, '地中への貫入・持ち上げ過多');
-        assert(pinch<.0001 && closed<.011*scale*(d.clawSizeR??1), '鋏の接触端・閉鎖');
-        report.push({scale,planted,slip,low,high,pinch,closed});
+        const range=Math.min(...maxX.map((x,i)=>x-minX[i]));
+        const flex=Math.min(...maxPitch.map((p,i)=>p-minPitch[i]));
+        assert(flex>.15,'長節が動かない');
+        assert(range>(run ? .30 : .24)*scale*(d.legLength??1) && high>(run ? .105 : .07)*scale*(d.legLength??1),'歩幅・屈伸不足');
+        assert(contacts>130*8*(run ? .46 : .55) && planted>340 && slip<.001, '支持不足・横滑り');
+        assert(low>-.0001 && high<.16*scale*(d.legLength??1), '地中への貫入・持ち上げ過多');
+        assert(pinch<.0001 && closed<.0001, '鋏の接触端・閉鎖');
+        report.push({scale,run,range,flex,contacts,planted,slip,low,high,pinch,closed});
       }finally{actors.forEach(a=>a.dispose());}
     }
   }finally{real.texture.dispose();}

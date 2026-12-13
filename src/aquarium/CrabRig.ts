@@ -327,8 +327,10 @@ export class CrabRig {
 
   setShape(shape: CrabShape) {
     this.shape = shape;
+    const previous = this.articulation?.gait;
     this.bones.length = CRAB_BONE_COUNT;
     this.articulation = shape.articulate?.(this.bones);
+    if (previous) this.articulation?.gait?.resume(previous);
     this.feet?.reset();
     this.hOff.fill(0);
     this.fitOk.fill(-1);
@@ -447,7 +449,9 @@ export class CrabRig {
     this.root.setPosition(c.x - this.vTmp.x * R, c.y + R - this.vTmp.y * R, c.z - this.vTmp.z * R);
 
     // 体：歩行の上下・左右の揺れ、呼吸、着地の沈み込み、遊泳の前傾
-    const ph = c.stridePhase;
+    const gait = this.articulation?.gait;
+    gait?.advance(dt, c);
+    const ph = gait?.phase ?? c.stridePhase;
     const stream = this.shape.streamGait;
     const bob = (stream ? .55 * Math.cos(ph) ** 2 : Math.abs(Math.cos(ph))) * (0.008 * W.walk + 0.014 * W.run + 0.008 * digMove + 0.006 * climbMove) + Math.sin(t * 2.1) * 0.004 * (W.idle + 0.5 * cling) + Math.abs(Math.sin(dph)) * 0.012 * W.dig;
     // 壁では体を面へ寄せる（脚を広げて踏ん張る）
@@ -480,7 +484,7 @@ export class CrabRig {
     const leadLike = this.gait === 'lead' || hybrid;
     if (this.feet && ik) {
       // ハイブリッド：歩いている間は B の踏み替えの番を A の位相に合わせる（A の組 0 が上がり始める ph = −π/2 を 0 にする）
-      const sync = hybrid ? { phase: (((c.stridePhase + Math.PI / 2) / (2 * Math.PI)) % 1 + 1) % 1, stride: Math.PI * 0.64 * strideLen(c.speed) } : null;
+      const sync = hybrid ? { phase: (((ph + Math.PI / 2) / (2 * Math.PI)) % 1 + 1) % 1, stride: gait?.stride ?? Math.PI * 0.64 * strideLen(c.speed), lift: gait?.lift, swing: gait?.swing } : null;
       this.feet.update(dt, this.root, this.body.elements[13], [c.vx, c.vy, c.vz], grounded, c.climbing ? c.climbN : null, leadLike ? c.ledge : null, leadLike ? c.faceHint : null, sync, this.legs, this.shape.leftLegs);
     }
     if (hybrid && this.feet && ik) this.updateHybrid(dt, c, W.dig);
@@ -537,6 +541,8 @@ export class CrabRig {
         let fz = restZ + this.dirZ * ampF * stride;
         const swing = Math.max(0, Math.cos(phi));
         let fy = lift * (stream ? swing * swing * (.84 + .16 * sx * this.dirX) : swing);
+        const step = gait?.target(c, this.root, this.rootInv, sx, i, restX, restZ);
+        if (step) { fx = step.x; fy = step.y; fz = step.z; }
         // 待機：踏み直し
         const tp = this.tap[(sx === 1 ? 0 : 4) + i];
         fy += Math.sin((tp / 0.35) * Math.PI) * 0.035 * W.idle * (tp > 0 ? 1 : 0);
@@ -717,12 +723,12 @@ export class CrabRig {
       const dg = digging * (1 - wh), wf = digging * wh;
       // 引っ張り：両方の鋏を前の下（穴）へ伸ばして閉じ、抜けてくるほど持ち上げる
       let yawA = yawA0 + dg * 0.1 * scoop + wf * (0.05 + 0.32 * scoop) - W.pull * 0.32;
-      // 大鋏をやや高く保持。把持中の目標・指の開度は従来の IK が優先。
-      const carry = stream ? sx * (.052 * W.idle + .042 * Math.cos(ph - .35) * move) : 0;
+      // 左右対称の鋏は静止時の高さをそろえ、歩行中だけ交互に振る。
+      const carry = stream ? sx * ((gait ? 0 : .052) * W.idle + .042 * Math.cos(ph - .35) * move) : 0;
       let pitchA = pitchA0 + carry + dg * (0.2 - c.digPitch * 0.5 + 0.38 * scoop) + wf * (0.08 - c.digPitch * 0.65 + 0.16 * Math.cos(sp)) + W.pull * (0.55 - 0.45 * pt + tug * 1.6);
       let fold = fold0 - dg * (0.55 + 0.4 * scoop) - wf * (0.85 + 0.2 * scoop) - W.pull * 0.8;
-      // 大きい右の鋏は少しだけ遅れて開閉する
-      let open = this.clawOpen * (stream ? (sx === 1 ? .66 : .37) : sx === 1 || this.shape.palm.R === this.shape.palm.L ? 1 : 0.85) * (1 - W.dig) * (1 - W.pull) + this.shape.idleOpen + dg * 0.5 * Math.max(0, Math.sin(sp + 0.9)) + wf * 0.55 * Math.max(0, Math.sin(sp * 2));
+      // 初期の左右対称個体では呼吸時の開度もそろえる。
+      let open = this.clawOpen * (stream ? (gait ? .58 : sx === 1 ? .66 : .37) : sx === 1 || this.shape.palm.R === this.shape.palm.L ? 1 : 0.85) * (1 - W.dig) * (1 - W.pull) + this.shape.idleOpen + dg * 0.5 * Math.max(0, Math.sin(sp + 0.9)) + wf * 0.55 * Math.max(0, Math.sin(sp * 2));
       // 右の鋏：挟む構え・IK の解へ寄せる（poseGripClaw。物を動かした後にも呼び直す）
       if (sx === GRIP_SX) {
         this.rBase = [yawA, pitchA, fold, open, tiltR];

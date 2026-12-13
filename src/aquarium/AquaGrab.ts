@@ -2769,7 +2769,8 @@ export class GrabSystem {
     const legacyLength = clawReach(LEGACY_SHAPE, 'R');
     const claw = clawShape(shape, side);
     const lever = claw.gripLever * shape.palm[side], contact = claw.gripContact * shape.palm[side];
-    this.armReach = ARM_REACH * length / legacyLength;
+    // 実測した肩→手首→指先の長さを持つリグには、クラシックの補正率を掛けない。
+    this.armReach = shape.articulate ? length : ARM_REACH * length / legacyLength;
     this.prevAnchor = this.fAnchor = null;
     if (this.gripLever === lever && this.gripContact === contact) return;
     this.gripLever = lever;

@@ -82,13 +82,14 @@
     </aside>
   </div>
   <section class="controls" id="controls">
-    <div><h2>動き</h2><nav id="action"><button value="pause">静止</button><button value="walk">歩行</button><button value="spin">回転</button><button value="wave">右鋏を振る</button><button value="clip" id="clip">配布リグの開閉</button></nav></div>
+    <div><h2>動き</h2><nav id="action"><button value="pause">静止</button><button value="walk">歩行</button><button id="sprint" value="run" hidden>走行（¼速）</button><button value="spin">回転</button><button value="wave">右鋏を振る</button><button value="clip" id="clip">配布リグの開閉</button></nav></div>
     <div><label><input type="checkbox" id="ready">鋏を構える</label>
       <label>左<input type="range" id="left" value="18" aria-label="左鋏の開き"></label>
       <label>右<input type="range" id="right" value="22" aria-label="右鋏の開き"></label>
     </div>
     <div><h2>成長（旧モデルを除く）</h2>
       <label>歩脚長<input type="range" id="legs" min="100" max="124" value="100"></label>
+      <label id="leftSize" hidden>左鋏の大きさ<input type="range" id="clawL" min="75" max="135" value="100"></label>
       <label>右鋏の大きさ<input type="range" id="claw" min="75" max="135" value="100"></label>
     </div>
     <div><h2>欠損と再生</h2>

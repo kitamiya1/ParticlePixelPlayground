@@ -85,7 +85,7 @@ async function ensureOriginal(){
 const baseline=el<HTMLSelectElement>('baseline'),pigment=el<HTMLSelectElement>('pigment');
 const classic=studyCrab();
 baseline.onchange=pigment.onchange=()=>{rebuildScan();};
-const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw')});
+const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw'),clawSizeL:view==='skins'?slider('clawL'):1});
 function counts(){
   const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
   if(reference()){
@@ -175,7 +175,8 @@ function updateView(v:string){
     studio.pitch=.98;studio.yaw=.12;
   }
   view=v;choose('view',v);
-  el('pairOptions').hidden=v!=='skins';
+  el('sprint').hidden=el('leftSize').hidden=el('pairOptions').hidden=v!=='skins';
+  if(v!=='skins'&&action==='run')choose('action',action='pause');
   poseChanged=true;
   if(v==='skins'){
     photo=false;choose('finish','color');
@@ -191,7 +192,7 @@ function updateView(v:string){
       action='pause';choose('action',action);
       // たとえ以前の試作で欠損や成長を試していても、比較は標準個体で始める。
       loss.value='';limbs.regenerate(0);limbs.events.length=0;
-      for(const name of ['legs','claw'])el<HTMLInputElement>(name).value='100';
+      for(const name of ['legs','claw','clawL'])el<HTMLInputElement>(name).value='100';
       grow();
     }
     labels.original=['原本 GLB'];
@@ -201,7 +202,7 @@ function updateView(v:string){
     void ensureOriginal();
   }else{
     playback(false);
-    el('note').textContent=v==='skins'?'同じ甲幅・歩行位相・照明で、各骨格の動きを比べます。歩行・鋏の開閉・成長・欠損を切り替えて比較できます。':data[id].note;
+    el('note').textContent=v==='skins'?'同じ甲幅と照明で足運びを比較します。走行は両方とも¼速。リアルの初期鋏は左右対称で、左右別に成長を試せます。':data[id].note;
   }
   canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
@@ -267,7 +268,7 @@ loss.onchange=()=>{
   dirty=poseChanged=true;
 };
 el('molt').onclick=()=>{loss.value='';limbs.regenerate(0);limbs.events.length=0;dirty=poseChanged=true;};
-for(const name of ['legs','claw']) el(name).oninput=()=>{
+for(const name of ['legs','claw','clawL']) el(name).oninput=()=>{
   if(view==='old'||view==='photo')updateView('new');
   grow();
 };
@@ -305,8 +306,8 @@ function tick(now:number){
   last=now;
   if(dirty){since=now;frames=0;}
   if(action==='spin')studio.yaw+=dt*.52;
-  const animate=action==='walk'||action==='wave'||action==='clip';
-  if(animate)t+=dt;
+  const animate=action==='walk'||action==='run'||action==='wave'||action==='clip';
+  if(animate)t+=action==='run'?dt*.25:dt;
   if((view==='skins'&&!realistic)||(reference()&&!original)||(scanning()&&!processed)){
     canvas.style.visibility='hidden';
     dirty=false;
@@ -332,7 +333,7 @@ function tick(now:number){
     if(poseChanged||animate){
       const clip=action==='clip'?motion?.(t):undefined;
       const [l,r]=clip??[slider('left'),slider('right')];
-      for(const m of models)m.step(poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave');
+      for(const m of models)m.step(action==='run'?dt*.25:poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave',action==='run');
       poseChanged=false;
     }
     calls=studio.draw(models,mode==='pixel',view==='skins');
