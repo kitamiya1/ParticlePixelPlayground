@@ -1,3 +1,4 @@
+import { CRAB_SKINS } from './AquaSawagani';
 import { type CrabDevelopment } from './AquaCrabBody';
 import { type MoltChange } from './AquaMoltDevelopment';
 import { RARE_PALETTES } from './AquaGenetics';
@@ -8,7 +9,7 @@ import { mixColor, type PanelRow } from './AquaLineageUi';
 
 export type StatusState = 'active' | 'alive' | 'dead';
 export const STATUS_LABEL: Record<StatusState, string> = { active: '操作中', alive: '生存', dead: '死亡' };
-const MODEL_LABEL: Record<CrabAppearance['model'], string> = { legacy: '標準サワガニ', lowPoly: 'ローポリ サワガニ' };
+const MODEL_LABEL: Record<CrabAppearance['model'], string> = { ...CRAB_SKINS, lowPoly: 'ローポリ サワガニ' };
 const UNKNOWN = '不明';
 export const statusNumber = (n: number, digits = 2) => n.toLocaleString('ja-JP', { maximumFractionDigits: digits });
 

@@ -4,9 +4,9 @@ import { CRAB_BONE_COUNT, clawShape, legTip, legBone } from '/src/aquarium/crabM
 import { LIMB_IDS, Limbs } from '/src/aquarium/AquaLimbs.ts';
 import { limbMask } from '/src/aquarium/AquaEnemy.ts';
 
-export function checkAnatomy(make=anatomy) {
+export function checkAnatomy(make=anatomy,speciesList=['sawagani','fiddler']) {
   const report=[];
-  for(const species of ['sawagani','fiddler']) for(const d of [
+  for(const species of speciesList) for(const d of [
     {},{legLength:1.24,legThickness:1.28,armLengthR:1.35,clawSizeR:1.35,clawSizeL:.75,shellThickness:1.24}
   ]) {
     const {tri,shape,uv}=make(species,d);
@@ -61,12 +61,12 @@ export async function checkScans(){
   const {loadScan,Scan,loadMotion}=await import('/src/aquarium/crabLab/Scan.ts');
   const {model}=await import('/src/aquarium/crabLab/Studio.ts');
   const limbs=new Limbs();
-  const [sawagani,fiddler,curve]=await Promise.all([loadScan('sawagani'),loadScan('fiddler'),loadMotion()]);
-  const sources={sawagani,fiddler},report=[];
+  const [fiddler,curve]=await Promise.all([loadScan(),loadMotion()]);
+  const sources={fiddler},report=[];
   if(Math.abs(curve(.4)[0]-curve(.4)[1])<.1)throw Error('リグの左右差');
   for(const photo of [false,true]){
     const build=(id,d)=>anatomy(id,d,new Scan(sources[id],photo));
-    report.push(...checkAnatomy(build));
+    report.push(...checkAnatomy(build,Object.keys(sources)));
     if(photo)continue;
     for(const id of Object.keys(sources)){
       const m=model(build(id),undefined,limbs);

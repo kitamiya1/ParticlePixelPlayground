@@ -1,4 +1,5 @@
 import { savePreference } from './AquaPlatform';
+import { CRAB_SKINS, isRealSkin, type CrabSkin } from './AquaSawagani';
 
 // 画面の表示の設定（保存データとは別に localStorage `ppp-aquarium:ui` へ覚える）。
 // - ボタンの大きさ（btnScale：1 = 以前の大きさ。既定 0.75 = 25% 小さく）と背景の濃さ（btnAlpha：既定 0.25）
@@ -28,6 +29,7 @@ const GAIT_PREF_V = 10;
 export type PlantStyle = 'dyn' | 'gpu';
 
 export interface UiPrefs {
+  crabSkin: CrabSkin;
   btnScale: number;
   btnAlpha: number;
   guides: boolean;
@@ -60,7 +62,7 @@ export type Quality = 'power' | 'standard' | 'high';
 export const QUALITIES: Quality[] = ['power', 'standard', 'high'];
 export const QUALITY_LABEL: Record<Quality, string> = { power: '省電力', standard: '標準', high: '高品質' };
 
-export const UI_DEFAULTS: UiPrefs = { btnScale: 0.75, btnAlpha: 0.25, guides: false, camStyle: 'tps', gait: 'hybrid', plants: 'dyn', footDiag: false, labels: false, wormFeel: 'std', focusScheme: 'surface', focusToggle: 'hold', clawMarks: true, quality: 'standard', grabMode: 'toggle', focusCam: 'work' };
+export const UI_DEFAULTS: UiPrefs = { crabSkin: 'legacy', btnScale: 0.75, btnAlpha: 0.25, guides: false, camStyle: 'tps', gait: 'hybrid', plants: 'dyn', footDiag: false, labels: false, wormFeel: 'std', focusScheme: 'surface', focusToggle: 'hold', clawMarks: true, quality: 'standard', grabMode: 'toggle', focusCam: 'work' };
 export const BTN_SCALE_RANGE: [number, number] = [0.55, 1.1];
 export const BTN_ALPHA_RANGE: [number, number] = [0.08, 0.6];
 
@@ -72,7 +74,7 @@ export class UiPrefStore {
   private readonly listeners: ((p: UiPrefs) => void)[] = [];
 
   /** force：URL などで決めた値（覚えない） */
-  constructor(private readonly force: Partial<UiPrefs> = {}) {
+  constructor(private readonly force: Partial<UiPrefs> = {}, private readonly rememberSkin = true) {
     this.prefs = { ...readPrefs(), ...force };
   }
 
@@ -91,6 +93,7 @@ export class UiPrefStore {
     if (!WORM_FEELS.includes(p.wormFeel)) p.wormFeel = UI_DEFAULTS.wormFeel;
     if (!FOCUS_SCHEMES.includes(p.focusScheme)) p.focusScheme = UI_DEFAULTS.focusScheme;
     if (p.focusToggle !== 'hold' && p.focusToggle !== 'toggle') p.focusToggle = UI_DEFAULTS.focusToggle;
+    if (!isRealSkin(p.crabSkin)) p.crabSkin = 'legacy';
     if (!QUALITIES.includes(p.quality)) p.quality = UI_DEFAULTS.quality;
     if (p.grabMode !== 'hold' && p.grabMode !== 'toggle') p.grabMode = UI_DEFAULTS.grabMode;
     if (p.focusCam !== 'work' && p.focusCam !== 'fp') p.focusCam = UI_DEFAULTS.focusCam;
@@ -98,6 +101,7 @@ export class UiPrefStore {
     // URL で決めた値は覚えない（覚えている値の方を残す）
     const keep = { ...readPrefs(), ...p };
     for (const k of Object.keys(this.force) as (keyof UiPrefs)[]) if (!(k in part)) (keep as unknown as Record<string, unknown>)[k] = readPrefs()[k];
+    if (!this.rememberSkin) keep.crabSkin = readPrefs().crabSkin;
     writePrefs(keep);
     for (const fn of this.listeners) fn(p);
   }
@@ -108,6 +112,7 @@ function readPrefs(): UiPrefs {
     const v = JSON.parse(localStorage.getItem(UI_KEY) ?? 'null');
     if (v && typeof v === 'object') {
       return {
+        crabSkin: isRealSkin(v.crabSkin) ? v.crabSkin : 'legacy',
         btnScale: typeof v.btnScale === 'number' ? clamp(v.btnScale, ...BTN_SCALE_RANGE) : UI_DEFAULTS.btnScale,
         btnAlpha: typeof v.btnAlpha === 'number' ? clamp(v.btnAlpha, ...BTN_ALPHA_RANGE) : UI_DEFAULTS.btnAlpha,
         guides: typeof v.guides === 'boolean' ? v.guides : UI_DEFAULTS.guides,
@@ -139,10 +144,25 @@ function writePrefs(p: UiPrefs) {
   }
 }
 
-/**
- * 設定の欄（音の欄の下）に「操作ボタン」「表示」「カメラ」「歩き方」の段を足す。touch = false では操作ボタンの段を出さない
- */
-export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { touch: boolean; cam?: boolean; gait?: boolean; plants?: boolean; worm?: boolean; onHudEdit?: () => void }) {
+export function mountCrabSkins(row: HTMLElement, store: UiPrefStore) {
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', '操作するサワガニのモデル');
+  for (const key of Object.keys(CRAB_SKINS) as CrabSkin[]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.v = key;
+    b.textContent = CRAB_SKINS[key];
+    b.onclick = () => { store.set({ crabSkin: key }); b.blur(); };
+    row.appendChild(b);
+    store.onChange(p => {
+      const selected = key === p.crabSkin;
+      b.classList.toggle('on', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    });
+  }
+}
+
+export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { skins?: boolean; touch: boolean; cam?: boolean; gait?: boolean; plants?: boolean; worm?: boolean; onHudEdit?: () => void }) {
   const sec = document.createElement('div');
   sec.className = 'ui-prefs';
   sec.innerHTML = `${opts.touch ? `
@@ -173,6 +193,14 @@ export function mountUiPrefs(panel: HTMLElement, store: UiPrefStore, opts: { tou
     <div class="row"><button type="button" data-k="reset">表示の設定を元に戻す</button></div>`;
   panel.appendChild(sec);
   const q = <T extends HTMLElement>(k: string) => sec.querySelector<T>(`[data-k="${k}"]`);
+  if (opts.skins) {
+    sec.insertAdjacentHTML('afterbegin', `
+      <div class="sec">操作するサワガニ</div>
+      <div class="row seg" data-k="crabSkin"></div>
+      <div class="skin-hint" data-k="threat">威嚇は${opts.touch ? '左右の鋏を同時に上へスワイプして保持' : 'Y を長押し'}。集中時は両腕を外へ上げて鋏を開きます。</div>`);
+    mountCrabSkins(q('crabSkin')!, store);
+    store.onChange(p => { q('threat')!.hidden = p.crabSkin === 'legacy'; });
+  }
   const scale = q<HTMLInputElement>('scale'), alpha = q<HTMLInputElement>('alpha'), guides = q<HTMLInputElement>('guides')!;
   scale?.addEventListener('input', () => store.set({ btnScale: Number(scale.value) / 100 }));
   alpha?.addEventListener('input', () => store.set({ btnAlpha: Number(alpha.value) / 100 }));

@@ -49,6 +49,7 @@ export async function testCrabGrowth(a = window.__aqua) {
 
   const radius = crab.radius, right = grab.armReach, left = grabL.armReach;
   const orig = view.crabPose().tri;
+  const arm = rig.shape.claws?.L.armLength ?? rig.shape.armLength;
   const armVertex = orig.bone.findIndex(b => b === CRAB_BONE.armL) * 3 + 2;
   const rightVertex = orig.bone.findIndex(b => b === CRAB_BONE.armR) * 3 + 2;
 
@@ -58,10 +59,15 @@ export async function testCrabGrowth(a = window.__aqua) {
   const after = a.captureBody().growth;
   const tuned = view.crabPose().tri;
   assert(same(crab.radius / radius, 0.82), '胴の当たり判定');
-  assert(same(tuned.pos[armVertex] / orig.pos[armVertex], 0.82 * 1.28), '左腕のSDFメッシュ');
-  assert(same(tuned.pos[rightVertex] / orig.pos[rightVertex], 0.82), '右腕は全身倍率だけ変化');
+  if(orig.skin){
+    assert(tuned.pos===orig.pos && tuned.skin.count===rig.bones.length, 'リアルは同一メッシュの関節で成長');
+    assert(same(rig.shape.claws.L.armLength/arm, .82*1.28) && same(rig.shape.claws.R.armLength/arm, .82), '実物由来の腕長と左右独立のIK');
+  } else {
+    assert(same(tuned.pos[armVertex] / orig.pos[armVertex], 0.82 * 1.28), '左腕のSDFメッシュ');
+    assert(same(tuned.pos[rightVertex] / orig.pos[rightVertex], 0.82), '右腕は全身倍率だけ変化');
+    assert(same(rig.shape.claws.L.armLength / rig.shape.armLength, 1.28), '左腕のIK寸法');
+  }
   assert(same(grab.armReach / right, 0.82) && grabL.armReach / left > 1, '左右独立した把持距離');
-  assert(same(rig.shape.claws.L.armLength / rig.shape.armLength, 1.28), '左腕のIK寸法');
   assert(crab.bodyGrowth.armL > 1 && crab.bodyGrowth.gripL > 1 && crab.bodyGrowth.armR === 1, '左右独立した発揮値');
   const geometry = { radius: round(crab.radius), reachL: round(grabL.armReach), reachR: round(grab.armReach), armL: round(crab.bodyGrowth.armL) };
   const invalid = readCrabDevelopment({ dimensions: { size: Infinity, armLengthL: 99 }, acquired: { biteSize: -75 } });

@@ -25,7 +25,7 @@
 // 見た目は crayfishModel（SDF の部位・ボーン）と CrayView（main）。関節・当たり判定・把持の位置は、ここの体の座標の計算を共有する。
 
 import { clamp, lerp, mulberry32 } from '../core/math';
-import { perceivedDisplay, type Display } from './AquaThreat';
+import { DISPLAY_TUNE, perceivedDisplay, type Display } from './AquaThreat';
 import type { DevParams } from '../dev/DevParams';
 import { clawSpring, gripFriction, type GrabCreature, type V3 } from './AquaGrab';
 import type { AquariumWorld } from './AquariumWorld';
@@ -829,7 +829,7 @@ export class Crayfish {
     const homeD = Math.hypot(c.x - this.home[0], c.z - this.home[2]);
     const meHome = Math.hypot(this.x - this.home[0], this.z - this.home[2]);
     const ratio = this.ratio(c);
-    const shown = this.sees && c.inTank ? perceivedDisplay(c.display, -dx, this.y - c.y, -dz, this.heading) : 0;
+    const shown = this.sees && c.inTank ? DISPLAY_TUNE.crayfish * perceivedDisplay(c.display, -dx, this.y - c.y, -dz, this.heading) : 0;
     const pressure = ratio * (1 + shown * (.95 - .4 * this.hunger) / Math.max(.5, T.clawSize));
     const afraid = pressure > T.courage || !this.canHunt;
     const inTerr = homeD < T.territory;

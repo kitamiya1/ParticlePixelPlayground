@@ -1,5 +1,8 @@
 import { clamp, smoothstep } from '../core/math';
 
+// 実機での調整用。姿勢の共通判定と通常スワイプの動きは変えない。
+export const DISPLAY_TUNE = { range: 2.65, fish: 1, shrimp: 1, crayfish: 1 };
+
 // 体座標で肩から指先までの変位を、同じ側の最大到達長で正規化する。
 export function displayPose(up: number, out: number, opening: number): number {
   return smoothstep(.18, .63, up) * smoothstep(.025, .36, out) * smoothstep(.28, .88, opening);
@@ -15,7 +18,7 @@ export interface Display {
 export function perceivedDisplay(d: Display | undefined, dx: number, dy: number, dz: number, heading: number) {
   if (!d?.power) return 0;
   const distance = Math.hypot(dx, dy, dz);
-  const range = 2.65 * d.size;
+  const range = DISPLAY_TUNE.range * d.size;
   if (distance >= range) return 0;
   const horizontal = Math.max(.001, Math.hypot(dx, dz));
   const front = (dx * Math.sin(d.heading) + dz * Math.cos(d.heading)) / horizontal;

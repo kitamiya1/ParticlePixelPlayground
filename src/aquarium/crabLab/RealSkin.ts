@@ -5,6 +5,7 @@ import type { CrabSurface } from '../AquariumRenderer';
 import type { CrabDimensions } from '../AquaCrabBody';
 import { clamp } from '../../core/math';
 import { SawaganiGait } from './SawaganiGait';
+import { SAWAGANI_POSE_COUNT } from '../AquaSawagani';
 import url from './sawagani-rig.glb?url';
 
 type V = Vector3;
@@ -76,6 +77,7 @@ export async function realSkin() {
   group(127,129,23);
   group(130,132,24);
   const shellSlot=count++;
+  if(count!==SAWAGANI_POSE_COUNT)throw Error('保存姿勢の関節数と一致しません');
   const tips=new Map<number,V>();
   for(const id of [...rows.map(r=>r[1]),170,173])tips.set(id,bind[id]);
   const source=Array.from({length:position.count},(_,i)=>{

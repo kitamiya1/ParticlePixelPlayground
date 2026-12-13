@@ -14,7 +14,7 @@ import mud from './fiddler.jpg';
 const data={
   sawagani:{name:'サワガニ',latin:'Geothelphusa dehaani',mm:CREATURE_SCALE.sawagani.mm,
     photo:stream,by:'Alpsdake',file:'Geothelphusa_dehaani_(male).jpg',
-    scan:'cc0-japanese-freshwater-crab-aaee9bc9d2d94b06aea231c42d8abd16',
+    scan:'cc0-japanese-freshwater-crab-35559c2236d04c1a80ccbe08cae863c6',
     note:'渓流にすむ雄。丸く盛り上がる暗褐色の甲と短い眼柄、橙色からクリーム色に変わる鋏先を観察できます。'},
   fiddler:{name:'シオマネキ',latin:'Tubuca arcuata',mm:STUDY_SCALE.fiddler.mm,
     photo:mud,by:'林孫鋒',file:'Tubuca_arcuata.jpg',
@@ -43,8 +43,7 @@ let pending:ReturnType<typeof loadOriginal>|undefined;
 let play=false,cursor=frame.valueAsNumber;
 if(Array.from(match.options).some(o=>o.value===query.get('match')))match.value=query.get('match')!;
 const reference=()=>view==='original';
-const transfer=()=>reference()&&['map','color'].includes(match.value);
-const scanning=()=>view==='skins'||view==='scan'||view==='compare'||transfer();
+const needsPairModel=()=>view==='skins'||view==='scan'||view==='compare';
 function showTime(){
   frame.value=String(Math.min(250,Math.round(cursor)));
   el('time').textContent=frame.value+' / 250';
@@ -84,7 +83,7 @@ async function ensureOriginal(){
 }
 const baseline=el<HTMLSelectElement>('baseline'),pigment=el<HTMLSelectElement>('pigment');
 const classic=studyCrab();
-baseline.onchange=pigment.onchange=()=>{rebuildScan();};
+baseline.onchange=pigment.onchange=()=>{rebuildPair();};
 const dimensions=()=>({legLength:slider('legs'),clawSizeR:slider('claw'),clawSizeL:view==='skins'?slider('clawL'):1});
 function counts(){
   const row=(name:string,m:typeof current)=>`<div><b>${name}</b><span>${m.triangles.toLocaleString('ja-JP')} 三角形 · ${Math.round(m.bytes/1024)} KiB</span></div>`;
@@ -92,8 +91,7 @@ function counts(){
     const source='<div><b>原本 GLB</b><span>12,774 三角形 · 183 関節</span></div>'+
       '<div>内蔵 JPEG <b>2,048 × 2,048</b></div><div>原本の動き <b>250 コマ · 24 fps</b></div>';
     el('counts').innerHTML=source+(match.value==='control'?'<div>操作試作 <b>原本の形状・材質を共有</b></div>':
-      match.value==='old'?row('旧モデル',legacy):match.value==='new'?row('直接',current):
-      processed?row('転写',processed):'');
+      match.value==='old'?row('旧モデル',legacy):match.value==='new'?row('直接',current):'');
     return;
   }
   if(view==='skins'&&processed&&realistic){
@@ -103,16 +101,15 @@ function counts(){
   el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'転写 写真':'転写 頂点色',processed):'')
     +'<div>モデル画像（展開時）<b>'+(processed&&photo?'転写のみ 1 MiB':'0 B')+'</b></div>';
 }
-function rebuildScan(){
+function rebuildPair(){
   processed?.dispose();
   realistic?.dispose();realistic=undefined;
-  const useClassic=view==='skins'&&!baseline.selectedIndex;
-  const initial=view==='skins'&&baseline.selectedIndex===2;
-  const base=scan&&!useClassic&&!initial&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
+  const initial=view==='skins'&&baseline.selectedIndex===1;
+  const base=view!=='skins'&&scan&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
   const floor=view==='skins'?-.21:undefined;
   processed=base?model(base,atlas,limbs,floor):undefined;
-  if(view==='skins'&&skin&&scan){
-    if(useClassic){
+  if(view==='skins'&&skin){
+    if(!initial){
       processed=model({tri:crabBodyMesh(classic.tri,1,dimensions()),shape:bodyClawShape(classic.shape,dimensions())},undefined,limbs,floor);
     }
     labels.skins=[baseline.value,'リアル・'+pigment.value];
@@ -126,27 +123,29 @@ function rebuildScan(){
 }
 async function prepare(){
   const ticket=++revision;
-  el('options').hidden=!scanning()||reference()||view==='skins';
+  el('options').hidden=view!=='scan'&&view!=='compare';
   realistic?.dispose();realistic=undefined;
-  if(!scanning()||!photo){atlas?.dispose();atlas=undefined;}
-  if(!scanning()){
+  if(!needsPairModel()||!photo){atlas?.dispose();atlas=undefined;}
+  if(!needsPairModel()){
     processed?.dispose();processed=undefined;counts();
     return;
   }
   const status=el('status');
   status.textContent='標本を読み込み中…';
   try{
-    const source=scan??await loadScan(id);
-    if(ticket!==revision)return;
-    scan=source;
+    if(view!=='skins'){
+      const source=scan??await loadScan();
+      if(ticket!==revision)return;
+      scan=source;
+    }
     if(view==='skins'&&!skin){
       const next=await realSkin();
       if(ticket!==revision){next.texture.dispose();return;}
       skin=next;
     }
-    if(photo&&!atlas){
+    if(photo&&scan&&!atlas){
       const img=new Image();
-      img.src=source.url;
+      img.src=scan.url;
       await img.decode();
       if(ticket!==revision)return;
       atlas=new Texture(img);
@@ -154,7 +153,7 @@ async function prepare(){
       atlas.minFilter=LinearFilter;
       atlas.needsUpdate=true;
     }
-    rebuildScan();
+    rebuildPair();
     status.textContent=photo?'512 × 512 · 写真の模様を表示':'画像なし · 断面ごとに色を補間';
   }catch(error){
     if(ticket!==revision)return;
@@ -189,6 +188,7 @@ function updateView(v:string){
   el('controls').hidden=reference();
   el('drive').hidden=match.value!=='control';
   el('skins').hidden=el('original').hidden=id!=='sawagani';
+  for(const b of el('view').querySelectorAll<HTMLButtonElement>('[value="scan"],[value="compare"]'))b.hidden=id!=='fiddler';
   if(reference()){
     if(entering){
       action='pause';choose('action',action);
@@ -198,8 +198,7 @@ function updateView(v:string){
       grow();
     }
     labels.original=['原本 GLB'];
-    if(pair)labels.original.push(({control:'操作試作',old:'旧モデル',new:'直接メッシュ',map:'転写・写真',color:'転写・頂点色'} as Record<string,string>)[match.value]);
-    if(transfer()){photo=match.value==='map';choose('finish',match.value);}
+    if(pair)labels.original.push(({control:'操作試作',old:'旧モデル',new:'直接メッシュ'} as Record<string,string>)[match.value]);
     referenceInfo();
     void ensureOriginal();
   }else{
@@ -217,7 +216,7 @@ function grow(){
   poseChanged=true;
   current?.dispose();
   current=model(anatomy(id,dimensions()));
-  if(scanning())rebuildScan();
+  if(needsPairModel())rebuildPair();
   else counts();
 }
 function species(){
@@ -321,7 +320,7 @@ function tick(now:number){
   const animate=action==='walk'||action==='run'||action==='wave'||action==='clip'||settling>0;
   settling=Math.max(0,settling-dt);
   if(animate)t+=action==='run'?dt*.25:dt;
-  if((view==='skins'&&!realistic)||(reference()&&!original)||(scanning()&&!processed)){
+  if((view==='skins'&&!realistic)||(reference()&&!original)||(needsPairModel()&&!processed)){
     canvas.style.visibility='hidden';
     dirty=false;
     return;
@@ -332,7 +331,7 @@ function tick(now:number){
     if(play){cursor=1+(cursor-1+dt*24)%250;showTime();}
     const input=match.value==='control'&&manualGrip.checked;
     original.sample(Math.min(cursor,250),input?[slider('openL'),slider('openR')]:undefined);
-    const pair=match.value==='control'?original.control:match.value==='old'?legacy:match.value==='new'?current:processed;
+    const pair=match.value==='control'?original.control:match.value==='old'?legacy:match.value==='new'?current:undefined;
     if((play||poseChanged)&&pair&&'step' in pair){
       const seconds=(cursor-1)/24;
       const [l,r]=motion?.(seconds)??[1,1];
