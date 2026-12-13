@@ -46,3 +46,5 @@
 本編の14種とは別に [AquaCreatureSize.ts](../../../src/aquarium/AquaCreatureSize.ts) の `STUDY_SCALE` に比較用の基準寸法とモデル原寸を集約した。[台帳](../model-ledger.md) の種名・測定部位・出典と併せて見る。表示と遊泳は共通の `sizeRatio` を使う。モデル原寸は脚・ひれ・触角を除く測定部位で異なる。遊泳時の余白には尾の動作範囲も考慮する。
 
 比較槽では魚の代表個体を1匹ずつ、グッピーとカージナルテトラは3匹ずつ観察できる。泳ぎは既存の群泳・水流・逃避の動作見本。底生種の吸着・潜砂、共生、捕食・繁殖など種別の行動、成長・性差、実際の同居は別途検討する。
+
+2026-12-13 の[カニ以外の生き物の制作](../creature-batch/report.md)で `STUDY_SCALE` に配布キットの魚（`dojou` 65・`guppyKit` 35・`cardinal` 40・`kakurekumanomi` 100・`mahaze` 150 mm、いずれも全長。模型は小魚と同じ 0.38）、テナガエビ（`tenaga` 体長 70 mm、glb は mm）、アオリイカ（`aori` 外套長 300 mm、キットは m）、ffish 標本の実測（`crayfishSpecimen` 体長 94・`kawaninaSpecimen` 殻高 36・`starSpecimen` 腕の先から先 82 mm、軽量版は cm）を足した。既存の比較用の値（`guppy`・`clown`・`tetra`・`bayGoby`・`loach`）と同じ実寸を選び、測定部位は[登録表](../../../src/aquarium/AquaCreatureRoster.ts)にも書いた。`?kitfish=<id>` の試しは小魚の枠（40 mm）で描き、実寸への切り替えは承認後に当たり判定・食べる大きさと一緒に行う。

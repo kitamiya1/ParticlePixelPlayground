@@ -16,12 +16,19 @@ import type { Threat } from './AquaLife';
 import { dropFood, kitSim, lifeSim, SHRIMP_LAB, SHRIMP_TANK, shrimpMetrics, shrimpTankScene, type ShrimpSim } from './shrimpLab';
 import { REDBEE_BL } from './AquaRedBee';
 import { ScaleView } from './AquaScale';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CREATURE_ROSTER, rosterById, type RosterEntry } from './AquaCreatureRoster';
+import { buildNewt } from './newtModel';
+import { buildCrayfishMesh } from './crayfishModel';
+import { CrayView } from './AquaCrayView';
+import type { KitShrimpId } from './KitShrimp';
+import type { SquidActor } from '../vendor/creature-kit/squid-kit';
 
 const BASE = './creature-kit/';
 /** なちゃっと水族館（CC0・CORS 可）。グラスキャットだけ外から読む */
 const KIT_SITE = 'https://cda-social.github.io/aquarium/';
 
-type Kind = 'oldFish' | 'oldShrimp' | 'kitFix' | 'kitOrig' | 'redbee' | 'shrimpOrig' | 'shrimpFix';
+type Kind = 'oldFish' | 'oldShrimp' | 'oldStatic' | 'kitFix' | 'kitOrig' | 'redbee' | 'shrimpOrig' | 'shrimpFix' | 'specimen' | 'squidOrig';
 interface Panel {
   label: string;
   note: string;
@@ -55,6 +62,12 @@ interface Built {
   swim?: { sim: SwimSim; tank: ReturnType<typeof tankScene> };
   /** レッドビーの暮らしの比較：水槽の中でエビを動かす（配布・従来・改善）。描画はどれも修正と同じ */
   life?: { sim: ShrimpSim; tank: ReturnType<typeof shrimpTankScene>; herd: KitShrimpHerd };
+  /** まとめて比較の実寸比：基準個体の実寸（mm。length に当たる長さ） */
+  realMm?: number;
+  /** 画角を体の長さの何倍にするか（長い腕・触角が張り出す種。無し = 1） */
+  frame?: number;
+  /** カメラが追う点（自分で泳ぎ回る配布のイカ） */
+  focus?: () => THREE.Vector3;
 }
 interface Subject {
   id: string;
@@ -66,6 +79,8 @@ interface Subject {
   real: { src: string; caption: string; link?: [string, string] };
   game?: string;
   panels: Panel[];
+  /** まとめて比較（多くの種を格子に並べる。大きさをそろえる／実寸比） */
+  batch?: boolean;
 }
 /** 比べる動き：体長あたりの速さ（/s）・曲がる速さ（rad/s）・旧の形の位相の速さと強さ・エビの状態 */
 interface Motion { bl: number; turn: number; rate: number; act: number; walk: number; shrimp: HerdShrimp['state']; air: number }
@@ -164,8 +179,8 @@ function shrimpPath(list: HerdShrimp[], n: number, t: number, m: Motion, place: 
 }
 
 /** 配布（材質もキットのまま）・修正（本編と同じ色の決め方）のレッドビー：どちらもキットの骨つき glb・逆運動学・触角 */
-async function kitShrimp(gameLook: boolean): Promise<Built> {
-  const herd: KitShrimpHerd = await loadKitShrimpHerd(BASE, SHRIMP_LEN, 1);
+async function kitShrimp(gameLook: boolean, species: KitShrimpId = 'redbee'): Promise<Built> {
+  const herd: KitShrimpHerd = await loadKitShrimpHerd(BASE, SHRIMP_LEN, 1, false, species);
   herd.floor = () => 0;
   if (gameLook) {
     herd.setMaterials((o) => new THREE.ShaderMaterial({
@@ -187,10 +202,11 @@ async function kitShrimp(gameLook: boolean): Promise<Built> {
     },
     tris: () => herd.triangles,
   };
-  const glb = performance.getEntriesByType('resource').find((e) => e.name.includes('redbee.glb')) as PerformanceResourceTiming | undefined;
+  const glb = performance.getEntriesByType('resource').find((e) => e.name.includes(`${species}.glb`)) as PerformanceResourceTiming | undefined;
+  const tex = species === 'tenaga' ? { t: '写真 斜め・上（殻へ投影。配布の材質）＋頂点色', gpu: 0 } : { t: '写真 1942×809・1983×793（殻へ投影）＋頂点色', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3) };
   return {
     actors, extra: gameLook ? [herd.group] : [herd.group, ...lights()], length: SHRIMP_LEN,
-    stats: { tris: 0, verts: 0, tex: '写真 1942×809・1983×793（殻へ投影）＋頂点色', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3), file: `redbee.glb ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : '1.8 MB'}（骨つき・近景と遠景）。脚・触角・腹肢は配布の shrimp-kit.js（逆運動学）${gameLook ? '、色は本編の決め方' : '、材質も配布のまま'}` },
+    stats: { tris: 0, verts: 0, tex: tex.t, gpu: tex.gpu, file: `${species}.glb ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : ''}（骨つき・近景と遠景）。脚・触角・腹肢は配布の shrimp-kit.js（逆運動学）${gameLook ? '、色は本編の決め方' : '、材質も配布のまま'}` },
   };
 }
 
@@ -242,10 +258,175 @@ async function swimPanel(old: boolean): Promise<Built> {
   };
 }
 
+/** ffish の標本（Objaverse 版を軽量化し色を焼き直した glb。+Z が前・底が y=0・単位 cm）。動かない。配布の材質と同じ光で */
+const gltf = new Map<string, Promise<THREE.Group>>();
+async function specimen(file: string, len: number): Promise<Built> {
+  const url = `${BASE}specimen/${file}`;
+  let p = gltf.get(url);
+  if (!p) gltf.set(url, (p = new GLTFLoader().loadAsync(url).then((g) => g.scene)));
+  const src = await p;
+  const size = new THREE.Box3().setFromObject(src).getSize(new THREE.Vector3());
+  const k = len / Math.max(size.x, size.z);
+  let tris = 0, verts = 0, texW = 0, texH = 0;
+  src.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const g = m.geometry;
+    tris += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+    verts += g.getAttribute('position').count;
+    const img = (m.material as THREE.MeshStandardMaterial).map?.image as { width: number; height: number } | undefined;
+    if (img) { texW = img.width; texH = img.height; }
+  });
+  const holder = new THREE.Group();
+  const list: THREE.Object3D[] = [];
+  const glb = performance.getEntriesByType('resource').find((e) => e.name.includes(file)) as PerformanceResourceTiming | undefined;
+  const actors: Actors = {
+    async ensure(n) {
+      n = Math.min(n, 64);
+      while (list.length < n) {
+        const c = src.clone();
+        c.scale.setScalar(k);
+        holder.add(c);
+        list.push(c);
+      }
+      list.forEach((c, i) => (c.visible = i < n));
+    },
+    step(_dt, _t, _m, place) { list.forEach((c, i) => { if (c.visible) c.position.copy(place(i)); }); },
+    tris: () => tris * Math.min(instances, 64),
+  };
+  return {
+    actors, extra: [holder, ...lights()], length: len,
+    stats: { tris, verts, tex: `${texW}×${texH}（高精細標本から焼き直し）`, gpu: Math.round(texW * texH * 4 * 4 / 3), file: `${file} ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : ''}（標本の実寸 ${(Math.max(size.x, size.z) * 10).toFixed(0)} mm。骨・動きなし）` },
+  };
+}
+
+/** 配布のアオリイカ：squid-kit.js の createSquid そのまま（輪郭・3 方向の写真・ひれの波・ジェット・墨・体色。自分で泳ぎ、カメラが追う） */
+let squidLoad: Promise<typeof import('../vendor/creature-kit/squid-kit')> | null = null;
+const SQUID_MOTION: Record<string, string> = { swim: 'forward', turn: 'turn', dart: 'escape', still: 'hover' };
+async function squid(): Promise<Built> {
+  // 疑似餌（egi/）は同梱しない：読めなければキットが無しで動く（data: で 404 を出さない）
+  squidLoad ??= import('../vendor/creature-kit/squid-kit').then(async (kit) => { await kit.loadSquids((f) => (f.startsWith('squid/') ? `${BASE}${f}` : 'data:,'), ['aori']); return kit; });
+  const kit = await squidLoad;
+  const holder = new THREE.Group();
+  let a: SquidActor | null = null;
+  let mo = '';
+  const c = new THREE.Vector3();
+  const make = () => {
+    a?.dispose();
+    a = kit.createSquid('aori', { home: new THREE.Vector3(0, 0.25, 0), floorY: -0.6 });
+    holder.add(a.object);
+    mo = '';
+  };
+  make();
+  const len = a!.mantleLength;
+  const files = performance.getEntriesByType('resource').filter((e) => e.name.includes('/squid/aori')) as PerformanceResourceTiming[];
+  return {
+    actors: {
+      async ensure() { /* 1 匹（キットが場面の座標で泳ぐ） */ },
+      step(dt) {
+        const want = SQUID_MOTION[motion] ?? 'hover';
+        if (want !== mo) { a!.setMotion(want); mo = want; }
+        a!.update(dt);
+        // 逃げて遠くへ行ったら戻る（キットは home へ戻るが、比較の画角から外れないように）
+        if (a!.getCenter(c).length() > 3) make();
+      },
+      tris: () => a!.triangles,
+    },
+    extra: [holder, ...lights()], length: len, frame: 1.9, focus: () => a!.getCenter(c),
+    stats: { tris: a!.triangles, verts: 0, tex: '写真 背・腹・横（輪郭 JSON へ投影）', gpu: 0, file: `aori.json と写真 ${fmtKB(files.reduce((n, e) => n + (e.encodedBodySize || e.transferSize), 0))}。形・動き・発色は配布の squid-kit.js のまま（1 匹。疑似餌は同梱しない）` },
+  };
+}
+
+/** 本編の既存の形（頂点色）を動かさずに：イモリ（newtModel）・ザリガニ（crayfishModel。外敵の今の形） */
+async function oldStatic(which: 'newt' | 'crayfish', len: number): Promise<Built> {
+  const m = which === 'newt' ? buildNewt() : buildCrayfishMesh(CrayView.shape(1));
+  const g = triGeometry(m);
+  g.computeBoundingBox();
+  const b = g.boundingBox!, L = Math.max(b.max.z - b.min.z, b.max.x - b.min.x);
+  g.translate(-(b.max.x + b.min.x) / 2, -b.min.y, -(b.max.z + b.min.z) / 2);
+  g.scale(len / L, len / L, len / L);
+  return { geo: g, length: len, stats: { ...triStats(m), file: `本編の ${which === 'newt' ? 'newtModel.buildNewt（泳ぎ・歩き・捕食は AquaNewt）' : 'crayfishModel.buildCrayfishMesh（20 骨。把持・欠損・再生は AquaCrayfish）'}を静止で` } };
+}
+
 const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return { geo: triGeometry(m), length: FISH_LEN, stats: triStats(m) }; };
 const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: SHRIMP_LEN, stats: triStats(m) }; };
 
+const STATUS_JA = { trial: '試作', specimen: '標本', reuse: '既存を再利用', adopted: '正式採用' } as const;
+/** まとめて比較の枠：種ごとに、いちばん品質の高い形（キットは本編の描画へつないだ修正、標本、既存） */
+function rosterPanel(r: RosterEntry): Panel {
+  const note = `${r.mm} mm（${r.measure.replace(/（.*$/, '')}）・${STATUS_JA[r.status]}`;
+  const L = (k: Built) => ({ ...k, realMm: r.mm });
+  const fish = (id: string): Panel => ({ label: r.ja, note, kind: 'kitFix', make: async () => L(await kitFix(id, `${BASE}fish/`)) });
+  switch (r.id) {
+    // 長い第2胸脚と触角が体長の倍ほど張り出すので、画角は体長の 1.7 倍で
+    case 'tenaga': return { label: r.ja, note, kind: 'shrimpOrig', make: async () => L({ ...(await kitShrimp(false, 'tenaga')), frame: 1.7 }) };
+    case 'crayfish': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('crayfish.glb', FISH_LEN * 1.4)) };
+    case 'kawanina': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('kawanina.glb', FISH_LEN)) };
+    case 'star': return { label: r.ja, note, kind: 'specimen', make: async () => L(await specimen('star.glb', FISH_LEN * 1.2)) };
+    case 'newt': return { label: r.ja, note, kind: 'oldStatic', make: async () => L(await oldStatic('newt', FISH_LEN * 1.4)) };
+    case 'aori': return { label: r.ja, note, kind: 'squidOrig', make: async () => L(await squid()) };
+    default: return fish(r.id);
+  }
+}
+const credits = (ids: string[]) => ids.map((id) => rosterById(id)?.source.credit).filter(Boolean).join('　');
+/** キットの魚 1 種の比較（旧・配布・修正）。メダカと同じ並び */
+function kitFishSubject(id: string, kitName: string): Subject {
+  const r = rosterById(id)!;
+  return {
+    id, name: `${r.ja}（なちゃっと Fish Kit「${kitName}」・${STATUS_JA[r.status]}）`, game: r.game,
+    real: { src: `${BASE}fish/${kitName}_head.webp`, caption: `配布キットの頭の写真（目・口・えらぶた）。基準個体 ${r.mm} mm（${r.measure}）。生態：${r.body}`, link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html`] },
+    panels: [
+      { label: '旧', note: '従来の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
+      { label: '配布', note: 'fish-kit.js の createFish そのまま', kind: 'kitOrig', make: () => kitOrig(id, `${BASE}fish/`) },
+      { label: '修正', note: '配布の形・シェーダー・動きを本編の描画へ', kind: 'kitFix', make: () => kitFix(id, `${BASE}fish/`) },
+    ],
+  };
+}
+
 const SUBJECTS: Subject[] = [
+  {
+    id: 'batch', name: 'カニ以外の生き物 12 種（まとめて比較・2026-12-13）', batch: true,
+    real: { src: '', caption: `各種のいちばん品質の高い形を同じ動き・同じ向きで並べる（キットの魚は本編の描画、テナガエビ・アオリイカは配布のまま、標本は焼き直した軽量版、イモリは本編の既存の形）。「大きさ」を実寸比にすると基準個体の大きさの差が見える。標本のクレジット：${credits(['crayfish', 'kawanina', 'star'])}`, link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-batch/report.md'] },
+    panels: CREATURE_ROSTER.map(rosterPanel),
+  },
+  kitFishSubject('dojou', 'dojou'),
+  kitFishSubject('guppy', 'guppy'),
+  kitFishSubject('cardinal', 'cardinal'),
+  kitFishSubject('kakurekumanomi', 'kakurekumanomi'),
+  kitFishSubject('mahaze', 'mahaze'),
+  {
+    id: 'tenaga', name: 'テナガエビ（なちゃっと Squid & Shrimp Kit・試作）',
+    real: { src: `${BASE}tenaga/body_top.webp`, caption: '配布キットの写真（上）。殻の色はこの写真と斜めの写真の投影。長い第2胸脚・触角・脚の逆運動学は配布のまま', link: ['国立環境研究所 琵琶湖の標本（テナガエビ）', 'https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57'] },
+    panels: [
+      // 3 枠とも同じ体長・同じ画角（テナガエビの腕と触角が入るよう体長の 1.7 倍）
+      { label: '旧', note: '本編のエビ（SDF・頂点色。同じ体長）', kind: 'oldShrimp', make: async () => ({ ...(await oldShrimp()), frame: 1.7 }) },
+      { label: 'レッドビー', note: '主水槽の標準（配布の材質で比べる）', kind: 'shrimpOrig', make: async () => ({ ...(await kitShrimp(false)), frame: 1.7 }) },
+      { label: '配布', note: 'shrimp-kit.js の骨つき glb と材質のまま', kind: 'shrimpOrig', make: async () => ({ ...(await kitShrimp(false, 'tenaga')), frame: 1.7 }) },
+    ],
+  },
+  {
+    id: 'crayfish', name: 'アメリカザリガニ（本編の外敵と ffish 標本）',
+    real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}` },
+    panels: [
+      { label: '本編', note: '今の外敵の形（20 骨・把持・欠損・再生つき）', kind: 'oldStatic', make: () => oldStatic('crayfish', FISH_LEN * 1.4) },
+      { label: '標本', note: '138 万面 → 3 万三角形・2048² に焼き直し', kind: 'specimen', make: () => specimen('crayfish.glb', FISH_LEN * 1.4) },
+    ],
+  },
+  {
+    id: 'kawanina', name: 'カワニナ（ffish 標本）',
+    real: { src: '', caption: `標本：${rosterById('kawanina')!.source.credit}。本編では数画素なので既存の形を維持し、標本は図鑑・比較用` },
+    panels: [{ label: '標本', note: '60 万面 → 4,000 三角形・512²', kind: 'specimen', make: () => specimen('kawanina.glb', FISH_LEN) }],
+  },
+  {
+    id: 'star', name: 'イトマキヒトデ（ffish 標本）',
+    real: { src: '', caption: `標本：${rosterById('star')!.source.credit}` },
+    panels: [{ label: '標本', note: '72 万面 → 16,000 三角形・1024²（背面の青と朱の斑）', kind: 'specimen', make: () => specimen('star.glb', FISH_LEN * 1.2) }],
+  },
+  {
+    id: 'aori', name: 'アオリイカ（なちゃっと Squid & Shrimp Kit・試作）',
+    real: { src: '', caption: '配布キットの輪郭 JSON と背・腹・横の写真から作る形（glb は無い）。動き：泳ぐ＝前へ・曲がる＝その場で回る・逃げる＝墨とジェット・止まる＝ホバリング', link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html#other`] },
+    panels: [{ label: '配布', note: 'squid-kit.js の createSquid そのまま', kind: 'squidOrig', make: squid }],
+  },
   {
     id: 'redbee-life', name: 'レッドビーの暮らし（配布・従来・改善＝本編の標準）', life: true, game: 'aquarium.html?nosave',
     real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。動きの参考：Wikimedia Commons の Crystal red shrimp の動画（The Nature Box・CC BY 4.0）', link: ['参考動画', 'https://commons.wikimedia.org/wiki/File:Crystal_red_shrimp_(Caridina_cantonensis).webm'] },
@@ -443,6 +624,9 @@ let instances = [1, 8, 16, 64, 256].includes(Number(params.get('count'))) ? Numb
 let yaw = Number(params.get('yaw') ?? 0.55), pitch = Number(params.get('pitch') ?? 0.25), zoom = 1;
 let motion = params.get('motion') ?? 'swim';
 let pixel = params.has('pixel') ? Number(params.get('pixel')) || 4 : 0;
+/** まとめて比較の大きさ：same = 枠ごとにそろえる・real = 実寸比 */
+let sizeMode = params.get('size') === 'real' ? 'real' : 'same';
+let maxMm = 1;
 
 /** i 番の個体の置き場所（格子） */
 function placeOf(l: Live) {
@@ -513,6 +697,7 @@ async function loadSubject(s: Subject) {
   $('#night').parentElement!.hidden = !!s.life;
   $('#food').hidden = !s.life;
   $('#follow').hidden = !s.life;
+  $('#size').parentElement!.hidden = !s.batch;
   if (s.life) {
     if (enteringLife && instances === 1 && !params.has('count')) { instances = 8; $<HTMLSelectElement>('#count').value = '8'; }
     if (!params.has('yaw')) { yaw = 0.25; pitch = 0.5; }
@@ -537,6 +722,7 @@ async function loadSubject(s: Subject) {
   // ?panel=番号：その枠だけを大きく（動きを近くで見る）
   const only = params.has('panel') ? s.panels[Number(params.get('panel'))] : undefined;
   lives = await Promise.all((only ? [only] : s.panels).map(buildPanel));
+  maxMm = Math.max(1, ...lives.map((l) => l.built?.realMm ?? 0));
   // 資料が「atlas:」なら、修正の形のテクスチャ（キットが準備した皮とひれ）をそのまま見せる
   const tex = s.real.src.startsWith('atlas:') ? lives.map((l) => l.built?.textures?.[0]).find(Boolean) : null;
   if (tex) {
@@ -581,9 +767,10 @@ function layout() {
   const wrap = $('#stage');
   const W = wrap.clientWidth;
   const n = Math.max(1, lives.length);
-  const cols = W < 640 ? 1 : n;
+  // 多くの種（まとめて比較）は格子に並べる
+  const cols = n > 4 ? (W < 640 ? 2 : W < 1000 ? 3 : 4) : W < 640 ? 1 : n;
   const rows = Math.ceil(n / cols);
-  const cw = W / cols, ch = n === 1 && lives[0]?.built?.life ? Math.min(560, cw * 0.62) : Math.min(cols === 1 ? 230 : 340, cw * 0.8);
+  const cw = W / cols, ch = n === 1 && lives[0]?.built?.life ? Math.min(560, cw * 0.62) : n > 4 ? Math.min(280, cw * 0.78) : Math.min(cols === 1 ? 230 : 340, cw * 0.8);
   // （幅は CSS の 100% のまま：縦のスクロールバーが後から出ても横へはみ出さない）
   canvas.style.height = `${ch * rows}px`;
   const pr = pixel ? 1 / pixel : Math.min(2, devicePixelRatio);
@@ -696,10 +883,13 @@ function tick(dt: number) {
       l.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist + TANK.h * 0.45, Math.cos(yaw) * Math.cos(pitch) * dist);
       l.cam.lookAt(0, TANK.h * 0.42, 0);
     } else {
-      const span = len * (instances > 1 ? Math.ceil(Math.sqrt(instances)) * 1.1 : 1);
+      // まとめて比較の実寸比：いちばん大きな種に合わせて引く（小さな種ほど小さく見える）
+      const real = subject.batch && sizeMode === 'real' && b?.realMm ? maxMm / b.realMm : 1;
+      const span = len * (b?.frame ?? 1) * real * (instances > 1 ? Math.ceil(Math.sqrt(instances)) * 1.1 : 1);
       const dist = span * 2.9 / zoom;
-      l.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist + len * 0.1, Math.cos(yaw) * Math.cos(pitch) * dist);
-      l.cam.lookAt(0, len * 0.12, 0);
+      const f = b?.focus ? (l.at ??= new THREE.Vector3()).lerp(b.focus(), Math.min(1, dt * 3)) : _foc.set(0, len * 0.12, 0);
+      l.cam.position.set(f.x + Math.sin(yaw) * Math.cos(pitch) * dist, f.y - len * 0.02 + Math.sin(pitch) * dist, f.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+      l.cam.lookAt(f);
     }
     l.cam.updateProjectionMatrix();
     // 本編と同じ共通の仕組み（AquaScale）：視野外を描かず、画面の大きさで形と姿勢の間隔を選ぶ
@@ -745,6 +935,7 @@ bind('#pixel', (v) => { pixel = Number(v); layout(); }).value = String(pixel);
 bind('#count', (v) => { instances = Number(v); lives.forEach(placeInstances); }).value = String(instances);
 bind('#tex', (v) => { texMax = Number(v); loadSubject(subject); }).value = String(texMax);
 bind('#thick', (v) => { thick = Number(v); loadSubject(subject); }).value = String(thick);
+bind('#size', (v) => (sizeMode = v)).value = sizeMode;
 for (const [id, y, p] of [['#side', Math.PI / 2, 0.02], ['#angle', 0.55, 0.25], ['#top', 0.01, 1.35]] as const) $(id).onclick = () => { yaw = y; pitch = p; };
 // 泳ぎの比較の水流（体長/秒）・向き（度）・乱れ・明かり。URL の flow / dir / turb / night でも
 const flowSel = bind('#flow', (v) => (SWIM_LAB.flow = SHRIMP_LAB.flow = Number(v)));
