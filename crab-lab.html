@@ -22,8 +22,12 @@
   </nav>
   <section id="maleScan" hidden>
     <h2>リアル系の基準資料　雄標本 S1</h2>
-    <p>ここで回せるのは配布元の原本です。リアル系の可動モデルは原本ファイルの取得待ちです。第1版はクラシック系に限って使用します。</p>
-    <iframe title="アカテガニ雄 S1 の配布元ビューア" allow="autoplay; fullscreen; xr-spatial-tracking" allowfullscreen></iframe>
+    <p>配布元の雄標本を確認できます。リアル系の可動モデルは原本ファイルの取得待ちです。第1版はクラシック系に限って使用します。</p>
+    <iframe title="アカテガニ雄 S1 の配布元ビューア" allow="autoplay; fullscreen; xr-spatial-tracking" hidden></iframe>
+    <a id="openScan" href="https://sketchfab.com/models/a12e384f84254f1dbf4bfd918e502fa3/embed?autostart=1&amp;ui_infos=0" target="_blank" rel="noopener">
+      <img hidden loading="lazy" src="./src/aquarium/crabLab/akategani/S1.jpg" alt="雄標本 S1 の公式プレビュー。腹側から見た両鋏と歩脚">
+      <span>雄標本を3Dで開く ↗</span>
+    </a>
     <p><a href="https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3" target="_blank" rel="noopener">Sketchfab で原本を開く ↗</a>　ffish.asia / floraZia.com · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></p>
     <p>実ファイルの取得にはログインが必要です。GLB（できれば4K）またはテクスチャを含む原本ZIPを手動でダウンロードしてください。原本の形と表面を保ち、軽量化と関節設定を行うために使用します。</p>
   </section>
@@ -164,7 +168,15 @@
       }
       const panel = document.getElementById('maleScan');
       panel.hidden = false;
-      panel.querySelector('iframe').src='https://sketchfab.com/models/a12e384f84254f1dbf4bfd918e502fa3/embed?autostart=1&ui_infos=0';
+      // タッチ端末は別タブで3D表示。埋め込み失敗や小さすぎる表示を避ける。
+      const viewer = panel.querySelector('iframe');
+      const open = document.getElementById('openScan');
+      if (matchMedia('(pointer: coarse), (max-width: 760px)').matches) {
+        open.querySelector('img').hidden = false;
+      } else {
+        viewer.hidden = false;
+        viewer.src = open.href;
+      }
     } else {
       import('./src/aquarium/crabLab/Akategani.ts');
     }
