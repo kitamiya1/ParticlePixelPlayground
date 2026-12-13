@@ -5,7 +5,10 @@ import { legBone } from '../crabModel';
 export const specimens = {
   fiddler: ['シオマネキ','Tubuca arcuata','雄','290ed6a2d8b74bf491662aad3ecb0465','招きと採餌','標本全体を左右反転。右の大鋏を掲げ、左の小鋏で底をつまみます。長い眼柄も別々に動きます。'],
   swimmer: ['ガザミ','Portunus trituberculatus','雌','b0a61a9b9e654739acc43a18ac7b9129','遊泳脚でかく','側棘を含む甲幅です。前の3対で接地し、最後の一対は扁平な先端を返して水をかきます。'],
-  mitten: ['モクズガニ','Eriocheir japonica','雌','8f689be8a2734d6c905050c1da06f0a1','毛のある鋏でつまむ','毛に覆われた掌を交互に返します。指先の接触点と毛束の動きを正面から確認できます。'],
+  mitten: ['モクズガニ','Eriocheir japonica','雌','8f689be8a2734d6c905050c1da06f0a1','毛のある鋏でつまむ','毛に覆われた掌を交互に返します。指先の接触点と毛の境目を正面から確認できます。'],
+  redhand: ['アカテガニ','Chiromantes haematocheir','雌 S3','0422cebe7a454498b870e3aa83aa5586','鋏を持ち上げる','左右の長さに合わせて赤い鋏を掲げます。既存の雄 AK-01 とは別個体です。'],
+  rock: ['イワガニ','Pachygrapsus crassipes','','','岩陰で踏ん張る','横すじのある扁平な甲を低くして歩脚を張ります。イソガニとは別種です。'],
+  mosaic: ['スベスベマンジュウガニ','Atergatis floridus','','','鋏をしまう','体の前へ太い鋏を寄せて静止し、ゆっくり元の姿勢に戻ります。'],
   box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','幅広の鋏を折り畳み、顔を覆います。密着していた腕と甲の境界は推定です。'],
   sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
   shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。標本で欠けた左第2歩脚は右の同じ脚から補いました。'],
@@ -15,10 +18,11 @@ export type Specimen = keyof typeof specimens;
 // 先頭25行列はCrabRigの部位マスク用。甲、左右の歩脚、両腕、眼柄の順。
 export const slot = (i:number) => 26 + i*4;
 export async function loadSpecimen(id:Specimen, revised=false) {
+  const batch=revised&&id!=='fiddler';
   const img=new Image();
-  img.src=revised?new URL("./tubuca/rig.webp",import.meta.url).href:new URL(`./specimens/${id}.webp`,import.meta.url).href;
+  img.src=batch?new URL(`./review/${id}/rig.webp`,import.meta.url).href:revised?new URL("./tubuca/rig.webp",import.meta.url).href:new URL(`./specimens/${id}.webp`,import.meta.url).href;
   const [buffer]=await Promise.all([
-    fetch(revised?new URL("./tubuca/rig.bin",import.meta.url):new URL(`./specimens/${id}.bin`,import.meta.url)).then(r=>{
+    fetch(batch?new URL(`./review/${id}/rig.bin`,import.meta.url):revised?new URL("./tubuca/rig.bin",import.meta.url):new URL(`./specimens/${id}.bin`,import.meta.url)).then(r=>{
       if(!r.ok)throw Error(String(r.status));
       return r.arrayBuffer();
     }),img.decode()
@@ -43,7 +47,7 @@ export async function loadSpecimen(id:Specimen, revised=false) {
         nrm[3*v+c]=normal[12*k+6+c]/127;
       }
       // 改訂版は鏡映時に面の巻き順を反転済み。写真の角も同じ順に読む。
-      const corner=revised&&j!==0?3-j:j;
+      const corner=revised&&!batch&&j!==0?3-j:j;
       const x=corner===1?12.5:1.5,y=corner===2?12.5:1.5;
       uv[2*v]=(((tile>>1)%128)*16+(tile&1?16-x:x))/2048;
       uv[2*v+1]=((tile>>8)*16+(tile&1?16-y:y))/2048;

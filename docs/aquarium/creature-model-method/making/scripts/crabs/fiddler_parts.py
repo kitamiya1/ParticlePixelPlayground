@@ -175,7 +175,11 @@ def build(out):
     data = np.load(out/'light.npz')
     p,t = clean(data['p'].astype(float), data['t'])
     lab,adj = separate(p,t)
-    assert len(list(components(adj,lab))) == 43
+    close_plates(out,p,t,lab,adj,lines)
+
+
+def close_plates(out,p,t,lab,adj,lines, *, measured=False):
+    assert len(list(components(adj,lab))) == 41+len(lines[10:])
     points, faces, joints = [], [], []
     for key in np.unique(lab):
         # One closed piece per rigid bone, never duplicate an intact leg.
@@ -191,6 +195,16 @@ def build(out):
             start = 5 if i in (8,9) and j==3 else j
             parent = 25 if j==0 else key-1
             seam = next(v for v,_,k in cuts if parent in k)
+            if measured:
+                # A single loop can follow the thorax and the elbow. Only
+                # vertices of edges shared with this parent define the pivot.
+                goal = row[start,:3]
+                borders = [v[k==parent] for v,_,k in cuts if parent in k]
+                seam = min(borders,key=lambda v: np.linalg.norm(p[v].mean(0)-goal))
+                if np.ptp(p[seam],axis=0).max()>55:
+                    near = np.linalg.norm(p[seam]-goal,axis=1)<max(20,row[start,3]*1.35)
+                    if near.sum()>=4:
+                        seam = seam[near]
             row[start,:3] = p[seam].mean(0)
             if i<8 and j==3:
                 along = normalize(row[4,:3]-row[3,:3])
@@ -204,6 +218,13 @@ def build(out):
             depth = np.median(np.linalg.norm(radial,axis=1))*.86
             # The fused teeth at the tip need a flush seal, not another joint.
             dome = len(v)>=7 and not (key in (60,61) and mid[0]<200)
+            if measured:
+                # Keep the distal teeth flat while closing their fused edges.
+                dome = len(v)>=7
+                if 58<=key<=65:
+                    arm = lines[(key-26)//4]
+                    if np.linalg.norm(mid-arm[6,:3]) < .45*np.linalg.norm(arm[6,:3]-arm[5,:3]):
+                        dome = False
             if len(v)==3:
                 faces.append([local[a] for a in v[::-1]])
                 continue
@@ -262,18 +283,25 @@ def export(out):
             correction = n@((fixed+moving)/2-pivot)
             assert abs(correction)<(1 if i==8 else 6)
             pivot += correction*n
+    pack(out,points,faces,joints,lines,center,axis,unit)
+
+
+def pack(out,points,faces,joints,lines,center,axis,unit, *, compound=False):
     atlas = np.arange(len(faces))
     assert len(faces)<=32768
     # Reflect once, including the winding, to put the large claw on animal right.
     pos = np.rint((np.array(points)-center)*axis*unit*16000).astype('<i2')
     np.savez(out/'final.npz',p=pos*axis/(unit*16000)+center,t=faces,joints=joints)
-    faces = np.asarray(faces)[:,[0,2,1]]
+    if axis[0]<0:
+        faces = np.asarray(faces)[:,[0,2,1]]
     adj = adjacency(faces)
     joints = np.array(joints,'u1')
     assert not np.ptp(joints[faces],axis=1).any()
-    assert len(list(components(adj,joints[faces[:,0]]))) == 43
-    for key in np.unique(joints):
-        section = faces[joints[faces[:,0]]==key]
+    groups = list(components(adj,joints[faces[:,0]]))
+    assert len(np.unique(joints))==41+len(lines[10:])
+    assert compound or len(groups)==len(np.unique(joints))
+    for group,_ in groups:
+        section = faces[group]
         assert len(np.unique(section))-len(section)//2==2
         a,b,c = pos[section].astype(float).transpose(1,0,2)
         assert (np.cross(a,b)*c).sum()>0

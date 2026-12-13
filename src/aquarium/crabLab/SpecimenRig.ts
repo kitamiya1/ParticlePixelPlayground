@@ -3,21 +3,31 @@ import { clamp } from '../../core/math';
 import { LEGACY_SHAPE, legBone, type CrabShape } from '../crabModel';
 import type { CrabDimensions } from '../AquaCrabBody';
 import { SawaganiGait } from './SawaganiGait';
+import { signalTargets, type Wave } from './TubucaWave';
 import { slot, type Specimen } from './Specimen';
 
 type Point=[number,number,number];
-const height={fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208};
+const height={fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,redhand:.21,rock:.177,mosaic:.16};
 const inverseOrigin=(p:V)=>new Matrix4().makeTranslation(-p.x,-p.y,-p.z);
 const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
 
-export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number}, revised=false):CrabShape {
+export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave}, revised=false):CrabShape {
   const scale=d.legLength??1;
+  const bodyHeight=revised&&id==='swimmer'?.149:height[id];
+  const walking={
+    redhand:{yaw:[.86,.26,-.35,-1.02],span:.70,stride:.86,arm:.40,fold:.08},
+    swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
+    mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
+    rock:{yaw:[.65,.12,-.42,-.98],span:.75,stride:.72,arm:.36,fold:.16},
+    mosaic:{yaw:[.44,.01,-.46,-1.01],span:.70,stride:.55,arm:.19,fold:.24},
+  };
+  const profile=revised&&id in walking?walking[id as keyof typeof walking]:undefined;
   const legs=chains.slice(0,8).map((points,i)=>{
     const side=i<4?-1:1,row=i%4,hip=points[0];
     const lengths=points.slice(1).map((p,j)=>scale*p.distanceTo(points[j]));
     const [l1,a,b,c]=lengths, reach=l1+a+b+c;
-    const yaw=[.75,.23,-.32,-.93][row];
-    const span=Math.sqrt(Math.max(.0001,reach**2-(height[id]+hip.y)**2))*(id==='box'?.55:.68);
+    const yaw=(profile?.yaw??[.75,.23,-.32,-.93])[row];
+    const span=Math.sqrt(Math.max(.0001,reach**2-(bodyHeight+hip.y)**2))*(profile?.span??(id==='box'?.55:.68));
     // 長節と腕節が作る曲げ面を基準に、各節の長軸まわりの向きを固定。
     const frames:Matrix4[]=[];
     if(revised){
@@ -51,12 +61,12 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
   });
   const [right,left]=arms;
   return {
-    ...LEGACY_SHAPE,streamGait:true,radius:.267,bodyHeight:height[id],
+    ...LEGACY_SHAPE,streamGait:true,radius:.267,bodyHeight,
     legs:legs.slice(0,4).map(x=>x.probe),leftLegs:legs.slice(4).map(x=>x.probe),
     shoulder:right.shoulder,shoulders:{R:right.shoulder,L:left.shoulder},
     claws:{R:right.spec,L:left.spec},palm:{R:1,L:1},maxFold:2.85,
-    armYaw:revised?.06:id==='box'?.16:.22,armPitch:id==='fiddler'?-.08:.04,
-    clawFold:revised?.34:id==='box'?.25:id==='fiddler'?.14:.28,idleOpen:.09,
+    armYaw:profile?.arm??(revised?.06:id==='box'?.16:.22),armPitch:id==='fiddler'?-.08:.04,
+    clawFold:profile?.fold??(revised?.34:id==='box'?.25:id==='fiddler'?.14:.28),idleOpen:.09,
     maxOpen:{R:id==='box'?.38:.74,L:id==='box'?.38:.74},
     articulate(pose){
       while(pose.length<slot(chains.length))pose.push(new Matrix4());
@@ -77,7 +87,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
         pose[slot(i)+j].compose(start,rotation,factor.setScalar(size)).multiply(origins[i][j]).premultiply(body);
       }
       return {
-        gait:new SawaganiGait(id==='box'?.48:id==='shore'?.68:1),
+        gait:new SawaganiGait(profile?.stride??(id==='box'?.48:id==='shore'?.68:1)),
         leg(side,row,target){
           const i=(side<0?0:4)+row, chain=chains[i], hip=chain[0];
           const {phase,amount}=motion;
@@ -96,6 +106,10 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
               }
             }
             return;
+          }
+          if(id==='rock'){
+            target.x+=side*.035*amount;
+            target.z+=Math.sign(hip.z)*.025*amount;
           }
           if(id==='shore')target.x+=side*.058*amount;
           const [a,b,c,e]=legs[i].lengths;
@@ -122,6 +136,9 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
         claw(side){
           const index=side<0?0:1,i=index+8, arm=side<0?4:1;
           const {root,a,b,basis,closed,size,fingerSize,spec}=arms[index];
+          if(id==='fiddler'&&revised&&motion.wave){
+            signalTargets(pose,arm,motion.wave,root,spec.armLength,spec.fingerHinge);
+          }
           local.copy(body).invert().multiply(pose[arm]);
           const wrist=point.set(0,0,spec.armLength).applyMatrix4(local);
           axis.set(side,0,0).transformDirection(local);
