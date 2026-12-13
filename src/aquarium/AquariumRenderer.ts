@@ -55,7 +55,9 @@ import type { Find } from './AquariumSpots';
 import { LAMP_DIR, TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController, CrabEvent } from './CrabController';
 import { CRAB_BONE, CRAB_BONE_COUNT } from './crabModel';
-import { CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
+import { KIT_FISH_FRAG_HEAD } from './KitFish';
+import { KIT_SHRIMP_FRAG, KIT_SHRIMP_FRAG_HEAD, KIT_SHRIMP_VERT, type HerdShrimp, type KitShrimpHerd } from './KitShrimp';
 import type { CrabRig } from './CrabRig';
 import { AquariumPlumbingFx } from './AquariumPlumbingFx';
 import { SUMP, SUMP_IN } from './AquariumStand';
@@ -86,7 +88,7 @@ export function triGeometry(m: TriMesh): THREE.BufferGeometry {
  * docs/aquarium/creature-model-method/report.md
  */
 export interface CreatureModel {
-  /** 頂点・画素シェーダーの分岐の名前（KIT_FISH・REDBEE） */
+  /** 頂点・画素シェーダーの分岐の名前（KIT_FISH・KIT_SHRIMP） */
   define: string;
   /** 頂点シェーダーへ足す部品（属性・関数） */
   glsl: string;
@@ -97,6 +99,14 @@ export interface CreatureModel {
   uniforms?: Record<string, THREE.IUniform>;
   /** ひれのような 1 枚の膜を両面で描く */
   doubleSide?: boolean;
+  /** 形の座標から模型の座標への倍率（キットの魚は形をキットの m のまま持ち、シェーダーで直す。詳細度と半径の見積もりに使う） */
+  geoScale?: number;
+  /** 1 匹ごとの動きを配布の FishActor で作る（KitFish.KitFishSchool）。iAnim.x はテクスチャの行（個体の番号）になる */
+  school?: { drive(i: number, bl: number, turn: number): void; step(dt: number, count?: number): void };
+  /** 模型の長さ（尾の先〜口先。体長あたりの速さに使う） */
+  length?: number;
+  /** 骨つきの配布モデルを個体ごとに置く（KitShrimp。インスタンスの束は描かない） */
+  herd?: KitShrimpHerd;
 }
 
 /** BufferGeometry の辺の平均の長さ（AquaScale.meanEdge と同じ測り方） */
@@ -106,10 +116,10 @@ function geoEdge(g: THREE.BufferGeometry): number {
 }
 
 /** 束の個体の半径（泳ぐ・揺れる・浮かせる分の余裕を足す） */
-function instRadius(im: THREE.InstancedMesh): number {
+function instRadius(im: THREE.InstancedMesh, scale = 1): number {
   im.geometry.computeBoundingSphere();
   const bs = im.geometry.boundingSphere!;
-  return (bs.center.length() + bs.radius) * 1.3 + 0.02;
+  return (bs.center.length() + bs.radius) * scale * 1.3 + 0.02;
 }
 
 /** ボーンの組の写し（mask のビットのボーンは 0 にする） */
@@ -210,10 +220,13 @@ varying float vSkin;
 varying float vMarking;
 #endif
 #endif
+#ifdef KIT_SHRIMP
+// 配布キットのエビ（骨つき）：殻の写真の投影と付属肢の頂点色（KitShrimp）
+${KIT_SHRIMP_FRAG_HEAD}
+#endif
 #ifdef KIT_FISH
-// 配布キットの魚の皮（写真から作ったテクスチャ）。透明度 0.5 でひれの形を切り抜く
-uniform sampler2D uKitMap;
-varying vec2 vKitUv;
+// 配布キットの魚の皮（写真から作ったテクスチャ）。体は透明度 0.5 で切り抜き、ひれはキットの柔らかいひれの透明度をディザで
+${KIT_FISH_FRAG_HEAD}
 #endif
 #ifdef FRACTURE
 uniform vec4 uFracturePlane;
@@ -221,7 +234,7 @@ uniform vec4 uFracturePoint;
 uniform vec2 uFractureGrain;
 varying vec3 vFracturePosition;
 #endif
-#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED) || defined(BOTTOM_FISH)
+#if defined(CUTAWAY) || defined(OCCLUDER_CUT) || defined(USE_BONES) || defined(SHED) || defined(BOTTOM_FISH) || defined(KIT_FISH) || defined(KIT_SHRIMP)
 ${BAYER}
 #endif
 #ifdef CUTAWAY
@@ -278,10 +291,13 @@ void main() {
   vec3 base = vColor;
 #ifdef KIT_FISH
   vec4 kitTex = texture2D(uKitMap, vKitUv);
-  if (kitTex.a < 0.5) discard;
+  if (kitFishAlpha(kitTex.a, bayer4(gl_FragCoord.xy) * 0.96 + 0.02) < 0.5) discard;
   base = kitTex.rgb;
   // ひれは 1 枚の膜（両面）：裏から見たら法線を返す
   if (!gl_FrontFacing) n = -n;
+#endif
+#ifdef KIT_SHRIMP
+${KIT_SHRIMP_FRAG}
 #endif
 #ifdef BOTTOM_FISH
   vec2 uv = vec2(vBody.z * 0.48 + 0.5, atan(vBody.y, vBody.x + 0.000001) / 6.2831853);
@@ -586,17 +602,14 @@ void main() {
   p.x += sin(iAnim.x + p.z * 18.0) * amp;
   n.x += cos(iAnim.x + p.z * 18.0) * tail * 0.3;
 #elif defined(KIT_FISH)
-  // 配布キットの魚（CreatureModel）：部位ごとのひれと体の波。iAnim.x は位相（ラジアン）なので拍の回数へ
-  kitSwim(p, n, iAnim.x / 6.2831853, iAnim.y);
-  vKitUv = uv;
+  // 配布キットの魚（CreatureModel）：配布の頂点シェーダー（SWIM_BODY）をキットの座標で動かし、本編の軸へ直す。
+  // iAnim.x = 1 匹ごとの値（FishActor が作る）を入れたテクスチャの行
+  kitSwim(iAnim.x, p, n);
 #elif defined(FISH)
   // （小魚も頭から尾へ伝わる波：SOFTBODY と同じ向き）
   float sw = sin(iAnim.x + p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
   p.x += sw;
   n.x += cos(iAnim.x + p.z * 16.0) * tail * 0.6;
-#elif defined(REDBEE)
-  // 部位ごとに動くレッドビー（CreatureModel）：逃げる間は腹を打ち、ふだんは歩く
-  redBee(p, n, iAnim.x, iAnim.y, 1.0 - iAnim.y);
 #else
 #ifdef BUDDY
   // 触角（aMisc.x = 先ほど 1）：左右・上下にゆっくり揺らす（もがいている間は速く大きく）
@@ -865,6 +878,12 @@ export class AquariumRenderer {
   private readonly bubbleGeo: THREE.BufferGeometry;
   private readonly maxBubbles = 720;
   private readonly fishMesh: THREE.InstancedMesh;
+  /** 小魚の模型の差し替え（?kitfish）と、個体ごとの前の向き（曲がる速さを出す） */
+  private fishModel?: CreatureModel;
+  private fishHeadings?: Float32Array;
+  /** エビの差し替え（?redbee：配布のレッドビーを個体ごとに）と、渡す状態の入れ物 */
+  private shrimpHerd?: KitShrimpHerd;
+  private readonly herdList: HerdShrimp[] = [];
   private readonly shrimpMesh: THREE.InstancedMesh;
   /** 最初の仲間（スナモグリ）の体（1 個のインスタンス）と、その巣穴 */
   private readonly buddyMesh: THREE.InstancedMesh | null = null;
@@ -1206,10 +1225,28 @@ export class AquariumRenderer {
     glow.frustumCulled = false;
     this.meshScene.add(glow);
     // （開発用設定ボードで生成する分の余裕 DEBUG_EXTRA を足して作り、描く数 count は毎フレーム今の数にする）
+    this.fishModel = explore.fishModel;
     this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length + DEBUG_EXTRA, true, {}, explore.fishModel);
-    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false, {}, explore.shrimpModel);
+    // （配布のエビ herd は個体ごとに別に描く：インスタンスの束は旧の形のまま、数 0）
+    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false, {}, explore.shrimpModel?.herd ? undefined : explore.shrimpModel);
     this.fishMesh.count = explore.life.fish.length;
     this.shrimpMesh.count = explore.life.shrimp.length;
+    const herd = explore.shrimpModel?.herd;
+    if (herd) {
+      // 本編の光の材質（meshFragment）で、キットの骨つきの形を描く
+      herd.setMaterials((o) => new THREE.ShaderMaterial({
+        uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...o.uniforms },
+        defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', KIT_SHRIMP: '', ...o.defines },
+        vertexShader: KIT_SHRIMP_VERT,
+        fragmentShader: meshFragment,
+        vertexColors: !!o.vertexColors,
+        side: o.side ?? THREE.FrontSide,
+      }));
+      herd.floor = (x, z, y) => explore.life.floorBelow(x, z, y);
+      this.meshScene.add(herd.group);
+      this.shrimpHerd = herd;
+      this.shrimpMesh.count = 0;
+    }
     const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
     this.stats.tris += explore.glowMesh.triCount + tris(this.fishMesh.geometry) * explore.life.fish.length + tris(this.shrimpMesh.geometry) * explore.life.shrimp.length;
     if (explore.buddy) {
@@ -1437,7 +1474,8 @@ export class AquariumRenderer {
     this.meshScene.add(im);
     if (model?.geo) {
       // 形が glb のとき：粗い形（キットの _lo）も読み込み済み。同じ材質・同じインスタンスの属性で、すぐに束を作る
-      if (model.lo?.length) this.instLods.push(new InstLod(im, model.lo.map((lg) => this.coarseInst(im, lg)), [g, ...model.lo].map(geoEdge), instRadius(im)));
+      const k = model.geoScale ?? 1;
+      if (model.lo?.length) this.instLods.push(new InstLod(im, model.lo.map((lg) => this.coarseInst(im, lg)), [g, ...model.lo].map((x) => geoEdge(x) * k), instRadius(im, k) + (k !== 1 ? 0.05 : 0)));
       return im;
     }
     // 粗い形ができたら、描く直前に遠い個体を移す束を作る（属性が揃ってから：attachLods → finishInstLods）
@@ -1530,6 +1568,7 @@ export class AquariumRenderer {
 
   /** 描画に渡した個体数（全LOD。遮蔽物の後ろも含む）。ボード表示時だけ数える。 */
   lifeDrawCount(kind: 'fish' | 'shrimp'): number {
+    if (kind === 'shrimp' && this.shrimpHerd) return this.shrimpHerd.group.children.filter((o) => o.visible).length;
     const mesh = kind === 'fish' ? this.fishMesh : this.shrimpMesh;
     const levels = this.instLods.find((lod) => lod.base === mesh)?.lods ?? [];
     let count = 0;
@@ -1621,17 +1660,40 @@ export class AquariumRenderer {
     const fa = this.fishMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     // 食べられている生き物（AquaEat）：残りの体積に合わせて小さく、食べ終えたら消す（大きさ 0）。小魚は横に倒れる
     const eatScale = (e: { left: number; gone: boolean } | undefined) => (!e ? 1 : e.gone ? 0 : Math.max(0.18, Math.cbrt(e.left)));
+    const school = this.fishModel?.school;
+    // 配布キットの魚：本編の速さ（体長あたり）と向きの変わる速さを、個体ごとの FishActor の drive へ渡す（泳ぎの拍・ひれ・体の傾きはキットが作る）
+    const fishLen = (this.fishModel?.length ?? CREATURE_SCALE.fish.model) * CREATURE_SIZE.fish;
+    const prevH = school ? (this.fishHeadings ??= new Float32Array(this.fishMesh.instanceMatrix.count)) : null;
     L.fish.forEach((f, i) => {
       this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
       this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) * CREATURE_SIZE.fish : 0));
       this.fishMesh.setMatrixAt(i, this.m4);
-      fa.setXY(i, f.phase, f.fear);
+      if (school && prevH && i < prevH.length) {
+        const dh = Math.atan2(Math.sin(f.heading - prevH[i]), Math.cos(f.heading - prevH[i]));
+        prevH[i] = f.heading;
+        school.drive(i, f.eat ? 0 : Math.hypot(f.vx, f.vy, f.vz) / fishLen, dt > 0 ? dh / dt : 0);
+        fa.setXY(i, i, 0);
+      } else fa.setXY(i, f.phase, f.fear);
     });
+    if (school) school.step(dt, this.fishMesh.count);
     this.s4.setScalar(1);
     this.fishMesh.instanceMatrix.needsUpdate = fa.needsUpdate = true;
+    const herd = this.shrimpHerd;
+    if (herd) {
+      // 配布のレッドビー：位置・向き・状態を渡し、脚・触角・腹肢はキットが動かす
+      const hl = this.herdList;
+      hl.length = L.shrimp.length;
+      L.shrimp.forEach((s, i) => {
+        const h = (hl[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 0 });
+        h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : s.state; h.airborne = s.airborne;
+        h.scale = L.shrimpOn || s.debug ? eatScale(s.eat) : 0;
+      });
+      herd.update(dt, hl);
+      this.shrimpMesh.count = 0;
+    }
     const sa = this.shrimpMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
-    L.shrimp.forEach((s, i) => {
+    if (!herd) L.shrimp.forEach((s, i) => {
       this.e4.set(0, s.heading, 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
       this.m4.compose(this.v4.set(s.x, s.y, s.z), this.q4, this.s4.setScalar(L.shrimpOn || s.debug ? eatScale(s.eat) * CREATURE_SIZE.shrimp : 0));
@@ -2484,6 +2546,7 @@ export class AquariumRenderer {
     }
     // インスタンスの束（小さな生き物・挟める物）・ボーンで動かすメッシュ（ほかのカニなど）
     for (const il of this.instLods) on ? il.apply(v) : il.off();
+    this.shrimpHerd?.applyScale(v, on);
     this.updateBonedLods(v);
     return () => {
       for (const m of hid) m.visible = true;
