@@ -81,6 +81,37 @@ export function triGeometry(m: TriMesh): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * 小さな生き物の模型の差し替え（試作。URL の ?kitfish= ・ ?redbee だけ。保存・当たり判定・動きの計算は変えない）。
+ * docs/aquarium/creature-model-method/report.md
+ */
+export interface CreatureModel {
+  /** 頂点・画素シェーダーの分岐の名前（KIT_FISH・REDBEE） */
+  define: string;
+  /** 頂点シェーダーへ足す部品（属性・関数） */
+  glsl: string;
+  /** 描く形（glb）。無ければ渡された TriMesh を描く */
+  geo?: THREE.BufferGeometry;
+  /** 遠くで使う粗い形（geo と同じ属性） */
+  lo?: THREE.BufferGeometry[];
+  uniforms?: Record<string, THREE.IUniform>;
+  /** ひれのような 1 枚の膜を両面で描く */
+  doubleSide?: boolean;
+}
+
+/** BufferGeometry の辺の平均の長さ（AquaScale.meanEdge と同じ測り方） */
+function geoEdge(g: THREE.BufferGeometry): number {
+  const idx = g.index!;
+  return meanEdge({ index: idx.array as Uint32Array, pos: g.getAttribute('position').array as Float32Array, triCount: idx.count / 3 });
+}
+
+/** 束の個体の半径（泳ぐ・揺れる・浮かせる分の余裕を足す） */
+function instRadius(im: THREE.InstancedMesh): number {
+  im.geometry.computeBoundingSphere();
+  const bs = im.geometry.boundingSphere!;
+  return (bs.center.length() + bs.radius) * 1.3 + 0.02;
+}
+
 /** ボーンの組の写し（mask のビットのボーンは 0 にする） */
 /** 個体の体色：甲羅・ハサミ・歩脚の色（0xRRGGBB）と寄せる強さ */
 export interface PalSpec {
@@ -179,6 +210,11 @@ varying float vSkin;
 varying float vMarking;
 #endif
 #endif
+#ifdef KIT_FISH
+// 配布キットの魚の皮（写真から作ったテクスチャ）。透明度 0.5 でひれの形を切り抜く
+uniform sampler2D uKitMap;
+varying vec2 vKitUv;
+#endif
 #ifdef FRACTURE
 uniform vec4 uFracturePlane;
 uniform vec4 uFracturePoint;
@@ -240,6 +276,13 @@ void main() {
 #endif
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
+#ifdef KIT_FISH
+  vec4 kitTex = texture2D(uKitMap, vKitUv);
+  if (kitTex.a < 0.5) discard;
+  base = kitTex.rgb;
+  // ひれは 1 枚の膜（両面）：裏から見たら法線を返す
+  if (!gl_FrontFacing) n = -n;
+#endif
 #ifdef BOTTOM_FISH
   vec2 uv = vec2(vBody.z * 0.48 + 0.5, atan(vBody.y, vBody.x + 0.000001) / 6.2831853);
 #ifdef FROG
@@ -366,6 +409,8 @@ const creatureVertex = /* glsl */ `
 attribute vec3 aColor;
 attribute vec2 aMisc;
 attribute vec2 iAnim;
+// 模型の差し替えの部品（CreatureModel.glsl）が次の行に入る
+// @MODEL
 #if defined(NEWT) || defined(FROG)
 attribute float iMarking;
 attribute vec4 iFootY;
@@ -540,11 +585,18 @@ void main() {
   //   以前は sin(位相 − z × 18) で山が尾から頭へ進み、逆向きにくねって見えた。2026-12-02）
   p.x += sin(iAnim.x + p.z * 18.0) * amp;
   n.x += cos(iAnim.x + p.z * 18.0) * tail * 0.3;
+#elif defined(KIT_FISH)
+  // 配布キットの魚（CreatureModel）：部位ごとのひれと体の波。iAnim.x は位相（ラジアン）なので拍の回数へ
+  kitSwim(p, n, iAnim.x / 6.2831853, iAnim.y);
+  vKitUv = uv;
 #elif defined(FISH)
   // （小魚も頭から尾へ伝わる波：SOFTBODY と同じ向き）
   float sw = sin(iAnim.x + p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
   p.x += sw;
   n.x += cos(iAnim.x + p.z * 16.0) * tail * 0.6;
+#elif defined(REDBEE)
+  // 部位ごとに動くレッドビー（CreatureModel）：逃げる間は腹を打ち、ふだんは歩く
+  redBee(p, n, iAnim.x, iAnim.y, 1.0 - iAnim.y);
 #else
 #ifdef BUDDY
   // 触角（aMisc.x = 先ほど 1）：左右・上下にゆっくり揺らす（もがいている間は速く大きく）
@@ -1038,7 +1090,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
     private readonly lighting: AquaLighting,
   ) {
@@ -1154,11 +1206,12 @@ export class AquariumRenderer {
     glow.frustumCulled = false;
     this.meshScene.add(glow);
     // （開発用設定ボードで生成する分の余裕 DEBUG_EXTRA を足して作り、描く数 count は毎フレーム今の数にする）
-    this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length + DEBUG_EXTRA, true);
-    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false);
+    this.fishMesh = this.creatureMesh(explore.fishMesh, explore.life.fish.length + DEBUG_EXTRA, true, {}, explore.fishModel);
+    this.shrimpMesh = this.creatureMesh(explore.shrimpMesh, explore.life.shrimp.length + DEBUG_EXTRA, false, {}, explore.shrimpModel);
     this.fishMesh.count = explore.life.fish.length;
     this.shrimpMesh.count = explore.life.shrimp.length;
-    this.stats.tris += explore.glowMesh.triCount + explore.fishMesh.triCount * explore.life.fish.length + explore.shrimpMesh.triCount * explore.life.shrimp.length;
+    const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+    this.stats.tris += explore.glowMesh.triCount + tris(this.fishMesh.geometry) * explore.life.fish.length + tris(this.shrimpMesh.geometry) * explore.life.shrimp.length;
     if (explore.buddy) {
       this.buddy = explore.buddy.sys;
       this.buddyMesh = this.creatureMesh(explore.buddy.mesh, 1, false, { BUDDY: '' });
@@ -1368,22 +1421,43 @@ export class AquariumRenderer {
     return mesh;
   }
 
-  private creatureMesh(m: TriMesh, count: number, fish: boolean, extra: Record<string, string> = {}): THREE.InstancedMesh {
-    const g = triGeometry(m);
+  private creatureMesh(m: TriMesh, count: number, fish: boolean, extra: Record<string, string> = {}, model?: CreatureModel): THREE.InstancedMesh {
+    const g = model?.geo ?? triGeometry(m);
     g.setAttribute('iAnim', new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 } },
-      defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', ...(fish ? { FISH: '' } : {}), ...extra },
-      vertexShader: creatureVertex,
+      uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...(model?.uniforms ?? {}) },
+      defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', ...(fish ? { FISH: '' } : {}), ...extra, ...(model ? { [model.define]: '' } : {}) },
+      vertexShader: model ? creatureVertex.replace('// @MODEL', model.glsl) : creatureVertex,
       fragmentShader: meshFragment,
+      side: model?.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     });
     const im = new THREE.InstancedMesh(g, mat, count);
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     im.frustumCulled = false;
     this.meshScene.add(im);
+    if (model?.geo) {
+      // 形が glb のとき：粗い形（キットの _lo）も読み込み済み。同じ材質・同じインスタンスの属性で、すぐに束を作る
+      if (model.lo?.length) this.instLods.push(new InstLod(im, model.lo.map((lg) => this.coarseInst(im, lg)), [g, ...model.lo].map(geoEdge), instRadius(im)));
+      return im;
+    }
     // 粗い形ができたら、描く直前に遠い個体を移す束を作る（属性が揃ってから：attachLods → finishInstLods）
     this.instLodSpecs.push({ im, lods: [], base: m });
     return im;
+  }
+
+  /** 粗い形の束：元の束と同じ材質で、インスタンスの属性（iAnim など）は同じ大きさの入れ物を持つ（InstLod が写す） */
+  private coarseInst(im: THREE.InstancedMesh, g: THREE.BufferGeometry): THREE.InstancedMesh {
+    const cap = im.instanceMatrix.count;
+    for (const [k, a] of Object.entries(im.geometry.attributes)) {
+      const ia = a as THREE.InstancedBufferAttribute;
+      if (!ia.isInstancedBufferAttribute) continue;
+      g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(cap * ia.itemSize), ia.itemSize).setUsage(THREE.DynamicDrawUsage));
+    }
+    const c = new THREE.InstancedMesh(g, im.material, cap);
+    c.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    c.frustumCulled = false;
+    this.meshScene.add(c);
+    return c;
   }
 
   /** インスタンスの束の詳細度（粗い形の束は元の束と同じ材質・同じインスタンスの属性を持つ） */
@@ -1392,25 +1466,8 @@ export class AquariumRenderer {
       const { im, lods, base } = sp;
       if (!lods.length || sp.done) continue;
       sp.done = true;
-      const cap = im.instanceMatrix.count;
-      const coarse = lods.map((t) => {
-        const g = triGeometry(t);
-        for (const [k, a] of Object.entries(im.geometry.attributes)) {
-          const ia = a as THREE.InstancedBufferAttribute;
-          if (!ia.isInstancedBufferAttribute) continue;
-          g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(cap * ia.itemSize), ia.itemSize).setUsage(THREE.DynamicDrawUsage));
-        }
-        const c = new THREE.InstancedMesh(g, im.material, cap);
-        c.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        c.frustumCulled = false;
-        this.meshScene.add(c);
-        return c;
-      });
-      im.geometry.computeBoundingSphere();
-      const bs = im.geometry.boundingSphere!;
-      // （泳ぐ・揺れる・浮かせる分の余裕）
-      const r = (bs.center.length() + bs.radius) * 1.3 + 0.02;
-      this.instLods.push(new InstLod(im, coarse, [base, ...lods].map(meanEdge), r));
+      const coarse = lods.map((t) => this.coarseInst(im, triGeometry(t)));
+      this.instLods.push(new InstLod(im, coarse, [base, ...lods].map(meanEdge), instRadius(im)));
     }
     this.instLodSpecs.length = 0;
   }

@@ -1,0 +1,35 @@
+:root { --bg: #0b1f26; --panel: #12303a; --line: #24505c; --text: #e6f1ee; --muted: #8fb0ad; --accent: #ffcf5a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 10px; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; }
+h1 span { color: var(--muted); font-size: 13px; font-weight: 400; }
+h2 { font-size: 15px; margin: 10px 0 6px; }
+nav a { color: var(--muted); margin-left: 10px; }
+.bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 8px; }
+.bar label { color: var(--muted); font-size: 13px; }
+select, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+#subject { font-weight: 600; }
+#stage { position: relative; width: 100%; touch-action: none; }
+#lab { display: block; width: 100%; border-radius: 8px; background: #0f2a33; }
+#lab.pixel { image-rendering: pixelated; }
+.tag { position: absolute; font-size: 12px; background: rgba(8, 24, 30, 0.72); padding: 2px 6px; border-radius: 5px; pointer-events: none; }
+.tag b { color: var(--accent); }
+.tag .err { color: #ff9a8a; }
+.views { display: flex; gap: 4px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+#fps { color: var(--muted); font-size: 12px; margin-left: auto; }
+.game { display: inline-block; margin: 8px 0; color: var(--accent); }
+.stats { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.stats th, .stats td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: right; vertical-align: top; }
+.stats th:first-child { text-align: left; color: var(--accent); }
+.stats td.small { text-align: left; color: var(--muted); font-size: 12px; }
+.ref { margin: 12px 0; }
+.ref img { max-width: 100%; border-radius: 6px; background: #556; }
+.ref figcaption { color: var(--muted); font-size: 12px; }
+.ref a, .note a { color: var(--accent); }
+.note { color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) {
+  .stats { font-size: 11px; }
+  .stats th, .stats td { padding: 3px 3px; }
+}

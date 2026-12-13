@@ -46,6 +46,8 @@ export const STUDY_SCALE = {
   swimmer: { mm: 150, model: .78 }, box: { mm: 120, model: .58 }, sponge: { mm: 100, model: .58 },
   boxer: { mm: 8, model: .58 }, shore: { mm: 28, model: .58 },
   redBee: { mm: 25, model: .41 }, cherry: { mm: 23, model: .41 }, medaka: { mm: 35, model: .38 },
+  // タカハヤ：配布キットの手順で作った試作（?kitfish=takahaya。docs/aquarium/creature-model-method/report.md）。全長 90 mm の成魚、模型は小魚と同じ長さ
+  takahaya: { mm: 90, model: .38 },
   mudskipper: { mm: 80, model: .8 }, hermit: { mm: 10, model: .2 },
   clay: { mm: 28, model: .58 }, ivy: { mm: 24, model: .58 }, flat: { mm: 21, model: .58 },
   titan: { mm: 44, model: .58 }, firefly: { mm: 17, model: .58 }, thorn: { mm: 32, model: .58 },
