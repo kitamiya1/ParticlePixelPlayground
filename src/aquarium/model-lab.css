@@ -8,6 +8,7 @@ h1 span { color: var(--muted); font-size: 13px; font-weight: 400; }
 h2 { font-size: 15px; margin: 10px 0 6px; }
 nav a { color: var(--muted); margin-left: 10px; }
 .bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 8px; }
+.bar[hidden] { display: none; }
 .bar label { color: var(--muted); font-size: 13px; }
 select, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 #subject { font-weight: 600; }
@@ -17,6 +18,7 @@ select, button { background: var(--panel); color: var(--text); border: 1px solid
 .tag { position: absolute; font-size: 12px; background: rgba(8, 24, 30, 0.72); padding: 2px 6px; border-radius: 5px; pointer-events: none; }
 .tag b { color: var(--accent); }
 .tag .err { color: #ff9a8a; }
+.tag .live { display: block; color: var(--muted); font-size: 11px; }
 .views { display: flex; gap: 4px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
 #fps { color: var(--muted); font-size: 12px; margin-left: auto; }
 .game { display: inline-block; margin: 8px 0; color: var(--accent); }

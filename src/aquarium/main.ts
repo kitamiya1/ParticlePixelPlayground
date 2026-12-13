@@ -4389,7 +4389,7 @@ async function boot() {
       const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed };
       tanks.update(dt, threat);
       view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
-      if (life.update(dt, threat)) saver.markMoved();
+      if (life.update(dt, threat, dt, equip.lightOn)) saver.markMoved();
       if (frogs.update(dt, threat, fresh, equip.pellets, eatPellet)) saver.markMoved();
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
       if (bottomLife.update(dt, threat, undefined, equip.pellets)) saver.markMoved();

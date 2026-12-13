@@ -28,8 +28,42 @@ export interface CurrentSource {
   up?: number;
 }
 
+/**
+ * 乱れ（2026-12-13）：細かく揺らぐ流れの波（向きのそろった平面波の足し合わせ。それぞれ進む向きと直角に揺れるので、水が湧いたり消えたりしない）。
+ * 生き物の体を揺らすだけ（flowAt）。砂・濁り・泡の動き（currentAt）には足さない。波長は 0.5〜4 m（小魚の体長の約 1.3〜10 倍）。
+ */
+const TURB = (() => {
+  let seed = 20261213;
+  const r = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const n = 7, out: { k: number[]; a: number[]; w: number; ph: number; eT: number; eP: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const lam = 0.5 * 8 ** (i / (n - 1));
+    let kx = r() * 2 - 1, ky = (r() * 2 - 1) * 0.5, kz = r() * 2 - 1;
+    const kl = Math.hypot(kx, ky, kz) || 1;
+    kx /= kl; ky /= kl; kz /= kl;
+    let ax = r() * 2 - 1, ay = (r() * 2 - 1) * 0.6, az = r() * 2 - 1;
+    const d = ax * kx + ay * ky + az * kz;
+    ax -= d * kx; ay -= d * ky; az -= d * kz;
+    const al = Math.hypot(ax, ay, az) || 1, big = Math.cbrt(lam / 1.5);
+    const g = (2 * Math.PI) / lam;
+    out.push({ k: [kx * g, ky * g, kz * g], a: [ax / al * big, ay / al * big, az / al * big], w: (2 * Math.PI) / (2.5 + 6 * r()), ph: r() * Math.PI * 2, eT: 7 + 12 * r(), eP: r() * Math.PI * 2 });
+  }
+  let e = 0;
+  for (const m of out) e += (m.a[0] ** 2 + m.a[1] ** 2 + m.a[2] ** 2) * 0.5;
+  const s = 1 / Math.sqrt(e / 3);
+  for (const m of out) for (let j = 0; j < 3; j++) m.a[j] *= s;
+  return out;
+})();
+/** 局所の流れ（吐出口・泡の柱など）が作る乱れの強さ（流れの速さに対する割合） */
+const TURB_LOCAL = 0.35;
+
 export class TankCurrents {
   readonly sources = new Map<string, CurrentSource>();
+  /**
+   * 水槽全体の流れ（比較ページの水流の設定。本編は今のところ 0）：speed（m/秒）・dir（向き。(sin dir, 0, cos dir) へ流れる）・
+   * turb（乱れの強さ m/秒。生き物の体だけを揺らす）
+   */
+  readonly ambient = { speed: 0, dir: 0, turb: 0 };
 
   /** 動いている流れの数（speed > 0。setCurrent / removeCurrent で数え直す） */
   private live = 0;
@@ -50,12 +84,40 @@ export class TankCurrents {
 
   /** どこかで水が動いているか（無ければ currentAt を呼ばなくてよい：物・生き物・泡の処理を省く） */
   anyCurrent(): boolean {
-    return this.live > 0;
+    return this.live > 0 || this.ambient.speed > 0.001;
+  }
+
+  /** 生き物の体に当たる水の動き（流れか乱れ）がどこかにあるか */
+  anyFlow(): boolean {
+    return this.anyCurrent() || this.ambient.turb > 0.001;
+  }
+
+  /**
+   * 生き物の体に当たる流れ（m/秒）：currentAt に、細かな乱れを足したもの（t = 時刻・秒）。乱れの強さ = 水槽全体の乱れ ＋ その場の流れの速さ × TURB_LOCAL。
+   * 乱れの波は水槽全体の流れに乗って流れていく。
+   */
+  flowAt(x: number, y: number, z: number, t: number, out: number[] = [0, 0, 0]): number[] {
+    this.currentAt(x, y, z, out);
+    const ms = this.ambient.speed, mx = Math.sin(this.ambient.dir) * ms, mz = Math.cos(this.ambient.dir) * ms;
+    // 比較用の一様流は「乱れなし」なら一様のまま。吐出口などの局所流だけ乱れを生む。
+    const A = this.ambient.turb + TURB_LOCAL * Math.hypot(out[0] - mx, out[1], out[2] - mz);
+    if (A < 1e-4) return out;
+    const px = x - mx * t, pz = z - mz * t;
+    const swell = 0.6 + 0.25 * Math.sin(t * 0.083 + 1.1) + 0.15 * Math.sin(t * 0.191 + 0.3);
+    for (const m of TURB) {
+      const env = 0.5 + 0.5 * Math.sin((t * 2 * Math.PI) / m.eT + m.eP);
+      const v = Math.sin(m.k[0] * px + m.k[1] * y + m.k[2] * pz - m.w * t + m.ph) * A * swell * (0.3 + 0.7 * env * env);
+      out[0] += m.a[0] * v; out[1] += m.a[1] * v; out[2] += m.a[2] * v;
+    }
+    return out;
   }
 
   /** (x, y, z) の流れ（m/秒）を out へ（[vx, vy, vz]）。返り値 = out */
   currentAt(x: number, y: number, z: number, out: number[] = [0, 0, 0]): number[] {
-    out[0] = out[1] = out[2] = 0;
+    const am = this.ambient.speed;
+    out[0] = am > 0.001 ? Math.sin(this.ambient.dir) * am : 0;
+    out[1] = 0;
+    out[2] = am > 0.001 ? Math.cos(this.ambient.dir) * am : 0;
     for (const s of this.sources.values()) {
       if (s.speed <= 0.001) continue;
       const dx = x - s.x, dy = y - s.y, dz = z - s.z;

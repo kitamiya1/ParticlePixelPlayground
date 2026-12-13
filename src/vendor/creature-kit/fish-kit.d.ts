@@ -22,6 +22,9 @@ export class FishActor {
   body: THREE.Group;
   mesh: KitFishMesh;
   length: number;
+  p: { glide: number };
+  speed: number;
+  thrust: number;
   motion: string;
   drive: { speed: number; turnRate: number } | null;
   pectAuto: boolean;

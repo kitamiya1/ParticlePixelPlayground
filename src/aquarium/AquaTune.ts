@@ -544,7 +544,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     fleeFish: { label: '小魚：逃げ始める距離', cat: LF, min: 0.3, max: 4, unit: 'm' },
     sneakFish: { label: '小魚：忍び寄られたときの距離', cat: LF, min: 0.2, max: 3, unit: 'm' },
     noticeFish: { label: '小魚：気づくまでの間', cat: LF, min: 0, max: 2, unit: '秒' },
-    fishFear: { label: '小魚：逃げる強さ', cat: LF, min: 1, max: 30, desc: '逃げる加速度の係数' },
+    fishFear: { label: '小魚：逃げる強さ', cat: LF, min: 1, max: 30, desc: '跳び出した後の退避速度の係数' },
     shrimpWalk: { label: 'エビ：歩く速さ', cat: LF, min: 0.05, max: 1.2, unit: 'm/秒' },
     shrimpDart: { label: 'エビ：逃げる速さ', cat: LF, min: 0.5, max: 8, unit: 'm/秒' },
     fleeShrimp: { label: 'エビ：逃げ始める距離', cat: LF, min: 0.2, max: 3, unit: 'm' },

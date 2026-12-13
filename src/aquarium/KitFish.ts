@@ -137,6 +137,8 @@ export class KitFishSchool {
   readonly tex: THREE.DataTexture;
   private readonly data: Float32Array;
   private readonly actors: FishActor[] = [];
+  /** 本編の泳ぐ体（AquaSwim）が決めた推進の強さ（undefined = キットに任せる：比較ページの固定の動き） */
+  private readonly thrusts: (number | undefined)[] = [];
   private used = 0;
 
   constructor(private readonly f: KitFishLoaded, readonly capacity: number) {
@@ -161,11 +163,16 @@ export class KitFishSchool {
     return a;
   }
 
-  /** i 番の個体の今の動き：bl = 体長あたりの速さ（/s）、turn = 向きの変わる速さ（rad/s。+y 軸まわり） */
-  drive(i: number, bl: number, turn: number) {
+  /**
+   * i 番の個体の今の動き：bl = 体長あたりの（水に対する）速さ（/s）、turn = 向きの変わる速さ（rad/s。+y 軸まわり）、
+   * thrust = 推進の強さ（0..1。本編の泳ぐ体が決めた値。渡すと、キットの速さと尾の強さがこの値にそろう = 進み方と尾の打ち方が一致する）
+   */
+  drive(i: number, bl: number, turn: number, thrust?: number) {
     const a = this.actor(i);
-    a.drive!.speed = Math.max(0, bl) * a.length;
+    // FishActor が拍数・ひれの計算で使う体長は最小 5 cm。旧比較は当時の換算を維持。
+    a.drive!.speed = Math.max(0, bl) * (thrust === undefined ? a.length : Math.max(a.length, 0.05));
     a.drive!.turnRate = turn;
+    this.thrusts[i] = thrust;
     this.used = Math.max(this.used, i + 1);
   }
 
@@ -174,7 +181,17 @@ export class KitFishSchool {
     const d = this.data;
     for (let i = 0; i < Math.min(count, this.capacity); i++) {
       const a = this.actor(i);
+      const th = this.thrusts[i];
+      const glide = a.p.glide;
+      if (th !== undefined) {
+        // キットの drive は速さ・推進の強さをそれぞれ dt*1.5・dt*4 で寄せる。寄せた後がちょうど本編の値になるよう先に置く
+        a.p.glide = 0;
+        a.speed = a.drive!.speed;
+        const g = Math.min(0.95, dt * 4);
+        a.thrust = (th - g) / (1 - g);
+      }
       a.update(dt);
+      a.p.glide = glide;
       const u = a.mesh.uniforms;
       let o = i * KIT_ROW * 4;
       for (const n of PER4) {

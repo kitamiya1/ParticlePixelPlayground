@@ -21,6 +21,13 @@
     <label>テクスチャ <select id="tex"><option value="2048">2048</option><option value="512">512</option><option value="256">256</option><option value="128">128</option></select></label>
     <label>不採用の脚の太さ <select id="thick"><option value="1">実寸</option><option value="1.6">1.6倍</option><option value="2.2">2.2倍</option></select></label>
   </div>
+  <div class="bar" id="swimbar" hidden>
+    <label>水流 <select id="flow"><option value="0">なし</option><option value="0.8">弱い（0.8 体長/秒）</option><option value="2">中（2）</option><option value="4">強い（4）</option><option value="8">激しい（8：逆らえない）</option></select></label>
+    <label>向き <select id="flowdir"><option value="90">右へ →</option><option value="270">左へ ←</option><option value="0">手前へ</option><option value="180">奥へ</option><option value="45">斜め</option></select></label>
+    <label>乱れ <select id="turb"><option value="0">なし</option><option value="0.3">弱い</option><option value="0.8">強い</option></select></label>
+    <label>明かり <select id="night"><option value="0">昼</option><option value="1">夜（休む）</option></select></label>
+    <button id="scare">驚かす（横切る）</button>
+  </div>
   <h2 id="title"></h2>
   <div id="stage">
     <canvas id="lab" aria-label="模型の比較　ドラッグで回転"></canvas>

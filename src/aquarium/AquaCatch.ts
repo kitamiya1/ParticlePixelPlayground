@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { GRIP_FORCE, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
+import { newSwimBody } from './AquaSwim';
 import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
@@ -774,9 +775,16 @@ export class LifeGrab implements GrabCreature {
       s.timer = 0.7;
     } else {
       const f = b as Fish;
+      if (f.speed === undefined) Object.assign(f, newSwimBody());
       f.vx = this.v[0] + this.kd[0] * 3;
       f.vy = this.v[1];
       f.vz = this.v[2] + this.kd[2] * 3;
+      // 泳ぎは次の更新で速度を作り直す。離した勢いを最初の方向へ反映する。
+      f.escYaw = Math.hypot(f.vx, f.vz) > 0.01 ? Math.atan2(f.vx, f.vz) : f.heading;
+      f.escT = 0;
+      f.act = 'flee';
+      f.actT = 1.5;
+      f.alarm = 1;
       f.fear = 1;
     }
   }

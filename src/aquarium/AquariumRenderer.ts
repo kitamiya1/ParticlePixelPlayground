@@ -102,7 +102,7 @@ export interface CreatureModel {
   /** 形の座標から模型の座標への倍率（キットの魚は形をキットの m のまま持ち、シェーダーで直す。詳細度と半径の見積もりに使う） */
   geoScale?: number;
   /** 1 匹ごとの動きを配布の FishActor で作る（KitFish.KitFishSchool）。iAnim.x はテクスチャの行（個体の番号）になる */
-  school?: { drive(i: number, bl: number, turn: number): void; step(dt: number, count?: number): void };
+  school?: { drive(i: number, bl: number, turn: number, thrust?: number): void; step(dt: number, count?: number): void };
   /** 模型の長さ（尾の先〜口先。体長あたりの速さに使う） */
   length?: number;
   /** 骨つきの配布モデルを個体ごとに置く（KitShrimp。インスタンスの束は描かない） */
@@ -878,9 +878,8 @@ export class AquariumRenderer {
   private readonly bubbleGeo: THREE.BufferGeometry;
   private readonly maxBubbles = 720;
   private readonly fishMesh: THREE.InstancedMesh;
-  /** 小魚の模型の差し替え（?kitfish）と、個体ごとの前の向き（曲がる速さを出す） */
+  /** 小魚の模型の差し替え（?kitfish） */
   private fishModel?: CreatureModel;
-  private fishHeadings?: Float32Array;
   /** エビの差し替え（?redbee：配布のレッドビーを個体ごとに）と、渡す状態の入れ物 */
   private shrimpHerd?: KitShrimpHerd;
   private readonly herdList: HerdShrimp[] = [];
@@ -1661,18 +1660,16 @@ export class AquariumRenderer {
     // 食べられている生き物（AquaEat）：残りの体積に合わせて小さく、食べ終えたら消す（大きさ 0）。小魚は横に倒れる
     const eatScale = (e: { left: number; gone: boolean } | undefined) => (!e ? 1 : e.gone ? 0 : Math.max(0.18, Math.cbrt(e.left)));
     const school = this.fishModel?.school;
-    // 配布キットの魚：本編の速さ（体長あたり）と向きの変わる速さを、個体ごとの FishActor の drive へ渡す（泳ぎの拍・ひれ・体の傾きはキットが作る）
+    // 配布キットの魚：本編の泳ぐ体（AquaSwim）の水に対する速さ（体長あたり）・曲がる速さ・推進の強さを、個体ごとの FishActor の drive へ渡す
+    // （泳ぎの拍・ひれ・体の曲がりと傾きはキットが作る。速さと推進の強さがそろうので、尾の打ち方と進み方が一致する）
     const fishLen = (this.fishModel?.length ?? CREATURE_SCALE.fish.model) * CREATURE_SIZE.fish;
-    const prevH = school ? (this.fishHeadings ??= new Float32Array(this.fishMesh.instanceMatrix.count)) : null;
     L.fish.forEach((f, i) => {
       this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
       this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishOn || f.debug ? eatScale(f.eat) * CREATURE_SIZE.fish : 0));
       this.fishMesh.setMatrixAt(i, this.m4);
-      if (school && prevH && i < prevH.length) {
-        const dh = Math.atan2(Math.sin(f.heading - prevH[i]), Math.cos(f.heading - prevH[i]));
-        prevH[i] = f.heading;
-        school.drive(i, f.eat ? 0 : Math.hypot(f.vx, f.vy, f.vz) / fishLen, dt > 0 ? dh / dt : 0);
+      if (school && i < this.fishMesh.instanceMatrix.count) {
+        school.drive(i, f.eat ? 0 : (f.speed ?? Math.hypot(f.vx, f.vy, f.vz)) / fishLen, f.eat ? 0 : f.turn ?? 0, f.eat ? 0.1 : f.thrust);
         fa.setXY(i, i, 0);
       } else fa.setXY(i, f.phase, f.fear);
     });
