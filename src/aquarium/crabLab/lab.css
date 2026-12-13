@@ -111,3 +111,47 @@ footer p{font-size:12px;color:#435a51}
   .stage.pair canvas{height:137vw}
   #angles button{padding-inline:2px}
 }
+
+/* 比較専用の第1版。実写はWebGLの減色・輪郭処理を通さない。 */
+.akategani .bar{justify-content:flex-start;gap:12px;margin-bottom:8px}
+.akategani #view,.akategani #mode,#compare,#photoChoice{display:flex;flex-wrap:nowrap;background:#e2e7dd;border-radius:7px;width:auto}
+.akategani .bar button,#compare button,#photoChoice button{flex:1;white-space:nowrap}
+#aka{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin-bottom:12px}
+#akaStatus{margin:0;color:var(--accent)}
+#akaStatus:empty{display:none}
+.playback{display:flex;align-items:center;gap:12px;flex:1;min-width:240px}
+#move{background:var(--accent);color:white;min-width:102px}
+#seconds{font-size:13px;font-variant-numeric:tabular-nums;min-width:58px}
+#panels.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#pairedPhoto{position:relative;background:#050403;border-radius:12px;overflow:hidden}
+#pairedPhoto img,#pairedPhoto a{position:absolute;inset:0;width:100%;height:100%;max-height:none}
+#pairedPhoto span{position:absolute;top:12px;left:14px;color:#fff9ed;font-size:12px;pointer-events:none}
+#akaSources{margin-top:20px;border-top:1px solid var(--line);padding-top:20px}
+#akaSources p{font-size:13px;max-width:88em}
+#photoChoice{margin:8px 0}
+#photoChoice button{font-size:13px;padding-inline:4px}
+.akategani #angles button{padding-inline:8px}
+.akategani .tools{flex-wrap:wrap}
+.akategani .tools label{flex:1;min-width:134px}
+.akategani .grid>div{min-width:0}
+@media(max-width:940px){
+  .akategani aside{display:block}
+  .akategani .meta{flex-direction:row;align-items:center}
+  .akategani #expand img{max-height:230px;background:#050403}
+  .akategani .tools label{flex-basis:100%}
+}
+@media(max-width:620px){
+  .akategani .bar{gap:6px}
+  .akategani #view,.akategani #mode{flex:1}
+  .akategani .bar button,#compare button{font-size:12px;padding-inline:4px}
+  #compare{width:100%}
+  #aka{gap:6px;margin-bottom:8px}
+  .akategani .stage.pair canvas{height:111vw;max-height:685px}
+  .akategani #angles button{padding-inline:4px}
+  #panels.photos{grid-template-columns:1fr}
+  #panels.photos canvas,#pairedPhoto{height:60vw}
+  .akategani .hud{padding:5px 10px}
+  .akategani #labels{top:7px}
+  .akategani #labels span{padding-left:11px}
+  #pairedPhoto span{top:6px;left:11px}
+}

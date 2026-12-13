@@ -141,11 +141,11 @@ export class Studio {
     pic.value=new THREE.Texture(image);
     pic.value.needsUpdate=true;
   }
-  draw(models:{pivot:THREE.Group}[],pixel:boolean,reference=false){
+  draw(models:{pivot:THREE.Group}[],pixel:boolean,reference=false,compareRender=false){
     const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
-    const pair=models.length===2, stack=pair && h>w;
+    const pair=compareRender||models.length===2, stack=pair && h>w;
     const r=this.renderer, aspect=w/h;
-    const ratio=pixel?1:Math.min(2,devicePixelRatio,1550/Math.max(w,h));
+    const ratio=pixel||compareRender?1:Math.min(2,devicePixelRatio,1550/Math.max(w,h));
     const W=Math.round(w*ratio),H=Math.round(h*ratio);
     if(this.canvas.width!==W||this.canvas.height!==H) r.setSize(W,H,false);
     const camera=this.camera;
@@ -161,7 +161,8 @@ export class Studio {
     }
     models.forEach(({pivot},i)=>{
       const dx=pair&&!stack?aspect*.5:aspect,dy=stack?.5:1;
-      pivot.position.set(pair&&!stack?(2*i-1)*dx:0,stack?(.5-i):0,0);
+      const slot=compareRender?1:i;
+      pivot.position.set(pair&&!stack?(2*slot-1)*dx:0,stack?(.5-slot):0,0);
       pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
       // 全250コマで原点から最遠の頂点は1.016。文字と輪郭用の余白も残す。
       const fit=reference?Math.min(dx*.88,dy*.91):Math.min(dx*1.38,dy*1.7);
@@ -169,10 +170,18 @@ export class Studio {
       this.scene.add(pivot);
     });
     r.info.reset();
-    if(pixel) {
+    if(pixel||compareRender) {
       this.pipe.ensureSize(W,H,w<700?2:3);
       this.pipe.renderScene(r,this.scene,camera);
       this.pipe.composite(r,post,camera,zero);
+      if(compareRender){
+        // 同じ姿勢のまま先頭の枠だけ通常描画で上書きする。WebGLコンテキストも模型も共有。
+        models[0].pivot.position.negate();
+        r.setScissor(0,stack?Math.floor(H/2):0,stack?W:Math.floor(W/2),stack?Math.ceil(H/2):H);
+        r.setScissorTest(true);
+        r.render(this.scene,camera);
+        r.setScissorTest(false);
+      }
     } else r.render(this.scene,camera);
     for(const {pivot} of models) pivot.removeFromParent();
     return r.info.render.calls;
