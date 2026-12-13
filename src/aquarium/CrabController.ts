@@ -1415,9 +1415,18 @@ export class CrabController {
         md.pushN[1] = n[1];
         md.pushN[2] = n[2];
         if (d < md.minD) md.minD = d;
-        px += n[0] * push;
-        py += n[1] * push;
-        pz += n[2] * push;
+        // 蛇腹や粗目の布は脚で踏ん張れる。歩ける傾斜で接地を続ける間だけ
+        // 接平面に沿って高さを解き、押し戻しから意図しない横滑りを生じさせない。
+        const traction = (wasGrounded || this.coyote > .075) && !ride && !this.swimming && n[1] > floorNY && n[1] < .9999 &&
+          w.stand.props.some(p => p.highFriction && p.solid && Math.abs(p.sd(px,py,pz)-d)<.005);
+        if (traction) {
+          py += push / n[1];
+          this.vy = Math.max(this.vy, -(this.vx*n[0]+this.vz*n[2])/n[1]);
+        } else {
+          px += n[0] * push;
+          py += n[1] * push;
+          pz += n[2] * push;
+        }
         const vn = this.vx * n[0] + this.vy * n[1] + this.vz * n[2];
         if (vn < 0) {
           this.vx -= n[0] * vn;

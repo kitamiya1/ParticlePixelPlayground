@@ -51,6 +51,11 @@ const hose=[
   [-1140,350],[-1164,327],[-1245,232],[-1350,102],
 ];
 function siphon(b:Assembly) {
+  // 砂を吸い込みにくい扁平なストレーナー。底に接する口から蛇腹まで一体の傾斜。
+  b.solid([-1360,127,0],[49,50,29],2.8,(x,y,z)=>{
+    const u=x+1408;
+    return Math.max(-u,u-96,79-y,(y-81-u*.97)/1.394,(Math.abs(z)-28+Math.max(0,u-54)*.27)/1.036);
+  },(x,y,z)=>Math.abs(z)>22?teal:x<-1356&&Math.abs(z)<17&&Math.floor(x/5)%2===0?ink:mint);
   for(let i=1;i<hose.length;i++) {
     const [x,y]=hose[i-1], [u,v]=hose[i];
     const bulb=i===13, collar=i===12||i===14, intake=i===1||i===hose.length-1;
@@ -107,7 +112,58 @@ function serviceTank(b:Assembly) {
   b.plate(0,height/mm-.6,0,72,1,depth/mm-14,ivory);
 }
 
+// すすいだスポンジを縁に掛け、外側は収納の天板で受ける。原点はガラスの上端。
+// 折れ目ごとの継ぎ目で足を取られないよう、断面を一つの距離関数で掃引する。
+function filterMat(b:Assembly, main:boolean) {
+  const drop=main?197.6:46.7, width=132, r=9;
+  const path=main
+    ? [[-215,r-drop],[-155,r-drop],[-134,-178],[-30,-2],[-18,8],[14,9],[28,2],[42,-21],[134,-382],[146,-470]]
+    : [[-195,r-drop],[-136,r-drop],[-36,7],[-18,10],[16,10],[33,2],[48,-20],[125,-184],[138,-259]];
+  const strips=path.slice(1).map(([x,y],i)=>{
+    const [u,v]=path[i], dx=x-u, dy=y-v;
+    return {u,v,dx,dy,len2:dx*dx+dy*dy};
+  });
+  const h=main?470:259;
+  b.solid([0,-h/2,0],[230,h/2+22,70],5,(x,y,z)=>{
+    if(!main)x=-x;
+    let d=Infinity;
+    for(const {u,v,dx,dy,len2} of strips) {
+      const a=x-u,c=y-v,t=Math.min(1,Math.max(0,(a*dx+c*dy)/len2));
+      d=Math.min(d,(a-t*dx)**2+(c-t*dy)**2);
+    }
+    // 天板に押しつけられた端は薄い。側面からも歩脚を掛けられる。
+    const end=main?215:195;
+    const thickness=1+Math.max(0,x+end)*.25;
+    return Math.max(Math.sqrt(d)-r,Math.abs(z)-width/2,Math.min(y+drop-thickness,-end+75-x));
+  },(x,y,z)=>{
+    const side=Math.abs(z);
+    if(side>60)return ink;
+    if(side>48&&side<55)return ivory;
+    const weave=Math.sin(z*.45)*Math.cos((x-y)*.37);
+    return main?(weave>.26?0xf8b75b:0xcb7435):(weave>.26?0x8fd6cc:0x338e91);
+  });
+}
+
+// 比較槽に沈めた素焼きのエビ筒。底の二本の間に細い一本を積む。軸は X。
+function shrimpTubes(b:Assembly) {
+  for(const [cy,cz,r] of [[27,-27,27],[27,27,27],[63,0,18]]) {
+    b.solid([0,cy,cz],[65,r,r],2.1,(x,y,z)=>{
+      const rho=Math.hypot(y-cy,z-cz);
+      const rim=Math.abs(x)>58?1.5:0;
+      return Math.max(Math.abs(x)-64,rho-r-rim,r-5-rho);
+    },(x,y,z)=>{
+      const rho=Math.hypot(y-cy,z-cz);
+      if(rho<r-3)return 0x814230;
+      if(Math.abs(x)>58)return 0xe3a66e;
+      return Math.sin(1.3*x+.08*y+.12*z)>.4?0xb55e3e:0xc57950;
+    });
+  }
+}
+
 export const maintenanceStudies:HouseholdRow[]=[
+  ['shrimpTubes','素焼きのエビ筒','飼育設備','長さ',128,'内径44 mmの下段と26 mmの上段。脱皮すると通れる穴が変わる。',shrimpTubes],
+  ['mainMat','水切り中のろ過マット・主槽','飼育設備','幅',132,'橙の粗目スポンジ。濡れた端は主槽の内側。鋏が掛かる。',b=>filterMat(b,true)],
+  ['rinseMat','水切り中のろ過マット・比較槽','飼育設備','幅',132,'青緑のスポンジ。棚に置いた端から比較槽の縁へ。',b=>filterMat(b,false)],
   ['serviceTank','淡水槽と四脚の水槽台','飼育設備','内幅',600,'水換え中の比較槽。ガラスは上端と水線を表示。脚と照明は実際の接触寸法。',serviceTank],
   ['siphon','水換え用の蛇腹ホース','飼育設備','外径',32,'両端の吸い口と、途中の橙色の手押し球。水換えの休止中。',siphon],
   ['landingNet','平置きの小型魚網','飼育設備','全長',330,'網目の透けた袋と二本の芯線。柄の後ろに吊り輪。',landingNet],

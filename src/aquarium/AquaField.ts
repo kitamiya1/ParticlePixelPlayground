@@ -91,7 +91,15 @@ export function baseLayout(): FieldLayout {
       ...SERVICE_TANK, habitat: 0, circulation: .15,
     } };
     layout.objects['tilt:ramp'] = { deleted: true };
-    layout.objects['prop:trial-drawers'] = { a: { opening: 64, ceilingWalk: true } };
+    // 作業台を手前へ。奥の棚はベランダ側から開け、左右の水切り場所を空ける。
+    layout.objects['prop:trial-openShelf'] = { r: [0,180,0], a: { ceilingWalk: true } };
+    layout.objects['home:sofa'] = { deleted: true };
+    layout.objects['wood:branchy'] = { t: [0,0,4.8] };
+    layout.objects['prop:trial-cupboard'] = { r: [0,90,0], a: { opening: 36 } };
+    layout.objects['prop:trial-mainMat'] = { a: { ceilingWalk: true } };
+    layout.objects['prop:trial-rinseMat'] = { a: { ceilingWalk: true } };
+    for(const id of ['books1','books2']) layout.objects['box:'+id] = { t: [3,0,17] };
+    layout.objects['prop:trial-drawers'] = { t: [0,0,3.7], a: { opening: 64, ceilingWalk: true } };
     layout.objects['prop:trial-serviceBox'] = { a: { opening: 78, ceilingWalk: true } };
     layout.objects['prop:trial-siphon'] = { a: { ceilingWalk: true } };
     return layout;

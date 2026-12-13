@@ -804,8 +804,14 @@ export class AquaCamera {
           this.smoothSnaps++;
         }
         const ox = q[0] - want[0], oy = q[1] - want[1], oz = q[2] - want[2];
-        P.pos = q;
-        P.target = [P.target[0] + ox, P.target[1] + oy, P.target[2] + oz];
+        // 登攀で台の張り出しを横切ると、押し戻された補間位置が板の下に取り残される。
+        // 胴体が見えず、補間前の腕なら見えるときは、遮蔽を解いた位置と注視点を優先する。
+        const blocked = this.style === 'tps' && !this.cutThrough && this.climbW > .05 &&
+          Math.hypot(ox, oy, oz) > c.radius && !this.sees(q, crab) && this.sees(want, crab);
+        if (!blocked) {
+          P.pos = q;
+          P.target = [P.target[0] + ox, P.target[1] + oy, P.target[2] + oz];
+        }
       }
     }
     this.smoothPrev = { pos: [...P.pos], crab };

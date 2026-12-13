@@ -7,7 +7,15 @@
       "a": { "width": 13.92, "depth": 8.12, "height": 7.2, "water": 4.25, "substrate": 1, "glass": 0.15, "habitat": 0, "circulation": 0.15 }
     },
     "tilt:ramp": { "deleted": true },
-    "prop:trial-drawers": { "a": { "opening": 64, "ceilingWalk": true } },
+    "prop:trial-openShelf": { "r": [0,180,0], "a": { "ceilingWalk": true } },
+    "home:sofa": { "deleted": true },
+    "wood:branchy": { "t": [0,0,4.8] },
+    "prop:trial-cupboard": { "r": [0,90,0], "a": { "opening": 36 } },
+    "prop:trial-mainMat": { "a": { "ceilingWalk": true } },
+    "prop:trial-rinseMat": { "a": { "ceilingWalk": true } },
+    "box:books1": { "t": [3,0,17] },
+    "box:books2": { "t": [3,0,17] },
+    "prop:trial-drawers": { "t": [0,0,3.7], "a": { "opening": 64, "ceilingWalk": true } },
     "prop:trial-serviceBox": { "a": { "opening": 78, "ceilingWalk": true } },
     "prop:trial-siphon": { "a": { "ceilingWalk": true } }
   },

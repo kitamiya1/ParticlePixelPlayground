@@ -6,6 +6,7 @@ import { flatBox } from './AquariumStandBuild';
 import type { Study } from './StudyCatalog';
 import { StudyParts, rgb, type Point } from './StudyParts';
 import { sdBox } from './aquaConst';
+import { furnitureStudies } from './HouseholdFurniture';
 import { maintenanceStudies } from './StudyMaintenance';
 
 export interface StudyJoint {
@@ -330,6 +331,7 @@ const rows:HouseholdRow[]=[
   ['bow','飾りリボン','生活用品','幅',27,'左右で赤の濃さが違う小さなリボン。装着候補。',bow],
   ['strawHat','小さな麦わら帽子','生活用品','つばの直径',32,'帯に小さな貝飾りを付けた夏の帽子。装着候補。',strawHat],
   ...maintenanceStudies,
+  ...furnitureStudies,
 ];
 
 export function householdAssembly(id:string) {
