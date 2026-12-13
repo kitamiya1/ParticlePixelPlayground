@@ -16,6 +16,7 @@ import { FOCUS_TUNE, FTOUCH_TUNE } from './AquaClawFocus';
 import { CLAW_TUNE, PROP_TUNE } from './AquaGrab';
 import { BUDDY_TUNE } from './AquaBuddy';
 import { LIFE_TUNE } from './AquaLife';
+import { REDBEE_TUNE } from './AquaRedBee';
 import { WORM_TUNE } from './AquaWorm';
 import { DIG, FILL } from './AquariumDig';
 import { SAND_PHYS } from './AquaSand';
@@ -560,6 +561,22 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     noticeShrimp: { label: 'エビ：気づくまでの間', cat: LF, min: 0, max: 2, unit: '秒' },
     shrimpRest: { label: 'エビ：休む時間（行動頻度）', cat: LF, min: 0.1, max: 4, unit: '倍', desc: '小さいほど頻繁に歩き出す' },
     sneakSpeed: { label: '忍び寄りとみなすカニの速さ', cat: LF, min: 0, max: 2, unit: 'm/秒', desc: 'これより遅く近づくと、逃げ始める距離が短くなる' },
+  });
+  // レッドビー（主水槽のエビ。2026-12-13 正式採用）：遊泳・逃避・水流への反応は実機で未評価のため、ここで調整する
+  const RB = { cat: LF, group: 'レッドビー' };
+  P.bind(REDBEE_TUNE, 'redbee', {
+    walkMin: { label: 'レッドビー：歩く速さ（遅い個体）', ...RB, min: 0.1, max: 2, step: 0.05, unit: '体長/秒', desc: '個体ごとの歩く速さの下限（個体の歩調で下限〜上限の間）' },
+    walkMax: { label: 'レッドビー：歩く速さ（速い個体）', ...RB, min: 0.2, max: 3, step: 0.05, unit: '体長/秒' },
+    swim: { label: 'レッドビー：泳ぐ速さ', ...RB, min: 0.5, max: 6, step: 0.1, unit: '体長/秒', desc: '腹肢でこいで進む速さ（未評価）' },
+    swimLift: { label: 'レッドビー：泳ぐ高さ', ...RB, min: 0, max: 3, step: 0.05, unit: '体長', desc: '底から浮く高さ（未評価）' },
+    flip: { label: 'レッドビー：尾を打つ初速', ...RB, min: 2, max: 30, step: 0.5, unit: '体長/秒', desc: '逃避の一打ちの速さ（未評価）' },
+    flipDecay: { label: 'レッドビー：逃避の減速', ...RB, min: 1, max: 20, step: 0.5, unit: '/秒', desc: '大きいほど跳ぶ距離が短い（未評価）' },
+    flipGap: { label: 'レッドビー：次の一打ちまで', ...RB, min: 0.05, max: 1.5, step: 0.05, unit: '秒' },
+    flowFeel: { label: 'レッドビー：流れを感じ始める速さ', ...RB, min: 0, max: 2, step: 0.05, unit: '体長/秒', desc: 'これより速い流れで上流を向く（未評価）' },
+    flowGrip: { label: 'レッドビー：踏ん張りきる速さ', ...RB, min: 0.2, max: 6, step: 0.1, unit: '体長/秒', desc: 'ここで伏せて流されにくさが最大になる（未評価）' },
+    flowLose: { label: 'レッドビー：踏ん張っても流される速さ', ...RB, min: 0.5, max: 12, step: 0.1, unit: '体長/秒', desc: 'これを超えると流され方が増える（未評価）' },
+    smell: { label: 'レッドビー：匂いが届く距離', ...RB, min: 0, max: 20, step: 0.5, unit: '体長' },
+    space: { label: 'レッドビー：仲間と保つ間', ...RB, min: 0.3, max: 2, step: 0.05, unit: '体長' },
   });
   P.bind(BUDDY_TUNE, 'buddy', {
     peekR: { label: 'スナモグリ：顔を出す距離', cat: LF, min: 1, max: 10, unit: 'm' },

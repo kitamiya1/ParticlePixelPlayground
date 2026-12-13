@@ -11,7 +11,7 @@ export const SPECIES = {
   loach: { name: 'ドジョウ', model: 'ドジョウ（Misgurnus anguillicaudatus）', habitat: ['fresh'] },
   catfish: { name: 'ナマズ', model: 'ナマズ（Silurus asotus）', habitat: ['fresh'] },
   fish: { name: '小魚', model: 'メダカ（Oryzias latipes）', habitat: ['fresh'] },
-  shrimp: { name: 'エビ', model: 'ミナミヌマエビ・ヌマエビの仲間', habitat: ['fresh', 'brackish'] },
+  shrimp: { name: 'エビ', model: 'レッドビーシュリンプ（Caridina cantonensis の改良品種）', habitat: ['fresh', 'brackish'] },
   gokai: { name: 'ゴカイ', model: '河口の干潟のゴカイ（ヤマトカワゴカイなど）', habitat: ['brackish', 'marine'] },
   sunamogri: { name: 'スナモグリ', model: '干潟・内湾の砂泥', habitat: ['brackish', 'marine'] },
   caddis: { name: 'トビケラの幼虫', model: '砂粒の筒巣を作るトビケラ（ニンギョウトビケラなど）', habitat: ['fresh'] },

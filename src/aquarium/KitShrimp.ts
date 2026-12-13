@@ -10,7 +10,7 @@
 // 色と光は本編の meshFragment：殻はキットと同じ写真の投影（横と上）、脚などの付属肢はキットの頂点色と透明度（ディザ）。
 // 遠い個体はキットの遠景の形（bodyFar・appFar）。視野外・遠近は本編の共通の仕組み（AquaScale の ScaleView・pickLevel）で決める。
 //
-// 2026-12-13 の改善版（improved。?redbee の既定。従来版は ?redbee=prev）：docs/aquarium/redbee/report.md
+// 2026-12-13 の改善版（improved。主水槽の標準として正式採用。従来版は ?redbee=prev）：docs/aquarium/redbee/report.md
 // - 行動はレッドビーの習性（AquaRedBee）。HerdShrimp.rb の行動・浮き・触角の向け・流れを、体の上乗せ（RedBeeBody）でキットへ渡す
 // - 底：体のまわり 3×3 点の高さの格子（岩・流木の丸みに脚が沿う）。動いたら測り直す（毎フレーム 5 点測っていたのより少ない）
 // - 多数飼う時の負荷：骨（キットの Object3D 347 個）を場面の木から外し、姿勢を作った回だけ行列と骨の値を計算する。

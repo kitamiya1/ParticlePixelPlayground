@@ -14,6 +14,7 @@ export const CREATURE_SCALE = {
   crayfish: { mm: 70, model: 1.05 },
   // 本編のメダカ。実機で確認した小魚枠の全長を維持する（標本室の medaka は 35 mm）。
   fish: { mm: 40, model: 0.38 },
+  // 主水槽のエビはレッドビー（2026-12-13 正式採用）。配布の redbee.glb（26 mm）を体長 25 mm＝0.41 × 種の倍率で描く（KitShrimp）。
   shrimp: { mm: 25, model: 0.41 },
   gokai: { mm: 45, model: 0.87 },
   sunamogri: { mm: 35, model: 0.52 },

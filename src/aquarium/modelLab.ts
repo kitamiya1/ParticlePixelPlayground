@@ -1,7 +1,7 @@
 // 生き物の模型の比較ページ（model-lab.html）。旧（本編の今の形）・配布（キットのコードと材質のまま）・修正（同じキットの形と動きを
 // 本編の描画へつないだもの）・不採用（以前の簡略化した作り）・資料を、同じ動き・同じ向き・同じ大きさで並べ、
 // 三角形・テクスチャ・描画回数・描画時間を測る。通常セーブは開かない。
-// 本編での見え方は aquarium.html?nosave・?redbee（下のリンク）。
+// 本編での見え方は aquarium.html?nosave（エビは標準でレッドビー。?redbee=prev・off で従来・旧模型）。
 import * as THREE from 'three';
 import { buildFishMesh, buildShrimpMesh } from './AquariumBuild';
 import { triGeometry } from './AquariumRenderer';
@@ -212,8 +212,8 @@ async function lifePanel(mode: 'kit' | 'prev' | 'new'): Promise<Built> {
   const tank = shrimpTankScene(sim);
   const note = {
     kit: 'キット自身の歩き回り（Shrimp.plan と自動の行動の切り替え）。脅威・餌・水流には反応しない。位置もキットが決める',
-    prev: '本編の AquaLife の今のエビ（休む・歩く・跳ねる）の位置・向き・状態をキットへ渡すだけ（main の ?redbee）',
-    new: '本編の AquaLife ＋ レッドビーの習性（AquaRedBee：採食・歩く・休む・泳ぐ・続けて跳ねる・固まる・走流性・匂い）＋ 体の上乗せ（RedBeeBody：触角・口器・はさみの交互・泳ぎ）＋ 姿勢の間引き',
+    prev: '本編の AquaLife の今のエビ（休む・歩く・跳ねる）の位置・向き・状態をキットへ渡すだけ（本編の ?redbee=prev）',
+    new: '本編の AquaLife ＋ レッドビーの習性（AquaRedBee：採食・歩く・休む・泳ぐ・続けて跳ねる・固まる・走流性・匂い）＋ 体の上乗せ（RedBeeBody：触角・口器・はさみの交互・泳ぎ）＋ 姿勢の間引き。2026-12-13 に主水槽の標準として正式採用',
   }[mode];
   return {
     life: { sim, tank, herd }, extra: [herd.group, tank.group], length: REDBEE_BL,
@@ -247,12 +247,12 @@ const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); ret
 
 const SUBJECTS: Subject[] = [
   {
-    id: 'redbee-life', name: 'レッドビーの暮らし（配布・従来・改善の動き）', life: true, game: 'aquarium.html?nosave&redbee',
+    id: 'redbee-life', name: 'レッドビーの暮らし（配布・従来・改善＝本編の標準）', life: true, game: 'aquarium.html?nosave',
     real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。動きの参考：Wikimedia Commons の Crystal red shrimp の動画（The Nature Box・CC BY 4.0）', link: ['参考動画', 'https://commons.wikimedia.org/wiki/File:Crystal_red_shrimp_(Caridina_cantonensis).webm'] },
     panels: [
       { label: '配布', note: 'キット自身の歩き回り', kind: 'shrimpFix', make: () => lifePanel('kit') },
       { label: '従来', note: '本編の今のエビの動きを渡すだけ', kind: 'shrimpFix', make: () => lifePanel('prev') },
-      { label: '改善', note: '習性＋体の上乗せ＋間引き', kind: 'shrimpFix', make: () => lifePanel('new') },
+      { label: '改善', note: '本編の標準：習性＋体の上乗せ＋間引き', kind: 'shrimpFix', make: () => lifePanel('new') },
     ],
   },
   {
@@ -282,7 +282,7 @@ const SUBJECTS: Subject[] = [
     ],
   },
   {
-    id: 'redbee', name: 'レッドビーシュリンプ（配布モデル）', game: 'aquarium.html?nosave&redbee',
+    id: 'redbee', name: 'レッドビーシュリンプ（配布モデル）', game: 'aquarium.html?nosave',
     real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。殻の色はこの写真と上からの写真の投影', link: ['配布キットのギャラリー', `${KIT_SITE}models-gallery.html#other`] },
     panels: [
       { label: '旧', note: '本編のエビ（SDF・頂点色）', kind: 'oldShrimp', make: oldShrimp },
