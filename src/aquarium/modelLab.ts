@@ -468,11 +468,14 @@ async function oldStatic(which: 'newt' | 'crayfish', len: number): Promise<Built
 const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return { geo: triGeometry(m), length: FISH_LEN, stats: triStats(m) }; };
 const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: SHRIMP_LEN, stats: triStats(m) }; };
 
-const STATUS_JA = { trial: '試作', specimen: '標本', reuse: '既存を再利用', approved: '造形承認', adopted: '正式採用' } as const;
+const STATUS_JA = { trial: '試作', specimen: '標本', reuse: '既存を再利用', approved: '造形承認', introduced: '本編へ導入', adopted: '正式採用' } as const;
+const statusJa = (r: RosterEntry): string => STATUS_JA[r.status] + (r.provisional ? '（暫定）' : '');
 /** まとめて比較の枠：種ごとに、いちばん品質の高い形（キットは本編の描画へつないだ修正、標本、既存） */
 function rosterPanel(r: RosterEntry): Panel {
-  const note = `${r.mm} mm（${r.measure.replace(/（.*$/, '')}）・${STATUS_JA[r.status]}`;
-  const L = (k: Built) => ({ ...k, realMm: r.mm });
+  // 標本で比べる種は標本の実測（specimenMm）、それ以外は本編の基準個体の大きさ
+  const mm = r.source.kind === 'specimen' ? r.specimenMm ?? r.mm : r.mm;
+  const note = `${mm} mm（${r.measure.replace(/（.*$/, '')}）・${statusJa(r)}`;
+  const L = (k: Built) => ({ ...k, realMm: mm });
   const fish = (id: string): Panel => ({ label: r.ja, note, kind: 'kitFix', make: async () => L(await kitFix(id, `${BASE}fish/`)) });
   switch (r.id) {
     // 長い第2胸脚と触角が体長の倍ほど張り出すので、画角は体長の 1.7 倍で
@@ -490,7 +493,7 @@ const credits = (ids: string[]) => ids.map((id) => rosterById(id)?.source.credit
 function kitFishSubject(id: string, kitName: string): Subject {
   const r = rosterById(id)!;
   return {
-    id, name: `${r.ja}（なちゃっと Fish Kit「${kitName}」・${STATUS_JA[r.status]}）`, game: r.game,
+    id, name: `${r.ja}（なちゃっと Fish Kit「${kitName}」・${statusJa(r)}）`, game: r.game,
     real: { src: `${BASE}fish/${kitName}_head.webp`, caption: `配布キットの頭の写真（目・口・えらぶた）。基準個体 ${r.mm} mm（${r.measure}）。生態：${r.body}`, link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html`] },
     panels: [
       { label: '旧', note: '従来の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
@@ -522,7 +525,7 @@ const SUBJECTS: Subject[] = [
     ],
   },
   {
-    id: 'crayfish', name: 'アメリカザリガニ（本編の外敵と ffish 標本）',
+    id: 'crayfish', name: 'アメリカザリガニ（本編の外敵と ffish 標本・造形承認（暫定））',
     real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}。体色は赤〜茶の画素だけ色相を赤（0°）の側へ 0.4 倍に縮め、彩度 1.35 倍・明るさ 1.15 倍（掛け算なので模様と濃淡は残る。docs/aquarium/creature-batch/recolor.py）。3 枠とも鋏の先〜尾扇の長さをそろえ、斜め上から寄って自動で回す（鋏・歩脚・腹節を見る）` },
     // 2026-12-13 の再評価用：以前は斜め 0.25 rad の低い角度で画面の 3 分の 1 ほど、暗い茶色が暗い背景に沈んで形が読めなかった
     view: { yaw: 0.9, pitch: 0.62, zoom: 1.35, turn: true },
@@ -548,7 +551,7 @@ const SUBJECTS: Subject[] = [
     panels: [{ label: '配布', note: 'squid-kit.js の createSquid そのまま', kind: 'squidOrig', make: squid }],
   },
   {
-    id: 'newt', name: 'アカハライモリ（本編の形と ffish の可動版・試作）',
+    id: 'newt', name: 'アカハライモリ（本編の形と ffish の可動版・造形承認（暫定））',
     real: { src: '', caption: `可動版：${rosterById('newt')!.source.credit}。glb の骨・動き・材質・テクスチャはそのまま（動きはメダカと組になった 12.5 秒の 1 本）。3 枠とも吻端〜尾端の長さをそろえる。動き「止まる」で動きを止めて形を見る`, link: ['配布元（Sketchfab・CC0）', 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab'] },
     view: { yaw: 0.9, pitch: 0.45, zoom: 1.2 },
     panels: [

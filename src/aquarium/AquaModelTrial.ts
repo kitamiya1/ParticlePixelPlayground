@@ -9,7 +9,8 @@
  *   ?redbee=off               … 旧模型（キット以前のエビの形と動き）。比べるとき・負荷を測るとき用
  *   （?redbee だけは標準と同じ）
  *   ?kittex=256|512|1024      … キットの魚のテクスチャの長辺（既定 512）
- * 体の長さは今の小魚・エビの模型と同じ（CREATURE_SCALE）。食べる・当たる大きさを変えないため。
+ * 模型の長さはどの魚も小魚の模型（CREATURE_SCALE.fish.model）にそろえ、本編の全長は種の倍率（AquaCreatureSize.fishScale × 個体差）で決める。
+ * 同じ水槽に別種の群れ（AquaPopulation.FishGroup。主水槽のタカハヤ）があれば、その種の模型も読む（2026-12-14 共通基盤）。
  * 2026-12-13：短い式で書き直した移植と、ベジェ曲線の管の脚のレッドビー（RedBeeModel.ts）は不採用。
  * docs/aquarium/creature-model-method/report.md
  */
@@ -22,6 +23,10 @@ export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal',
 
 export interface CreatureModels {
   fishModel?: CreatureModel;
+  /** 同じ水槽に同居する別種の群れの模型（種ごと。読めなかった種は旧の小魚の形） */
+  fishModels: Partial<Record<SwimSpecies, CreatureModel>>;
+  /** 底魚の枠のドジョウ（loach）の模型：配布キットの dojou（造形承認 12-13、2026-12-14 本編へ）。?loach=old で従来の形 */
+  loachModel?: CreatureModel;
   shrimpModel?: CreatureModel;
   /** エビをレッドビーの習性で動かす（標準。AquaLife.redBee） */
   redBee?: boolean;
@@ -39,19 +44,34 @@ export function redBeeMode(params: URLSearchParams): RedBeeMode {
 /** 本編で描く小魚の上限（群れ + 開発用に足せる数より多め。1 匹ごとの値のテクスチャの行数） */
 const FISH_CAP = 512;
 
-export async function loadCreatureModels(params: URLSearchParams, diag: (message: string) => void): Promise<CreatureModels> {
+/** 同居する別種の群れの模型の上限（群れの数 + 開発用に足せる分） */
+const GROUP_CAP = 64;
+
+/** groups：同じ水槽に同居する別種の群れの種（AquaPopulation の fishGroups） */
+/** loach：水槽に底魚の枠のドジョウがいる（配布の dojou の模型を読む） */
+export async function loadCreatureModels(params: URLSearchParams, diag: (message: string) => void, groups: readonly SwimSpecies[] = [], loach = false): Promise<CreatureModels> {
   const base = `${import.meta.env.BASE_URL}creature-kit/`;
   const id = KIT_FISH_IDS.find(key => key === params.get('kitfish')) ?? 'medaka';
+  const maxTex = Number(params.get('kittex')) || 512;
   // 読み込み失敗は種ごとに旧模型へ戻す。エビが失敗してもメダカを維持する。
-  const fish = loadKitFishKit(id, `${base}fish/`).then((f): CreatureModel => {
-    const m = kitFishModel(f, { length: CREATURE_SCALE.fish.model, capacity: FISH_CAP, maxTex: Number(params.get('kittex')) || 512 });
+  const kit = (sp: SwimSpecies, capacity: number, length: number = CREATURE_SCALE.fish.model) => loadKitFishKit(sp, `${base}fish/`).then((f): CreatureModel => {
+    const m = kitFishModel(f, { length, capacity, maxTex });
     return { define: 'KIT_FISH', glsl: m.glsl, geo: m.geo, lo: m.lo, uniforms: m.uniforms, doubleSide: true, geoScale: m.uniforms.kuXf.value.x, school: m.school, length: m.length };
-  }).catch(e => { diag(`fish model ${id} failed, using legacy mesh: ${e}`); return undefined; });
+  }).catch(e => { diag(`fish model ${sp} failed, using legacy mesh: ${e}`); return undefined; });
+  const fish = kit(id, FISH_CAP);
+  const extra = [...new Set(groups)].filter(sp => sp !== id);
+  const extraModels = Promise.all(extra.map(sp => kit(sp, GROUP_CAP)));
+  // ドジョウは底魚の枠（AquaBottomFish：潜砂・底を這う・ひげで探る）の体の長さ 0.60 にそろえる（大きさは種の倍率 × 個体差のまま）
+  const loachModel = loach && params.get('loach') !== 'old' ? kit('dojou', GROUP_CAP, CREATURE_SCALE.loach.model) : undefined;
   const mode = redBeeMode(params);
   const shrimp = mode !== 'off' ? import('./KitShrimp').then(async ({ loadKitShrimpHerd }) => {
     const herd = await loadKitShrimpHerd(base, CREATURE_SCALE.shrimp.model * CREATURE_SIZE.shrimp, 4, mode === 'adopted');
     return { define: 'KIT_SHRIMP', glsl: '', herd };
   }).catch(e => { diag(`redbee model failed, using legacy mesh: ${e}`); return undefined; }) : undefined;
-  const [fishModel, shrimpModel] = await Promise.all([fish, shrimp]);
-  return { fishModel, shrimpModel, redBee: mode === 'adopted' && !!shrimpModel, fishSpecies: fishModel ? id : 'medaka' };
+  const [fishModel, shrimpModel, more, loachKit] = await Promise.all([fish, shrimp, extraModels, loachModel]);
+  const fishSpecies: SwimSpecies = fishModel ? id : 'medaka';
+  const fishModels: Partial<Record<SwimSpecies, CreatureModel>> = {};
+  if (fishModel) fishModels[fishSpecies] = fishModel;
+  extra.forEach((sp, i) => { if (more[i]) fishModels[sp] = more[i]; });
+  return { fishModel, fishModels, loachModel: loachKit, shrimpModel, redBee: mode === 'adopted' && !!shrimpModel, fishSpecies };
 }

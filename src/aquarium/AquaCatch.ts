@@ -18,7 +18,8 @@ import { GRIP_FORCE, Prop, stepPreySpring, type GrabCreature, type GrabSystem, t
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
 import { newSwimBody } from './AquaSwim';
 import { redBeeStartle } from './AquaRedBee';
-import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
+import { FISH_KINDS } from './AquaPopulation';
+import { CREATURE_SCALE, CREATURE_SIZE, preyPhysicsSize, WORLD_PER_MM } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
@@ -672,11 +673,16 @@ const CRITTER = {
   shrimp: { name: 'エビ', r: 0.07, mass: 0.06, grip: GRIP_FORCE * 0.52, kick: 8.5, kickT: 0.07, every: [0.45, 1.0] as const },
   fish: { name: '小魚', r: 0.08, mass: 0.08, grip: GRIP_FORCE * 0.5, kick: 4.2, kickT: 0.28, every: [0.25, 0.6] as const },
 };
+/**
+ * 挟める獲物の大きさの上限：獲物の全長がカニの甲幅の何倍までか（2026-12-14）。メダカ 40 mm／甲幅 25 mm＝1.6 は挟め、
+ * タカハヤ 90 mm（3.6 倍）は初期のカニでは挟めない。カニが育つ（脱皮で甲幅が増える）と届くようになる。作画・遊びの値（実測ではない）
+ */
+export const PREY_MAX_RATIO = 2.5;
 
 export class LifeGrab implements GrabCreature {
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
-  get rb(): number { return 0.07 * CREATURE_SIZE[(this.held ?? this.cand)?.kind ?? 'shrimp']; }
+  get rb(): number { const c = this.held ?? this.cand; return 0.07 * (c ? this.sizeOf(c) : CREATURE_SIZE.shrimp); }
   grip = CRITTER.shrimp.grip;
   readonly bonus = 0;
   /** 獲物（狙いで優先・少し遠くから挟める）・柔らかさ・接触の音（柔らかく湿った音） */
@@ -697,7 +703,17 @@ export class LifeGrab implements GrabCreature {
    */
   subdued = false;
 
-  constructor(private readonly life: AquaLife, private readonly world: AquariumWorld) {}
+  /** crabMm：カニの今の甲幅（mm。成長・脱皮で変わる）。挟める獲物の大きさの上限 PREY_MAX_RATIO に使う */
+  constructor(private readonly life: AquaLife, private readonly world: AquariumWorld, private readonly crabMm: () => number = () => CREATURE_SCALE.sawagani.mm) {}
+
+  /** 獲物の大きさ（倍率）：小魚は種と個体差（AquaLife.fishSize）、エビは種の倍率 */
+  private sizeOf(c: Critter): number { return c.kind === 'fish' ? this.life.fishSize(c.c) : CREATURE_SIZE.shrimp; }
+  /** 表示の名前：小魚は種の名前（メダカ・タカハヤ） */
+  private nameOf(c: Critter): string { return c.kind === 'fish' ? FISH_KINDS[this.life.fishKind(c.c)].name : CRITTER[c.kind].name; }
+  /** 獲物の全長（mm） */
+  private lengthMm(c: Critter): number {
+    return (c.kind === 'fish' ? this.life.fishLength(c.c) : CREATURE_SCALE.shrimp.model * CREATURE_SIZE.shrimp) / WORLD_PER_MM;
+  }
 
   grabbable(): boolean {
     return true;
@@ -707,19 +723,21 @@ export class LifeGrab implements GrabCreature {
     let best: { p: V3; d: number; c: Critter } | null = null;
     const L = this.life;
     const test = (c: Critter) => {
-      const b = c.c, r = CRITTER[c.kind].r * CREATURE_SIZE[c.kind] * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1);
+      const b = c.c, r = CRITTER[c.kind].r * this.sizeOf(c) * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1);
       if (L.caught.has(b) || b.eat?.gone) return;
+      // 体より大きすぎる獲物は挟まない（食べかけ・動かない物は小さくなっているので、残りの大きさで見る）
+      if (this.lengthMm(c) * (b.eat ? Math.cbrt(Math.max(0.05, b.eat.left)) : 1) > PREY_MAX_RATIO * this.crabMm()) return;
       const y = c.kind === 'shrimp' ? b.y + 0.04 * CREATURE_SIZE.shrimp : b.y;
       const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
       if (d > 0.35 || (best && d >= best.d)) return;
       best = { p: [b.x, y, b.z], d: Math.max(0, d), c };
     };
-    for (const f of L.fish) if (L.fishOn || f.debug) test({ kind: 'fish', c: f });
+    for (const f of L.fish) if (L.fishActive(f)) test({ kind: 'fish', c: f });
     for (const s of L.shrimp) if (L.shrimpOn || s.debug) test({ kind: 'shrimp', c: s });
     if (!best) return null;
     const B = best as { p: V3; d: number; c: Critter };
     this.cand = B.c;
-    if (!this.held) this.name = CRITTER[B.c.kind].name;
+    if (!this.held) this.name = this.nameOf(B.c);
     return { p: B.p, d: B.d };
   }
 
@@ -745,7 +763,7 @@ export class LifeGrab implements GrabCreature {
     const C = CRITTER[c.kind];
     // 食べかけ（動かない）はしっかり持てる
     this.grip = c.c.eat ? GRIP_FORCE * 1.5 : C.grip;
-    this.name = C.name;
+    this.name = this.nameOf(c);
     this.v[0] = this.v[1] = this.v[2] = 0;
     this.kickT = 0;
     this.nextT = 0.15;
@@ -794,7 +812,8 @@ export class LifeGrab implements GrabCreature {
 
   stepHeld(dt: number, a0: readonly number[], a1: readonly number[]) {
     const c = this.held!, C = CRITTER[c.kind], b = c.c;
-    const size = CREATURE_SIZE[c.kind], physicsSize = preyPhysicsSize(c.kind);
+    // 小魚は種と個体差の大きさ（重さ・暴れる強さ・半径が大きさに合う。基準はメダカの調整値）
+    const size = this.sizeOf(c), physicsSize = preyPhysicsSize(c.kind) * size / CREATURE_SIZE[c.kind];
     this.t += dt;
     // 暴れる：エビは間をおいて尾で強く跳ね（後ろ・上へ）、小魚は尾を左右に振り続けて、ときどき強く身をよじる
     // （食べられ始めた個体・口元へ運ばれている間は動かない）

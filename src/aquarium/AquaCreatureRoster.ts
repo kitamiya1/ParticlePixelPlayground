@@ -1,12 +1,17 @@
 // カニ以外の生き物の制作（2026-12-13）の登録表。種ごとの素材・実寸・品質の状態・承認後に置く生息環境を 1 か所にまとめる。
 // 比較ページ（model-lab.html?id=batch）はこの表から「まとめて比較」を作り、本編の試し（?kitfish=）の対象もここで分かる。
 // 品質承認（status: 'adopted'）までは本編の標準の出現・保存・個体数を変えない。承認後は habitat.slot の枠へ入れる。
-// 2026-12-13 の造形レビューで 9 種、同日の実機レビューでテナガエビの形を承認（status: 'approved'）。本編へ置く前に揃えることを place に書く（実寸・水槽・つなぐ仕組み・残り）。
+// 2026-12-13 の造形レビューで 9 種、同日の実機レビューでテナガエビの形を承認（status: 'approved'）。2026-12-14 にザリガニ・イモリを暫定承認（provisional）し、
+// 主水槽に合うタカハヤ・ドジョウを本編へ導入（status: 'introduced'。小魚の枠の別種の群れ・底魚の枠の模型）。本編へ置く前に揃えることを place に書く（実寸・水槽・つなぐ仕組み・残り）。
 // 資料・数値の理由・未確認点は docs/aquarium/creature-batch/report.md、素材の条件は docs/aquarium/model-ledger.md。
 import type { Habitat, SpeciesId } from './AquaPopulation';
+import { CREATURE_SCALE } from './AquaCreatureSize';
 
-/** 品質の状態：試作（比較ページと URL 指定の本編）・標本（図鑑・比較用。動きなし）・既存を再利用・造形承認（形は確定、本編への配置は準備中）・正式採用 */
-export type RosterStatus = 'trial' | 'specimen' | 'reuse' | 'approved' | 'adopted';
+/**
+ * 品質の状態：試作（比較ページと URL 指定の本編）・標本（図鑑・比較用。動きなし）・既存を再利用・造形承認（形は確定、本編への配置は準備中）・
+ * 本編へ導入（標準の出現に入れた。実機評価待ち）・正式採用（実機評価も済み）
+ */
+export type RosterStatus = 'trial' | 'specimen' | 'reuse' | 'approved' | 'introduced' | 'adopted';
 
 /** 本編へ置く準備（造形承認後）：置く水槽・本編での大きさ・つなぐ既存の仕組み・置く前に要ること */
 export interface RosterPlace {
@@ -35,15 +40,19 @@ export interface RosterEntry {
   id: string;
   ja: string;
   sci: string;
-  /** 基準個体の実寸（mm）と測定部位 */
+  /** 基準個体の実寸（mm）と測定部位。本編に枠がある種は CREATURE_SCALE（描画・当たり判定と同じ値）を参照する */
   mm: number;
   measure: string;
+  /** 標本の実測（mm。本編の基準個体と違うとき。比較ページの標本はこの大きさ） */
+  specimenMm?: number;
   source: RosterSource;
   /** 本編の既存の形（再利用・比較の相手） */
   existing?: string;
   /** 承認後に置く所：水質・本編の枠（既存の種の枠。new = 新しい枠が要る）・場所の説明 */
   habitat: { water: Habitat; slot: SpeciesId | 'new'; zone: string };
   status: RosterStatus;
+  /** 実機レビューが暫定の承認（2026-12-14：ザリガニ・イモリ） */
+  provisional?: boolean;
   /** 比較ページの id（model-lab.html?id=） */
   lab: string;
   /** 本編で試す URL（保存なし） */
@@ -62,20 +71,20 @@ const FFISH = (title: string, uid: string) => `ffish.asia / floraZia.com「${tit
 export const CREATURE_ROSTER: RosterEntry[] = [
   // ---- 魚類（配布の Fish Kit：形の準備・頂点シェーダー・FishActor をそのまま。泳ぎ方は AquaSwim の SWIM_STYLE）
   {
-    id: 'takahaya', ja: 'タカハヤ', sci: 'Rhynchocypris oxycephalus jouyi', mm: 90, measure: '全長（成魚）',
+    id: 'takahaya', ja: 'タカハヤ', sci: 'Rhynchocypris oxycephalus jouyi', mm: CREATURE_SCALE.takahaya.mm, measure: '全長（成魚）',
     source: { kind: 'existing', label: '制作キットの手順で作った試作（PR #105・#106）', url: 'docs/aquarium/creature-model-method/report.md', license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'fish', zone: '渓流の淵・岩陰の底層' }, status: 'approved', lab: 'takahaya', game: 'aquarium.html?nosave&kitfish=takahaya',
+    habitat: { water: 'fresh', slot: 'fish', zone: '渓流の淵・岩陰の底層' }, status: 'introduced', lab: 'takahaya', game: 'aquarium.html?nosave',
     body: '底層を緩い群れで泳ぎ、強い流れにも頭を向けて留まる（走流性 1・逆らえる流れ 8 体長/秒）',
-    todo: 'ffish の可動版（動き 1）は取得できず（Objaverse に無い）。実機で泳ぎと渓流の流れへの反応を評価',
-    place: { tank: '主水槽（淡水・渓流。今ある）', size: '全長 90 mm。今の試しは小魚の枠 40 mm で描くので 2.25 倍が要る', system: 'AquaLife の小魚＋AquaSwim の SWIM_STYLE.takahaya（底層・緩い群れ・走流性 1）', need: '種ごとの体長（描画・当たり判定・食べる大きさを同じ倍率で）。90 mm はサワガニ甲幅の 3.6 倍で、カニを食べる側になるか（捕食・被食）を決める' },
+    todo: '実機で泳ぎと渓流の流れへの反応・大きさを評価。カニの幼体や小さな生き物を食べる側の行動は未（今は食べられる側だけ）',
+    place: { tank: '主水槽（淡水・渓流）。2026-12-14 導入：滝壺の下流の深みに 3 匹（AquaPopulation の fishGroups・保存の番号 24〜26）', size: '全長 90 mm（CREATURE_SCALE.takahaya）× 個体差 0.88〜1.12。描画・当たり・泳ぐ速さ・把持・食べる大きさに同じ倍率', system: 'AquaLife の小魚の枠に同居する別種の群れ＋SWIM_STYLE.takahaya（底層・緩い群れ・走流性 1）。模型は配布キットの手順の takahaya', need: 'カニの甲幅の 2.5 倍を超える獲物は挟めない（AquaCatch.PREY_MAX_RATIO）ので、初期のカニには挟めない。育つと挟める' },
   },
   {
-    id: 'dojou', ja: 'ドジョウ', sci: 'Misgurnus anguillicaudatus', mm: 65, measure: '全長（本編の底魚 loach と同じ若魚。成魚は 10〜14 cm）',
+    id: 'dojou', ja: 'ドジョウ', sci: 'Misgurnus anguillicaudatus', mm: CREATURE_SCALE.loach.mm, measure: '全長（本編の底魚 loach と同じ若魚。成魚は 10〜14 cm）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「dojou」', url: KIT, license: 'CC0 1.0' }, existing: '本編の底魚（AquaBottomFish の loach。潜砂つき）',
-    habitat: { water: 'fresh', slot: 'loach', zone: '砂泥の底' }, status: 'approved', lab: 'dojou', game: 'aquarium.html?nosave&kitfish=dojou',
+    habitat: { water: 'fresh', slot: 'loach', zone: '砂泥の底' }, status: 'introduced', lab: 'dojou', game: 'aquarium.html?nosave',
     body: '底に腹をつけて休み（浮き袋が小さく沈む）、夜に動く。うなぎ型の連続した波で泳ぎ、ときどき水面へ上がって空気を吸う',
-    todo: '本編の底魚（潜砂・ひげ）へ形をつなぐ。今の試しは小魚の枠で動かすので潜砂しない',
-    place: { tank: '主水槽（淡水。底魚の枠 loach が今ある）', size: '全長 65 mm＝本編の loach と同じ（倍率の変更なし）', system: 'AquaBottomFish の loach（潜砂・ひげ・底を這う）。泳ぎは SWIM_STYLE.dojou（底・夜行性・空気を吸う）', need: '配布の形を AquaBottomFish の描画へつなぐ（今の ?kitfish=dojou は小魚の枠で動かすので潜砂しない）' },
+    todo: '実機で底を這う・潜砂・逃げる時の体のくねりを評価（?loach=old で従来の形と比べる）。水面へ空気を吸いに上がる動きは底魚の行動に未',
+    place: { tank: '主水槽（淡水。底魚の枠 loach）。2026-12-14 導入：今の 2 匹の形を配布の dojou に替えた（出現地点・保存は同じ）', size: '全長 65 mm（CREATURE_SCALE.loach）× 出現地点の個体の大きさ。模型の長さを底魚の体 0.60 にそろえる', system: 'AquaBottomFish の loach（潜砂・底を這う・ひげで探る・逃げる）。体のくねりは配布の FishActor へ動いた速さと曲がる速さを渡す（AquariumRenderer.bottomKit）', need: '' },
   },
   {
     id: 'guppy', ja: 'グッピー', sci: 'Poecilia reticulata', mm: 35, measure: '全長（雄。標本室の guppy と同じ）',
@@ -119,21 +128,21 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     place: { tank: '別の淡水槽（湖沼・河川の下流の石や流木の陰。渓流の主水槽はサワガニの住処で、テナガエビの生息域と合わない）', size: '体長 70 mm（サワガニ甲幅の 2.8 倍）。長い第2胸脚はさらに体長ほど張り出す', system: 'KitShrimpHerd（種 tenaga・配布の骨と逆運動学）へ AquaLife のエビの位置・向き・状態を渡す（レッドビーと同じつなぎ方）', need: 'CREATURE_SCALE への種の登録（描画・当たり判定・把持を同じ倍率で）。夜行性・縄張り・長い腕での威嚇と捕食の習性。カニとの捕食・被食。本編の光での殻の色' },
   },
   {
-    id: 'crayfish', ja: 'アメリカザリガニ', sci: 'Procambarus clarkii', mm: 94, measure: '体長（額角〜尾節。標本の実測）',
+    id: 'crayfish', ja: 'アメリカザリガニ', sci: 'Procambarus clarkii', mm: CREATURE_SCALE.crayfish.mm, specimenMm: 94, measure: '体長（額角〜尾節。本編の外敵の基準個体。標本は 94 mm の雄）',
     source: { kind: 'specimen', label: 'ffish 標本（雄）', url: 'https://sketchfab.com/3d-models/2c8fd6e8f66742c48644fe725241c1a8', license: 'CC BY 4.0', credit: FFISH('アメリカザリガニ ♂ Swamp Crayfish, Procambarus clarkii', '2c8fd6e8f66742c48644fe725241c1a8') },
-    existing: '本編の外敵（AquaCrayfish・crayfishModel。把持・欠損・再生つき）', habitat: { water: 'fresh', slot: 'crayfish', zone: '水路・池（今の外敵の住処）' }, status: 'specimen', lab: 'crayfish',
+    existing: '本編の外敵（AquaCrayfish・crayfishModel。把持・欠損・再生つき）', habitat: { water: 'fresh', slot: 'crayfish', zone: '水路・池（今の外敵の住処）' }, status: 'approved', provisional: true, lab: 'crayfish',
     body: '本編は既存の関節つきの形と動き（鋏・歩脚・腹節・欠損と再生）を再利用。標本は図鑑と比較用。2026-12-13 の実機レビューで造形は承認、体色を赤へ寄せた（暖色の画素だけ色相を 0.4 倍へ・彩度 1.35 倍・明るさ 1.15 倍。模様と濃淡は保つ。docs/aquarium/creature-batch/recolor.py）',
-    todo: '本編の形を標本へ近づけるには、鋏・歩脚・腹節を部位ごとに再構成して既存の関節へ合わせる（次の段階）',
+    todo: '2026-12-14 実機レビューで暫定承認（造形・赤へ寄せた体色）。本編の形を標本へ近づけるには、鋏・歩脚・腹節を部位ごとに再構成して既存の関節へ合わせる（次の段階）',
   },
   {
-    id: 'newt', ja: 'アカハライモリ', sci: 'Cynops pyrrhogaster', mm: 75, measure: '全長',
+    id: 'newt', ja: 'アカハライモリ', sci: 'Cynops pyrrhogaster', mm: CREATURE_SCALE.newt.mm, measure: '全長',
     source: { kind: 'rigged', label: 'ffish 可動モデル（雌。骨 97・動き 1）', url: 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab', license: 'CC0 1.0', credit: 'ffish.asia / floraZia.com「CC0 Japanese Fire-bellied Newt」（https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab）。利用者が Sketchfab から取得した glb（23,030 面・テクスチャ 2048² × 2・メダカと組の動き）を変えずに同梱' },
-    existing: '本編のイモリ（AquaNewt・newtModel。泳ぎ・歩き・捕食つき）', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'trial', lab: 'newt',
+    existing: '本編のイモリ（AquaNewt・newtModel。泳ぎ・歩き・捕食つき）', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'approved', provisional: true, lab: 'newt',
     body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。本編は今の四肢と尾の動き・接地・捕食（PR #74）を続けて使う',
-    todo: '可動版の造形・質感を評価する。採用するなら、配布の骨（四肢の逆運動学の目標 4 つ・尾の骨の鎖）へ本編の歩く・泳ぐ・捕食を渡すつなぎ方を作る（配布の動きはメダカと組の 1 本だけ。歩く・泳ぐの動きは無い）',
+    todo: '2026-12-14 実機レビューで可動版の造形・質感を暫定承認。採用するなら、配布の骨（四肢の逆運動学の目標 4 つ・尾の骨の鎖）へ本編の歩く・泳ぐ・捕食を渡すつなぎ方を作る（配布の動きはメダカと組の 1 本だけ。歩く・泳ぐの動きは無い）',
   },
   {
-    id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: 36, measure: '殻高（標本の実測）',
+    id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: CREATURE_SCALE.snail.mm, specimenMm: 36, measure: '殻高（本編の枠 snail の基準個体。標本は 36 mm。どちらも資料の 20〜50 mm の範囲）',
     source: { kind: 'specimen', label: 'ffish 標本', url: 'https://sketchfab.com/3d-models/5255dea89c4a4c69bdea79aa9cbda09d', license: 'CC BY 4.0', credit: FFISH('カワニナ Freshwater Snail, Semisulcospira libertina', '5255dea89c4a4c69bdea79aa9cbda09d') },
     existing: '本編のカワニナ（AquaFresh の snail）', habitat: { water: 'fresh', slot: 'snail', zone: '淡水槽の石の上' }, status: 'approved', lab: 'kawanina',
     body: '本編では数画素の小さな生き物なので既存の形を維持。標本は 4,000 三角形・512² で図鑑・比較用',
@@ -154,7 +163,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     existing: '標本室の試作（star。回転体）', habitat: { water: 'marine', slot: 'new', zone: '海水槽の岩・砂の上' }, status: 'approved', lab: 'star',
     body: '背面の青と朱の斑、腹面の歩帯溝を標本から焼き付けた。管足でゆっくり這う動きは未',
     todo: '腕の緩い曲げ（底に沿う）と這う動き、海水槽',
-    place: { tank: '海水槽（海の生き物の枠が無い）', size: '腕の先から先 82 mm（標本の実測。STUDY_SCALE.star の旧値 60 mm は回転体の試作）', system: '無し（動かない標本）。這う動きは FreshLife の snail の面に沿う移動が近い', need: '海水の枠。腕の緩い曲げ（底に沿う）と管足で這う動き' },
+    place: { tank: '海水槽（海の生き物の枠が無い）', size: '腕の先から先 82 mm（標本の実測。STUDY_SCALE.starSpecimen）。標本室の回転体の試作 STUDY_SCALE.star は腕長 60 mm で、測る部位が違う', system: '無し（動かない標本）。這う動きは FreshLife の snail の面に沿う移動が近い', need: '海水の枠。腕の緩い曲げ（底に沿う）と管足で這う動き' },
   },
 ];
 

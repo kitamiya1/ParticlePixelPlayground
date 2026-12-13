@@ -39,7 +39,7 @@ import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
 import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMeshLod, buildBuddyMesh, buildBurrowMesh, buildCaddisCaseMesh, buildCaddisLarvaMesh, buildCrabMesh, buildFindsMesh, buildFishMesh, buildGlowMesh, buildMayflyMesh, buildPlanariaMesh, buildPropMeshes, buildShrimpMesh, buildSnailMesh } from './AquariumBuild';
 import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, registerFreshTunables, type Critter } from './AquaFresh';
-import { createTankPopulation, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
+import { createTankPopulation, FISH_KINDS, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
 import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type Food } from './AquaEat';
@@ -406,7 +406,8 @@ async function boot() {
   const bottomMeshes = { loach: buildBottomFish('loach'), catfish: buildBottomFish('catfish') };
   for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
-  const { fishModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag);
+  // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
+  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, population.fishGroups.map(g => g.species), population.count('loach') > 0);
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
   life.redBee = !!redBee;
   life.fishSpecies = fishSpecies;
@@ -419,7 +420,7 @@ async function boot() {
     glowMesh: buildGlowMesh(finds),
     fishMesh,
     shrimpMesh,
-    fishModel,
+    fishModel, fishModels, loachModel,
     shrimpModel,
     life, bottomLife, bottomMeshes, newts, newtMesh, frogs, frogMesh,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
@@ -566,7 +567,9 @@ async function boot() {
   // 両方のハサミで同じ株を挟む（引き裂く）：互いの窓口を組にする
   plantGrabR.partner = plantGrabL;
   plantGrabL.partner = plantGrabR;
-  const lifeGrabR = new LifeGrab(life, world), lifeGrabL = new LifeGrab(life, world);
+  // 挟める獲物の大きさはカニの今の甲幅で決まる（AquaCatch.PREY_MAX_RATIO。育つと大きい魚も挟める）
+  const crabMm = () => CREATURE_SCALE.sawagani.mm * growthScale;
+  const lifeGrabR = new LifeGrab(life, world, crabMm), lifeGrabL = new LifeGrab(life, world, crabMm);
   grab.creatures.push(lifeGrabR, plantGrabR);
   grabL.creatures.push(lifeGrabL, plantGrabL);
   // 淡水の小さな生き物：巣のトビケラは引き抜く・付いているカワニナは剥がす・ほかは捕まえる（左右の鋏とも）
@@ -790,8 +793,9 @@ async function boot() {
     cachedFood(b, () => ({
       id: b.slot === undefined ? `${kind}-test${(life[kind] as (Fish | Shrimp)[]).indexOf(b)}` : `${kind}${b.slot}`,
       kind,
-      name: FOOD_KIND[kind].name,
-      get size() { return CREATURE_SIZE[kind] ** 2; },
+      // 小魚は種の名前と、種の倍率 × 個体差の大きさ（大きい魚ほど口数が多い：AquaEat の size）
+      name: kind === 'fish' ? FISH_KINDS[life.fishKind(b as Fish)].name : FOOD_KIND[kind].name,
+      get size() { return (kind === 'fish' ? life.fishSize(b as Fish) : CREATURE_SIZE[kind]) ** 2; },
       get chewSize() { return this.size / baseCreatureSize(kind) ** 2; },
       get left() {
         return b.eat?.left ?? 1;
@@ -3019,7 +3023,7 @@ async function boot() {
       const prey = c === lifeGrabR ? lifeGrabR.held : c === lifeGrabL ? lifeGrabL.held : null;
       if (c instanceof FrogGrip && !frogs.active(c.animal)) G.release();
       if (c instanceof NewtGrip && !newts.active(c.animal)) G.release();
-      if (prey && !prey.c.debug && !(prey.kind === 'fish' ? life.fishOn : life.shrimpOn)) G.release();
+      if (prey && !prey.c.debug && !(prey.kind === 'fish' ? life.fishActive(prey.c) : life.shrimpOn)) G.release();
       if ((c === buddy.tug && buddy.absent) || worms.worms.some((w) => w === c && w.absent)) G.release();
     }
     showBuddyBtn();
@@ -3052,13 +3056,15 @@ async function boot() {
     airTime: { label: 'イモリ：呼吸の間隔', cat: '淡水の生き物', min: 5, max: 120, unit: '秒' },
     struggle: { label: 'イモリ：掴んだ時の抵抗', cat: '淡水の生き物', min: 0, max: 3, unit: '倍' },
   });
+  // 小魚の枠の別種（タカハヤなど）の大きさを変えたら、挟んでいるその種を離す
+  const heldFishKind = (g: LifeGrab) => (g.held?.kind === 'fish' ? life.fishKind(g.held.c) : undefined);
   registerCreatureSizes(dev, (species) => {
     for (const G of [grab, grabL]) {
       const c = G.creature;
       const freshHeld = c === freshGrabR ? freshGrabR.held : c === freshGrabL ? freshGrabL.held : null;
       if ((species === 'sunamogri' && c === buddy.tug) || (species === 'gokai' && worms.worms.some((w) => c === w || c === w.grip2)) ||
         freshHeld?.kind === species || (species === 'frog' && c instanceof FrogGrip) || (species === 'newt' && c instanceof NewtGrip) ||
-        (G === grab ? lifeGrabR.held?.kind : lifeGrabL.held?.kind) === species) G.release();
+        (G === grab ? lifeGrabR.held?.kind : lifeGrabL.held?.kind) === species || heldFishKind(G === grab ? lifeGrabR : lifeGrabL) === species) G.release();
     }
     if (species === 'sunamogri') buddy.resize();
     if (species === 'gokai') {

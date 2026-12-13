@@ -18,7 +18,7 @@ import { REDBEE_BL, REDBEE_TUNE, redBeeThink, type RedBeeFood, type RedBeeMind }
 import type { TankPopulation } from './AquaPopulation';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
-import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SCALE, CREATURE_SIZE, fishScale } from './AquaCreatureSize';
 import { newSwimBody, rheotaxis, startEscape, SWIM_STYLE, swimStep, tailHz, type SwimAct, type SwimBody, type SwimSpecies, type SwimStyle } from './AquaSwim';
 
 const DRIFT = { shrimp: 0.6 };
@@ -29,8 +29,10 @@ const ZERO3 = [0, 0, 0];
 
 export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading' | 'pitch'>> {
   recovery?: MovementRecovery;
-  /** 種（泳ぎ方 SWIM_STYLE）。無し = 水槽の小魚の種（AquaLife.fishSpecies。標準はメダカ） */
+  /** 種（泳ぎ方 SWIM_STYLE・実寸 fishScale・模型）。無し = 水槽の小魚の種（AquaLife.fishSpecies。標準はメダカ） */
   species?: SwimSpecies;
+  /** 個体差（種の倍率に掛ける。0.88〜1.12。保存の番号の乱数から決まるので、読み直しても同じ）。無し = 1 */
+  size?: number;
   /** 今の行動・その残り時間（秒） */
   act?: SwimAct;
   actT?: number;
@@ -77,6 +79,8 @@ export interface Eaten {
 }
 
 interface School {
+  /** 群れの種（無し = 水槽の小魚の種。同居する別種の群れ FishGroup は種を持つ） */
+  species?: SwimSpecies;
   /** 群れの住む範囲の中心と広がり（この中を行き先が動く） */
   c: [number, number, number];
   rx: number;
@@ -155,7 +159,25 @@ export class AquaLife {
   readonly caught = new Set<Fish | Shrimp>();
   private readonly schools: School[] = [];
   private readonly rng: Rng = mulberry32(77);
+  /** 水槽の小魚の種（従来の群れ）が今の水質で暮らせるか。同居する別種の群れは fishActive で種ごとに見る */
   get fishOn() { return this.population.allows('fish'); }
+  /** その個体を動かし・描き・捕まえられるか（種の水質が合う、または開発用に生成した個体） */
+  fishActive(f: Fish): boolean {
+    return !!f.debug || (f.species && this.population.fishGroups.length ? this.population.allowsFish(f.species) : this.fishOn);
+  }
+  /** 個体の種（無ければ水槽の小魚の種） */
+  fishKind(f: Fish): SwimSpecies { return f.species ?? this.fishSpecies; }
+  /** 個体の大きさ（倍率）：種の倍率 × 個体差。描画・当たり判定・泳ぐ速さ・把持・捕食に同じ値を使う */
+  fishSize(f: Fish): number { return fishScale(this.fishKind(f)) * (f.size ?? 1); }
+  /** 個体の全長（m）：模型の長さ（キットの魚はどの種も 0.38 にそろえる）× 大きさ */
+  fishLength(f: Fish): number { return CREATURE_SCALE.fish.model * this.fishSize(f); }
+  /**
+   * 上下の余白に使う大きさ：メダカの倍率を上限にする。主水槽の水深は約 2.6（112 mm）で、上下の余白を全長に比例させると
+   * タカハヤ（90 mm）が居られる高さが無くなる。魚の体高は全長の 2 割ほどなので、上下は体の高さ、前後左右の先読み・壁の余白は全長で見る
+   */
+  private fishHeightSize(f: Fish | undefined, s?: School): number {
+    return Math.min(f ? this.fishSize(f) : fishScale(s?.species ?? this.fishSpecies), CREATURE_SIZE.fish);
+  }
   get shrimpOn() { return this.population.allows('shrimp'); }
   /** エビをレッドビーの習性で動かす（AquaRedBee）。主水槽は標準で true（main.ts）。?redbee=prev・off と、ほかの水槽は前の動き */
   redBee = false;
@@ -204,6 +226,17 @@ export class AquaLife {
         }
       }
     });
+    // 小魚の枠に同居する別種の群れ（FishGroup）。乱数は種ごとに別にし、従来の群れの位置・個体を変えない。
+    // 個体差は保存の番号から決まる（読み直しても同じ大きさ）
+    if (!world.placement || wet) for (const g of population.fishGroups) {
+      const [cx, cy, cz, rx, rz, ry, speed] = g.school, gr = mulberry32(1009 + g.slots[0]);
+      const si = this.schools.push({ species: g.species, c: [cx, cy, cz], rx, rz, ry, speed, g: [cx, cy, cz], gT: 0 }) - 1;
+      for (const slot of g.slots) {
+        const off: [number, number, number] = [(gr() - 0.5) * 1.3 * rx / 2, (gr() - 0.5) * ry, (gr() - 0.5) * 1.3 * rz / 2];
+        this.fish.push({ species: g.species, size: 0.88 + 0.24 * gr(), x: cx + off[0], y: cy + off[1], z: cz + off[2], vx: 0, vy: 0, vz: 0,
+          heading: gr() * 6.28, pitch: 0, phase: gr() * 6.28, school: si, off, fear: 0, slot, seed: gr() * 100 });
+      }
+    }
     // エビの住みか（x, z, 歩き回る範囲）：広場・森・岩の柱の根元・浅瀬・流木の小屋の中・倒木の中・洞窟の中
     const L = world.landmarks;
     const homes: [number, number, number][] = [
@@ -280,9 +313,9 @@ export class AquaLife {
       return true;
     };
     const { preyRespawn } = this.population;
-    const fishOn = this.fishOn, shrimpOn = this.shrimpOn;
+    const shrimpOn = this.shrimpOn;
     for (const f of this.fish) {
-      if (!fishOn && !f.debug) continue;
+      if (!this.fishActive(f)) continue;
       const s = this.schools[f.school];
       if (s && back(f, preyRespawn.fish, s.c[0] + f.off[0], s.c[1] + f.off[1], s.c[2] + f.off[2])) {
         f.fear = f.alarm = 0;
@@ -394,29 +427,29 @@ export class AquaLife {
     return n;
   }
 
-  /** 小魚の体長（m）：模型の長さ × 種の大きさ（描画と同じ） */
-  private get fishLen() { return CREATURE_SCALE.fish.model * CREATURE_SIZE.fish; }
+  /** 群れの種の全長（m。個体差なし）：行き先の選び方に使う */
+  private schoolLen(s: School) { return CREATURE_SCALE.fish.model * fishScale(s.species ?? this.fishSpecies); }
 
   /** 群れの行き先を選ぶ：住む範囲の中の、好む深さの開けた水（岩・流木の中は避ける）。驚いた後・夜は低い所 */
   private pickGoal(s: School, night: boolean, alarm: number) {
-    const w = this.world, b = w.bounds, rng = this.rng, L = this.fishLen, st: SwimStyle = SWIM_STYLE[this.fishSpecies];
+    const w = this.world, b = w.bounds, rng = this.rng, L = this.schoolLen(s), H = CREATURE_SCALE.fish.model * this.fishHeightSize(undefined, s), st: SwimStyle = SWIM_STYLE[s.species ?? this.fishSpecies];
     const band = (st.nocturnal ? !night : night) ? st.nightDepth : st.depth;
     for (let k = 0; k < 10; k++) {
       const x = clamp(s.c[0] + (rng() * 2 - 1) * s.rx, b.minX + 2.5 * L, b.maxX - 2.5 * L);
       const z = clamp(s.c[2] + (rng() * 2 - 1) * s.rz, b.minZ + 2.5 * L, b.maxZ - 2.5 * L);
-      const g = w.groundAt(x, z), top = b.waterY - 1.2 * L;
-      if (top - g < 2.5 * L) continue;
+      const g = w.groundAt(x, z), top = b.waterY - 1.2 * H;
+      if (top - g < 2.5 * H) continue;
       const f = clamp(lerp(band[0], band[1], rng()) - 0.3 * alarm, 0, 1);
       // 底で暮らす魚：行き先は底（開けた所）
       if (st.bottom !== undefined) {
-        const y = g + st.bottom * L;
-        if (w.contactSolid(x, y + 0.5 * L, z) < 1.2 * L) continue;
+        const y = g + st.bottom * H;
+        if (w.contactSolid(x, y + 0.5 * H, z) < 1.2 * H) continue;
         s.g[0] = x; s.g[1] = y; s.g[2] = z;
         return;
       }
       // 本編の群れの高さ（設計した中心 c[1]）より大きく下へは行かない（昼）
-      const y = Math.max(lerp(g + 1.5 * L, top, f), night || alarm > 0.3 ? g + 1.5 * L : Math.min(top, s.c[1] - s.ry - 2 * L));
-      if (w.contactSolid(x, y, z) < 2.5 * L) continue;
+      const y = Math.max(lerp(g + 1.5 * H, top, f), night || alarm > 0.3 ? g + 1.5 * H : Math.min(top, s.c[1] - s.ry - 2 * H));
+      if (w.contactSolid(x, y, z) < 2.5 * H) continue;
       s.g[0] = x; s.g[1] = y; s.g[2] = z;
       return;
     }
@@ -446,8 +479,10 @@ export class AquaLife {
       const z = clamp(f.z + Math.cos(a) * r, b.minZ + 1.5 * L, b.maxZ - 1.5 * L);
       // 底の魚は底の表面のすぐ上（口が下向き）。底床との距離は体の上で測る
       const lie = st.bottom !== undefined ? st.bottom * 1.5 : 0;
-      const y = rng() < st.surfacePick ? b.waterY - 0.55 * L : w.surfaceBelow(x, f.y, z) + (lie || 0.5) * L;
-      if (y < w.groundAt(x, z) + Math.min(0.3, lie || 0.3) * L || w.contactSolid(x, y + (lie ? 0.5 * L : 0), z) < 0.35 * L) continue;
+      // 上下は体の高さで見る（大きい魚でも浅い水で口を寄せられる。メダカは H = L で従来と同じ）
+      const H = CREATURE_SCALE.fish.model * this.fishHeightSize(f);
+      const y = rng() < st.surfacePick ? b.waterY - 0.55 * H : w.surfaceBelow(x, f.y, z) + (lie || 0.5) * H;
+      if (y < w.groundAt(x, z) + Math.min(0.3, lie || 0.3) * H || w.contactSolid(x, y + (lie ? 0.5 * H : 0), z) < 0.35 * H) continue;
       return [x, y, z];
     }
     return undefined;
@@ -456,8 +491,6 @@ export class AquaLife {
   private updateFish(dt: number, t: Threat, night: boolean) {
     const w = this.world, B = w.bounds, rng = this.rng;
     const radius = this.population.schoolRadius;
-    const size = CREATURE_SIZE.fish, clearance = radius ?? 0.22 * size, margin = radius ?? 0.3 * size;
-    const L = this.fishLen;
     const flowing = w.currents.anyFlow();
     this.frameNo++;
     // 群れの行き先：群れの中心が着いた・時間が来たら選び直す（決まった輪は回らない）
@@ -468,7 +501,7 @@ export class AquaLife {
         if (f.school !== si || f.eat || this.caught.has(f)) continue;
         cx += f.x; cy += f.y; cz += f.z; al = Math.max(al, f.alarm ?? 0); n++;
       }
-      if (s.gT <= 0 || (n && Math.hypot(cx / n - s.g[0], cy / n - s.g[1], cz / n - s.g[2]) < 2.5 * L)) {
+      if (s.gT <= 0 || (n && Math.hypot(cx / n - s.g[0], cy / n - s.g[1], cz / n - s.g[2]) < 2.5 * this.schoolLen(s))) {
         this.pickGoal(s, night, al);
         s.gT = (8 + rng() * 10) / Math.max(0.3, s.speed * LIFE_TUNE.fishSpeed);
       }
@@ -484,9 +517,12 @@ export class AquaLife {
         this.lodSkipped++;
         continue;
       }
-      if (this.caught.has(f) || (!this.fishOn && !f.debug)) continue;
+      if (this.caught.has(f) || !this.fishActive(f)) continue;
+      // 個体の大きさ（種の倍率 × 個体差）。全長 L・当たりの半径・壁からの余白はすべてこの大きさから
+      const size = this.fishSize(f), L = this.fishLength(f), vs = this.fishHeightSize(f), H = CREATURE_SCALE.fish.model * vs;
+      const clearance = radius ?? 0.22 * vs, margin = radius ?? 0.3 * size, vmargin = radius ?? 0.3 * vs;
       if (f.eat) {
-        this.sinkEaten(dtF, f, 0.03 * size);
+        this.sinkEaten(dtF, f, 0.03 * vs);
         continue;
       }
       if (f.speed === undefined) Object.assign(f, newSwimBody());
@@ -519,7 +555,7 @@ export class AquaLife {
       // ---- 群れ：近すぎる仲間から離れ、まわりと向きを揃え、離れたら寄る。仲間の跳び出しは伝わる（群れが一斉に散る）
       let sepX = 0, sepY = 0, sepZ = 0, alX = 0, alZ = 0, alN = 0, coX = 0, coY = 0, coZ = 0, coN = 0;
       for (const o of this.fish) {
-        if (o === f || o.school !== f.school || o.eat || this.caught.has(o) || (!this.fishOn && !o.debug)) continue;
+        if (o === f || o.school !== f.school || o.eat || this.caught.has(o) || !this.fishActive(o)) continue;
         const ox = o.x - f.x, oy = o.y - f.y, oz = o.z - f.z;
         const d = Math.hypot(ox, oy, oz) / L;
         if (d > st.coh) continue;
@@ -612,7 +648,7 @@ export class AquaLife {
       const px = f.x + hx * cp * look, py = f.y + Math.sin(f.pitch) * look, pz = f.z + hz * cp * look;
       // 底の魚は底床そのものを障害物として見ない（体の少し上で岩・流木を見る）
       const clr = bottom ? st.bottom! * L * 0.8 : clearance;
-      const near = clr + 1.2 * L, dS = w.contactSolid(px, bottom ? Math.max(py, w.groundAt(px, pz) + 0.6 * L) : py, pz);
+      const near = clr + 1.2 * H, dS = w.contactSolid(px, bottom ? Math.max(py, w.groundAt(px, pz) + 0.6 * L) : py, pz);
       if (dS < near) {
         const n = w.contactNormal(px, py, pz), k = (1 - Math.max(0, dS - clr) / (near - clr)) * 3;
         dx += n[0] * k; dy += n[1] * k; dz += n[2] * k;
@@ -622,7 +658,7 @@ export class AquaLife {
       if (px < B.minX + m2) dx += ((B.minX + m2 - px) / L) * 1.5;
       if (pz > B.maxZ - m2) dz -= ((pz - B.maxZ + m2) / L) * 1.5;
       if (pz < B.minZ + m2) dz += ((B.minZ + m2 - pz) / L) * 1.5;
-      const gnd = w.groundAt(px, pz) + (bottom ? clr : clearance + L), top = B.waterY - margin - 0.5 * L;
+      const gnd = w.groundAt(px, pz) + (bottom ? clr : clearance + H), top = B.waterY - vmargin - 0.5 * H;
       if (py < gnd) dy += ((gnd - py) / L) * 2;
       if (py > top && act !== 'forage') dy -= ((py - top) / L) * 2;
       // ---- 動けなくなったら脇へ回る（MovementRecovery）
@@ -680,7 +716,7 @@ export class AquaLife {
       }
       f.x = clamp(f.x, B.minX + margin, B.maxX - margin);
       f.z = clamp(f.z, B.minZ + margin, B.maxZ - margin);
-      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (bottom ? clr : radius ?? 0.2 * size), B.waterY - (radius ?? 0.25 * size));
+      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (bottom ? clr : radius ?? 0.2 * vs), B.waterY - (radius ?? 0.25 * vs));
       if (recovery.watch(f, dtF, want > 0.3 * L, .06 * size, true) && recovery.detourFor === 0) {
         recovery.detour(f, cmdYaw, .8);
       }
