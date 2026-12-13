@@ -10,6 +10,11 @@ const initial=catalog.find(r=>r.id===intro.get('id'))??catalog.find(r=>r.id==='h
 const tabOf=(row:Study)=>row.world==='pc'?'PC内':row.group;
 const groups=Array.from(new Set(catalog.map(tabOf)));
 const rowFor=(id:string)=>catalog.find(row=>row.id===id);
+const maintenance=['serviceTank','siphon','drawers','serviceBox','landingNet','spareRing','food','bucket',
+  'canister','filter','bioRings','hose','net','rack','fishRack','dining','diningChair','wardrobe']
+  .map(id=>rowFor('home:'+id)!);
+const collection='水換えと家具';
+const rowsOf=(group:string)=>group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
 const tabs=el('tabs');
 const toggle=(id:string,on:boolean)=>el(id).setAttribute('aria-pressed',String(on));
 const error=el('error');
@@ -30,7 +35,7 @@ function start() {
     view.opening=slider.valueAsNumber/100;
     view.showGrip=grip.checked;
     el('stroke').textContent=parts.map(j=>j.label+' '+Math.round(Math.abs(j.amount)*view.opening)
-      +(j.axis==='slide'?' mm':'°')).join(' ／ ');
+      +(j.axis==='slide'||j.axis==='lift'?' mm':'°')).join(' ／ ');
     view.draw(0);
     if(!url)return;
     if(parts.length)url.searchParams.set('open',slider.value);else url.searchParams.delete('open');
@@ -70,6 +75,8 @@ function start() {
       span.textContent=r.label+' '+r.mm+' mm';return span;
     }));
     const url=new URL(location.href);
+    if(tabs.querySelector('[aria-pressed=true]')?.textContent===collection)url.searchParams.set('set','household');
+    else url.searchParams.delete('set');
     url.searchParams.set('id',row.id);
     if(pair) url.searchParams.set('pair',pair.id);else url.searchParams.delete('pair');
     if(view.same) url.searchParams.set('scale','1');else url.searchParams.delete('scale');
@@ -77,12 +84,12 @@ function start() {
   }
   function show(group:string,id?:string) {
     for(const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.textContent===group));
-    const rows=catalog.filter(r=>tabOf(r)===group);
+    const rows=rowsOf(group);
     model.replaceChildren(...rows.map(r=>new Option(r.label,r.id)));
     model.value=id??rows[0].id;
     load();
   }
-  for(const group of groups) {
+  for(const group of [collection,...groups]) {
     const button=document.createElement('button');
     button.textContent=group;button.onclick=()=>show(group);
     tabs.append(button);
@@ -95,7 +102,8 @@ function start() {
   }
   other.value=rowFor(intro.get('pair')??'')?.id??'';
   same.checked=intro.get('scale')==='1';
-  show(tabOf(initial),initial.id);
+  if(intro.get('set')==='household')show(collection,maintenance.includes(initial)?initial.id:undefined);
+  else show(tabOf(initial),initial.id);
   tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   model.onchange=other.onchange=same.onchange=coarse.onchange=load;
   function change(step:number) {

@@ -7,7 +7,9 @@
 // Three.js に依存しない（AquariumStand から呼ぶので AquariumStand を import しない：循環を避ける）。
 
 import type { Sdf } from '../visual/sdf/sdf';
-import { applyLayoutTo, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldAttr, type FieldAttrValue, type FieldOps, type V3 } from './AquaField';
+import type { MeshBuilder } from '../render/pixelmesh/MeshBuild';
+import type { FieldBodyPhysics } from './AquariumWorld';
+import { applyLayoutTo, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
 
 export interface FieldPropShape {
   /** 標準の外接箱 */
@@ -18,6 +20,9 @@ export interface FieldPropShape {
   color: number;
   /** 当たり判定を持つか（false = 見た目だけ） */
   solid?: boolean;
+  /** 部品ごとに色や解像度を持つ模型は、同じ形を個別に描く。 */
+  draw?: (mb: MeshBuilder, xf: FieldXf, pivot: V3) => void;
+  physics?: FieldBodyPhysics;
 }
 
 export interface FieldPropDef {
@@ -45,6 +50,8 @@ export interface FieldPropInst {
   sd: Sdf;
   color: number;
   solid: boolean;
+  draw?: (mb: MeshBuilder) => void;
+  physics?: FieldBodyPhysics;
 }
 
 export const FIELD_PROP_DEFS: FieldPropDef[] = [];
@@ -70,7 +77,10 @@ export function buildFieldProps(): FieldPropInst[] {
       }),
     (p, x, id) => {
       const pivot: V3 = [(p.s.box.min[0] + p.s.box.max[0]) / 2, (p.s.box.min[1] + p.s.box.max[1]) / 2, (p.s.box.min[2] + p.s.box.max[2]) / 2];
-      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color, solid: p.s.solid !== false });
+      const { draw, physics } = p.s;
+      if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
+      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color,
+        solid: p.s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
       return p;
     },
   );

@@ -47,7 +47,8 @@ export function surfaceSamples(sd: Sdf, box: BoxLike, center: V3, dense = true):
 }
 
 export function addFieldBodies(world: AquariumWorld, props: PropSystem) {
-  for (const shape of world.fieldShapes) {
+  const movable = world.stand.props.filter(p => p.physics).map(p => ({ ...p, sdf: p.sd, name: p.fid }));
+  for (const shape of [...world.fieldShapes, ...movable]) {
     if (!shape.physics || !shape.fid) continue;
     const center = boxCenter(shape.box);
     const semi: V3 = [shape.box.max[0] - center[0], shape.box.max[1] - center[1], shape.box.max[2] - center[2]];

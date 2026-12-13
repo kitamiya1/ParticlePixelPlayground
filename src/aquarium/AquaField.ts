@@ -62,7 +62,7 @@ export interface FieldLayout {
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const query = new URLSearchParams(globalThis.location?.search);
 const trial = query.get('trial');
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' ? trial : null;
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
@@ -79,11 +79,23 @@ export function emptyLayout(): FieldLayout {
  * （差分なし = コードに書いた現状の配置）
  */
 export const FIELD_STANDARD: FieldLayout = emptyLayout();
+export const SERVICE_TANK = { width:13.92, depth:8.12, height:7.2, water:4.25, substrate:1, glass:.15 };
 
 export function baseLayout(): FieldLayout {
   if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
+  if (FIELD_TRIAL === 'household') {
+    // LDK の左壁側。二つの架台の間に幅550 mmの道具収納を置く。
+    layout.objects['tank:comparison'] = { t: [-8, 4.8, 12.5], a: {
+      ...SERVICE_TANK, habitat: 0, circulation: .15,
+    } };
+    layout.objects['tilt:ramp'] = { deleted: true };
+    layout.objects['prop:trial-drawers'] = { a: { opening: 64, ceilingWalk: true } };
+    layout.objects['prop:trial-serviceBox'] = { a: { opening: 78, ceilingWalk: true } };
+    layout.objects['prop:trial-siphon'] = { a: { ceilingWalk: true } };
+    return layout;
+  }
   if (FIELD_TRIAL !== 'desk') {
     // 既存の比較用架台だけを使う。新しい生物の標準配置や同居条件は決めない。
     const tide = FIELD_TRIAL === 'tide', nursery = FIELD_TRIAL === 'nursery';

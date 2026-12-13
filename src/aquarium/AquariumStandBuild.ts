@@ -463,7 +463,13 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   recordRange(S.opaque.find((q) => q.name === 'powerStrip')?.fid, 'stand', ps0, mb.indexCount);
   // 自作の置き物（AquaFieldProps）：当たり判定と同じ距離関数から三角形を作る
   for (const p of S.props) {
+    if (p.physics) continue;
     const a0 = mb.indexCount, c = p.color, m = 0.08;
+    if (p.draw) {
+      p.draw(mb);
+      recordRange(p.fid, 'stand', a0, mb.indexCount);
+      continue;
+    }
     const rgb: RGB = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     const size = Math.max(p.box.max[0] - p.box.min[0], p.box.max[1] - p.box.min[1], p.box.max[2] - p.box.min[2]);
     surfaceNets(p.sd, { min: [p.box.min[0] - m, p.box.min[1] - m, p.box.min[2] - m], max: [p.box.max[0] + m, p.box.max[1] + m, p.box.max[2] + m] }, clamp(size / 40, 0.04, 0.2), mb, (x, y, z, nx, ny, nz) => {

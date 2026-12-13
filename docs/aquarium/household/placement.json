@@ -1,0 +1,18 @@
+{
+  "format": "aqua-field",
+  "version": 2,
+  "objects": {
+    "tank:comparison": {
+      "t": [-8, 4.8, 12.5],
+      "a": { "width": 13.92, "depth": 8.12, "height": 7.2, "water": 4.25, "substrate": 1, "glass": 0.15, "habitat": 0, "circulation": 0.15 }
+    },
+    "tilt:ramp": { "deleted": true },
+    "prop:trial-drawers": { "a": { "opening": 64, "ceilingWalk": true } },
+    "prop:trial-serviceBox": { "a": { "opening": 78, "ceilingWalk": true } },
+    "prop:trial-siphon": { "a": { "ceilingWalk": true } }
+  },
+  "clones": [],
+  "pipes": {},
+  "equip": {},
+  "note": "比較用・未確定 household"
+}
