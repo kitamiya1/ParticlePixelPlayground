@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // 画面の表示の設定（保存データとは別に localStorage `ppp-aquarium:ui` へ覚える）。
 // - ボタンの大きさ（btnScale：1 = 以前の大きさ。既定 0.75 = 25% 小さく）と背景の濃さ（btnAlpha：既定 0.25）
 // - 案内（guides：既定 false）：挟める物の輪・「挟める」「挟む：巻貝」「重い石」などの文字・引っこ抜きの手応えの輪と言葉・
@@ -131,7 +133,7 @@ function readPrefs(): UiPrefs {
 
 function writePrefs(p: UiPrefs) {
   try {
-    localStorage.setItem(UI_KEY, JSON.stringify({ ...p, gaitV: GAIT_PREF_V }));
+    savePreference(UI_KEY, JSON.stringify({ ...p, gaitV: GAIT_PREF_V }));
   } catch {
     /* 覚えられない環境では、このページの間だけ */
   }

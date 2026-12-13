@@ -212,13 +212,15 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
   const trial = FIELD_TRIAL && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
-  const noSave = meshUi || !!FIELD_TRIAL || params.has('nosave');
+  const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial')
+    ? await (await import('./crabLab/Trial')).prepareCrabTrial() : null;
+  const noSave = !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
   const settings = gameSettings();
 
-  const devOn = !meshUi && (!!trial || devModeFromUrl());
+  const devOn = !meshUi && !crabTrial && (!!trial || devModeFromUrl());
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
   let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : null;
   const dev = new DevParams(trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
@@ -243,7 +245,7 @@ async function boot() {
     return trial && model.kind !== 1 ? trial.dimensions(d) : d;
   };
   const lowPolyScale = () => dimensions().size ?? 1;
-  const readShape = () => bodyClawShape(
+  const readShape = () => crabTrial?.shape(effScale(), dimensions()) ?? bodyClawShape(
     model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
     dimensions(),
   );
@@ -270,6 +272,7 @@ async function boot() {
     return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
   };
   const meshForModel = () => {
+    if (crabTrial) return crabTrial.mesh(effScale(), dimensions());
     return model.kind === 1
       ? crabBodyMesh(readSawaganiMesh(), lowPolyScale(), dimensions())
       : crabBodyMesh(trial?.mesh ?? readLegacyMesh(), effScale(), dimensions());
@@ -1397,13 +1400,13 @@ async function boot() {
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
-  if (meshUi) {
+  if (meshUi || crabTrial) {
     saver.suspended = true;
     saveMenu.button.style.display = 'none';
   }
   // 右上の「？」（セーブの後ろ）と説明の欄
   help = new HelpPanel(menu, { touch, brief: helpBrief, full: helpFull });
-  const browserHome = !IS_APP && !meshUi && !devOn && !FIELD.test;
+  const browserHome = !IS_APP && !crabTrial && !meshUi && !devOn && !FIELD.test;
   const showHome = browserHome ? help.addHome(returnToStart) : null;
   let lastHomeMinute = -1;
   function updateHomeTime(before: number) {
@@ -1428,7 +1431,7 @@ async function boot() {
   }
   updateHomeTime(playTime);
   if (trial) help.show('closed');
-  if (meshUi) help.show('closed');
+  if (meshUi || crabTrial) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
     input,
@@ -3825,6 +3828,15 @@ async function boot() {
   }
   const compareBoard = devOn ? new AquaCompareBoard(view, dev, perf, () => ({ kind: 'test', x: crab.x, y: world.contactSurfaceBelow(crab.x, crab.y + 0.2, crab.z) + 0.03, z: crab.z, power: 1, radius: 0.5 }),
     { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
+  if (crabTrial) {
+    lighting.set('fish', true);
+    view.lowLightFloor = 1.06;
+    camera.adventure.yaw = crab.heading + .35;
+    camera.adventure.pitch = .58;
+    camera.adventure.zoom = window.innerWidth < window.innerHeight ? 2.55 : 1.85;
+    // 同じ実体・同じ時刻のまま、描画だけを差し替える。支持脚や把持の IK はリセットしない。
+    crabTrial.mount(() => view.setCrabMesh(meshForModel()));
+  }
   if (trial) {
     // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。
     camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);

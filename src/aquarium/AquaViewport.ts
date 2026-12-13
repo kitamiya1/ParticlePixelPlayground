@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // ページ自体の拡大（ブラウザのピンチ・ダブルタップによる拡大。visualViewport.scale）を、ゲーム内カメラのズーム
 // （2 本指のピンチ → Input.wheel → AquaCamera の zoom）と分けて扱う。
 //
@@ -882,7 +884,7 @@ function readLog(): VpLogEntry[] {
 
 function writeLog(v: VpLogEntry[]) {
   try {
-    localStorage.setItem(VPLOG_KEY, JSON.stringify(v));
+    savePreference(VPLOG_KEY, JSON.stringify(v));
   } catch {
     /* 残せない環境（プライベートブラウズ等）では、このページの間だけの記録 */
   }

@@ -1,0 +1,36 @@
+#crab-trial {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 24px;
+  background: #102824ed;
+  color: #f3f3dc;
+  font: 600 13px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+  z-index: 12;
+  box-shadow: 0 2px 10px #0003;
+}
+#crab-trial span { margin: 0 10px; font-size: 12px; }
+#crab-trial button {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-radius: 18px;
+  padding: 9px 15px;
+  cursor: pointer;
+}
+#crab-trial button[aria-pressed=true] { background: #ffdb99; color: #362518; }
+body:has(#crab-trial) #place-banner { top: calc(env(safe-area-inset-top) + 66px); }
+@media (max-width: 800px) {
+  body:has(#crab-trial) #place-banner { top: calc(env(safe-area-inset-top) + 104px); }
+  #crab-trial { top: calc(env(safe-area-inset-top) + 56px); }
+}
+@media (max-width: 370px) {
+  #crab-trial { left: 44%; }
+}

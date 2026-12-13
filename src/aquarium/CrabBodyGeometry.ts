@@ -1,5 +1,5 @@
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
-import { CRAB_BONE, type CrabShape } from './crabModel';
+import { CRAB_BONE, clawShape, type CrabShape } from './crabModel';
 import type { ClawSide, CrabDimensions } from './AquaCrabBody';
 
 function armLength(d: CrabDimensions | undefined, side: ClawSide): number {
@@ -14,13 +14,16 @@ export function bodyClawShape(base: CrabShape, d?: CrabDimensions): CrabShape {
   const L = clawSize(d, 'L'), R = clawSize(d, 'R');
   const leg = d?.legLength ?? 1, shell = d?.shellThickness ?? 1;
   if (L === 1 && R === 1 && armLength(d, 'L') === 1 && armLength(d, 'R') === 1 && leg === 1 && shell === 1) return base;
-  const claw = (side: ClawSide, size: number) => ({
-    armLength: base.armLength * armLength(d, side),
-    fingerHinge: base.fingerHinge.map(n => n * size) as CrabShape['fingerHinge'],
-    pinchZ: base.pinchZ * size,
-    gripLever: base.gripLever * size,
-    gripContact: base.gripContact * size,
-  });
+  const claw = (side: ClawSide, size: number) => {
+    const c = clawShape(base, side);
+    return {
+      armLength: c.armLength * armLength(d, side),
+      fingerHinge: c.fingerHinge.map(n => n * size) as CrabShape['fingerHinge'],
+      pinchZ: c.pinchZ * size,
+      gripLever: c.gripLever * size,
+      gripContact: c.gripContact * size,
+    };
+  };
   return {
     ...base,
     bodyHeight: base.bodyHeight * shell,

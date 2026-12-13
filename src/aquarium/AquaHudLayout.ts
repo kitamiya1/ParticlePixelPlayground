@@ -1,3 +1,5 @@
+import { savePreference } from './AquaPlatform';
+
 // スマホの操作ボタン・スティックの配置の編集（2026-11-29）。通常のモード（#touch-ui）と集中モード（#focus-touch）の両方。
 //
 // - 部品ごとの「ずらし（px）・大きさ（倍率）・濃さ（0..1）」を、縦画面 / 横画面 × 通常 / 集中 の 4 組で覚える（localStorage
@@ -356,7 +358,7 @@ export class HudLayout {
 
   private save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.st));
+      savePreference(KEY, JSON.stringify(this.st));
     } catch {
       /* 覚えられない環境では、このページの間だけ */
     }

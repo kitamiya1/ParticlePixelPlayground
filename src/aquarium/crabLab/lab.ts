@@ -3,6 +3,8 @@ import { CREATURE_SCALE, STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS,LIMB_LABEL,type LimbId } from '../AquaLimbs';
 import { anatomy,type Species } from './Anatomy';
 import { Studio,limbs,model } from './Studio';
+import { realSkin } from './RealSkin';
+import { crabBodyMesh } from '../CrabBodyGeometry';
 import { loadOriginal } from './Original';
 import { Texture, LinearFilter } from 'three';
 import { Scan,loadMotion,loadScan } from './Scan';
@@ -26,9 +28,9 @@ const ref=el<HTMLImageElement>('ref'),loss=el<HTMLSelectElement>('loss');
 const query=new URLSearchParams(location.search);
 let id:Species=query.get('species')==='fiddler'?'fiddler':'sawagani';
 let current:ReturnType<typeof model>,legacy:ReturnType<typeof model>;
-let view=id==='sawagani'?'original':'new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
+let view=id==='sawagani'?(query.has('skins')?'skins':'original'):'new',mode='normal',action='pause',dirty=true,t=0,poseChanged=true;
 const labels:Record<string,string[]>={new:['直接メッシュ'],old:['旧モデル'],both:['直接メッシュ','旧モデル'],
-  original:['原本 GLB'],scan:['断面転写'],compare:['直接メッシュ','断面転写'],photo:['実物写真']};
+  skins:['標準','リアルスキン'],original:['原本 GLB'],scan:['断面転写'],compare:['直接メッシュ','断面転写'],photo:['実物写真']};
 let scan:Awaited<ReturnType<typeof loadScan>>|undefined,atlas:Texture|undefined;
 let processed:typeof current|undefined,photo=false,revision=0;
 let motion:Awaited<ReturnType<typeof loadMotion>>|undefined;
@@ -36,12 +38,13 @@ const match=el<HTMLSelectElement>('match'),frame=el<HTMLInputElement>('frame');
 const manualGrip=el<HTMLInputElement>('manual');
 const message=el('referenceStatus');
 let original:Awaited<ReturnType<typeof loadOriginal>>|undefined;
+let skin:Awaited<ReturnType<typeof realSkin>>|undefined, realistic:typeof current|undefined;
 let pending:ReturnType<typeof loadOriginal>|undefined;
 let play=false,cursor=frame.valueAsNumber;
 if(Array.from(match.options).some(o=>o.value===query.get('match')))match.value=query.get('match')!;
 const reference=()=>view==='original';
 const transfer=()=>reference()&&['map','color'].includes(match.value);
-const scanning=()=>view==='scan'||view==='compare'||transfer();
+const scanning=()=>view==='skins'||view==='scan'||view==='compare'||transfer();
 function showTime(){
   frame.value=String(Math.min(250,Math.round(cursor)));
   el('time').textContent=frame.value+' / 250';
@@ -90,18 +93,28 @@ function counts(){
       processed?row('転写',processed):'');
     return;
   }
+  if(view==='skins'&&processed&&realistic){
+    el('counts').innerHTML=row('標準',processed)+row('リアル',realistic)+'<div>リアルの内蔵写真<b>2048 × 2048</b></div>';
+    return;
+  }
   el('counts').innerHTML=row('旧モデル',legacy)+row('直接',current)+(processed?row(photo?'転写 写真':'転写 頂点色',processed):'')
     +'<div>モデル画像（展開時）<b>'+(processed&&photo?'転写のみ 1 MiB':'0 B')+'</b></div>';
 }
 function rebuildScan(){
   processed?.dispose();
-  processed=scan&&(!photo||atlas)?model(anatomy(id,dimensions(),new Scan(scan,photo)),atlas):undefined;
+  realistic?.dispose();realistic=undefined;
+  const base=scan&&(!photo||atlas)?anatomy(id,dimensions(),new Scan(scan,photo)):undefined;
+  processed=base?model(base,atlas):undefined;
+  if(view==='skins'&&skin&&base){
+    realistic=model({tri:crabBodyMesh(skin.tri,1,dimensions()),shape:base.shape,uv:skin.uv},skin.texture);
+  }
   counts();
   dirty=poseChanged=true;
 }
 async function prepare(){
   const ticket=++revision;
-  el('options').hidden=!scanning()||reference();
+  el('options').hidden=!scanning()||reference()||view==='skins';
+  realistic?.dispose();realistic=undefined;
   if(!scanning()||!photo){atlas?.dispose();atlas=undefined;}
   if(!scanning()){
     processed?.dispose();processed=undefined;counts();
@@ -113,6 +126,11 @@ async function prepare(){
     const source=scan??await loadScan(id);
     if(ticket!==revision)return;
     scan=source;
+    if(view==='skins'&&!skin){
+      const next=await realSkin(anatomy('sawagani',{},new Scan(source,false)).shape);
+      if(ticket!==revision){next.texture.dispose();return;}
+      skin=next;
+    }
     if(photo&&!atlas){
       const img=new Image();
       img.src=source.url;
@@ -127,7 +145,7 @@ async function prepare(){
     status.textContent=photo?'512 × 512 · 写真の模様を表示':'画像なし · 断面ごとに色を補間';
   }catch(error){
     if(ticket!==revision)return;
-    (reference()?message:status).textContent='転写データの読み込みに失敗しました。比較対象を選び直してください。';
+    (reference()?message:view==='skins'?el('note'):status).textContent='標本の読み込みに失敗しました。比較対象を選び直してください。';
     console.error(error);
   }
 }
@@ -147,11 +165,15 @@ function updateView(v:string){
   }
   view=v;choose('view',v);
   poseChanged=true;
-  const pair=v==='both'||v==='compare'||reference()&&match.value!=='solo';
+  if(v==='skins'){
+    photo=false;choose('finish','color');
+    studio.pitch=.54;studio.yaw=.17;
+  }
+  const pair=v==='skins'||v==='both'||v==='compare'||reference()&&match.value!=='solo';
   el('reference').hidden=!reference();
   el('controls').hidden=reference();
   el('drive').hidden=match.value!=='control';
-  el('original').hidden=id!=='sawagani';
+  el('skins').hidden=el('original').hidden=id!=='sawagani';
   if(reference()){
     if(entering){
       action='pause';choose('action',action);
@@ -167,7 +189,7 @@ function updateView(v:string){
     void ensureOriginal();
   }else{
     playback(false);
-    el('note').textContent=data[id].note;
+    el('note').textContent=v==='skins'?'左右は同じ姿勢と歩行位相です。歩行・鋏の開閉・成長・欠損を切り替えて比較できます。':data[id].note;
   }
   canvas.parentElement!.classList.toggle('pair',pair);
   el('labels').innerHTML=labels[v].map(x=>'<span>'+x+'</span>').join('');
@@ -273,7 +295,7 @@ function tick(now:number){
   if(action==='spin')studio.yaw+=dt*.52;
   const animate=action==='walk'||action==='wave'||action==='clip';
   if(animate)t+=dt;
-  if((reference()&&!original)||(scanning()&&!processed)){
+  if((view==='skins'&&!realistic)||(reference()&&!original)||(scanning()&&!processed)){
     canvas.style.visibility='hidden';
     dirty=false;
     return;
@@ -293,7 +315,7 @@ function tick(now:number){
     poseChanged=false;
     calls=studio.draw(pair?[original.source,pair]:[original.source],mode==='pixel',true);
   }else{
-    const models=view==='photo'?[]:view==='both'?[current,legacy]:view==='compare'?[current,processed!]:
+    const models=view==='skins'?[processed!,realistic!]:view==='photo'?[]:view==='both'?[current,legacy]:view==='compare'?[current,processed!]:
       [view==='scan'?processed!:view==='old'?legacy:current];
     if(poseChanged||animate){
       const clip=action==='clip'?motion?.(t):undefined;

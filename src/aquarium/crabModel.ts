@@ -77,6 +77,8 @@ export function clawReach(shape: CrabShape, side: 'L' | 'R'): number {
 }
 
 export interface CrabShape {
+  /** 断面転写サワガニ。姿勢と足運びは両外観で共有。 */
+  streamGait?: boolean;
   claws?: Record<'L' | 'R', ClawShape>;
   radius: number;
   bodyHeight: number;
@@ -112,9 +114,11 @@ export function scaledLegacyShape(scale: number): CrabShape {
 export function scaleCrabShape(s: CrabShape, scale: number): CrabShape {
   if (scale === 1) return s;
   const point = ([x, y, z]: Point3): Point3 => [x * scale, y * scale, z * scale];
+  const scaleClaw = (c: ClawShape): ClawShape => ({ armLength: c.armLength * scale, pinchZ: c.pinchZ * scale,
+    fingerHinge: point(c.fingerHinge), gripLever: c.gripLever * scale, gripContact: c.gripContact * scale });
   const { x, y, z0, dz } = s.mouth;
   return {
-    ...s, radius: s.radius * scale, bodyHeight: s.bodyHeight * scale,
+    ...s, ...(s.claws && { claws: { L: scaleClaw(s.claws.L), R: scaleClaw(s.claws.R) } }), radius: s.radius * scale, bodyHeight: s.bodyHeight * scale,
     legs: s.legs.map((l) => ({
       ...l, hip: point(l.hip), l1: l.l1 * scale, a: l.a * scale, b: l.b * scale,
       rest: { out: l.rest.out * scale, fwd: l.rest.fwd * scale },

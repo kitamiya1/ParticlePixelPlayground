@@ -43,3 +43,6 @@ app-builds-poc/
 *.p12
 *.mobileprovision
 .kotlin/
+
+# ローカル検証と作業用の写し
+試し/

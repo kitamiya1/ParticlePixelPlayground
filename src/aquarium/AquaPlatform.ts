@@ -8,6 +8,12 @@
 /** アプリ版（Tauri）の中で動いているか */
 export const IS_APP = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+/** 保存なしのカニ比較では、HUD・端末設定の変更もタブの外へ出さない。 */
+export function savePreference(key: string, value: string) {
+  if (!IS_APP && new URLSearchParams(globalThis.location?.search).has('crabtrial')) return;
+  localStorage.setItem(key, value);
+}
+
 export type SaveFileResult = 'saved' | 'cancelled';
 
 /** テキストをファイルへ書き出す。利用者が保存をやめたら 'cancelled'。書けなかったら例外 */

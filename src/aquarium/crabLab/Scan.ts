@@ -1,6 +1,7 @@
+import { noise2 } from '../../core/math';
 import { Vector3 } from 'three';
 import type { Species } from './Anatomy';
-import type { Surface } from './Surface';
+import { tint, type Surface } from './Surface';
 import stream from './sawagani.bin?url';
 import mud from './fiddler.bin?url';
 import animation from './grip.bin?url';
@@ -42,9 +43,11 @@ export class Scan {
   private coords:number[]=[];
   constructor(private data:Awaited<ReturnType<typeof loadScan>>,readonly photo:boolean){}
 
+  private stream=false;
   shell(m:Surface,f:boolean){
+    this.stream=!f;
     const {n,k}=this.data.patches.get(0)!;
-    const depth=f?.184:.23, height=f?.119:.136;
+    const depth=f?.184:.23, height=f?.119:.119;
     const rings=Array.from({length:k},(_,i)=>{
       const lat=Math.PI*((i+1)/(k+1)-.5);
       return Array.from({length:n},(_,j)=>new Vector3(.29*Math.cos(lat)*Math.sin(tau*j/n),
@@ -68,11 +71,38 @@ export class Scan {
         // 甲は実測半径、関節は支点と接触端を固定し断面変位を抑える。
         const gain=!key?1:i===0||i===k-1?0:.72;
         p.lerp(center,gain*(1-samples[offset+3]/128));
-        colors[i][j]=samples[offset]<<16|samples[offset+1]<<8|samples[offset+2];
+        const sampled=samples[offset]<<16|samples[offset+1]<<8|samples[offset+2];
+        if(!this.stream) colors[i][j]=sampled;
+        else if(key) {
+          // 標本の影を弱め、節境界と先端の色を復元。
+          colors[i][j]=tint(sampled,colors[i][j],key>=25?.76:.55);
+        } else {
+          const a=Math.abs(p.x),z=p.z;
+          const dorsal=Math.max(0,Math.min(1,p.y/.055));
+          const groove=Math.exp(-(((a-.071-.25*z)/.015)**2+((z+.035)/.09)**2))
+            +Math.exp(-(((z+.052)/.014)**2+(a/.077)**4));
+          // 甲の前縁を起こし、左右の眼窩に浅い切れ込みを設ける。
+          p.z-=.025*Math.exp(-(((a-.125)/.036)**2+((z-.216)/.046)**2));
+          p.y+=.065*z-dorsal*.011*groove;
+          const ventral=Math.max(0,Math.min(1,-p.y/.094));
+          const red=tint(0xb94e23,0x45201a,dorsal*(.65+.28*noise2(a*46,z*46,27)));
+          colors[i][j]=tint(tint(sampled,red,.62),0xe3ac76,ventral*.83);
+          if(dorsal>0)colors[i][j]=tint(colors[i][j],0x2c1518,dorsal*groove*.74);
+        }
       }
       if(this.photo) for(let j=0;j<=n;j++) this.coords.push((x+.5+w*j/n)/512,1-(y+.5+(h-1)*i/(k-1))/512);
     });
     if(!key){
+      if(this.stream) {
+        // 原標本で歩脚と重なる後側縁だけを周囲の断面でならす。
+        for(let pass=0;pass<4;pass++) for(const row of rings) {
+          const src=row.map(p=>p.clone());
+          row.forEach((p,j)=>{
+            if(p.z<-.035 || p.y<-.035)
+              p.lerp(src[(j+n-1)%n].add(src[(j+1)%n]).multiplyScalar(.5),.61);
+          });
+        }
+      }
       const xs=rings.flat().map(p=>p.x);
       const min=Math.min(...xs), max=Math.max(...xs);
       for(const row of rings) for(const p of row) p.x=(p.x-min)*.58/(max-min)-.29;
