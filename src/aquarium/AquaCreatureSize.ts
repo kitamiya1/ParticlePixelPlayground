@@ -12,6 +12,7 @@ export const CREATURE_SCALE = {
   frog: { mm: 45, model: 0.405 },
   newt: { mm: 75, model: 0.66 },
   crayfish: { mm: 70, model: 1.05 },
+  // 本編のメダカ。実機で確認した小魚枠の全長を維持する（標本室の medaka は 35 mm）。
   fish: { mm: 40, model: 0.38 },
   shrimp: { mm: 25, model: 0.41 },
   gokai: { mm: 45, model: 0.87 },

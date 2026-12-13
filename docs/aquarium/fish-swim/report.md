@@ -1,6 +1,18 @@
 # メダカの遊泳と水流
 
-2026-12-13　[新旧を並べる](https://kitamiya1.github.io/ParticlePixelPlayground/model-lab.html?id=medaka-swim) ／ [本編で見る（保存なし）](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave&kitfish=medaka) ／ [カニの比較](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html)
+2026-12-13　[新旧を並べる](https://kitamiya1.github.io/ParticlePixelPlayground/model-lab.html?id=medaka-swim) ／ [本編で見る（保存なし）](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave) ／ [カニの比較](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html)
+
+## 主水槽への正式採用
+
+利用者の実機レビューで、身体のしなり、旋回、尾びれと推進速度の連動、群泳、水流への反応が合格。主水槽の小魚12匹にこのメダカを標準採用した。`kitfish=medaka` 付きの既存リンクも同じ表示になる。キットを読み込めない場合は旧模型で続行する。標本室と別の比較用水槽は従来の表示を維持した。
+
+| 確認項目 | 採用時の結果 |
+| --- | --- |
+| 表示と全長 | モデル指定なしの `?nosave` でメダカの FishActor 12体、画像512×320。模型原寸0.38に従来の小魚倍率を適用し、基準全長は0.928 wu（40 mm）。静止時の頂点の前後幅は約40.06 mm相当。キット内の拍数換算と標本室の縮尺は変更なし。 |
+| 捕獲判定 | 鋏の候補探索に使う半径は約0.1954 wu（0.08 × 小魚倍率）。孤立させた魚の中心から0.5453 wuで候補、0.5455 wuで対象外。実際の把持は鋏の届く範囲と閉じる間の移動にも依存する。保持時の半径は約0.1709 wu。鋏の前へ配置し、保持1匹から解放後0匹、退避まで確認した。 |
+| 旧セーブ | 変更前の `8e863c6` で作った版18のテストデータを変更後に検証し、`restoreEaten` で2件復元。再出力して再検証後も `fish` の番号9は残量50%、番号19は消失済み・待ち時間12秒経過。12匹の番号、保存形式、版番号を維持し、移行処理は不要。実際のプレイデータは使用していない。 |
+
+**捕獲難易度は未評価。** 初期値は据え置き。開発用設定ボードの「小魚」で気づくまでの間（`noticeFish`）、通常・忍び寄りの警戒距離（`fleeFish`・`sneakFish`）、逃げる強さ（`fishFear`）、巡航速度（`fishSpeed`）を調整できる。獲物全体の距離上乗せ（`preyReach`）は他の生き物にも影響する。
 
 ## 見た目の判定
 

@@ -27,6 +27,7 @@ import { AquaCamera, type CamView } from './AquaCamera';
 import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife } from './AquaLife';
+import { loadCreatureModels } from './AquaModelTrial';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
 import { buildFrog } from './frogModel';
 import { STROKE_TUNE } from './FrogStroke';
@@ -384,9 +385,9 @@ async function boot() {
   lodJobs.push(() => lodInst.set(newtMesh, [buildNewt(true)]));
   const bottomMeshes = { loach: buildBottomFish('loach'), catfish: buildBottomFish('catfish') };
   for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
-  // 生き物の模型の試作（?kitfish=medaka|takahaya・?redbee のときだけ読む。保存・当たり判定・動きの計算は変えない。AquaModelTrial）
-  const trial3d = params.has('kitfish') || params.has('redbee') ? await (await import('./AquaModelTrial')).loadModelTrial(params).catch((e) => (diag(`model trial failed ${e}`), {} as import('./AquaModelTrial').ModelTrial)) : {};
-  const fishMesh = withLod(buildFishMesh);
+  // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
+  const { fishModel, shrimpModel } = await loadCreatureModels(params, diag);
+  const fishMesh = fishModel ? buildFishMesh() : withLod(buildFishMesh);
   const shrimpMesh = withLod(buildShrimpMesh);
   for (const index of plants.owners.keys()) plants.anchors.fill(NaN, index * 3, index * 3 + 3);
   const view = new AquariumRenderer(canvas, world, built.meshes, crabMesh, plants.set, rig, {
@@ -395,8 +396,8 @@ async function boot() {
     glowMesh: buildGlowMesh(finds),
     fishMesh,
     shrimpMesh,
-    fishModel: trial3d.fishModel,
-    shrimpModel: trial3d.shrimpModel,
+    fishModel,
+    shrimpModel,
     life, bottomLife, bottomMeshes, newts, newtMesh, frogs, frogMesh,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
     props: { sys: props, meshes: propMeshes },

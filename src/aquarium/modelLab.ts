@@ -1,7 +1,7 @@
 // 生き物の模型の比較ページ（model-lab.html）。旧（本編の今の形）・配布（キットのコードと材質のまま）・修正（同じキットの形と動きを
 // 本編の描画へつないだもの）・不採用（以前の簡略化した作り）・資料を、同じ動き・同じ向き・同じ大きさで並べ、
 // 三角形・テクスチャ・描画回数・描画時間を測る。通常セーブは開かない。
-// 本編での見え方は aquarium.html?nosave&kitfish=medaka・?redbee（下のリンク）。
+// 本編での見え方は aquarium.html?nosave・?redbee（下のリンク）。
 import * as THREE from 'three';
 import { buildFishMesh, buildShrimpMesh } from './AquariumBuild';
 import { triGeometry } from './AquariumRenderer';
@@ -213,7 +213,7 @@ const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); ret
 
 const SUBJECTS: Subject[] = [
   {
-    id: 'medaka-swim', name: 'メダカの泳ぎ（水流・群れ。旧と新の動き）', swim: true, game: 'aquarium.html?nosave&kitfish=medaka',
+    id: 'medaka-swim', name: 'メダカの泳ぎ（水流・群れ。旧と新の動き）', swim: true, game: 'aquarium.html?nosave',
     real: { src: 'atlas:', caption: '配布 glb のテクスチャ（形は修正と同じ。違いは動きだけ）', link: ['配布元の水槽（なちゃっと水族館・日本の淡水魚）', `${KIT_SITE}japan-fresh-tank.html`] },
     panels: [
       { label: '旧の動き', note: '輪を回る目標へ速度で寄る', kind: 'kitFix', make: () => swimPanel(true) },
@@ -221,10 +221,10 @@ const SUBJECTS: Subject[] = [
     ],
   },
   {
-    id: 'medaka', name: 'メダカ（配布モデル）', game: 'aquarium.html?nosave&kitfish=medaka',
+    id: 'medaka', name: 'メダカ（本編の標準モデル）', game: 'aquarium.html?nosave',
     real: { src: 'atlas:', caption: '配布 glb のテクスチャ（キットがひれの付け根を塗り足した後。2048×1280 を縮小表示）', link: ['国交省 大戸川の調査（メダカの全長）', 'https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43'] },
     panels: [
-      { label: '旧', note: '本編の小魚（SDF・頂点色）', kind: 'oldFish', make: oldFish },
+      { label: '旧', note: '従来の小魚（SDF・頂点色）', kind: 'oldFish', make: oldFish },
       { label: '配布', note: 'fish-kit.js の createFish そのまま', kind: 'kitOrig', make: () => kitOrig('medaka', `${BASE}fish/`) },
       { label: '修正', note: '配布の形・シェーダー・動きを本編の描画へ', kind: 'kitFix', make: () => kitFix('medaka', `${BASE}fish/`) },
     ],
@@ -233,7 +233,7 @@ const SUBJECTS: Subject[] = [
     id: 'takahaya', name: 'タカハヤ（制作キットで新規制作）', game: 'aquarium.html?nosave&kitfish=takahaya',
     real: { src: `${BASE}ref/takahaya_ref.jpg`, caption: 'Codex の生成画像（制作の基準。実物の写真ではない）', link: ['Honda 釣魚図鑑（タカハヤ：通常 10 cm）', 'https://www.honda.co.jp/fishing/picture-book/takahaya/'] },
     panels: [
-      { label: '旧', note: '本編の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
+      { label: '旧', note: '従来の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
       { label: '配布', note: 'fish-kit.js で動かす（キットの一覧へ足して）', kind: 'kitOrig', make: () => kitOrig('takahaya', `${BASE}fish/`) },
       { label: '修正', note: '同じ形・動きを本編の描画へ', kind: 'kitFix', make: () => kitFix('takahaya', `${BASE}fish/`) },
     ],
@@ -252,7 +252,7 @@ const SUBJECTS: Subject[] = [
     id: 'glasscat', name: 'グラスキャット（透明感の試験）',
     real: { src: 'atlas:', caption: '配布 glb のテクスチャ（体の透明度を持つ。ディザで描く）', link: ['キットのギャラリー', `${KIT_SITE}models-gallery.html`] },
     panels: [
-      { label: '旧', note: '本編の小魚', kind: 'oldFish', make: oldFish },
+      { label: '旧', note: '従来の小魚', kind: 'oldFish', make: oldFish },
       { label: '配布', note: 'fish-kit.js そのまま（外部から読む）', kind: 'kitOrig', make: () => kitOrig('glasscat', `${KIT_SITE}fish/v2/`) },
       { label: '修正', note: '本編の描画へ（体の透明度はディザ）', kind: 'kitFix', make: () => kitFix('glasscat', `${KIT_SITE}fish/v2/`) },
     ],
