@@ -7,9 +7,9 @@
 // Three.js に依存しない（AquariumStand から呼ぶので AquariumStand を import しない：循環を避ける）。
 
 import type { Sdf } from '../visual/sdf/sdf';
-import type { MeshBuilder } from '../render/pixelmesh/MeshBuild';
+import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import type { FieldBodyPhysics } from './AquariumWorld';
-import { applyLayoutTo, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
+import { clonesOf, editOf, effXf, IDENT, pivotOf, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldEntry, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
 
 export interface FieldPropShape {
   /** 標準の外接箱 */
@@ -30,6 +30,7 @@ export interface FieldPropShape {
 }
 
 export interface FieldPropDef {
+  catalogOnly?: boolean;
   /** 安定した ID（`prop:名前`） */
   id: string;
   label: string;
@@ -70,28 +71,32 @@ export function defineFieldProp(d: FieldPropDef) {
 
 /** 置き物を組み立てる（AquaStand.applyField から 1 回） */
 export function buildFieldProps(): FieldPropInst[] {
-  const list = FIELD_PROP_DEFS.filter((d) => !d.when || d.when()).map((d) => {
-    const a = (key: string) => attrOf(d.id, key, d.attrs?.find((q) => q.key === key)?.def ?? 0);
-    return { d, s: d.shape(a), fid: undefined as string | undefined };
-  });
   const out: FieldPropInst[] = [];
-  applyLayoutTo(
-    list,
-    (p) => p.d.id,
-    (p, id) =>
-      registerField({
-        id, label: p.d.label, kind: 'prop', cat: p.d.cat ?? '置き物', adapter: 'static', box: p.s.box, sd: p.s.sd, attrs: p.d.attrs, parent: p.d.parent, pivot: p.d.pivot, anchors: p.d.anchors, note: p.d.note,
-        ops: p.d.ops ?? { rot: [true, true, true], scale: [true, true, true], dup: true, del: true },
-      }),
-    (p, x, id) => {
-      const pivot: V3 = p.d.pivot ?? [(p.s.box.min[0] + p.s.box.max[0]) / 2, (p.s.box.min[1] + p.s.box.max[1]) / 2, (p.s.box.min[2] + p.s.box.max[2]) / 2];
-      const { draw, physics } = p.s;
+  for (const d of FIELD_PROP_DEFS) {
+    if (d.when && !d.when()) continue;
+    // 可動部の姿勢・接触形状・登攀設定は複製ごとに独立して組み立てる。
+    for (const id of [d.id, ...clonesOf(d.id).map(c => c.id)]) {
+      const s = d.shape(key => attrOf(id, key, d.attrs?.find(q => q.key === key)?.def ?? 0));
+      const catalogOnly = id === d.id && d.catalogOnly;
+      const { draw, physics } = s;
+      const entry: FieldEntry = registerField({
+        id, src: id === d.id ? undefined : d.id, label: id === d.id ? d.label : d.label+'（複製 '+id.split('~')[1]+'）',
+        kind: 'prop', cat: d.cat ?? '置き物', adapter: 'static', box: s.box, sd: s.sd, attrs: d.attrs,
+        parent: d.parent, pivot: d.pivot, anchors: d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
+        preview: draw && (() => {
+          const mb = new MeshBuilder();
+          draw(mb, IDENT, pivotOf(entry));
+          return mb.finish();
+        }),
+        ops: d.ops ?? { rot: [true, true, true], scale: [true, true, true], create: true, dup: true, del: true },
+      });
+      if (catalogOnly || editOf(id)?.deleted) continue;
+      const pivot = pivotOf(entry), x = effXf(id);
       if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
-      out.push({ fid: id, box: xfBox(p.s.box, xfMatrix(x, pivot)), sd: xfSdf(p.s.sd, x, pivot), color: p.s.color, gripName: p.s.gripName, highFriction: p.s.highFriction,
-        solid: p.s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
-      return p;
-    },
-  );
+      out.push({ fid: id, box: xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
+        solid: s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
+    }
+  }
   return out;
 }
 

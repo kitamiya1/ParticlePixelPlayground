@@ -1,6 +1,7 @@
 // Vite の aquarium.html?trial=household で、開始直後に実行する。
 import { FIELD, FIELD_TRIAL, FIELD_RANGES, FIELD_REG, FIELD_KEY, baseLayout, loadDraft, saveDraft } from '/src/aquarium/AquaField.ts';
 import { FIELD_PROP_DEFS } from '/src/aquarium/AquaFieldProps.ts';
+import { AquaCamera } from '/src/aquarium/AquaCamera.ts';
 import { CrabRig } from '/src/aquarium/CrabRig.ts';
 import { scaleCrabShape } from '/src/aquarium/crabModel.ts';
 import { CrabController } from '/src/aquarium/CrabController.ts';
@@ -12,7 +13,11 @@ export function testHousehold(a=window.__aqua) {
   check(FIELD_TRIAL==='household'&&!FIELD.test&&a.save.store.kind==='memory','試走専用セーブ');
   check(crab.region==='tank'&&crab.y+crab.radius<w.bounds.waterY&&tank.placement.habitat==='fresh','主槽から開始');
   check(!w.stand.tilted.some(p=>p.name==='ramp'),'旧脱出板');
-  for(const key of ['openShelf','cupboard','mainMat','rinseMat','shrimpTubes','drawers','serviceBox','siphon','landingNet','bucket','food','spareRing']) {
+  for(const key of ['mainMat','rinseMat','siphon','openShelfFine','cupboardFine','canister']) {
+    const id='prop:trial-'+key;
+    check(FIELD_REG.get(id)?.catalogOnly && !FIELD_RANGES.has(id) && !w.stand.props.some(p=>p.fid===id),'未配置 '+id);
+  }
+  for(const key of ['openShelf','cupboard','shrimpTubes','drawers','serviceBox','landingNet','bucket','food','spareRing']) {
     const id='prop:trial-'+key;
     check(FIELD_REG.has(id)&&FIELD_RANGES.get(id)?.some(r=>r.n>0),'未登録 '+id);
   }
@@ -38,7 +43,7 @@ export function testHousehold(a=window.__aqua) {
     if(old===null)sessionStorage.removeItem(FIELD_KEY);
     else sessionStorage.setItem(FIELD_KEY,old);
   }
-  // 投影した指先で、棚やマットに実際に鋏が届くこと。ガラスは対象外。
+  // 投影した指先で、棚に実際に鋏が届くこと。ガラスは対象外。
   const shelf=w.stand.props.find(p=>p.fid==='prop:trial-openShelf');
   const fixed=a.grab.fixed;
   const side=shelf.box.max[0];
@@ -48,6 +53,70 @@ export function testHousehold(a=window.__aqua) {
   const grown=scaleCrabShape(crab.shape,1.12**3);
   const hole=(y,z)=>tubes.sd(-42.6,3.3+y*mm,-5.65+z*mm);
   check(hole(63,0)>crab.radius&&hole(63,0)<grown.radius&&hole(27,-27)>grown.radius,'脱皮と筒の内径');
+  // 既存ソルバーに把持点と目標を与える。入力機器や鋏の自動照準は検査対象外。
+  const body=props.fieldBodies.get('prop:trial-spareRing'), local=[6*mm,8*mm,0];
+  const start=body.p[1], target=props.toWorld(body,local);
+  target[1]+=.6;
+  body.held=true;
+  try {
+    for(let i=0;i<30;i++)props.updateMany(1/60,crab,[{prop:body,local,a0:target,a1:target,grip:1}]);
+    check(body.p[1]>start+.15,'ろ材の持ち上げ');
+  } finally { body.held=false; }
+  return {lift:+(body.p[1]-start).toFixed(2)};
+}
+
+// 専用の新しい試作タブで実行。公開版と同じ入力欄を操作し、「反映してプレイ」の前で止める。
+export function editShelf(ed=window.__fieldEd) {
+  if(FIELD_TRIAL!=='household' || FIELD.test || sessionStorage.getItem(FIELD_KEY)) throw Error('新しい試作タブが必要');
+  const panel=ed.el??document.createElement('div');
+  if(!ed.el)ed.mount(panel);
+  ed.setActive(true);
+  const set=(key,value)=>{
+    const input=panel.querySelector('[data-a="'+key+'"]');
+    if(!input)throw Error(key);
+    if(value===undefined)input.click();
+    else {
+      if(typeof value==='boolean')input.checked=value;
+      else input.value=String(value);
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  };
+  const select=id=>set('sel:prop:trial-'+id);
+  select('siphon');set('create');
+  if(!ed.ghosts.get(ed.sel.id)?.length)throw Error('未配置品のプレビュー');
+  set('del');
+  select('openShelf');set('at:climbMode',1);set('at:climbAngle',90);set('at:ceilingMax:1',.5);
+  if(!ed.climbWire.visible)throw Error('登攀枠');
+  set('dup');set('n:r:1',90);set('n:s:0',.8);set('n:t:0',45);
+  select('openShelf');set('dup');set('n:t:0',-32);set('at:climbAngle',75);
+  select('openShelf');set('dup');set('n:t:0',-46);set('at:climbMode',2);
+  select('openShelfFine');set('create');set('n:t:0',-8);set('n:t:1',-12);set('n:t:2',24);
+  set('at:climbMode',1);set('at:ceilingWalk',true);
+  select('cupboardFine');set('create');set('n:t:0',15);set('n:t:1',-12);set('n:t:2',24);
+  set('at:opening',45);set('dup');set('at:opening',0);set('n:t:0',52);
+  const draft=loadDraft();
+  if(draft.clones.length!==6 || draft.clones[0].a.ceilingMax[1]!==.5 || draft.clones[0].a.climbAngle!==90 ||
+     draft.clones[1].a.climbAngle!==75 || draft.clones[2].a.climbMode!==2) throw Error('複製・保存');
+  return draft.clones.length;
+}
+
+// 編集後の再読み込みで実行。棚の下半分だけ許可。入力と足の接地を通す。
+export function testClimb(a=window.__aqua) {
+  const {crab,world:w}=a, shelf=w.stand.props.find(p=>p.fid==='prop:trial-openShelf');
+  const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
+  const prop=id=>w.stand.props.find(p=>p.fid==='prop:trial-'+id);
+  const rotated=prop('openShelf~1').box;
+  const front=rotated.max[2]+.2, x=(rotated.max[0]+rotated.min[0])/2;
+  check(w.climbSolid(x,-8,front)<.25 && w.climbSolid(x,3,front)>.4,'回転・拡縮後の部分許可');
+  for(const id of ['openShelf~2','openShelf~3']) {
+    const b=prop(id).box;
+    check(w.climbSolid(b.max[0]+.2,-8,(b.min[2]+b.max[2])/2)>.4,'角度・禁止 '+id);
+  }
+  check(w.ceilingAllowed(-8,-12+290.3*mm,24),'棚の下面');
+  check(prop('cupboardFine~1').box.max[2]>prop('cupboardFine~2').box.max[2]+1,'複製の開度');
+  const side=shelf.box.max[0], z=-11;
+  check(FIELD.test && w.climbSolid(side+.24,-9,z)<.25 && w.climbSolid(side+.24,3,z)>.4,'範囲境界');
+  check(w.climbSolid(-25.65,-9,-9)>.5,'空洞に足場');
   // 物理更新だけでなく、通常歩行と同じ接地 IK に次の足場と支持脚数を判定させる。
   function walk(shape,origin,legs) {
     const c=new CrabController(w,shape), rig=new CrabRig(shape);
@@ -67,23 +136,48 @@ export function testHousehold(a=window.__aqua) {
     }
     return path;
   }
-  const toOther=[1,0,c=>c.x<-36.85&&w.tanks.at(c.x,c.y+c.radius,c.z)===tank&&c.y+c.radius<6.55];
-  const home=[-1,0,c=>c.x>-14.3&&c.region==='tank'&&c.y+c.radius<w.bounds.waterY];
-  const mat=[-13.5,w.contactSurfaceBelow(-13.5,5,-7.75)+.45,-7.75];
-  const path=walk(crab.shape,mat,[toOther,home]);
-  const floor=walk(crab.shape,[-19.85,-11.98,-11],[
-    [1,0,c=>c.x<-25&&c.y>8],[0,-1,c=>c.z>-7.85],home]);
-  const hose=walk(crab.shape,[-8.2,w.contactSurfaceBelow(-8.2,6,-4.35)+.2,-4.35],[
-    [1,0,c=>c.x<-38.77&&c.y+c.radius<6.55],[-1,0,c=>c.x>-9&&c.y+c.radius<w.bounds.waterY]]);
-  const large=walk(grown,mat,[toOther,home]);
-  // 既存ソルバーに把持点と目標を与える。入力機器や鋏の自動照準は検査対象外。
-  const body=props.fieldBodies.get('prop:trial-spareRing'), local=[6*mm,8*mm,0];
-  const start=body.p[1], target=props.toWorld(body,local);
-  target[1]+=.6;
-  body.held=true;
-  try {
-    for(let i=0;i<30;i++)props.updateMany(1/60,crab,[{prop:body,local,a0:target,a1:target,grip:1}]);
-    check(body.p[1]>start+.15,'ろ材の持ち上げ');
-  } finally { body.held=false; }
-  return {path,hose,floor,large,lift:+(body.p[1]-start).toFixed(2)};
+  return walk(crab.shape,[-19.85,-11.98,z],[[1,0,c=>c.climbing&&c.y>-7]]);
+}
+
+export function testCamera(a=window.__aqua) {
+  if(FIELD_TRIAL!=='household') throw Error('試作タブのみ');
+  const {crab,world:w}=a;
+  const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
+  let min=Infinity, maxStep=0, frames=0;
+  const tank=w.tanks.comparison, aux=tank.toWorld(1,tank.world.groundAt(1,0),0);
+  for(const [x,y,z] of [[-13.5,w.groundAt(-13.5,-7.75),-7.75],[-19.85,-12,-11],aux]) {
+    for(const scale of [1,1.12**3]) for(const style of ['free','tps']) {
+      const c=new CrabController(w,scaleCrabShape(crab.shape,scale)), cam=new AquaCamera(w);
+      c.teleport(x,z,y+.015);
+      c.region=w.regionAt(x,y+c.radius,z);
+      cam.placeBehind(c);
+      cam.setStyle(style);
+      cam.adventure.zoom=scale===1?2:6;
+      let prev;
+      for(let i=0;i<110;i++) {
+        cam.update(1/60,{dragDX:i<70?2:0,dragDY:i<70?-6:0,wheel:0},c);
+        const p=cam.pose.pos, gap=w.cameraTerrain(...p);
+        check(Number.isFinite(gap)&&gap>0,'侵入 '+[style,scale,x,y,z,i,p,gap]);
+        if(prev && style==='free') {
+          const step=Math.hypot(...p.map((v,j)=>v-prev[j]));
+          maxStep=Math.max(maxStep,step);
+          check(step<.65,'急移動 '+[i,x,y,z,step]);
+          if(i>100)check(step<.01,'静止中に振動 '+step);
+        }
+        min=Math.min(min,gap);
+        prev=[...p];
+        frames++;
+      }
+      if(style==='free')check(cam.pose.target[1]>cam.pose.pos[1],'見上げ');
+    }
+  }
+  // 同じ座標で掘削・盛土。描画と同じ commit 後から地形に反映する。
+  const x=-4,z=4,y=w.groundAt(x,z), d=w.dig;
+  const p=[x,y-.12,z];
+  check(w.cameraTerrain(...p)<0,'掘る前');
+  d.carveSphere([x,y,z],.43);d.snapshot();d.commit();
+  check(w.cameraTerrain(...p)>0,'掘削');
+  d.addLoose([x,y+.05,z],.37);d.snapshot();d.commit();
+  check(w.cameraTerrain(x,y+.2,z)<0,'盛土');
+  return {frames,min,maxStep};
 }

@@ -232,6 +232,10 @@ async function boot() {
   }
 
   const devOn = !meshUi && !crabTrial && (!!trial || devModeFromUrl());
+  if (devOn || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
+      Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
+    (await import('./HouseholdTrial')).registerHousehold();
+  }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
   let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : null;
   const dev = new DevParams(trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
@@ -477,15 +481,10 @@ async function boot() {
   // 検証エリアの石の床の下の植物・景色の小石は隠す（床を突き抜けて見えない・挟めない）
   {
     const fr = floorRect(blocksArea.floor), T = plantField.table;
-    // 水換え中はマットを差し込む場所と、その手前の作業幅を空けておく。
-    const mat=FIELD_TRIAL==='household' ? world.stand.props.find(p=>p.fid==='prop:trial-mainMat')?.box : undefined;
-    const clear = mat && {x0:mat.min[0],x1:mat.max[0]+1.6,z0:mat.min[2]-.35,z1:mat.max[2]+.35,top:mat.max[1]};
     for (let i = 0; i < plantField.removed.length; i++) {
       const x = T.root[i * 3], y = T.root[i * 3 + 1], z = T.root[i * 3 + 2];
-      if (clear && x >= clear.x0 && x <= clear.x1 && z >= clear.z0 && z <= clear.z1 && y < clear.top) plantField.removed[i]=1;
       if (x > fr.x0 - 0.05 && x < fr.x1 + 0.05 && z > fr.z0 - 0.05 && z < fr.z1 + 0.05 && y < fr.top + 0.05) plantField.removed[i] = 1;
     }
-    if(clear) view.digFx.hideInRect(clear.x0,clear.x1,clear.z0,clear.z1,clear.top);
     view.digFx.hideInRect(fr.x0 - 0.05, fr.x1 + 0.05, fr.z0 - 0.05, fr.z1 + 0.05, fr.top);
   }
   /** 水草を押す球：カニの体（脚の広がり）と、挟んでいる物・動いている物 */

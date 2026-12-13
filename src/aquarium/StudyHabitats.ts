@@ -1,18 +1,20 @@
-import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
-import { flatBox } from './AquariumStandBuild';
 import { buildCrabMesh } from './AquariumBuild';
-import { StudyParts, rgb, type Point } from './StudyParts';
+import { Assembly } from './StudyHousehold';
+import { StudyParts, type Point } from './StudyParts';
 import type { Study } from './StudyCatalog';
 import { WORLD_PER_MM } from './AquaCreatureSize';
 
 const body=0x344858, rubber=0x233440, pale=0xabc9c8, white=0xeceadb, sun=0xffb44b;
 const tau=2*Math.PI;
 
-function container(kind:'cube'|'vivarium'|'rack'|'planter'|'rail'|'calendar'|'console'|'pinboard') {
-  const m=new MeshBuilder();
-  const slab=(x:number,y:number,z:number,w:number,h:number,d:number,color:number)=>{
-    flatBox(m,{min:[x-w/2,y,z-d/2],max:[x+w/2,y+h,z+d/2]},()=>rgb(color),1);
-  };
+function container(kind:string) {
+  const b=new Assembly();
+  habitatObject(kind,b);
+  return b.finish();
+}
+
+export function habitatObject(kind:string,b:Assembly) {
+  const slab=b.plate.bind(b);
   if(kind==='cube'||kind==='vivarium'){
     const glass=kind==='cube', w=glass?300:310, d=glass?300:195,h=glass?300:185;
     const tint=glass?0x90dcd4:body;
@@ -73,7 +75,7 @@ function container(kind:'cube'|'vivarium'|'rack'|'planter'|'rail'|'calendar'|'co
     slab(43,99,8,24,22,1,0xf6d575);
     for(let j=0;j<31;j++)slab((j%7-3)*24,61-13*Math.floor(j/7),8,9,7,1,j%7?body:0xb44947);
     for(const x of [-63,0,63])slab(x,130,0,9,21,14,pale);
-  }else{
+  }else if(kind==='pinboard'){
     slab(0,0,0,310,214,13,0x976644);
     slab(0,9,6,292,196,3,0xc38f60);
     for(const x of [-70,54]){
@@ -85,8 +87,7 @@ function container(kind:'cube'|'vivarium'|'rack'|'planter'|'rail'|'calendar'|'co
       }else for(let j=0;j<6;j++)slab(x,110+j*11,16,76-j%3*12,2,1,0xb49474);
       slab(x,172+x/3,14,8,9,9,0xb64636);
     }
-  }
-  return m.finish();
+  } else equipment(kind,b);
 }
 
 function equipment(kind:string,b:StudyParts){

@@ -141,12 +141,43 @@ export function specimen(row:Study,coarse=false) {
   }};
 }
 
+/** 比較室だけで取得版 GLB を開く。元のマテリアル・UV・法線を使い、該当する一台だけ表示。 */
+async function originalFurniture(row:Study, pivot:THREE.Group) {
+  const shelf=row.id==='home:openShelf', prefix=shelf?'OSV_':'CBW_';
+  const url=shelf ? new URL('./room-open-shelf-kit.glb',import.meta.url) : new URL('./room-cupboard-kit.glb',import.meta.url);
+  const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const {scene}=await new GLTFLoader().loadAsync(url.href);
+  const group=new THREE.Group(), materials=new Set<THREE.Material>();
+  scene.traverse(node=>{
+    if(!(node instanceof THREE.Mesh))return;
+    for(const m of [node.material].flat())materials.add(m);
+    if(node.name.startsWith(prefix)) group.add(node.clone());
+    else node.geometry.dispose();
+  });
+  const destroy=()=>{
+    for(const m of materials) {
+      for(const v of Object.values(m)) if(v instanceof THREE.Texture)v.dispose();
+      m.dispose();
+    }
+    for(const mesh of group.children as THREE.Mesh[]) mesh.geometry.dispose();
+    group.removeFromParent();
+  };
+  if(!group.children.length) { destroy(); throw new Error('GLB に指定の家具がありません'); }
+  group.scale.setScalar(1000);
+  const centre=new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
+  group.position.copy(centre).negate();
+  pivot.add(group);
+  return destroy;
+}
+
 export class StudyView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly pipeline=new PixelPipeline();
   private readonly scene=new THREE.Scene();
   private readonly camera=new THREE.OrthographicCamera(-2,2,2,-2,.01,40);
   private readonly zero=new THREE.Vector2();
+  private releaseSource?: ()=>void;
+  private revision=0;
   private models: {row:Study; model:ReturnType<typeof specimen>}[]=[];
   private readonly floor:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
   yaw=-.47;
@@ -163,6 +194,9 @@ export class StudyView {
     this.renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'low-power'});
     this.pipeline.lowPost=true;
     this.camera.position.z=10;
+    const key=new THREE.DirectionalLight(0xfff3de,2.1);
+    key.position.set(-.45,.85,.48);
+    this.scene.add(key,new THREE.HemisphereLight(0xe2f6ff,0xdbc8ac,1.45));
     // 水底の等深線と光。比較の背景だけに使い、SDF の色は変えない。
     this.floor=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
       uniforms:{count:{value:1},aspect:{value:1},night:{value:false}},
@@ -172,7 +206,7 @@ export class StudyView {
         uniform float count,aspect;
         uniform bool night;
         void main(){
-          vec2 uv=vec2((p.x-(count>1.?sign(p.x)*.5:0.))*aspect,p.y);
+          vec2 uv=vec2((p.x-(-1.+(2.*floor((p.x+1.)*.5*count)+1.)/count))*aspect,p.y);
           vec3 dark=night?vec3(.09,.106,.24):vec3(.026,.172,.222);
           vec3 light=night?vec3(.24,.288,.424):vec3(.12,.447,.45);
           float glow=clamp(.48+.24*p.y+.21*cos(p.x*2.)-.17*p.x,0.,1.);
@@ -193,10 +227,24 @@ export class StudyView {
     this.floor.renderOrder=-1;
     this.scene.add(this.floor);
   }
-  load(rows:Study[],coarse:boolean) {
+  load(rows:Study[],coarse:boolean,original?: (status:string)=>void) {
+    this.releaseSource?.();
+    this.releaseSource=undefined;
+    const revision=++this.revision;
     for(const {model} of this.models) { this.scene.remove(model.pivot);model.dispose(); }
     this.models=rows.map(row=>({row,model:specimen(row,coarse)}));
     for(const {model} of this.models) this.scene.add(model.pivot);
+    if(original) {
+      const {row,model}=this.models[1];
+      model.pivot.children[0].visible=false;
+      original('原本を読込中…');
+      originalFurniture(row,model.pivot).then(dispose=>{
+        if(revision!==this.revision) return dispose();
+        this.releaseSource=dispose;
+        original('原本 GLB');
+        this.draw(0);
+      }).catch(()=>{ if(revision===this.revision)original('原本の読込失敗'); });
+    }
     this.floor.material.uniforms.count.value=rows.length;
     this.floor.material.uniforms.night.value=rows[0].world==='pc';
     this.t=0;
@@ -205,7 +253,7 @@ export class StudyView {
   draw(dt:number) {
     const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
     if(!w || !h || !this.models.length) return;
-    const scale=Math.max(1,Math.round(Math.min(w,h)/205));
+    const scale=Math.max(1,Math.round(Math.min(w,h)/(this.models.length===3?390:205)));
     if(this.canvas.width!==w||this.canvas.height!==h) this.renderer.setSize(w,h,false);
     this.pipeline.ensureSize(w,h,scale);
     const aspect=w/h, n=this.models.length;
@@ -218,7 +266,7 @@ export class StudyView {
     this.models.forEach(({row,model},i)=>{
       const fit = row.group==='カニ' && n===1 ? 3.94 : 3.24;
       const s=this.zoom*fit*Math.min(1,aspect/n)*(this.same?row.scale/limit:1/model.span);
-      model.pivot.position.set(n===2?(i===0?-aspect:aspect):0,0,0);
+      model.pivot.position.set(2*aspect*((2*i+1)/n-1),0,0);
       model.pivot.scale.setScalar(s);
       model.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
       model.step(this.t,dt,this.walking,this.opening,this.showGrip);

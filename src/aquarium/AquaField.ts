@@ -91,17 +91,13 @@ export function baseLayout(): FieldLayout {
       ...SERVICE_TANK, habitat: 0, circulation: .15,
     } };
     layout.objects['tilt:ramp'] = { deleted: true };
-    // 作業台を手前へ。奥の棚はベランダ側から開け、左右の水切り場所を空ける。
-    layout.objects['prop:trial-openShelf'] = { r: [0,180,0], a: { ceilingWalk: true } };
+    // 既存の家具のみ保持。水槽間の経路は作らない。
+    layout.objects['prop:trial-openShelf'] = { r: [0,180,0] };
     layout.objects['home:sofa'] = { deleted: true };
-    layout.objects['wood:branchy'] = { t: [0,0,4.8] };
     layout.objects['prop:trial-cupboard'] = { r: [0,90,0], a: { opening: 36 } };
-    layout.objects['prop:trial-mainMat'] = { a: { ceilingWalk: true } };
-    layout.objects['prop:trial-rinseMat'] = { a: { ceilingWalk: true } };
     for(const id of ['books1','books2']) layout.objects['box:'+id] = { t: [3,0,17] };
-    layout.objects['prop:trial-drawers'] = { t: [0,0,3.7], a: { opening: 64, ceilingWalk: true } };
-    layout.objects['prop:trial-serviceBox'] = { a: { opening: 78, ceilingWalk: true } };
-    layout.objects['prop:trial-siphon'] = { a: { ceilingWalk: true } };
+    layout.objects['prop:trial-drawers'] = { t: [0,0,3.7], a: { opening: 64 } };
+    layout.objects['prop:trial-serviceBox'] = { a: { opening: 78 } };
     return layout;
   }
   if (FIELD_TRIAL !== 'desk') {
@@ -377,6 +373,12 @@ export interface FieldOps {
 }
 
 export interface FieldEntry {
+  /** 一覧だけにある原型。配置は clones に保存する。 */
+  catalogOnly?: boolean;
+  preview?: () => import('../render/pixelmesh/MeshBuild').TriMesh;
+  noContact?: boolean;
+  /** live の設備がローカル範囲に使う変換。 */
+  surfaceXf?: () => FieldXf;
   layoutBox?: (id: string, layout: FieldLayout) => BoxLike;
   viewTransform?: (xf: FieldXf) => FieldXf;
   editTransform?: (xf: FieldXf) => FieldXf;
@@ -417,71 +419,97 @@ export const FIELD_CATS = ['岩', '流木', '配管', '濾過槽の中身', '水
 
 export const FIELD_REG = new Map<string, FieldEntry>();
 
-// 許可された物の形だけを、組み立て時に一度変換しておく。
-type CeilingSurface = (x: number, y: number, z: number, limited: boolean) => number;
+// 従来の材質で登れた物も、明示指定されたときだけ共通の表面判定へ移す。
+const overrides = new Set<string>();
+export function customClimb(id: string) { return overrides.has(id); }
+
 const fieldBodyHome = new Map<string, (p: V3) => V3>();
 export function registerFieldBodyPose(id: string, toHome: (p: V3) => V3) {
   fieldBodyHome.set(id, toHome);
 }
-const ceilingSurfaces = new Map<string, CeilingSurface>();
-const extraClimbSurfaces = new Map<string, CeilingSurface>();
 
-export function ceilingDistance(x: number, y: number, z: number, limited = false): number {
-  // 通常の登攀距離に加えるのは、岩・流木・底床以外の設備などだけ。
-  const surfaces = limited ? ceilingSurfaces : extraClimbSurfaces;
-  if (!surfaces.size) return Infinity;
+type Distance = (x:number,y:number,z:number) => number;
+type Surface = (x:number,y:number,z:number,ceiling:boolean,contact:Distance) => number;
+const surfaces = new Map<string, Surface>();
+
+export function fieldClimbDistance(x:number,y:number,z:number,ceiling:boolean,contact:Distance) {
   let nearest = Infinity;
-  for (const sd of surfaces.values()) nearest = Math.min(nearest, sd(x, y, z, limited));
+  for (const surface of surfaces.values()) nearest = Math.min(nearest, surface(x,y,z,ceiling,contact));
   return nearest;
 }
 
-const ceilingAttrs: FieldAttr[] = [
+const climbAttrs: FieldAttr[] = [
+  { key: 'climbMode', label: '登攀', kind: 'enum', def: 0, options: [[0,'従来の材質設定'],[1,'範囲内で許可'],[2,'禁止']] },
+  { key: 'climbAngle', label: '最大角度（水平面から）', kind: 'num', def: 180, min: 0, max: 180, step: 1, unit: '°' },
   { key: 'ceilingWalk', label: '天井歩行を許可', kind: 'bool', def: false },
-  { key: 'ceilingMin', label: '許可範囲の始点 XYZ（寸法比）', kind: 'vec3', def: [0, 0, 0], min: 0, max: 1, step: 0.01 },
-  { key: 'ceilingMax', label: '許可範囲の終点 XYZ（寸法比）', kind: 'vec3', def: [1, 1, 1], min: 0, max: 1, step: 0.01 },
+  { key: 'ceilingMin', label: '範囲の始点 XYZ（寸法比）', kind: 'vec3', def: [0, 0, 0], min: 0, max: 1, step: 0.01 },
+  { key: 'ceilingMax', label: '範囲の終点 XYZ（寸法比）', kind: 'vec3', def: [1, 1, 1], min: 0, max: 1, step: 0.01 },
 ];
 
-/** 物を登録する（同じ ID は上書き） */
-export function registerField(e: FieldEntry): FieldEntry {
-  FIELD_REG.set(e.id, e);
-  fieldBodyHome.delete(e.id);
-  ceilingSurfaces.delete(e.id);
-  extraClimbSurfaces.delete(e.id);
-  if (!e.sd || (e.adapter !== 'static' && e.adapter !== 'live')) return e;
-  if (!e.attrs?.some(attr => attr.key === 'ceilingWalk')) e.attrs = [...(e.attrs ?? []), ...ceilingAttrs];
-  if (editOf(e.id)?.deleted || !attrOf(e.id, 'ceilingWalk', false)) return e;
+export function climbBox(id: string, box: BoxLike, layout = FIELD.layout): BoxLike {
+  const a = attrOf<V3>(id,'ceilingMin',[0,0,0],layout), b = attrOf<V3>(id,'ceilingMax',[1,1,1],layout);
+  const end = (fn: typeof Math.min) => box.min.map((v,i) =>
+    v + (box.max[i]-v)*Math.max(0,Math.min(1,fn(a[i],b[i])))) as V3;
+  return {min:end(Math.min),max:end(Math.max)};
+}
 
+export function registerField(e: FieldEntry): FieldEntry {
+  fieldBodyHome.delete(e.id);
+  surfaces.delete(e.id);
+  overrides.delete(e.id);
+  FIELD_REG.set(e.id, e);
+  if (!e.sd || e.noContact || (e.adapter !== 'static' && e.adapter !== 'live')) return e;
+  if (!e.attrs?.some(attr => attr.key === 'climbMode')) e.attrs = [...(e.attrs ?? []), ...climbAttrs];
+  if (e.catalogOnly || editOf(e.id)?.deleted) return e;
+  const mode = attrOf<number>(e.id,'climbMode',0), ceiling = attrOf(e.id,'ceilingWalk',false);
+  const custom = mode === 1 || mode === 2;
+  if (custom) overrides.add(e.id);
+  if (mode === 2 || (!custom && !ceiling)) return e;
+  const native = ['rock','wood','terrain'].includes(e.kind);
+  const angle = Math.min(ceiling ? 180 : 90, Math.max(0,attrOf<number>(e.id,'climbAngle',180)));
+  const minY = Math.cos(angle*Math.PI/180);
   const xf = effXf(e.id), pivot = pivotOf(e), live = e.adapter === 'live';
-  const inv = xfInverse(xf, pivot);
+  const inv = xfInverse(xf, pivot), range = climbBox(e.id,e.box);
   const sd = live ? e.sd : xfSdf(e.sd, xf, pivot);
   const box = live ? e.box : xfBox(e.box, xfMatrix(xf, pivot));
-  const from = attrOf<V3>(e.id, 'ceilingMin', [0, 0, 0]), to = attrOf<V3>(e.id, 'ceilingMax', [1, 1, 1]);
-  const partial = from.some(v => v > 0) || to.some(v => v < 1);
-  const surface: CeilingSurface = (x, y, z, limited) => {
-    const toHome = fieldBodyHome.get(e.id);
-    if (toHome) [x, y, z] = toHome([x, y, z]);
+  const home = (x:number,y:number,z:number): V3 => fieldBodyHome.get(e.id)?.([x,y,z]) ?? [x,y,z];
+  const distance: Distance = (x,y,z) => sd(...home(x,y,z));
+  surfaces.set(e.id, (x,y,z,limited,contact) => {
+    if (limited ? !ceiling : !custom && native) return Infinity;
     const b = e.liveBox?.() ?? box;
-    if (x < b.min[0] - 1 || x > b.max[0] + 1 || z < b.min[2] - 1 || z > b.max[2] + 1 || y < b.min[1] - 1 || y > b.max[1] + 1) return Infinity;
-    if (limited && partial) {
-      const p = live ? [x, y, z] : mapPoint(inv, x, y, z);
-      const bounds = live ? b : e.box;
-      for (let k = 0; k < 3; k++) {
-        const t = (p[k] - bounds.min[k]) / Math.max(0.001, bounds.max[k] - bounds.min[k]);
-        if (t < from[k] - 1e-6 || t > to[k] + 1e-6) return Infinity;
-      }
+    const q = home(x,y,z);
+    for(let i=0;i<3;i++) if(q[i]<b.min[i]-1 || q[i]>b.max[i]+1) return Infinity;
+    const d = sd(...q);
+    if (d > 1 || !Number.isFinite(d)) return Infinity;
+    // 旧 JSON の範囲は天井許可だけ。通常の壁登りは従来どおり。
+    if (!custom && !limited) return d;
+    let p: V3 = [x,y,z];
+    if (custom) {
+      // 体の中心ではなく最寄りの実面を調べる。範囲の境界は距離や法線に加えない。
+      const h = .003;
+      const nx = distance(x+h,y,z)-distance(x-h,y,z);
+      const ny = distance(x,y+h,z)-distance(x,y-h,z);
+      const nz = distance(x,y,z+h)-distance(x,y,z-h);
+      const len = Math.hypot(nx,ny,nz);
+      if (len < 1e-8 || ny/len < minY-1e-5) return Infinity;
+      const k = 2*h*d/(len*len);
+      p = [x-k*nx,y-k*ny,z-k*nz];
+      if (Math.abs(distance(...p))>.035 || Math.abs(contact(...p))>.035) return Infinity;
     }
-    return sd(x, y, z);
-  };
-  ceilingSurfaces.set(e.id, surface);
-  if (!['rock', 'wood', 'terrain'].includes(e.kind)) extraClimbSurfaces.set(e.id, surface);
+    const local = home(...p);
+    const point = !live ? mapPoint(inv,...local) : e.surfaceXf ? mapPoint(xfInverse(e.surfaceXf(),pivot),...local) : local;
+    const bounds = live && !e.surfaceXf ? climbBox(e.id,b) : range;
+    for(let i=0;i<3;i++) if(point[i]<bounds.min[i]-.0001 || point[i]>bounds.max[i]+.0001) return Infinity;
+    return d;
+  });
   return e;
 }
 
 export function unregisterField(id: string) {
   FIELD_REG.delete(id);
   fieldBodyHome.delete(id);
-  ceilingSurfaces.delete(id);
-  extraClimbSurfaces.delete(id);
+  surfaces.delete(id);
+  overrides.delete(id);
 }
 
 export function pivotOf(e: FieldEntry): V3 {

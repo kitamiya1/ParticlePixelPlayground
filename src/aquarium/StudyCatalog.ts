@@ -74,7 +74,7 @@ const newLife: [keyof typeof STUDY_SCALE,string,string,string,()=>TriMesh,Habita
   ['hermit','ホンヤドカリ','甲長','大きな右鋏と背に背負った巻貝。',hermit,'marine'],
   ['leviathan','環灯の主','体長','装甲の隙間に光が走る仮想水槽の巨体。',leviathan,undefined,'wave'],
 ];
-const goods:[ObjectKind,string,Study['group'],string,number,string][]=[
+export const goods:[ObjectKind,string,Study['group'],string,number,string][]=[
   ['tower','デスクトップ PC','家具','幅',170,'光る電源ボタンとディスクトレイ。'],
   ['mouse','有線マウス','生活用品','全長',106,'中央のホイールと前へ伸びたコード。'],
   ['speaker','卓上スピーカー','家具','高さ',162,'木目色の箱と大小の振動板。'],

@@ -16,7 +16,7 @@ import { LAMP_DIR, mainTankDimensions, sdBox, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
 import { AquaDigCollision } from './AquaDigCollision';
-import { applyLayoutTo, attrOf, boxCenter, ceilingDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
+import { applyLayoutTo, attrOf, boxCenter, customClimb, fieldClimbDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
 import { homeCurrents, TankCurrents } from './AquaCurrent';
 import { tankPanels, type TankPlacement } from './AquaTankPlacement';
 import type { TankSpace } from './AquaTankSpace';
@@ -710,9 +710,10 @@ export class AquariumWorld {
     return Math.min(this.fixedHardSolid(x, y, z), this.dyn?.fieldDist?.(x, y, z) ?? Infinity);
   }
 
-  private fixedHardSolid(x: number, y: number, z: number): number {
+  private fixedHardSolid(x: number, y: number, z: number, climbing = false): number {
     let d = Infinity;
     for (const shape of this.fieldShapes) {
+      if (climbing && customClimb(shape.fid!)) continue;
       if (this.dyn?.fieldDist && shape.physics) continue;
       const bd = boxDist(shape.box, x, y, z);
       d = Math.min(d, bd > 0.5 || (bd > 0 && bd > d) ? bd : shape.sdf(x, y, z));
@@ -768,7 +769,7 @@ export class AquariumWorld {
    * 動く固体（積み木の検証エリアの箱。AquaGrab の PropSystem）：contactSolid に足す（カニ・小石・生き物が箱に乗る・ぶつかる）。
    * 岩・流木の距離は fieldDist で掘削・登攀・カメラにも使う
    */
-  dyn: { dist(x: number, y: number, z: number, includeHeld?: boolean, limit?: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean): number } | null = null;
+  dyn: { dist(x: number, y: number, z: number, includeHeld?: boolean, limit?: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean, climbing?: boolean): number } | null = null;
 
   /** contactSolid のうち動かない物だけ（箱は含めない） */
   staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0, bodyReach = 0): number {
@@ -864,13 +865,21 @@ export class AquariumWorld {
    * - 縦の管の柱（外径の円柱。管の上端より下）の中は空ける（管が砂を貫く穴の内壁は管の壁の内側にあるので）。
    * 当たり判定（押し戻し）は従来どおり contactSolid が行う。これは「いま触れている面が登れるか」とその向きだけに使う
    */
+  private readonly climbContact = (x:number,y:number,z:number) => this.contactSolid(x,y,z);
+
+  footClimbAllowed(x:number,y:number,z:number,material:SurfaceMaterial) {
+    if (Math.abs(this.contactSolid(x,y,z)) >= .035) return false;
+    return Math.abs(this.climbSolid(x,y,z)) < .035 && (CLIMBABLE.has(material) ||
+      Math.abs(this.equipmentClimbDistance(x,y,z)) < .035);
+  }
+
   ceilingAllowed(x: number, y: number, z: number): boolean {
-    const distance = ceilingDistance(x, y, z, true);
+    const distance = fieldClimbDistance(x, y, z, true, this.climbContact);
     return Math.abs(distance) < 0.035 && Math.abs(this.contactSolid(x, y, z)) < 0.035;
   }
 
   equipmentClimbDistance(x: number, y: number, z: number): number {
-    const d = Math.min(ceilingDistance(x, y, z), this.stand.apartment.climbDistance(x, y, z), this.tanks?.distance(x, y, z, .8, 'climb') ?? Infinity);
+    const d = Math.min(fieldClimbDistance(x, y, z, false, this.climbContact), this.stand.apartment.climbDistance(x, y, z), this.tanks?.distance(x, y, z, .8, 'climb') ?? Infinity);
     // 登録の選択形状だけでは支持できない。実際の固体形状とも接していること。
     return d < 1 ? Math.max(d, this.contactSolid(x, y, z)) : Infinity;
   }
@@ -878,9 +887,10 @@ export class AquariumWorld {
   climbSolid(x: number, y: number, z: number, bodyReach = 0): number {
     const extra = this.equipmentClimbDistance(x, y, z);
     const e = Math.min(x - this.bounds.minX, this.bounds.maxX - x, z - this.bounds.minZ, this.bounds.maxZ - z);
-    if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, this.dyn?.fieldDist?.(x, y, z) ?? Infinity, Math.max(-e, DECK.top - 0.5 - y, 0.6));
-    const hard = this.hardSolid(x, y, z);
-    let sand = this.substrateDistance(x, y, z, 'live');
+    const moving = this.dyn?.fieldDist?.(x,y,z,undefined,false,true) ?? Infinity;
+    if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, moving, Math.max(-e, DECK.top - 0.5 - y, 0.6));
+    const hard = Math.min(this.fixedHardSolid(x,y,z,true), moving);
+    let sand = customClimb('terrain:substrate') ? Infinity : this.substrateDistance(x, y, z, 'live');
     if (bodyReach > 0 && sand < hard && this.insideTank(x, z)) sand = this.refineBodySand(sand, x, y, z, bodyReach);
     let d = Math.min(sand, hard);
     for (const c of this.stand.columns) {
@@ -973,6 +983,19 @@ export class AquariumWorld {
     let d = this.viewSolid(x, y, z, region);
     if (region === 'tank' && (x < this.bounds.minX || x > this.bounds.maxX || z < this.bounds.minZ || z > this.bounds.maxZ)) d = Math.min(d, y - this.groundAt(x, z));
     return d;
+  }
+
+  /** 底床は描画と同じ掘削・盛土の版。台の下の空間と配管内は残す。 */
+  cameraBed(x:number,y:number,z:number) {
+    const b = this.bounds;
+    const edge = Math.max(b.minX-x,x-b.maxX,b.minZ-z,z-b.maxZ,b.floorY-y-.18);
+    if (edge > .6) return edge;
+    return Math.max(edge,this.substrateDistance(x,y,z,'live'));
+  }
+
+  cameraTerrain(x:number,y:number,z:number) {
+    const d = Math.min(this.stand.apartment.cameraFloor(x,y,z),this.cameraBed(x,y,z));
+    return this.tanks?.distance(x,y,z,d,'terrain') ?? d;
   }
 
   cameraNormal(x: number, y: number, z: number, region: Region): [number, number, number] {

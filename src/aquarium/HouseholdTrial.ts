@@ -1,15 +1,30 @@
 // 標本の部品・ボーンをフィールドの接触形状と彩色メッシュに共用する。
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
-import { mapPoint, xfBox, xfInverse, xfMatrix, type FieldXf, type V3 } from './AquaField';
-import { defineFieldProp } from './AquaFieldProps';
-import { studyById } from './StudyCatalog';
-import { Assembly, householdAssembly, type StudyJoint } from './StudyHousehold';
-import { itemParts } from './StudyObjects';
+import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldXf, type V3 } from './AquaField';
+import { defineFieldProp, FIELD_PROP_DEFS } from './AquaFieldProps';
+import { goods, studyById } from './StudyCatalog';
+import { Assembly, householdStudies, householdAssembly, type StudyJoint } from './StudyHousehold';
+import { habitatObject, habitatStudies } from './StudyHabitats';
+import { phoneAssembly, itemParts } from './StudyObjects';
 
+const equipment=habitatStudies.filter(r=>r.group==='飼育設備'||r.group==='生活用品').map(r=>r.id.slice(5));
 function assembly(id:string) {
-  if(id!=='bucket' && id!=='food') return householdAssembly(id);
+  if(equipment.includes(id)||id==='phone') {
+    const b=new Assembly();
+    if(id==='phone')phoneAssembly(b);
+    else habitatObject(id,b);
+    return b;
+  }
+  const kind=goods.find(row=>row[0]===id)?.[0];
+  if(!kind) return householdAssembly(id);
   const b=new Assembly();
-  b.parts.push(...itemParts(id));
+  if(kind==='ruler') {
+    b.plate(0,0,0,150,2,20,0xe6c27d);
+    for(let j=-74;j<=74;j++) {
+      const d=Math.abs(j%10)===5?7:j%5===0?10:4;
+      b.plate(j,2,10-d/2,.32,.1,d,0x354250);
+    }
+  } else b.parts.push(...itemParts(kind));
   return b;
 }
 
@@ -41,15 +56,26 @@ const placement: [string,V3][]=[
 ];
 
 export function registerHousehold() {
-  for(const [id,origin] of placement) {
-    const {label,joint}=studyById('home','home:'+id)!;
+  const ids=['phone',...equipment,...householdStudies.map(row=>row.id.slice(5)),...goods.map(([id])=>id)];
+  for(const id of ids) {
+    // 比較槽は水・照明も連動する tank:comparison を使う。机の試作は既存の ID を優先。
+    const key='prop:trial-'+id;
+    if(id==='serviceTank'||id==='ruin'||FIELD_PROP_DEFS.some(d=>d.id===key))continue;
+    const legacy=placement.find(p=>p[0]===id);
+    const origin:V3=legacy?.[1]??[0,0,0];
+    const placed=FIELD_TRIAL==='household' && legacy && !['mainMat','rinseMat','siphon'].includes(id);
+    const catalogOnly=!placed && !editOf(key);
+    const {label,joint:part,group}=studyById('home','home:'+id)!;
+    const joint:StudyJoint|undefined=id==='phone'
+      ? {axis:'x',pivot:[0,0,0],amount:172,grip:[0,0,-96],label:'液晶側'}
+      : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
     const movable=id==='spareRing';
     defineFieldProp({
-      id:'prop:trial-'+id, label, cat:'水換え用品',
-      pivot:id==='cupboard'?origin:undefined,
-      note:joint?'開き具合を変えて「反映してプレイ」で内部と足場を確認。':movable?'鋏でつかめる素焼きのろ材。':'水換え中の仮配置。固定。',
+      id:key, label, cat:group, catalogOnly,
+      pivot:id==='cupboard'||id.endsWith('Fine')?origin:undefined,
+      note:equipment.includes(id)?'標本の形と接触を確認する固定模型。通電・通水なし。':joint?'開き具合を変えて「反映してプレイ」で内部と足場を確認。':movable?'鋏でつかめる素焼きのろ材。':'プレイ中は固定。',
       attrs:joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[],
-      ops:{rot:[true,true,true],scale:[true,true,true],del:true,dup:!joint},
+      ops:{rot:[true,true,true],scale:[true,true,true],create:true,del:true,dup:true},
       shape(a) {
         const b=assembly(id), pivot:V3=joint?.pivot??[0,0,0];
         const xf=pose(joint,Math.min(100,Math.max(0,Number(a('opening'))||0))/100);
@@ -62,7 +88,7 @@ export function registerHousehold() {
         return {
           box,color:0xffffff,
           highFriction:id==='siphon'||id==='mainMat'||id==='rinseMat',
-          gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id==='openShelf'?'棚板':undefined,
+          gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:undefined,
           physics:movable?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
           sd(x,y,z) {
             const u=(x-origin[0])/mm, v=(y-origin[1])/mm, w=(z-origin[2])/mm;

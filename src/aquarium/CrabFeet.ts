@@ -30,7 +30,7 @@
 // 接地した足先から胴体の面を決める、という考え方（コードは使っていない。このカニの SDF の地形・壁・天井に合わせて作り直した）。
 
 import * as THREE from 'three';
-import { CLIMBABLE, type AquariumWorld } from './AquariumWorld';
+import type { AquariumWorld } from './AquariumWorld';
 import { LEGS, legTip, type LegSpec } from './crabModel';
 
 type V3 = [number, number, number];
@@ -708,7 +708,7 @@ export class CrabFeet {
       const nn: V3 = [m[0] / ml, m[1] / ml, m[2] / ml];
       if (nn[0] * n[0] + nn[1] * n[1] + nn[2] * n[2] < 0.5) continue;
       const mat = w.surfaceMaterial(p[0] - nn[0] * 0.02, p[1] - nn[1] * 0.02, p[2] - nn[2] * 0.02);
-      if (nn[1] <= 0.55 && !CLIMBABLE.has(mat) && !w.ceilingAllowed(...p)) continue;
+      if (nn[1] <= 0.55 && !w.footClimbAllowed(...p,mat)) continue;
       const reachD = Math.hypot(p[0] - f.hip[0], p[1] - f.hip[1], p[2] - f.hip[2]);
       if (reachD > f.reach * 0.98 || reachD < 0.1) continue;
       out = { p, n: nn, mat };
@@ -782,7 +782,7 @@ export class CrabFeet {
       const mat = w.surfaceMaterial(p[0] - nn[0] * 0.02, p[1] - nn[1] * 0.02, p[2] - nn[2] * 0.02);
       // 床（上向き）ならどの材質でも立てる。壁・天井は登れる材質だけ
       const floorLike = nn[1] > 0.55;
-      if (!floorLike && !CLIMBABLE.has(mat) && !w.ceilingAllowed(...p)) continue;
+      if (!floorLike && !w.footClimbAllowed(...p,mat)) continue;
       const reachD = Math.hypot(p[0] - f.hip[0], p[1] - f.hip[1], p[2] - f.hip[2]);
       if (reachD > f.reach * 0.98 || reachD < 0.1) continue;
       const far = Math.hypot(p[0] - home[0], p[1] - home[1], p[2] - home[2]);

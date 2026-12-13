@@ -215,7 +215,7 @@ export class TankSpace {
     return this.root ? find(this.root) : undefined;
   }
 
-  distance(x: number, y: number, z: number, initial: number, type: 'contact' | 'view' | 'climb',
+  distance(x: number, y: number, z: number, initial: number, type: 'contact' | 'view' | 'climb' | 'terrain',
     reach = 0, view: DigView = 'live', bedAllowance = 0) {
     let d = initial;
     const visit = (node: Node) => {
@@ -226,6 +226,10 @@ export class TankSpace {
       }
       const { tank } = node, w = tank.world;
       const [lx, ly, lz] = tank.toLocal(x, y, z);
+      if (type === 'terrain') {
+        d = Math.min(d,w.cameraBed(lx,ly,lz));
+        return;
+      }
       if (type === 'climb') {
         for (const p of w.panels) if ((p.material === 'stand' || p.material === 'frame')) d = Math.min(d, sdBox(lx, ly, lz, p.box));
         if (ly >= 0 && w.insideTank(lx, lz)) d = Math.min(d, w.sandSolid(lx, ly, lz));
