@@ -6,7 +6,7 @@
 
 163点のうち新規130、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
 
-主水槽では[配布キットのメダカ](fish-swim/report.md)を標準で読む。タカハヤとレッドビーはURL指定の試作。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
+主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。タカハヤはURL指定の試作。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
 ## 生き物の3D素材
 
@@ -32,7 +32,7 @@
 | [アカテガニ雄 S1](crab-lab.md) | 公開ビューアで確認 | 未取得（認証が必要、HTTP 401） | 公開表示CC0 | 外観のみ確認 | リアル系の原本候補。手動取得待ち |
 | アカテガニ雌 S3 | 確認済み | Objaverse版を解析済み | 公開表示CC0、取得版CC BY 4.0 | 甲の13断面を計測 | AK-01の形状資料に使用 |
 | [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | クラシック系は目以外ほぼ合格、目は3案を比較中。リアル系は不採用 | 比較室のみ。歩行・把持は未実装 |
-| [レッドビー](redbee/report.md) | 確認済み | 骨付きGLB・投影画像を同梱 | 配布キットCC0 | 脚の接地・触角などを比較済み | URL指定の試作 |
+| [レッドビー](redbee/report.md#9-正式採用2026-12-13) | 確認済み | 骨付きGLB・投影画像を同梱 | 配布キットCC0 | 実機承認済み（造形・色彩、歩脚と関節、脚先の接地、触角、採食） | 主水槽のエビに正式採用（2026-12-13）。遊泳・逃避・水流・岩や流木での移動・スマホ性能は未評価 |
 
 ### カニの素材
 
@@ -82,7 +82,7 @@
 
 | 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
 |---|---|---|---|---|---|---|
-| レッドビーシュリンプ `redBee` | *Caridina* sp.（改良品種） | [なちゃっと redbee](https://cda-social.github.io/aquarium/shrimp/redbee.glb) CC0 | 20,984面・横と上の投影、付属肢は頂点色 | 骨付き、脚IK・触角・腹肢、クリップなし | 中 | **試作**。`?nosave&redbee` の採餌・接地・尾の跳ねを流用。通常のエビと区別 |
+| レッドビーシュリンプ `redBee` | *Caridina* sp.（改良品種） | [なちゃっと redbee](https://cda-social.github.io/aquarium/shrimp/redbee.glb) CC0 | 20,984面・横と上の投影、付属肢は頂点色 | 骨付き、脚IK・触角・腹肢、クリップなし | 中 | **主水槽のエビ枠 `shrimp` に正式採用**（2026-12-13）。習性（`AquaRedBee`）と体の上乗せ（`RedBeeBody`）を足した改善版。今後のエビ類の品質基準（[採用基準](creature-model-method/making/README.md#エビ類の採用基準)） |
 | テナガエビ | [*Macrobrachium nipponense*](https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57)（照合種） | [なちゃっと tenaga](https://cda-social.github.io/aquarium/tenaga/tenaga.glb) CC0 | 23,008面・斜めと上の投影 | 骨付き・脚IK、クリップなし | 中 | 同キットを移植。70 mmの原寸を確認し、長い腕の到達と干渉を調整 |
 | アオリイカ／コウイカ | *Sepioteuthis lessoniana* 種群／*Sepia esculenta* | なちゃっと [aori](https://cda-social.github.io/aquarium/squid/aori.json)・[kouika](https://cda-social.github.io/aquarium/squid/kouika.json) CC0 | 各11,012面・背・側・腹の3画像 | 骨・クリップなし、頂点更新 | 中 | 輪郭JSONと発色・ひれ・腕の処理を移植。推進と位置更新は本編で統一 |
 | アメリカザリガニ 雄 `crayfish` | *Procambarus clarkii* | [ffish](https://sketchfab.com/3d-models/2c8fd6e8f66742c48644fe725241c1a8) CC0 | 1,377,024面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化し、鋏・歩脚・腹節を分ける。既存の把持・欠損・再生と対応 |
@@ -118,7 +118,7 @@
 |---|---|---|---|
 | イシガキカエルウオ `blenny` ／ ギンガハゼ `watchman` | *Ecsenius yaeyamaensis* ／ *Cryptocentrus cinctus* | 中 | 同種未確認。前者は皮弁、後者は黄地と青斑を維持。ギンガハゼは共生相手との位置を調整 |
 | ブラインドケーブフィッシュ `cave` ／ マルチファスキアータス `shellDweller` | *Astyanax mexicanus*（洞窟型）／ *Neolamprologus multifasciatus* | 中 | 洞窟型の眼の形態、貝殻に入る際のひれのたたみ方をそれぞれ補う |
-| エビ `shrimp` ／ レッドチェリー `cherry` | *Neocaridina denticulata* 相当 ／ *N. davidi* 系 | 中 | 既存の25／23 mmを維持。レッドビーの脚IKは比較用。種ごとの額角・帯・背筋を照合 |
+| エビ `shrimp` ／ レッドチェリー `cherry` | *Neocaridina denticulata* 相当 ／ *N. davidi* 系 | 中 | 既存の25／23 mmを維持。主水槽のエビ枠は 2026-12-13 からレッドビー（上の表）。標本室の旧形状とチェリーは種ごとの額角・帯・背筋を照合 |
 | ヤマトヌマエビ `amano` | *Caridina multidentata* | 中 | 45 mmの体型と側面斑を実写から補う。配布エビの変形処理を活用 |
 | ニシキテッポウエビ `pistolShrimp` | *Alpheus bellulus* | 高 | [boxgizmoの科レベル候補](https://sketchfab.com/3d-models/662f6f42afc94b009d967d6a8ac60058) はFree Standard、123,873面・画像3、骨未確認・動き0。種と配布条件の確認まで保留。左右非対称の鋏を個別に扱う |
 | ホンヤドカリ `hermit` ／ スナモグリ `sunamogri` | *Pagurus filholi* ／ *Nihonotrypaea japonica* 相当 | 高 | 前者は殻と腹を分け、後者は現行の穴からの引き抜きに節の変形を合わせる |
@@ -173,6 +173,7 @@
 | --- | ---: | --- |
 | redBee / cherry | 25 / 23 | [紅白](https://www.aquariumdb.com/fish/crystal-red-shrimp/)・[赤](https://masukoap.com/aquacrypt/レッドチェリーシュリンプの飼い方と図鑑情報/) の成体相当。触角を除き既存エビの体軸と尾の重みを共有。品種の帯・背筋を変更 |
 | medaka | 35 | [国交省](https://www.kkr.mlit.go.jp/daido/gaiyo/about/env-commit/mf3iqs000000046b-att/an_5-1-6-2_kekka_doubutsu-2.pdf#page=43)。標本室の成魚全長。旧小魚を細身に、口先を上に変更 |
+| shrimp（主水槽のレッドビー） | 25 | 2026-12-13 正式採用。実機で承認された造形・色彩、歩脚と関節、脚先の接地、触角、採食を維持する。配布の骨つき glb・`shrimp-kit.js`（逆運動学）に、習性（`AquaRedBee.ts`）と体の上乗せ（`RedBeeBody.ts`）を足し、姿勢を共通の仕組みで間引く。体長・生息数・捕獲判定・保存は従来のエビ枠のまま。**今後のエビ類の品質基準**（[採用基準](creature-model-method/making/README.md#エビ類の採用基準)・[採用記録](redbee/report.md#9-正式採用2026-12-13)） |
 | fish（主水槽のメダカ） | 40 | 実機承認時の全長と捕獲判定を維持。配布の形・ひれ・FishActorと本編の遊泳を使用。[採用記録](fish-swim/report.md) |
 | takahaya（試作） | 90 | [Honda 釣魚図鑑](https://www.honda.co.jp/fishing/picture-book/takahaya/)：通常 10 cm・最大 13 cm（全長）。成魚の全長 90 mm を基準に、配布キットの手順（生成画像 2 枚 → Blender の fishgen）で glb を作成。本編では `aquarium.html?kitfish=takahaya` のときだけ小魚と同じ長さで描く（当たり判定・食べる大きさを変えないため）。[制作手法](creature-model-method/report.md) |
 | mudskipper | 80 | [広島県](https://www.pref.hiroshima.lg.jp/soshiki/47/investigation-tobihaze.html)の泥干潟のトビハゼ。口から尾までの概寸。背側の眼と動く胸びれ |

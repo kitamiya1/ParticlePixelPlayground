@@ -118,7 +118,7 @@ export interface Shrimp {
   debug?: boolean;
   /** 標準配置の個体番号（捕食の保存用）。 */
   slot?: number;
-  /** レッドビーの試作（?redbee）：行動と体の動きへ渡す値（AquaRedBee）。保存しない */
+  /** レッドビー（主水槽の標準）：行動と体の動きへ渡す値（AquaRedBee）。保存しない */
   rb?: RedBeeMind;
 }
 
@@ -157,7 +157,7 @@ export class AquaLife {
   private readonly rng: Rng = mulberry32(77);
   get fishOn() { return this.population.allows('fish'); }
   get shrimpOn() { return this.population.allows('shrimp'); }
-  /** エビをレッドビーの習性で動かす（?redbee の試作。AquaRedBee）。既定は今の動き */
+  /** エビをレッドビーの習性で動かす（AquaRedBee）。主水槽は標準で true（main.ts）。?redbee=prev・off と、ほかの水槽は前の動き */
   redBee = false;
   /** 比較ページの餌（レッドビーが匂いで寄って食べる。本編では未使用） */
   food?: RedBeeFood[];
@@ -694,7 +694,7 @@ export class AquaLife {
       const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) + 1.9 * show / size;
       s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {
-        // 試作（?redbee）：レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
+        // レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
         [nx, nz] = redBeeThink(s, dt, {
           flow, threatD: ed, threatX: ex, threatZ: ez, noticed: s.alertT > LIFE_TUNE.noticeShrimp, fleeR: sr,
           others: this.shrimp, food: this.food, rng,

@@ -5,7 +5,7 @@
 **採用後の補足**　以下は試作時点の記録。メダカは実機確認後に[主水槽の標準モデル](../fish-swim/report.md)となり、現在はURL指定なしで表示する。今後の制作は[魚の採用基準](making/README.md#魚の採用基準)を参照。
 
 - 比較ページ：`model-lab.html`（公開後は https://kitamiya1.github.io/ParticlePixelPlayground/model-lab.html ）。スマホの縦画面では模型が縦に並ぶ
-- 本編で見る（保存なし）：`aquarium.html?nosave&kitfish=medaka`・`?nosave&kitfish=takahaya`・`?nosave&redbee`（組み合わせ可）
+- 本編で見る（保存なし）：`aquarium.html?nosave`（メダカとレッドビーが標準）・`?nosave&kitfish=takahaya`・`?nosave&redbee=prev`（レッドビーの従来版）・`?nosave&redbee=off`（旧模型のエビ）
 - **今後の制作手順：[making/README.md](making/README.md)**
 - 関連：[モデル台帳](../model-ledger.md)・[外部の生き物モデルの調査（2026-11-25）](../external-creature-models.md)・[縮尺](../creature-scale/report.md)
 
@@ -65,7 +65,7 @@
 | --- | --- | --- |
 | **配布魚**（メダカ） | `KitFish.ts`（12 章で作り直し）：配布の `fish-kit.js`（`src/vendor/creature-kit/`。末尾に入口だけ追加）で読み、キットが準備した形・頂点シェーダー・`FishActor` の値をそのまま使う。軸を本編（頭 +z）へ回し、小魚の模型と同じ長さ 0.38 に合わせる。テクスチャは長辺 512 に縮める | `?kitfish=medaka` |
 | **新しい魚**（タカハヤ） | キットの手順 1・2 をこの環境で実行（Codex で写真 2 枚 → Blender 5.2 の背景実行で glb）。胸びれの自動の切り抜きが体の皮を含んだので、胸びれだけ手で輪郭を与えた（`takahaya_pect.json`）。4,934 三角形・遠景 666 | `?kitfish=takahaya` |
-| **レッドビー** | `KitShrimp.ts`（12 章）：配布の `redbee.glb` と `shrimp-kit.js` の `Shrimp` を 1 匹ずつ使い、本編の位置・向き・状態を渡す。材質だけ本編の光へ（色の決め方は配布元のまま） | `?redbee` |
+| **レッドビー** | `KitShrimp.ts`（12 章）：配布の `redbee.glb` と `shrimp-kit.js` の `Shrimp` を 1 匹ずつ使い、本編の位置・向き・状態を渡す。材質だけ本編の光へ（色の決め方は配布元のまま）。2026-12-13 に習性・体の上乗せ・姿勢の間引きを足した改善版を主水槽の標準として正式採用（[記録](../redbee/report.md)） | 標準（`?redbee=prev` が左の従来版） |
 | （不採用）レッドビーの組み直し | `RedBeeModel.ts`：キットの寸法表から殻のロフト・歩脚（ベジェの管）・触角・腹肢を MeshBuilder で組み、写真を頂点色へ焼く。比較ページの「不採用」の欄だけで使う | — |
 
 本編への組み込みは、`AquariumRenderer` に「生き物の模型の差し替え」`CreatureModel`（シェーダーの分岐名・頂点シェーダーの部品・形・遠景の形・uniform・両面）を足しただけで、URL を付けたときだけ `AquaModelTrial.ts` を読み込む。**保存・当たり判定・動きの計算・既存の模型は変えていない。** 体の長さは今の小魚・エビの模型と同じにした（食べる・当たる大きさを変えないため）。遠景は共通の詳細度の仕組み（`InstLod`）に乗せた（キットの魚は `_lo.glb`、レッドビーは輪の分割を粗くした形）。
@@ -174,7 +174,7 @@
 - `src/aquarium/KitFish.ts`：配布の魚を本編の描画へつなぐ（1 匹ごとの `FishActor` の値をテクスチャへ）
 - `src/aquarium/KitShrimp.ts`：配布のレッドビーを本編の動きと光へつなぐ
 - `src/aquarium/RedBeeModel.ts`：不採用のレッドビー（比較ページだけ）
-- `src/aquarium/AquaModelTrial.ts`：本編の URL 指定（`?kitfish=`・`?redbee`・`?kittex=`）
+- `src/aquarium/AquaModelTrial.ts`：本編の模型の選択（標準はメダカとレッドビー。`?kitfish=`・`?redbee=prev|off`・`?kittex=`）
 - `src/aquarium/AquariumRenderer.ts`：`CreatureModel`（模型の差し替えの入れ口。`school`・`herd`）・`KIT_FISH`／`KIT_SHRIMP` の分岐
 - `src/aquarium/AquaLife.ts`：`floorBelow`（配布エビの脚の接地に底の高さを渡す）
 - `src/aquarium/modelLab.ts`・`model-lab.html`・`src/aquarium/model-lab.css`：比較ページ（URL：`id`・`motion`〔swim・turn・dart・still〕・`pixel`・`count`・`tex`・`thick`・`yaw`・`pitch`）

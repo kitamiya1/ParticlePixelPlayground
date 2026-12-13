@@ -2,7 +2,7 @@
 //
 // メダカ（AquaSwim + AquaLife）と同じ考え方：種の習性で「何をしているか」を決め、その行動を体の動き（KitShrimp の上乗せ）へ渡す。
 // 位置・当たり・住みか・食べられる処理は AquaLife の今のエビの処理（壁で向きを変える・底の高さ・跳ねた後の着地）をそのまま使い、
-// ここでは行動の選び方・速さ・向き・泳ぐ高さ・跳ねる回数・触角の向けどころを決める。?redbee（試作）のときだけ使う。
+// ここでは行動の選び方・速さ・向き・泳ぐ高さ・跳ねる回数・触角の向けどころを決める。主水槽の標準（2026-12-13 正式採用。?redbee=prev・off では使わない）。
 //
 // 行動（実物の資料と動画で見たこと → ゲームの決まり）：
 // - 採食 forage：ほとんどの時間、止まって小さなはさみで底をつまみ口へ運ぶ（バイオフィルムを食む）。腹が減っているほど速くつまむ。
@@ -293,6 +293,22 @@ export function redBeeThink(s: RedBeeBody, dt: number, env: RedBeeEnv, walkSpeed
   // 本編の状態（当たり・描画の旧の形・捕まえる処理が読む）
   s.state = m.act === 'flee' ? 'dart' : m.act === 'walk' || m.act === 'swim' ? 'walk' : 'idle';
   return [nx, nz];
+}
+
+/**
+ * ハサミから離れた時（AquaCatch）：離れた勢いのまま、頭を鋏へ向けて後ろへもう一打ちして逃げ、固まる。
+ * 頭がまだ無い個体（一度も考えていない）は何もしない（AquaLife の前の跳ね方のまま）。
+ */
+export function redBeeStartle(s: RedBeeBody, awayX: number, awayZ: number) {
+  const m = s.rb;
+  if (!m) return;
+  const l = Math.hypot(awayX, awayZ);
+  if (l > 1e-6) { m.awayX = awayX / l; m.awayZ = awayZ / l; s.heading = Math.atan2(-m.awayX, -m.awayZ); }
+  m.flipsLeft = 1;
+  m.flipT = 0.15;
+  m.lift = 0;
+  m.alarm = 1;
+  go(m, 'flee', 9);
 }
 
 function go(m: RedBeeMind, act: RedBeeAct, dur: number) {

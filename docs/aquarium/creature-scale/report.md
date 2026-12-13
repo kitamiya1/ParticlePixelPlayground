@@ -17,7 +17,7 @@
 | アカハライモリ | 雄70–115 mm、雌80–140 mm [東京ズーネット](https://www.tokyo-zoo.net/inokashira/encyclopedia/japanese-newt/index.html) | 75 | 0.660 | 0.660 → 1.740 |
 | アメリカザリガニ | 全長は通常約100 mm、最大150 mm [環境省](https://www.env.go.jp/nature/amezari_info.html) | 70 | 約1.050 | 1.260 → 1.624 |
 | 小魚（主水槽のメダカ） | [標本室と配布キットの基準](../model-ledger.md)は全長35 mm。主水槽では[実機承認時の全長と捕獲判定](../fish-swim/report.md)を維持 | 40 | 約0.380 | 0.456 → 0.928 |
-| エビ（ミナミヌマエビなど） | 体長10–28 mm [琵琶湖環境科学研究センター](https://www.lberi.jp/iframe_dir/data/neocaridina-denticulata-denticulata/index.html) | 25 | 約0.410 | 0.492 → 0.580 |
+| エビ（主水槽はレッドビーシュリンプ。2026-12-13 正式採用） | 成体の体長約30 mm まで [Caridina cantonensis](https://en.wikipedia.org/wiki/Caridina_cantonensis)。従来の基準はミナミヌマエビの体長10–28 mm [琵琶湖環境科学研究センター](https://www.lberi.jp/iframe_dir/data/neocaridina-denticulata-denticulata/index.html)。配布の模型は26 mm（[記録](../redbee/report.md)） | 25 | 約0.410 | 0.492 → 0.580 |
 | ゴカイ（ヤマトカワゴカイなど） | ヤマトカワゴカイの例で体長100–200 mm。干潟の近縁種エコガイは30–80 mm [ふるさと侍従川に親しむ会](https://jijyukai.sakura.ne.jp/wp/2015/12/07/2015%E2%88%924%E3%80%8032%E5%8F%B7%E3%80%80%E3%83%A4%E3%83%9E%E3%83%88%E3%82%AB%E3%83%AF%E3%82%B4%E3%82%AB%E3%82%A4%E5%8F%B7/)・[神奈川県立生命の星・地球博物館](https://nh.kanagawa-museum.jp/files/data/pdf/nhr/28/101-107_nishi.pdf#page=4) | 45 | 0.870 | 1.044 → 1.044 |
 | スナモグリ（ニホンスナモグリ相当） | 体長約50 mmで砂質干潟に深い穴を掘る [大阪市立自然史博物館](https://dom.ocm.osaka/database/omnh/1355) | 35 | 約0.520 | 0.624 → 0.812 |
 | トビケラの幼虫 | ニンギョウトビケラの幼虫は体長10–13 mm [国交省](https://www.cgr.mlit.go.jp/ootagawa/Bio/aquatic/index126.htm) | 12 | 約0.187 | 0.224 → 0.278 |

@@ -940,7 +940,7 @@ export class AquariumRenderer {
   private readonly fishMesh: THREE.InstancedMesh;
   /** 主水槽の小魚の模型。読み込めなければ従来の形を使う。 */
   private fishModel?: CreatureModel;
-  /** エビの差し替え（?redbee：配布のレッドビーを個体ごとに）と、渡す状態の入れ物 */
+  /** エビの模型（標準：配布のレッドビーを個体ごとに。?redbee=off で旧模型）と、渡す状態の入れ物 */
   private shrimpHerd?: KitShrimpHerd;
   private readonly herdList: HerdShrimp[] = [];
   private readonly shrimpMesh: THREE.InstancedMesh;
@@ -1745,8 +1745,10 @@ export class AquariumRenderer {
       hl.length = L.shrimp.length;
       L.shrimp.forEach((s, i) => {
         const h = (hl[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 0 });
-        h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : s.state; h.airborne = s.airborne;
-        h.rb = s.eat ? undefined : s.rb;
+        // ハサミに挟まれている間は習性を止め、尾を打って暴れる形（キットの flip）にする
+        const held = !s.eat && L.caught.has(s);
+        h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : held ? 'dart' : s.state; h.airborne = s.airborne;
+        h.rb = s.eat || held ? undefined : s.rb;
         h.scale = L.shrimpOn || s.debug ? eatScale(s.eat) : 0;
       });
       herd.update(dt, hl);

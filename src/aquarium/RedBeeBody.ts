@@ -1,4 +1,4 @@
-// レッドビーの体の動きの上乗せ（?redbee の改善版）。docs/aquarium/redbee/report.md
+// レッドビーの体の動きの上乗せ（主水槽の標準の改善版）。docs/aquarium/redbee/report.md
 //
 // 配布の shrimp-kit.js（src/vendor。改変なし）の Shrimp が、歩脚の逆運動学・接地・踏み替え・触角のしなり・腹肢・尾の打ちを作る。
 // ここでは AquaRedBee の行動を、キットが受け取る入力（行動 act・浮き lift・体の低さ low・小触角を弾く間・はさみの拍）へ渡し、

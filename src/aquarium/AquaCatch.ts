@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { GRIP_FORCE, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
 import type { AquaLife, Fish, Shrimp } from './AquaLife';
 import { newSwimBody } from './AquaSwim';
+import { redBeeStartle } from './AquaRedBee';
 import { CREATURE_SIZE, preyPhysicsSize } from './AquaCreatureSize';
 import { PLANT_PARAMS, type PlantField } from './AquaPlants';
 import type { AquariumWorld } from './AquariumWorld';
@@ -773,6 +774,8 @@ export class LifeGrab implements GrabCreature {
       s.airborne = true;
       s.state = 'dart';
       s.timer = 0.7;
+      // レッドビー（主水槽の標準）：同じ勢いで、尾を打つ逃避と固まるへつなぐ
+      redBeeStartle(s, s.vx, s.vz);
     } else {
       const f = b as Fish;
       if (f.speed === undefined) Object.assign(f, newSwimBody());
