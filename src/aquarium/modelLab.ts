@@ -81,9 +81,11 @@ interface Subject {
   panels: Panel[];
   /** まとめて比較（多くの種を格子に並べる。大きさをそろえる／実寸比） */
   batch?: boolean;
+  /** 開いた時の向き・寄り（URL の yaw・pitch が無い時）。動かない標本は自動で回す（turn） */
+  view?: { yaw: number; pitch: number; zoom?: number; turn?: boolean };
 }
 /** 比べる動き：体長あたりの速さ（/s）・曲がる速さ（rad/s）・旧の形の位相の速さと強さ・エビの状態 */
-interface Motion { bl: number; turn: number; rate: number; act: number; walk: number; shrimp: HerdShrimp['state']; air: number }
+interface Motion { id: string; bl: number; turn: number; rate: number; act: number; walk: number; shrimp: HerdShrimp['state']; air: number }
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 const fmtKB = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
@@ -150,32 +152,67 @@ async function kitOrig(id: string, base: string): Promise<Built> {
 }
 
 /** 比較ページの光（配布の材質用。修正・旧の簡単な光と同じ向き） */
-function lights(): THREE.Object3D[] {
-  const d = new THREE.DirectionalLight(0xffffff, 2.2);
+function lights(k = 1): THREE.Object3D[] {
+  const d = new THREE.DirectionalLight(0xffffff, 2.2 * k);
   d.position.copy(shared.uLightDir.value).multiplyScalar(5);
-  return [new THREE.HemisphereLight(0xdfe8ff, 0x46413a, 1.6), d];
+  if (k === 1) return [new THREE.HemisphereLight(0xdfe8ff, 0x46413a, 1.6), d];
+  // 標本：反対側からの弱い光を足して、鋏の裏・脚の影も読めるように
+  const back = new THREE.DirectionalLight(0xcfe0ff, 0.9 * k);
+  back.position.set(-3, 2, -4);
+  return [new THREE.HemisphereLight(0xdfe8ff, 0x6a6258, 1.8 * k), d, back];
 }
 
-/** エビの道すじ：歩くときは小さな円、逃げるときは 3 秒ごとに後ろへ跳ねる（配布・修正とも同じ） */
-function shrimpPath(list: HerdShrimp[], n: number, t: number, m: Motion, place: (i: number) => THREE.Vector3) {
+/**
+ * エビの道すじ（配布・修正とも同じ）。体の位置と向きを、配布の歩き回り（shrimp-kit.js の plan）と同じ範囲の速さで進める：
+ * 歩く 0.22 体長/秒（キットの歩き 3.5〜8 mm/s・テナガエビは 2.7 倍。どちらも体長の 0.13〜0.31 倍）、曲がる 0.45 rad/s（歩きの rCmd ±0.45）、
+ * その場で回る 0.7 rad/s（食べる間の向き変え 0.5〜1.0）。
+ * 2026-12-13 までは半径 0.45 体長の円を 1.4 rad/s で回っていた（歩きは 0.63 体長/秒）。キットの歩様（1 歩 STRIDE・接地 0.7 秒まで）の
+ * 3〜5 倍の速さで、脚の踏み替えが追いつかなかった。歩く位置は止めずに進め、カメラが追う（focus）。逃げるは 3 秒ごとに後ろへ跳ねる。
+ */
+interface ShrimpWalk { x: number; z: number; h: number; t: number }
+const SHRIMP_PACE = { walk: 0.22, turn: 0.45, pivot: 0.7 };
+function shrimpPath(list: HerdShrimp[], n: number, dt: number, t: number, m: Motion, place: (i: number) => THREE.Vector3, w: ShrimpWalk) {
   list.length = n;
+  // 速さ（体長/秒）・曲がる速さ（rad/s）。左右の切り替えは 9 秒ごと（曲がる）・4.5 秒ごと（その場で回る）
+  const lr = (period: number) => Math.max(-1, Math.min(1, 2.2 * Math.cos(t * Math.PI / period)));
+  const [v, turn] = m.id === 'swim' ? [SHRIMP_PACE.walk, 0]
+    : m.id === 'turn' ? [SHRIMP_PACE.walk, SHRIMP_PACE.turn * lr(9)]
+    : m.id === 'pivot' ? [0, SHRIMP_PACE.pivot * lr(4.5)]
+    : [0, 0];
+  if (m.id !== 'dart') {
+    // 本編の向き heading：前 = (sin h, cos h)。キットの向きは kh = h − π/2 で、増える向き（上から見て左回り）も同じ
+    w.h += turn * dt;
+    w.x += Math.sin(w.h) * v * SHRIMP_LEN * dt;
+    w.z += Math.cos(w.h) * v * SHRIMP_LEN * dt;
+  }
+  w.t = t;
   for (let i = 0; i < n; i++) {
-    const c = place(i), s = (list[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 1 });
-    const R = SHRIMP_LEN * 0.45, w = m.walk > 0 ? 1.4 : 0, a = w * t + i * 1.3;
-    s.x = c.x + R * Math.cos(a); s.z = c.z + R * Math.sin(a); s.y = 0;
-    s.heading = w ? Math.atan2(-Math.sin(a), Math.cos(a)) : i * 0.7;
-    s.state = m.shrimp; s.airborne = false; s.scale = 1;
-    if (m.shrimp === 'dart') {
-      const k = (t + i * 0.4) % 3;
+    const p = place(i), s = (list[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 1 });
+    s.x = w.x + p.x; s.z = w.z + p.z; s.y = 0;
+    s.heading = w.h + i * 0.7;
+    s.state = v || turn ? 'walk' : 'idle'; s.airborne = false; s.scale = 1;
+    if (m.id === 'dart') {
+      s.heading = w.h;
+      const k = (t + i * 0.4) % 3, back = SHRIMP_LEN * 1.2;
       if (k < 0.9) {
         // 頭を前へ向けたまま後ろへ（本編の AquaLife と同じ向き）
-        s.x = c.x - Math.sin(s.heading) * SHRIMP_LEN * 1.2 * Math.sin(k / 0.9 * Math.PI / 2);
-        s.z = c.z - Math.cos(s.heading) * SHRIMP_LEN * 1.2 * Math.sin(k / 0.9 * Math.PI / 2);
+        const e = Math.sin(k / 0.9 * Math.PI / 2);
+        s.x -= Math.sin(s.heading) * back * e;
+        s.z -= Math.cos(s.heading) * back * e;
         s.y = Math.sin(k / 0.9 * Math.PI) * SHRIMP_LEN * 0.35;
+        s.state = 'dart';
         s.airborne = true;
-      } else { s.x = c.x - Math.sin(s.heading) * SHRIMP_LEN * 1.2; s.z = c.z - Math.cos(s.heading) * SHRIMP_LEN * 1.2; s.state = 'idle'; }
+      } else { s.x -= Math.sin(s.heading) * back; s.z -= Math.cos(s.heading) * back; s.state = 'idle'; }
     }
   }
+}
+
+/** エビの足もとの格子（体長の 1/4 の目。脚の接地・滑りを見る）。格子の目の単位で歩く位置へついて行く */
+function shrimpGrid(len: number) {
+  const cell = len / 4, g = new THREE.GridHelper(cell * 48, 48, 0x5f8c96, 0x2f5560);
+  (g.material as THREE.Material).transparent = true;
+  (g.material as THREE.Material).opacity = 0.55;
+  return { g, follow: (x: number, z: number) => g.position.set(Math.round(x / cell) * cell, 0, Math.round(z / cell) * cell) };
 }
 
 /** 配布（材質もキットのまま）・修正（本編と同じ色の決め方）のレッドビー：どちらもキットの骨つき glb・逆運動学・触角 */
@@ -194,18 +231,21 @@ async function kitShrimp(gameLook: boolean, species: KitShrimpId = 'redbee'): Pr
   }
   const list: HerdShrimp[] = [];
   let want = 1;
+  const walk: ShrimpWalk = { x: 0, z: 0, h: 0, t: 0 }, grid = shrimpGrid(SHRIMP_LEN), at = new THREE.Vector3();
   const actors: Actors = {
     async ensure(n) { want = n; await herd.ready(Math.min(n, 64)); },
     step(dt, t, m, place) {
-      shrimpPath(list, Math.min(want, herd.count), t, m, place);
+      shrimpPath(list, Math.min(want, herd.count), dt, t, m, place, walk);
       herd.update(dt, list);
+      grid.follow(walk.x, walk.z);
     },
     tris: () => herd.triangles,
   };
   const glb = performance.getEntriesByType('resource').find((e) => e.name.includes(`${species}.glb`)) as PerformanceResourceTiming | undefined;
   const tex = species === 'tenaga' ? { t: '写真 斜め・上（殻へ投影。配布の材質）＋頂点色', gpu: 0 } : { t: '写真 1942×809・1983×793（殻へ投影）＋頂点色', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3) };
   return {
-    actors, extra: gameLook ? [herd.group] : [herd.group, ...lights()], length: SHRIMP_LEN,
+    actors, extra: gameLook ? [herd.group, grid.g] : [herd.group, grid.g, ...lights()], length: SHRIMP_LEN,
+    focus: () => at.set(walk.x, SHRIMP_LEN * 0.12, walk.z),
     stats: { tris: 0, verts: 0, tex: tex.t, gpu: tex.gpu, file: `${species}.glb ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : ''}（骨つき・近景と遠景）。脚・触角・腹肢は配布の shrimp-kit.js（逆運動学）${gameLook ? '、色は本編の決め方' : '、材質も配布のまま'}` },
   };
 }
@@ -274,8 +314,12 @@ async function specimen(file: string, len: number): Promise<Built> {
     const g = m.geometry;
     tris += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
     verts += g.getAttribute('position').count;
-    const img = (m.material as THREE.MeshStandardMaterial).map?.image as { width: number; height: number } | undefined;
+    const mat = m.material as THREE.MeshStandardMaterial;
+    const img = mat.map?.image as { width: number; height: number } | undefined;
     if (img) { texW = img.width; texH = img.height; }
+    // 標本の色は写真測量の色（撮影の光を含む）を焼いたもの。比較ページの光だけでは暗い茶色が背景に沈むので、
+    // 色の 35% を自分で光らせる（本編の描画は変えない。比較ページで形と模様を読むため）
+    if (mat.map && !mat.emissiveMap) { mat.emissiveMap = mat.map; mat.emissive.setScalar(0.35); mat.roughness = 0.75; mat.needsUpdate = true; }
   });
   const holder = new THREE.Group();
   const list: THREE.Object3D[] = [];
@@ -295,14 +339,14 @@ async function specimen(file: string, len: number): Promise<Built> {
     tris: () => tris * Math.min(instances, 64),
   };
   return {
-    actors, extra: [holder, ...lights()], length: len,
+    actors, extra: [holder, ...lights(1.3)], length: len,
     stats: { tris, verts, tex: `${texW}×${texH}（高精細標本から焼き直し）`, gpu: Math.round(texW * texH * 4 * 4 / 3), file: `${file} ${glb ? fmtKB(glb.encodedBodySize || glb.transferSize) : ''}（標本の実寸 ${(Math.max(size.x, size.z) * 10).toFixed(0)} mm。骨・動きなし）` },
   };
 }
 
 /** 配布のアオリイカ：squid-kit.js の createSquid そのまま（輪郭・3 方向の写真・ひれの波・ジェット・墨・体色。自分で泳ぎ、カメラが追う） */
 let squidLoad: Promise<typeof import('../vendor/creature-kit/squid-kit')> | null = null;
-const SQUID_MOTION: Record<string, string> = { swim: 'forward', turn: 'turn', dart: 'escape', still: 'hover' };
+const SQUID_MOTION: Record<string, string> = { swim: 'forward', turn: 'turn', pivot: 'turn', dart: 'escape', still: 'hover' };
 async function squid(): Promise<Built> {
   // 疑似餌（egi/）は同梱しない：読めなければキットが無しで動く（data: で 404 を出さない）
   squidLoad ??= import('../vendor/creature-kit/squid-kit').then(async (kit) => { await kit.loadSquids((f) => (f.startsWith('squid/') ? `${BASE}${f}` : 'data:,'), ['aori']); return kit; });
@@ -351,7 +395,7 @@ async function oldStatic(which: 'newt' | 'crayfish', len: number): Promise<Built
 const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return { geo: triGeometry(m), length: FISH_LEN, stats: triStats(m) }; };
 const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: SHRIMP_LEN, stats: triStats(m) }; };
 
-const STATUS_JA = { trial: '試作', specimen: '標本', reuse: '既存を再利用', adopted: '正式採用' } as const;
+const STATUS_JA = { trial: '試作', specimen: '標本', reuse: '既存を再利用', approved: '造形承認', adopted: '正式採用' } as const;
 /** まとめて比較の枠：種ごとに、いちばん品質の高い形（キットは本編の描画へつないだ修正、標本、既存） */
 function rosterPanel(r: RosterEntry): Panel {
   const note = `${r.mm} mm（${r.measure.replace(/（.*$/, '')}）・${STATUS_JA[r.status]}`;
@@ -406,24 +450,26 @@ const SUBJECTS: Subject[] = [
   },
   {
     id: 'crayfish', name: 'アメリカザリガニ（本編の外敵と ffish 標本）',
-    real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}` },
+    real: { src: '', caption: `標本：${rosterById('crayfish')!.source.credit}。2 枠とも鋏の先〜尾扇の長さをそろえ、斜め上から寄って自動で回す（鋏・歩脚・腹節を見る）` },
+    // 2026-12-13 の再評価用：以前は斜め 0.25 rad の低い角度で画面の 3 分の 1 ほど、暗い茶色が暗い背景に沈んで形が読めなかった
+    view: { yaw: 0.9, pitch: 0.62, zoom: 1.35, turn: true },
     panels: [
       { label: '本編', note: '今の外敵の形（20 骨・把持・欠損・再生つき）', kind: 'oldStatic', make: () => oldStatic('crayfish', FISH_LEN * 1.4) },
       { label: '標本', note: '138 万面 → 3 万三角形・2048² に焼き直し', kind: 'specimen', make: () => specimen('crayfish.glb', FISH_LEN * 1.4) },
     ],
   },
   {
-    id: 'kawanina', name: 'カワニナ（ffish 標本）',
+    id: 'kawanina', name: 'カワニナ（ffish 標本・造形承認）',
     real: { src: '', caption: `標本：${rosterById('kawanina')!.source.credit}。本編では数画素なので既存の形を維持し、標本は図鑑・比較用` },
     panels: [{ label: '標本', note: '60 万面 → 4,000 三角形・512²', kind: 'specimen', make: () => specimen('kawanina.glb', FISH_LEN) }],
   },
   {
-    id: 'star', name: 'イトマキヒトデ（ffish 標本）',
+    id: 'star', name: 'イトマキヒトデ（ffish 標本・造形承認）',
     real: { src: '', caption: `標本：${rosterById('star')!.source.credit}` },
     panels: [{ label: '標本', note: '72 万面 → 16,000 三角形・1024²（背面の青と朱の斑）', kind: 'specimen', make: () => specimen('star.glb', FISH_LEN * 1.2) }],
   },
   {
-    id: 'aori', name: 'アオリイカ（なちゃっと Squid & Shrimp Kit・試作）',
+    id: 'aori', name: 'アオリイカ（なちゃっと Squid & Shrimp Kit・造形承認）',
     real: { src: '', caption: '配布キットの輪郭 JSON と背・腹・横の写真から作る形（glb は無い）。動き：泳ぐ＝前へ・曲がる＝その場で回る・逃げる＝墨とジェット・止まる＝ホバリング', link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html#other`] },
     panels: [{ label: '配布', note: 'squid-kit.js の createSquid そのまま', kind: 'squidOrig', make: squid }],
   },
@@ -454,7 +500,7 @@ const SUBJECTS: Subject[] = [
     ],
   },
   {
-    id: 'takahaya', name: 'タカハヤ（制作キットで新規制作）', game: 'aquarium.html?nosave&kitfish=takahaya',
+    id: 'takahaya', name: 'タカハヤ（制作キットで新規制作・造形承認）', game: 'aquarium.html?nosave&kitfish=takahaya',
     real: { src: `${BASE}ref/takahaya_ref.jpg`, caption: 'Codex の生成画像（制作の基準。実物の写真ではない）', link: ['Honda 釣魚図鑑（タカハヤ：通常 10 cm）', 'https://www.honda.co.jp/fishing/picture-book/takahaya/'] },
     panels: [
       { label: '旧', note: '従来の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
@@ -622,6 +668,8 @@ let lives: Live[] = [];
 let subject = SUBJECTS.find(s => s.id === 'medaka')!;
 let instances = [1, 8, 16, 64, 256].includes(Number(params.get('count'))) ? Number(params.get('count')) : 1;
 let yaw = Number(params.get('yaw') ?? 0.55), pitch = Number(params.get('pitch') ?? 0.25), zoom = 1;
+/** 自動で回す（動かない標本を一周見る。0.35 rad/s） */
+let spin = params.has('spin');
 let motion = params.get('motion') ?? 'swim';
 let pixel = params.has('pixel') ? Number(params.get('pixel')) || 4 : 0;
 /** まとめて比較の大きさ：same = 枠ごとにそろえる・real = 実寸比 */
@@ -706,6 +754,9 @@ async function loadSubject(s: Subject) {
     if (entering && instances === 1 && !params.has('count')) { instances = 16; $<HTMLSelectElement>('#count').value = '16'; }
     if (!params.has('yaw')) { yaw = 0.3; pitch = 0.32; }
   }
+  if (s.view && !params.has('yaw')) { yaw = s.view.yaw; pitch = s.view.pitch; zoom = s.view.zoom ?? 1; spin = !!s.view.turn; }
+  else if (!s.view) { zoom = 1; spin = params.has('spin'); }
+  $('#spin').textContent = spin ? '回転を止める' : '自動で回す';
   for (const l of lives) for (const m of l.meshes) (m.material as THREE.Material).dispose();
   lives = [];
   $('#title').textContent = s.name;
@@ -714,7 +765,9 @@ async function loadSubject(s: Subject) {
   $('#stats').innerHTML = '<tr><td colspan="7">読み込み中…</td></tr>';
   const ref = $<HTMLImageElement>('#refimg');
   ref.removeAttribute('src');
-  if (!s.real.src.startsWith('atlas:')) ref.src = s.real.src;
+  if (s.real.src && !s.real.src.startsWith('atlas:')) ref.src = s.real.src;
+  // 資料の写真が無い種（標本だけ）は、壊れた画像の印を出さない
+  ref.hidden = !s.real.src;
   $('#refcap').innerHTML = `${s.real.caption}${s.real.link ? `　<a href="${s.real.link[1]}" target="_blank" rel="noopener">${s.real.link[0]} ↗</a>` : ''}`;
   const g = $<HTMLAnchorElement>('#gamelink');
   g.hidden = !s.game;
@@ -770,7 +823,9 @@ function layout() {
   // 多くの種（まとめて比較）は格子に並べる
   const cols = n > 4 ? (W < 640 ? 2 : W < 1000 ? 3 : 4) : W < 640 ? 1 : n;
   const rows = Math.ceil(n / cols);
-  const cw = W / cols, ch = n === 1 && lives[0]?.built?.life ? Math.min(560, cw * 0.62) : n > 4 ? Math.min(280, cw * 0.78) : Math.min(cols === 1 ? 230 : 340, cw * 0.8);
+  const cw = W / cols, ch = n === 1 && lives[0]?.built?.life ? Math.min(560, cw * 0.62) : n > 4 ? Math.min(280, cw * 0.78)
+    // 1〜2 枠（1 種を寄って見る・本編と標本の 2 枠）は高く：脚や鋏の形を見る
+    : n <= 2 ? Math.min(n === 1 ? 480 : 440, cw * (n === 1 ? 0.6 : 0.8)) : Math.min(cols === 1 ? 230 : 340, cw * 0.8);
   // （幅は CSS の 100% のまま：縦のスクロールバーが後から出ても横へはみ出さない）
   canvas.style.height = `${ch * rows}px`;
   const pr = pixel ? 1 / pixel : Math.min(2, devicePixelRatio);
@@ -793,10 +848,12 @@ new ResizeObserver(() => { const w = $('#stage').clientWidth; if (w !== lastW) {
 /** 動きの選択 → 速さ・曲がる速さ・状態（配布・修正・旧で同じ） */
 function motionOf(t: number): Motion {
   switch (motion) {
-    case 'turn': return { bl: 1.5, turn: 0.9 * Math.cos(t * 0.45), rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
-    case 'dart': return { bl: 6, turn: 0, rate: 13, act: 1, walk: 0, shrimp: 'dart', air: 1 };
-    case 'still': return { bl: 0, turn: 0, rate: 1.2, act: 0, walk: 0, shrimp: 'idle', air: 0 };
-    default: return { bl: 1.5, turn: 0, rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
+    case 'turn': return { id: motion, bl: 1.5, turn: 0.9 * Math.cos(t * 0.45), rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
+    // その場で向きを変える（魚はゆっくり進みながら小さく回る）。左右は 4.5 秒ごと
+    case 'pivot': return { id: motion, bl: 0.2, turn: 1.4 * Math.sign(Math.cos(t * Math.PI / 4.5)), rate: 4, act: 0.25, walk: 1, shrimp: 'walk', air: 0 };
+    case 'dart': return { id: motion, bl: 6, turn: 0, rate: 13, act: 1, walk: 0, shrimp: 'dart', air: 1 };
+    case 'still': return { id: motion, bl: 0, turn: 0, rate: 1.2, act: 0, walk: 0, shrimp: 'idle', air: 0 };
+    default: return { id: 'swim', bl: 1.5, turn: 0, rate: 6, act: 0.35, walk: 1, shrimp: 'walk', air: 0 };
   }
 }
 
@@ -836,6 +893,7 @@ function frame(now: number) {
 
 function tick(dt: number) {
   shared.uTime.value += dt;
+  if (spin && !drag) yaw += 0.35 * dt;
   moveThreat(dt);
   moveShrimpThreat();
   const m = motionOf(shared.uTime.value);
@@ -952,6 +1010,7 @@ let foodN = 0;
 const feed = () => dropFood(lives.map((l) => l.built?.life?.sim).filter((x): x is ShrimpSim => !!x), foodN++);
 $('#food').onclick = feed;
 $('#follow').onclick = () => { follow = !follow; $('#follow').textContent = follow ? '水槽全体' : '1 匹に寄る'; };
+$('#spin').onclick = () => { spin = !spin; $('#spin').textContent = spin ? '回転を止める' : '自動で回す'; };
 $('#zoomin').onclick = () => (zoom = Math.min(4, zoom * 1.3));
 $('#zoomout').onclick = () => (zoom = Math.max(0.4, zoom / 1.3));
 let drag: { x: number; y: number } | null = null;

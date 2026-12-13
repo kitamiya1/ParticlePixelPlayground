@@ -1,11 +1,24 @@
 // カニ以外の生き物の制作（2026-12-13）の登録表。種ごとの素材・実寸・品質の状態・承認後に置く生息環境を 1 か所にまとめる。
 // 比較ページ（model-lab.html?id=batch）はこの表から「まとめて比較」を作り、本編の試し（?kitfish=）の対象もここで分かる。
 // 品質承認（status: 'adopted'）までは本編の標準の出現・保存・個体数を変えない。承認後は habitat.slot の枠へ入れる。
+// 2026-12-13 の造形レビューで 9 種の形を承認（status: 'approved'）。本編へ置く前に揃えることを place に書く（実寸・水槽・つなぐ仕組み・残り）。
 // 資料・数値の理由・未確認点は docs/aquarium/creature-batch/report.md、素材の条件は docs/aquarium/model-ledger.md。
 import type { Habitat, SpeciesId } from './AquaPopulation';
 
-/** 品質の状態：試作（比較ページと URL 指定の本編）・標本（図鑑・比較用。動きなし）・既存を再利用・正式採用 */
-export type RosterStatus = 'trial' | 'specimen' | 'reuse' | 'adopted';
+/** 品質の状態：試作（比較ページと URL 指定の本編）・標本（図鑑・比較用。動きなし）・既存を再利用・造形承認（形は確定、本編への配置は準備中）・正式採用 */
+export type RosterStatus = 'trial' | 'specimen' | 'reuse' | 'approved' | 'adopted';
+
+/** 本編へ置く準備（造形承認後）：置く水槽・本編での大きさ・つなぐ既存の仕組み・置く前に要ること */
+export interface RosterPlace {
+  /** 置く水槽（今の本編にあるか） */
+  tank: string;
+  /** 本編で描く大きさ：実寸と、今の試しの大きさ（小魚の枠 40 mm など）との比 */
+  size: string;
+  /** 動き・生態をつなぐ既存の仕組み */
+  system: string;
+  /** 置く前に要ること（無ければ空） */
+  need: string;
+}
 
 export interface RosterSource {
   /** kit = なちゃっと水族館の配布キット（CC0 1.0）・specimen = ffish.asia / floraZia.com の標本（Objaverse 版。取得物の記載 CC BY 4.0）・existing = 本編の既存の形 */
@@ -38,6 +51,8 @@ export interface RosterEntry {
   body: string;
   /** 承認までに残っていること */
   todo: string;
+  /** 造形承認後：本編へ置く準備 */
+  place?: RosterPlace;
 }
 
 const KIT = 'https://cda-social.github.io/aquarium/models-gallery.html';
@@ -48,51 +63,57 @@ export const CREATURE_ROSTER: RosterEntry[] = [
   {
     id: 'takahaya', ja: 'タカハヤ', sci: 'Rhynchocypris oxycephalus jouyi', mm: 90, measure: '全長（成魚）',
     source: { kind: 'existing', label: '制作キットの手順で作った試作（PR #105・#106）', url: 'docs/aquarium/creature-model-method/report.md', license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'fish', zone: '渓流の淵・岩陰の底層' }, status: 'trial', lab: 'takahaya', game: 'aquarium.html?nosave&kitfish=takahaya',
+    habitat: { water: 'fresh', slot: 'fish', zone: '渓流の淵・岩陰の底層' }, status: 'approved', lab: 'takahaya', game: 'aquarium.html?nosave&kitfish=takahaya',
     body: '底層を緩い群れで泳ぎ、強い流れにも頭を向けて留まる（走流性 1・逆らえる流れ 8 体長/秒）',
     todo: 'ffish の可動版（動き 1）は取得できず（Objaverse に無い）。実機で泳ぎと渓流の流れへの反応を評価',
+    place: { tank: '主水槽（淡水・渓流。今ある）', size: '全長 90 mm。今の試しは小魚の枠 40 mm で描くので 2.25 倍が要る', system: 'AquaLife の小魚＋AquaSwim の SWIM_STYLE.takahaya（底層・緩い群れ・走流性 1）', need: '種ごとの体長（描画・当たり判定・食べる大きさを同じ倍率で）。90 mm はサワガニ甲幅の 3.6 倍で、カニを食べる側になるか（捕食・被食）を決める' },
   },
   {
     id: 'dojou', ja: 'ドジョウ', sci: 'Misgurnus anguillicaudatus', mm: 65, measure: '全長（本編の底魚 loach と同じ若魚。成魚は 10〜14 cm）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「dojou」', url: KIT, license: 'CC0 1.0' }, existing: '本編の底魚（AquaBottomFish の loach。潜砂つき）',
-    habitat: { water: 'fresh', slot: 'loach', zone: '砂泥の底' }, status: 'trial', lab: 'dojou', game: 'aquarium.html?nosave&kitfish=dojou',
+    habitat: { water: 'fresh', slot: 'loach', zone: '砂泥の底' }, status: 'approved', lab: 'dojou', game: 'aquarium.html?nosave&kitfish=dojou',
     body: '底に腹をつけて休み（浮き袋が小さく沈む）、夜に動く。うなぎ型の連続した波で泳ぎ、ときどき水面へ上がって空気を吸う',
     todo: '本編の底魚（潜砂・ひげ）へ形をつなぐ。今の試しは小魚の枠で動かすので潜砂しない',
+    place: { tank: '主水槽（淡水。底魚の枠 loach が今ある）', size: '全長 65 mm＝本編の loach と同じ（倍率の変更なし）', system: 'AquaBottomFish の loach（潜砂・ひげ・底を這う）。泳ぎは SWIM_STYLE.dojou（底・夜行性・空気を吸う）', need: '配布の形を AquaBottomFish の描画へつなぐ（今の ?kitfish=dojou は小魚の枠で動かすので潜砂しない）' },
   },
   {
     id: 'guppy', ja: 'グッピー', sci: 'Poecilia reticulata', mm: 35, measure: '全長（雄。標本室の guppy と同じ）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「guppy」（改良品種の雄）', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'fish', zone: '水草の多い止水の上層' }, status: 'trial', lab: 'guppy', game: 'aquarium.html?nosave&kitfish=guppy',
+    habitat: { water: 'fresh', slot: 'fish', zone: '水草の多い止水の上層' }, status: 'approved', lab: 'guppy', game: 'aquarium.html?nosave&kitfish=guppy',
     body: '上層を絶えず泳いで緩く集まり、水面の餌をよくつつく。大きな尾びれの透けはキットの柔らかいひれのまま',
     todo: '雌と稚魚は未制作。改良品種なので自然の川には置かない',
+    place: { tank: '別の淡水槽（改良品種なので渓流の主水槽には置かない。createTankPopulation の淡水槽）', size: '全長 35 mm（小魚の枠 40 mm の 0.875 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.guppy（上層・水面の餌）', need: '種ごとの体長。水槽ごとに小魚の種を選ぶ設定（今は水槽全体で 1 種：AquaLife.fishSpecies）。雌・稚魚は未制作' },
   },
   {
     id: 'cardinal', ja: 'カージナルテトラ', sci: 'Paracheirodon axelrodi', mm: 40, measure: '全長',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「cardinal」', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'fish', zone: '熱帯の水草水槽の中・下層' }, status: 'trial', lab: 'cardinal', game: 'aquarium.html?nosave&kitfish=cardinal',
+    habitat: { water: 'fresh', slot: 'fish', zone: '熱帯の水草水槽の中・下層' }, status: 'approved', lab: 'cardinal', game: 'aquarium.html?nosave&kitfish=cardinal',
     body: '中・下層で密な群れ（離れる 0.7・揃える 3.5・寄る 7 体長）を作り、夜は散って低く休む',
     todo: '夜の体色の褪色は未対応。熱帯の水槽（新しい水槽の設定）が要る',
+    place: { tank: '熱帯の淡水槽（水温の区別は本編に無い。別の淡水槽として置く）', size: '全長 40 mm＝小魚の枠と同じ（倍率の変更なし）', system: 'AquaLife の小魚＋SWIM_STYLE.cardinal（密な群れ・夜は散る）', need: '水槽ごとに小魚の種を選ぶ設定。夜の体色の褪色' },
   },
   {
     id: 'kakurekumanomi', ja: 'カクレクマノミ', sci: 'Amphiprion ocellaris', mm: 100, measure: '全長（標本室の clown と同じ。キットは 7〜10 cm）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「kakurekumanomi」', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'marine', slot: 'new', zone: '海水槽のイソギンチャクのそば' }, status: 'trial', lab: 'kakurekumanomi', game: 'aquarium.html?nosave&kitfish=kakurekumanomi',
+    habitat: { water: 'marine', slot: 'new', zone: '海水槽のイソギンチャクのそば' }, status: 'approved', lab: 'kakurekumanomi', game: 'aquarium.html?nosave&kitfish=kakurekumanomi',
     body: '胸びれで漕いで小回りし（曲がる速さ 4.6 rad/s）、隠れ家のそばで留まる（定位 60%）。群れは作らない',
     todo: '海水槽とイソギンチャク（宿主）が本編に無い。淡水の主水槽には置かない',
+    place: { tank: '海水槽（水槽の水質 marine は選べるが、海の生き物の枠が無い）', size: '全長 100 mm（小魚の枠の 2.5 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.kakurekumanomi（胸びれの小回り・定位）', need: '海水の魚の枠（AquaPopulation の SPECIES・保存）。宿主のイソギンチャク（定位の中心）。種ごとの体長' },
   },
   {
     id: 'mahaze', ja: 'マハゼ', sci: 'Acanthogobius flavimanus', mm: 150, measure: '全長',
     source: { kind: 'kit', label: 'なちゃっと水族館 Fish Kit「mahaze」', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'brackish', slot: 'new', zone: '汽水の砂泥底' }, status: 'trial', lab: 'mahaze', game: 'aquarium.html?nosave&kitfish=mahaze',
+    habitat: { water: 'brackish', slot: 'new', zone: '汽水の砂泥底' }, status: 'approved', lab: 'mahaze', game: 'aquarium.html?nosave&kitfish=mahaze',
     body: '腹びれ（吸盤）で底に止まり、短く突進しては止まる（突進と惰性 0.9）。底へ沈んで休む',
     todo: '汽水の水槽が要る。150 mm は本編のカニより大きく、捕食・被食の関係を決めてから置く',
+    place: { tank: '汽水槽（水質 brackish は選べる。ゴカイ・スナモグリと同じ水）', size: '全長 150 mm（小魚の枠の 3.75 倍・サワガニ甲幅の 6 倍）', system: 'SWIM_STYLE.mahaze（底に止まって突進）。底魚としては AquaBottomFish の方が近い', need: '汽水の魚の枠。150 mm はカニより大きい捕食者：ゴカイ・カニとの捕食・被食を決める。種ごとの体長' },
   },
   // ---- その他
   {
     id: 'tenaga', ja: 'テナガエビ', sci: 'Macrobrachium nipponense', mm: 70, measure: '体長（額角先端〜尾節。長い腕を除く）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Squid & Shrimp Kit「tenaga」（骨つき glb・逆運動学）', url: KIT, license: 'CC0 1.0' },
     habitat: { water: 'fresh', slot: 'new', zone: '石・流木の陰（夜行性）' }, status: 'trial', lab: 'tenaga',
-    body: '配布の骨・脚の逆運動学・長い第2胸脚・触角をそのまま。レッドビーと同じ型で動かす',
+    body: '配布の骨・脚の逆運動学・長い第2胸脚・触角をそのまま。2026-12-13：倍率つきの群れの中で脚の接地点の座標がずれ、すべての歩脚が原点へ伸びていたのを直した（KitShrimpHerd.inKitSpace）',
     todo: '本編の色の決め方（殻の写真の投影）と習性（夜行性・縄張り・長い腕での威嚇と捕食）が未。カニより大きい捕食者として扱いを決める',
   },
   {
@@ -107,28 +128,31 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     source: { kind: 'existing', label: '本編のイモリ（AquaNewt。泳ぎ・歩き・捕食つき）', url: 'docs/aquarium/newt.md', license: '本プロジェクト' },
     existing: '本編のイモリ', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'reuse', lab: 'batch',
     body: '本編の四肢と尾の動き・接地・捕食をそのまま再利用（PR #74 で衝突・接地を改善済み）',
-    todo: 'ffish の可動版（23,030面・動き 1）は Objaverse に無く取得できず。手動取得できれば皮の質感の比較から',
+    todo: 'ffish の可動版（CC0・23,030面・動き 1。2026-12-13 に公開情報でダウンロード可を確認）は、Sketchfab のダウンロードに認証が要り（API 401）、Objaverse にも無く未取得。手動で glTF を受け取れば、骨と動きを確かめて本編の四肢・尾の動きと比べる',
   },
   {
     id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: 36, measure: '殻高（標本の実測）',
     source: { kind: 'specimen', label: 'ffish 標本', url: 'https://sketchfab.com/3d-models/5255dea89c4a4c69bdea79aa9cbda09d', license: 'CC BY 4.0', credit: FFISH('カワニナ Freshwater Snail, Semisulcospira libertina', '5255dea89c4a4c69bdea79aa9cbda09d') },
-    existing: '本編のカワニナ（AquaFresh の snail）', habitat: { water: 'fresh', slot: 'snail', zone: '淡水槽の石の上' }, status: 'specimen', lab: 'kawanina',
+    existing: '本編のカワニナ（AquaFresh の snail）', habitat: { water: 'fresh', slot: 'snail', zone: '淡水槽の石の上' }, status: 'approved', lab: 'kawanina',
     body: '本編では数画素の小さな生き物なので既存の形を維持。標本は 4,000 三角形・512² で図鑑・比較用',
     todo: '本編へ使うなら殻だけ標本へ差し替え、軟体部と殻口のつながりを補う',
+    place: { tank: '主水槽（淡水。カワニナの枠 snail が今ある）', size: '本編の枠は殻高 23 mm（標本は 36 mm。どちらも資料の 20〜50 mm の範囲）。枠の 23 mm に合わせて縮める', system: 'FreshLife の snail（面に沿って這う・殻に引っ込む・食べると空の殻 snailShell が残る）', need: '殻だけ標本の形へ差し替え、軟体部（今の形）と殻口をつなぐ。空の殻（挟める物）も同じ形に。主水槽では数画素なので遠景は今の形のまま' },
   },
   {
     id: 'aori', ja: 'アオリイカ', sci: 'Sepioteuthis lessoniana（種群）', mm: 300, measure: '外套長（キットの基準）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Squid & Shrimp Kit「aori」（輪郭 JSON・3 方向の写真・頂点の動き）', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'marine', slot: 'new', zone: '海水槽の中層' }, status: 'trial', lab: 'aori',
+    habitat: { water: 'marine', slot: 'new', zone: '海水槽の中層' }, status: 'approved', lab: 'aori',
     body: 'ひれの波・漕ぎ・ジェット・墨・体色の変化はキットの動きのまま（ホバリング・前後・旋回・逃避）',
     todo: '海水槽が本編に無い。外套長 30 cm はカニの 12 倍で、置くなら大きな水槽が要る',
+    place: { tank: '大きな海水槽（外套長 300 mm はサワガニ甲幅の 12 倍。今の水槽の大きさでは泳ぐ場所が無い）', size: '外套長 300 mm（配布の m 単位から WORLD_PER_MM で 6.96 単位）', system: '配布の squid-kit.js の泳ぎ（自分で位置を決める。本編の AquaSwim とは別）', need: '海水の枠・大きな水槽。位置を本編から渡す接続（テナガエビの KitShrimp と同じ形）。カニを捕食する側としての扱い' },
   },
   {
     id: 'star', ja: 'イトマキヒトデ', sci: 'Patiria pectinifera', mm: 82, measure: '腕の先から先（標本の実測）',
     source: { kind: 'specimen', label: 'ffish 標本', url: 'https://sketchfab.com/3d-models/14319712a5f445fe8a1eb461eadf6527', license: 'CC BY 4.0', credit: FFISH('イトマキヒトデ Starfish, Patiria pectinifera', '14319712a5f445fe8a1eb461eadf6527') },
-    existing: '標本室の試作（star。回転体）', habitat: { water: 'marine', slot: 'new', zone: '海水槽の岩・砂の上' }, status: 'specimen', lab: 'star',
+    existing: '標本室の試作（star。回転体）', habitat: { water: 'marine', slot: 'new', zone: '海水槽の岩・砂の上' }, status: 'approved', lab: 'star',
     body: '背面の青と朱の斑、腹面の歩帯溝を標本から焼き付けた。管足でゆっくり這う動きは未',
     todo: '腕の緩い曲げ（底に沿う）と這う動き、海水槽',
+    place: { tank: '海水槽（海の生き物の枠が無い）', size: '腕の先から先 82 mm（標本の実測。STUDY_SCALE.star の旧値 60 mm は回転体の試作）', system: '無し（動かない標本）。這う動きは FreshLife の snail の面に沿う移動が近い', need: '海水の枠。腕の緩い曲げ（底に沿う）と管足で這う動き' },
   },
 ];
 
