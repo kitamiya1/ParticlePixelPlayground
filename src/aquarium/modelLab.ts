@@ -13,6 +13,9 @@ import type { FishActor } from '../vendor/creature-kit/fish-kit';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { drawSwim, newSwimSim, oldSwimSim, SWIM_LAB, swimMetrics, TANK, tankScene, type SwimSim } from './swimLab';
 import type { Threat } from './AquaLife';
+import { dropFood, kitSim, lifeSim, SHRIMP_LAB, SHRIMP_TANK, shrimpMetrics, shrimpTankScene, type ShrimpSim } from './shrimpLab';
+import { REDBEE_BL } from './AquaRedBee';
+import { ScaleView } from './AquaScale';
 
 const BASE = './creature-kit/';
 /** なちゃっと水族館（CC0・CORS 可）。グラスキャットだけ外から読む */
@@ -50,12 +53,16 @@ interface Built {
   extra?: THREE.Object3D[];
   /** 泳ぎの比較：水槽の中で群れを動かす（旧・新の動き）。描画は修正（kit）と同じ */
   swim?: { sim: SwimSim; tank: ReturnType<typeof tankScene> };
+  /** レッドビーの暮らしの比較：水槽の中でエビを動かす（配布・従来・改善）。描画はどれも修正と同じ */
+  life?: { sim: ShrimpSim; tank: ReturnType<typeof shrimpTankScene>; herd: KitShrimpHerd };
 }
 interface Subject {
   id: string;
   name: string;
   /** 泳ぎの比較（水槽・水流の操作を出す） */
   swim?: boolean;
+  /** レッドビーの暮らしの比較（水槽・水流・餌・驚かす） */
+  life?: boolean;
   real: { src: string; caption: string; link?: [string, string] };
   game?: string;
   panels: Panel[];
@@ -187,6 +194,33 @@ async function kitShrimp(gameLook: boolean): Promise<Built> {
   };
 }
 
+/** レッドビーの暮らし：配布（キットの自動行動）・従来（本編の今のエビ）・改善（習性＋体の上乗せ＋間引き）を同じ水槽で */
+async function lifePanel(mode: 'kit' | 'prev' | 'new'): Promise<Built> {
+  const herd: KitShrimpHerd = await loadKitShrimpHerd(BASE, REDBEE_BL, 1, mode === 'new');
+  herd.setMaterials((o) => new THREE.ShaderMaterial({
+    uniforms: { ...shared, ...o.uniforms },
+    defines: { KIT_SHRIMP: '', ...o.defines },
+    vertexShader: KIT_SHRIMP_VERT,
+    fragmentShader: SHRIMP_FRAG,
+    vertexColors: !!o.vertexColors,
+    side: o.side ?? THREE.FrontSide,
+  }));
+  const sim = mode === 'kit' ? kitSim(herd) : lifeSim(mode, herd);
+  const n = Math.min(64, instances);
+  await herd.ready(n);
+  sim.reset(n);
+  const tank = shrimpTankScene(sim);
+  const note = {
+    kit: 'キット自身の歩き回り（Shrimp.plan と自動の行動の切り替え）。脅威・餌・水流には反応しない。位置もキットが決める',
+    prev: '本編の AquaLife の今のエビ（休む・歩く・跳ねる）の位置・向き・状態をキットへ渡すだけ（main の ?redbee）',
+    new: '本編の AquaLife ＋ レッドビーの習性（AquaRedBee：採食・歩く・休む・泳ぐ・続けて跳ねる・固まる・走流性・匂い）＋ 体の上乗せ（RedBeeBody：触角・口器・はさみの交互・泳ぎ）＋ 姿勢の間引き',
+  }[mode];
+  return {
+    life: { sim, tank, herd }, extra: [herd.group, tank.group], length: REDBEE_BL,
+    stats: { tris: 0, verts: 0, tex: '写真 1942×809・1983×793（殻へ投影）＋頂点色', gpu: Math.round((1942 * 809 + 1983 * 793) * 4 * 4 / 3), file: note },
+  };
+}
+
 async function redBee(): Promise<Built> {
   photos ??= loadRedBeePhotos(`${BASE}shrimp/`);
   const t0 = performance.now();
@@ -212,6 +246,15 @@ const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return 
 const oldShrimp = async (): Promise<Built> => { const m = buildShrimpMesh(); return { geo: triGeometry(m), length: SHRIMP_LEN, stats: triStats(m) }; };
 
 const SUBJECTS: Subject[] = [
+  {
+    id: 'redbee-life', name: 'レッドビーの暮らし（配布・従来・改善の動き）', life: true, game: 'aquarium.html?nosave&redbee',
+    real: { src: `${BASE}shrimp/body_side.webp`, caption: '配布キットの写真（横）。動きの参考：Wikimedia Commons の Crystal red shrimp の動画（The Nature Box・CC BY 4.0）', link: ['参考動画', 'https://commons.wikimedia.org/wiki/File:Crystal_red_shrimp_(Caridina_cantonensis).webm'] },
+    panels: [
+      { label: '配布', note: 'キット自身の歩き回り', kind: 'shrimpFix', make: () => lifePanel('kit') },
+      { label: '従来', note: '本編の今のエビの動きを渡すだけ', kind: 'shrimpFix', make: () => lifePanel('prev') },
+      { label: '改善', note: '習性＋体の上乗せ＋間引き', kind: 'shrimpFix', make: () => lifePanel('new') },
+    ],
+  },
   {
     id: 'medaka-swim', name: 'メダカの泳ぎ（水流・群れ。旧と新の動き）', swim: true, game: 'aquarium.html?nosave',
     real: { src: 'atlas:', caption: '配布 glb のテクスチャ（形は修正と同じ。違いは動きだけ）', link: ['配布元の水槽（なちゃっと水族館・日本の淡水魚）', `${KIT_SITE}japan-fresh-tank.html`] },
@@ -386,10 +429,17 @@ interface Live {
   cpuMs: number;
   calls: number;
   queries: WebGLQuery[];
+  /** レッドビーの暮らし：動き（行動＋キットの姿勢）にかかる時間（ms・なめらか）・寄るときの注視点 */
+  simMs?: number;
+  at?: THREE.Vector3;
 }
+const _foc = new THREE.Vector3();
+const scaleView = new ScaleView();
+/** レッドビーの暮らし：1 匹目に寄って追う（URL の follow でも） */
+let follow = params.has('follow');
 let lives: Live[] = [];
 let subject = SUBJECTS.find(s => s.id === 'medaka')!;
-let instances = [1, 16, 64, 256].includes(Number(params.get('count'))) ? Number(params.get('count')) : 1;
+let instances = [1, 8, 16, 64, 256].includes(Number(params.get('count'))) ? Number(params.get('count')) : 1;
 let yaw = Number(params.get('yaw') ?? 0.55), pitch = Number(params.get('pitch') ?? 0.25), zoom = 1;
 let motion = params.get('motion') ?? 'swim';
 let pixel = params.has('pixel') ? Number(params.get('pixel')) || 4 : 0;
@@ -405,6 +455,11 @@ function placeOf(l: Live) {
 function placeInstances(l: Live) {
   if (l.built?.swim) {
     l.built.swim.sim.reset(instances);
+    return;
+  }
+  if (l.built?.life) {
+    const lf = l.built.life, n = Math.min(64, instances);
+    lf.herd.ready(n).then(() => lf.sim.reset(n));
     return;
   }
   const m4 = new THREE.Matrix4(), at = placeOf(l);
@@ -450,10 +505,18 @@ async function buildPanel(p: Panel): Promise<Live> {
 
 async function loadSubject(s: Subject) {
   const entering = s.swim && !subject.swim;
+  const enteringLife = s.life && !subject.life;
   subject = s;
-  $('#swimbar').hidden = !s.swim;
-  $('#motion').parentElement!.hidden = !!s.swim;
-  $('#thick').parentElement!.hidden = !!s.swim;
+  $('#swimbar').hidden = !s.swim && !s.life;
+  $('#motion').parentElement!.hidden = !!s.swim || !!s.life;
+  $('#thick').parentElement!.hidden = !!s.swim || !!s.life;
+  $('#night').parentElement!.hidden = !!s.life;
+  $('#food').hidden = !s.life;
+  $('#follow').hidden = !s.life;
+  if (s.life) {
+    if (enteringLife && instances === 1 && !params.has('count')) { instances = 8; $<HTMLSelectElement>('#count').value = '8'; }
+    if (!params.has('yaw')) { yaw = 0.25; pitch = 0.5; }
+  }
   if (s.swim) {
     if (entering && instances === 1 && !params.has('count')) { instances = 16; $<HTMLSelectElement>('#count').value = '16'; }
     if (!params.has('yaw')) { yaw = 0.3; pitch = 0.32; }
@@ -461,7 +524,8 @@ async function loadSubject(s: Subject) {
   for (const l of lives) for (const m of l.meshes) (m.material as THREE.Material).dispose();
   lives = [];
   $('#title').textContent = s.name;
-  $('#panels').innerHTML = s.panels.map((p, i) => `<div class="tag" data-i="${i}"><b>${p.label}</b> ${p.note}<span class="err"></span><span class="live"></span></div>`).join('');
+  const shown = params.has('panel') && s.panels[Number(params.get('panel'))] ? [s.panels[Number(params.get('panel'))]] : s.panels;
+  $('#panels').innerHTML = shown.map((p, i) => `<div class="tag" data-i="${i}"><b>${p.label}</b> ${p.note}<span class="err"></span><span class="live"></span></div>`).join('');
   $('#stats').innerHTML = '<tr><td colspan="7">読み込み中…</td></tr>';
   const ref = $<HTMLImageElement>('#refimg');
   ref.removeAttribute('src');
@@ -470,7 +534,9 @@ async function loadSubject(s: Subject) {
   const g = $<HTMLAnchorElement>('#gamelink');
   g.hidden = !s.game;
   if (s.game) g.href = `./${s.game}`;
-  lives = await Promise.all(s.panels.map(buildPanel));
+  // ?panel=番号：その枠だけを大きく（動きを近くで見る）
+  const only = params.has('panel') ? s.panels[Number(params.get('panel'))] : undefined;
+  lives = await Promise.all((only ? [only] : s.panels).map(buildPanel));
   // 資料が「atlas:」なら、修正の形のテクスチャ（キットが準備した皮とひれ）をそのまま見せる
   const tex = s.real.src.startsWith('atlas:') ? lives.map((l) => l.built?.textures?.[0]).find(Boolean) : null;
   if (tex) {
@@ -495,7 +561,7 @@ async function loadSubject(s: Subject) {
 function liveMetrics() {
   lives.forEach((l, i) => {
     const el = document.querySelector(`.tag[data-i="${i}"] .live`) as HTMLElement | null;
-    if (el) el.textContent = l.built?.swim ? swimMetrics(l.built.swim.sim) : '';
+    if (el) el.textContent = l.built?.swim ? swimMetrics(l.built.swim.sim) : l.built?.life ? shrimpMetrics(l.built.life.sim) + `・描く ${l.built.life.herd.drawCalls} 回` : '';
   });
 }
 
@@ -503,8 +569,8 @@ function writeStats() {
   const rows = lives.map((l) => {
     const s = l.built?.stats;
     if (!s) return `<tr><th>${l.panel.label}</th><td colspan="6">—</td></tr>`;
-    const tris = l.built?.actors ? Math.round(l.built.actors.tris() / Math.max(1, Math.min(instances, 64))) : s.tris;
-    return `<tr><th>${l.panel.label}</th><td>${tris.toLocaleString()}</td><td>${s.verts ? s.verts.toLocaleString() : '—'}</td><td>${s.tex}</td><td>${s.gpu ? fmtKB(s.gpu) : '0'}</td><td>${l.calls}</td><td>${l.gpuMs ? l.gpuMs.toFixed(2) : timerExt ? '計測中' : '—'}</td></tr>`;
+    const tris = l.built?.actors ? Math.round(l.built.actors.tris() / Math.max(1, Math.min(instances, 64))) : l.built?.life ? Math.round(l.built.life.herd.triangles / Math.max(1, l.built.life.sim.speeds.length)) : s.tris;
+    return `<tr><th>${l.panel.label}</th><td>${tris.toLocaleString()}</td><td>${s.verts ? s.verts.toLocaleString() : '—'}</td><td>${s.tex}</td><td>${s.gpu ? fmtKB(s.gpu) : '0'}</td><td>${l.calls}</td><td>${l.gpuMs ? l.gpuMs.toFixed(2) : timerExt ? '計測中' : '—'}${l.simMs !== undefined ? `（動き ${l.simMs.toFixed(2)} ms）` : ''}</td></tr>`;
   });
   $('#stats').innerHTML = rows.join('') + `<tr><td colspan="7" class="small">${lives.map((l) => l.built ? `${l.panel.label}：${l.built.stats.file}` : '').filter(Boolean).join('　／　')}</td></tr>`;
 }
@@ -517,7 +583,7 @@ function layout() {
   const n = Math.max(1, lives.length);
   const cols = W < 640 ? 1 : n;
   const rows = Math.ceil(n / cols);
-  const cw = W / cols, ch = Math.min(cols === 1 ? 230 : 340, cw * 0.8);
+  const cw = W / cols, ch = n === 1 && lives[0]?.built?.life ? Math.min(560, cw * 0.62) : Math.min(cols === 1 ? 230 : 340, cw * 0.8);
   // （幅は CSS の 100% のまま：縦のスクロールバーが後から出ても横へはみ出さない）
   canvas.style.height = `${ch * rows}px`;
   const pr = pixel ? 1 / pixel : Math.min(2, devicePixelRatio);
@@ -559,12 +625,32 @@ function moveThreat(dt: number) {
   if (k >= 1) scareT = -1;
 }
 
+/** レッドビーの暮らしの脅威：底すれすれを 4 秒で横切る（速い＝忍び寄りではない） */
+const shrimpThreat: Threat = { x: 0, y: 99, z: 0, speed: 0 };
+function moveShrimpThreat() {
+  if (scareT < 0) { shrimpThreat.y = 99; shrimpThreat.speed = 0; return; }
+  const k = scareT / 5;
+  shrimpThreat.x = (k - 0.5) * SHRIMP_TANK.w * 1.1;
+  shrimpThreat.z = -0.3 * REDBEE_BL;
+  shrimpThreat.y = 0.6 * REDBEE_BL;
+  shrimpThreat.speed = 3;
+}
+
 let last = performance.now(), frames = 0, acc = 0;
+/** （検証用）止める：画面が隠れていて描画の間隔が粗いときに、advance で一定の刻みで進めて見る */
+let paused = params.has('paused');
+let skipDraw = false;
 function frame(now: number) {
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+  const dt = paused ? 0 : Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
+  tick(dt);
+  requestAnimationFrame(frame);
+}
+
+function tick(dt: number) {
   shared.uTime.value += dt;
   moveThreat(dt);
+  moveShrimpThreat();
   const m = motionOf(shared.uTime.value);
   shared.uAct.value = m.act;
   shared.uWalk.value = m.walk;
@@ -585,12 +671,26 @@ function frame(now: number) {
       b.kit.school.step(dt, instances);
     }
     b?.actors?.step(dt, shared.uTime.value, m, placeOf(l));
+    if (b?.life) {
+      const t0 = performance.now();
+      b.life.sim.step(dt, shrimpThreat);
+      l.simMs = l.simMs ? l.simMs * 0.95 + (performance.now() - t0) * 0.05 : performance.now() - t0;
+      b.life.tank.tick(dt, shared.uTime.value);
+    }
     const y = H - r.y - r.h;
     renderer.setViewport(r.x, y, r.w, r.h);
     renderer.setScissor(r.x, y, r.w, r.h);
     l.cam.aspect = r.w / r.h;
     const len = b?.length ?? 0.4;
-    if (b?.swim) {
+    if (b?.life) {
+      const T = SHRIMP_TANK;
+      // 寄る：1 匹目を体長の 3 倍ほどの距離から追う（なめらかに）
+      const f = follow ? b.life.sim.focus(_foc) : _foc.set(0, T.h * 0.08, 0);
+      const at = (l.at ??= f.clone()).lerp(f, follow ? Math.min(1, dt * 4) : 1);
+      const dist = (follow ? REDBEE_BL * 3.2 : T.w * 1.25 / Math.min(1, l.cam.aspect * 0.64)) / zoom;
+      l.cam.position.set(at.x + Math.sin(yaw) * Math.cos(pitch) * dist, at.y + Math.sin(pitch) * dist + (follow ? 0 : T.h * 0.1), at.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+      l.cam.lookAt(at.x, at.y + (follow ? REDBEE_BL * 0.15 : 0), at.z);
+    } else if (b?.swim) {
       // 水槽全体が入る距離（縦長の枠では幅に合わせて引く）
       const dist = TANK.w * 1.32 / zoom / Math.min(1, l.cam.aspect * 0.64);
       l.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist + TANK.h * 0.45, Math.cos(yaw) * Math.cos(pitch) * dist);
@@ -602,12 +702,17 @@ function frame(now: number) {
       l.cam.lookAt(0, len * 0.12, 0);
     }
     l.cam.updateProjectionMatrix();
+    // 本編と同じ共通の仕組み（AquaScale）：視野外を描かず、画面の大きさで形と姿勢の間隔を選ぶ
+    if (b?.life) {
+      scaleView.set(l.cam, r.h * renderer.getPixelRatio());
+      b.life.herd.applyScale(scaleView, true);
+    }
     const q = timerExt && !l.queries.length ? gl.createQuery() : null;
     if (q) gl.beginQuery(timerExt!.TIME_ELAPSED_EXT, q);
     const t0 = performance.now();
     renderer.info.reset();
     renderer.autoClear = true;
-    renderer.render(l.scene, l.cam);
+    if (!skipDraw) renderer.render(l.scene, l.cam);
     l.calls = renderer.info.render.calls;
     l.cpuMs = performance.now() - t0;
     if (q) { gl.endQuery(timerExt!.TIME_ELAPSED_EXT); l.queries.push(q); }
@@ -628,7 +733,6 @@ function frame(now: number) {
     writeStats();
     liveMetrics();
   }
-  requestAnimationFrame(frame);
 }
 
 // ---------------- 操作 ----------------
@@ -643,15 +747,20 @@ bind('#tex', (v) => { texMax = Number(v); loadSubject(subject); }).value = Strin
 bind('#thick', (v) => { thick = Number(v); loadSubject(subject); }).value = String(thick);
 for (const [id, y, p] of [['#side', Math.PI / 2, 0.02], ['#angle', 0.55, 0.25], ['#top', 0.01, 1.35]] as const) $(id).onclick = () => { yaw = y; pitch = p; };
 // 泳ぎの比較の水流（体長/秒）・向き（度）・乱れ・明かり。URL の flow / dir / turb / night でも
-const flowSel = bind('#flow', (v) => (SWIM_LAB.flow = Number(v)));
-const dirSel = bind('#flowdir', (v) => (SWIM_LAB.dir = Number(v)));
-const turbSel = bind('#turb', (v) => (SWIM_LAB.turb = Number(v)));
+const flowSel = bind('#flow', (v) => (SWIM_LAB.flow = SHRIMP_LAB.flow = Number(v)));
+const dirSel = bind('#flowdir', (v) => (SWIM_LAB.dir = SHRIMP_LAB.dir = Number(v)));
+const turbSel = bind('#turb', (v) => (SWIM_LAB.turb = SHRIMP_LAB.turb = Number(v)));
 const nightSel = bind('#night', (v) => (SWIM_LAB.night = v === '1'));
 SWIM_LAB.flow = Number(params.get('flow') ?? 0); flowSel.value = String(SWIM_LAB.flow);
 SWIM_LAB.dir = Number(params.get('dir') ?? dirSel.value); dirSel.value = String(SWIM_LAB.dir);
 SWIM_LAB.turb = Number(params.get('turb') ?? 0); turbSel.value = String(SWIM_LAB.turb);
 SWIM_LAB.night = params.get('night') === '1'; nightSel.value = SWIM_LAB.night ? '1' : '0';
+SHRIMP_LAB.flow = SWIM_LAB.flow; SHRIMP_LAB.dir = SWIM_LAB.dir; SHRIMP_LAB.turb = SWIM_LAB.turb;
 $('#scare').onclick = () => (scareT = 0);
+let foodN = 0;
+const feed = () => dropFood(lives.map((l) => l.built?.life?.sim).filter((x): x is ShrimpSim => !!x), foodN++);
+$('#food').onclick = feed;
+$('#follow').onclick = () => { follow = !follow; $('#follow').textContent = follow ? '水槽全体' : '1 匹に寄る'; };
 $('#zoomin').onclick = () => (zoom = Math.min(4, zoom * 1.3));
 $('#zoomout').onclick = () => (zoom = Math.max(0.4, zoom / 1.3));
 let drag: { x: number; y: number } | null = null;
@@ -668,4 +777,12 @@ const first = SUBJECTS.find((s) => s.id === params.get('id')) ?? subject;
 sel.value = first.id;
 loadSubject(first).then(() => requestAnimationFrame(frame));
 // （検証用）
-(window as unknown as { __lab: unknown }).__lab = { lives: () => lives, renderer, SWIM_LAB, scare: () => (scareT = 0) };
+(window as unknown as { __lab: unknown }).__lab = {
+  lives: () => lives, renderer, SWIM_LAB, SHRIMP_LAB, scare: () => (scareT = 0), feed,
+  pause: (p = true) => { paused = p; },
+  /** sec 秒を刻み h で進める（最後の刻みの絵が残る） */
+  advance: (sec: number, h = 1 / 60) => {
+    for (let t = 0; t < sec - 1e-9; t += h) { skipDraw = t + h < sec - 1e-9; tick(h); }
+    skipDraw = false;
+  },
+};

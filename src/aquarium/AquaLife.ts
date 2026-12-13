@@ -13,6 +13,7 @@ import { clamp, lerp, mulberry32, type Rng } from '../core/math';
 import type { AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
+import { REDBEE_BL, REDBEE_TUNE, redBeeThink, type RedBeeFood, type RedBeeMind } from './AquaRedBee';
 import type { TankPopulation } from './AquaPopulation';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
@@ -23,6 +24,7 @@ const DRIFT = { shrimp: 0.6 };
 const flowC = [0, 0, 0], flowH = [0, 0, 0], flowT = [0, 0, 0], velTmp = [0, 0, 0];
 const FLOW = { c: flowC, head: flowH, tail: flowT };
 const curTmp = [0, 0, 0];
+const ZERO3 = [0, 0, 0];
 
 export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading' | 'pitch'>> {
   recovery?: MovementRecovery;
@@ -115,6 +117,8 @@ export interface Shrimp {
   debug?: boolean;
   /** 標準配置の個体番号（捕食の保存用）。 */
   slot?: number;
+  /** レッドビーの試作（?redbee）：行動と体の動きへ渡す値（AquaRedBee）。保存しない */
+  rb?: RedBeeMind;
 }
 
 /** カニの位置（体の中心） */
@@ -151,6 +155,10 @@ export class AquaLife {
   private readonly rng: Rng = mulberry32(77);
   get fishOn() { return this.population.allows('fish'); }
   get shrimpOn() { return this.population.allows('shrimp'); }
+  /** エビをレッドビーの習性で動かす（?redbee の試作。AquaRedBee）。既定は今の動き */
+  redBee = false;
+  /** 比較ページの餌（レッドビーが匂いで寄って食べる。本編では未使用） */
+  food?: RedBeeFood[];
   private goneT = 0;
 
   /** layout：本編以外（比較ページ）で群れの配置を決める（省略 = 本編・別の水槽の配置） */
@@ -673,58 +681,75 @@ export class AquaLife {
         continue;
       }
       s.phase += dt * (s.state === 'walk' ? 9 : s.state === 'dart' ? 18 : 2.5);
-      const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
-      const ed = Math.hypot(ex, ey, ez);
-      const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
-      s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
-      if (ed < sr && s.alertT > LIFE_TUNE.noticeShrimp && s.state !== 'dart') {
-        // 頭をカニへ向けたまま、尾の方（後ろ）へ跳ねて逃げる
-        const l = Math.hypot(ex, ez) || 1;
-        s.heading = Math.atan2(-ex, -ez);
-        s.vx = (ex / l) * LIFE_TUNE.shrimpDart * size;
-        s.vz = (ez / l) * LIFE_TUNE.shrimpDart * size;
-        s.vy = 1.3 * size;
-        s.airborne = true;
-        s.state = 'dart';
-        s.timer = 0.7;
-      }
-      s.timer -= dt;
-      if (s.state === 'idle' && s.timer <= 0) {
-        const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * s.range;
-        s.tx = s.home[0] + Math.cos(a) * r;
-        s.tz = s.home[1] + Math.sin(a) * r;
-        s.state = 'walk';
-        s.timer = 4;
-      }
+      const flowOn = this.world.currents.anyCurrent();
+      const flow = flowOn ? this.world.currents.currentAt(s.x, s.y + lift, s.z, curTmp) : ZERO3;
       let nx = s.x, nz = s.z;
-      if (s.state === 'walk') {
-        const dx = s.tx - s.x, dz = s.tz - s.z;
-        const dl = Math.hypot(dx, dz);
-        if (dl < 0.05 || s.timer <= 0) {
-          s.state = 'idle';
-          s.timer = (0.8 + rng() * 2.5) * LIFE_TUNE.shrimpRest;
-        } else {
-          const h = Math.atan2(dx, dz);
-          s.heading += wrap(h - s.heading) * (1 - Math.exp(-dt * 5));
-          const v = LIFE_TUNE.shrimpWalk * size;
-          nx += Math.sin(s.heading) * v * dt;
-          nz += Math.cos(s.heading) * v * dt;
+      if (this.redBee) {
+        // 試作（?redbee）：レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
+        const ex = s.x - t.x, ez = s.z - t.z, ed = Math.hypot(ex, s.y - t.y, ez);
+        const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
+        s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
+        [nx, nz] = redBeeThink(s, dt, {
+          flow, threatD: ed, threatX: ex, threatZ: ez, noticed: s.alertT > LIFE_TUNE.noticeShrimp, fleeR: sr,
+          others: this.shrimp, food: this.food, rng,
+        }, LIFE_TUNE.shrimpWalk * size, LIFE_TUNE.shrimpDart * size);
+        // 流れ：踏ん張っていれば流されにくく、泳いでいる・跳ねている間はそのまま
+        const rb = s.rb!, fs = Math.hypot(flow[0], flow[2]) / REDBEE_BL;
+        const drift = rb.act === 'swim' || s.airborne ? 1 : DRIFT.shrimp * (1 - 0.8 * rb.grip) + 0.6 * Math.max(0, Math.min(1, fs / REDBEE_TUNE.flowLose - 1));
+        nx += flow[0] * drift * dt;
+        nz += flow[2] * drift * dt;
+      } else {
+        const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
+        const ed = Math.hypot(ex, ey, ez);
+        const sr = (t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp;
+        s.alertT = ed < sr ? (s.alertT ?? 0) + dt : 0;
+        if (ed < sr && s.alertT > LIFE_TUNE.noticeShrimp && s.state !== 'dart') {
+          // 頭をカニへ向けたまま、尾の方（後ろ）へ跳ねて逃げる
+          const l = Math.hypot(ex, ez) || 1;
+          s.heading = Math.atan2(-ex, -ez);
+          s.vx = (ex / l) * LIFE_TUNE.shrimpDart * size;
+          s.vz = (ez / l) * LIFE_TUNE.shrimpDart * size;
+          s.vy = 1.3 * size;
+          s.airborne = true;
+          s.state = 'dart';
+          s.timer = 0.7;
         }
-      } else if (s.state === 'dart') {
-        s.vx *= Math.exp(-dt * 3.2);
-        s.vz *= Math.exp(-dt * 3.2);
-        nx += s.vx * dt;
-        nz += s.vz * dt;
-        if (s.timer <= 0 && !s.airborne) {
-          s.state = 'idle';
-          s.timer = (1.5 + rng() * 2) * LIFE_TUNE.shrimpRest;
+        s.timer -= dt;
+        if (s.state === 'idle' && s.timer <= 0) {
+          const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * s.range;
+          s.tx = s.home[0] + Math.cos(a) * r;
+          s.tz = s.home[1] + Math.sin(a) * r;
+          s.state = 'walk';
+          s.timer = 4;
         }
-      }
-      // 底の水流に流される（底を歩いている・跳ねている間）
-      if (this.world.currents.anyCurrent()) {
-        const c = this.world.currents.currentAt(s.x, s.y + lift, s.z, curTmp);
-        nx += c[0] * DRIFT.shrimp * dt;
-        nz += c[2] * DRIFT.shrimp * dt;
+        if (s.state === 'walk') {
+          const dx = s.tx - s.x, dz = s.tz - s.z;
+          const dl = Math.hypot(dx, dz);
+          if (dl < 0.05 || s.timer <= 0) {
+            s.state = 'idle';
+            s.timer = (0.8 + rng() * 2.5) * LIFE_TUNE.shrimpRest;
+          } else {
+            const h = Math.atan2(dx, dz);
+            s.heading += wrap(h - s.heading) * (1 - Math.exp(-dt * 5));
+            const v = LIFE_TUNE.shrimpWalk * size;
+            nx += Math.sin(s.heading) * v * dt;
+            nz += Math.cos(s.heading) * v * dt;
+          }
+        } else if (s.state === 'dart') {
+          s.vx *= Math.exp(-dt * 3.2);
+          s.vz *= Math.exp(-dt * 3.2);
+          nx += s.vx * dt;
+          nz += s.vz * dt;
+          if (s.timer <= 0 && !s.airborne) {
+            s.state = 'idle';
+            s.timer = (1.5 + rng() * 2) * LIFE_TUNE.shrimpRest;
+          }
+        }
+        // 底の水流に流される（底を歩いている・跳ねている間）
+        if (flowOn) {
+          nx += flow[0] * DRIFT.shrimp * dt;
+          nz += flow[2] * DRIFT.shrimp * dt;
+        }
       }
       // 住みかから離れすぎない
       const hx = nx - s.home[0], hz = nz - s.home[1];
@@ -769,7 +794,7 @@ export class AquaLife {
           s.airborne = false;
           s.vy = 0;
         }
-      } else s.y += (floor - s.y) * (1 - Math.exp(-dt * 20));
+      } else s.y += (floor + (s.rb?.lift ?? 0) - s.y) * (1 - Math.exp(-dt * (s.rb?.lift ? 6 : 20)));
       s.y = Math.min(s.y, this.world.bounds.waterY - 0.15 * size);
     }
   }
