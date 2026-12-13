@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>カニの形をくらべる ｜ 水槽探検 標本室</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./src/aquarium/crabLab/lab.css">
+</head>
+<body>
+<main>
+  <header><a href="./atlas.html">← 標本室</a><span>水槽探検　/　形態研究</span></header>
+  <section class="top">
+    <h1>カニの形をくらべる</h1>
+    <nav id="species" aria-label="種類">
+      <button value="sawagani">サワガニ</button><button value="fiddler">シオマネキ</button>
+    </nav>
+  </section>
+  <section class="bar">
+    <nav id="view" aria-label="比較対象">
+      <button value="new">新モデル</button><button value="old">旧モデル</button>
+      <button value="both">新旧を並べる</button><button value="photo">実物</button>
+    </nav>
+    <nav id="mode" aria-label="描画">
+      <button value="normal">通常</button><button value="pixel">本編ピクセル</button>
+    </nav>
+  </section>
+  <div class="grid">
+    <div>
+      <div class="stage">
+        <canvas aria-label="カニの比較。ドラッグまたは矢印キーで回転" tabindex="0"></canvas>
+        <div id="labels"></div>
+        <div class="hud"><span id="metrics"></span><span id="guide">ドラッグで回転</span></div>
+      </div>
+      <div class="tools">
+        <nav id="angles" aria-label="向き">
+          <button value="front">正面</button><button value="side">側面</button>
+          <button value="top">背面</button><button value="reset">初期位置</button>
+        </nav>
+        <label>倍率<input id="zoom" type="range" min="65" max="235" value="100"></label>
+      </div>
+    </div>
+    <aside>
+      <div>
+        <div class="meta"><i id="taxon"></i><span id="width"></span></div>
+        <p id="note"></p>
+      </div>
+      <figure><button id="expand" aria-label="実物写真を大きく表示"><img id="ref" alt=""></button>
+        <figcaption>実物写真　<a id="credit" target="_blank" rel="noopener"></a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></figcaption>
+      </figure>
+      <div id="counts"></div>
+    </aside>
+  </div>
+  <section class="controls">
+    <div><h2>動き</h2><nav id="action"><button value="pause">静止</button><button value="walk">歩行</button><button value="spin">回転</button><button value="wave">右鋏を振る</button></nav></div>
+    <div><label><input type="checkbox" id="ready">鋏を構える</label>
+      <label>左<input type="range" id="left" value="18" aria-label="左鋏の開き"></label>
+      <label>右<input type="range" id="right" value="22" aria-label="右鋏の開き"></label>
+    </div>
+    <div><h2>新モデルの成長</h2>
+      <label>歩脚長<input type="range" id="legs" min="100" max="124" value="100"></label>
+      <label>右鋏の大きさ<input type="range" id="claw" min="75" max="135" value="100"></label>
+    </div>
+    <div><h2>欠損と再生</h2>
+      <select id="loss" aria-label="欠損させる部位"><option value="">欠損なし</option></select>
+      <button id="molt">脱皮時の再生</button>
+    </div>
+  </section>
+  <footer>
+    <p>同じ甲幅・照明で比較します。左右はカニから見た向きです。ピクセル表示は本編の減色・輪郭・ディザを適用します。実物の原写真は撮影者名から開けます。</p>
+    <p>比較専用です。セーブは読み書きしません。<a id="scan" target="_blank" rel="noopener">立体資料 ↗</a>　<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/codex/crab-anatomy-lab/docs/aquarium/crab-lab.md">制作手順と計測記録 ↗</a></p>
+  </footer>
+</main>
+<script type="module" src="./src/aquarium/crabLab/lab.ts"></script>
+</body>
+</html>
