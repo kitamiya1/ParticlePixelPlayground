@@ -74,8 +74,26 @@ export interface SwimSim {
   /** n 匹にする（作り直す） */
   reset(n: number): void;
   step(dt: number, threat: Threat): void;
+  /** 実際の移動速度（壁の押し戻し・水流込み）。描画用の対水速度とは分ける */
+  readonly groundSpeed: number[];
   /** 個体ごとの速さ（体長/秒）・曲がる速さ・推進の強さ（undefined = キットに任せる：旧） */
   drive(f: Fish, i: number, dt: number): [number, number, number | undefined];
+}
+
+/** 新旧ともに移動距離から計測。旧の vx 等には水流が含まれない。 */
+function measured(sim: SwimSim): SwimSim {
+  const step = sim.step, prev: number[] = [];
+  sim.step = (dt, threat) => {
+    if (dt <= 0) return;
+    sim.fish.forEach((f, i) => {
+      prev[3 * i] = f.x; prev[3 * i + 1] = f.y; prev[3 * i + 2] = f.z;
+    });
+    step(dt, threat);
+    sim.fish.forEach((f, i) => {
+      sim.groundSpeed[i] = Math.hypot(f.x - prev[3 * i], f.y - prev[3 * i + 1], f.z - prev[3 * i + 2]) / (dt * L);
+    });
+  };
+  return sim;
 }
 
 /** 新：本編の AquaLife をそのまま */
@@ -84,6 +102,7 @@ export function newSwimSim(): SwimSim {
   let life: AquaLife;
   const sim: SwimSim = {
     fish: [],
+    groundSpeed: [],
     currents,
     reset(n) {
       const layout: SchoolDef[] = [[0, TANK.h * 0.62, 0, TANK.w * 0.32, TANK.d * 0.25, TANK.h * 0.08, 0.75, n]];
@@ -97,7 +116,7 @@ export function newSwimSim(): SwimSim {
     },
     drive: (f) => [(f.speed ?? 0) / L, f.turn ?? 0, f.thrust],
   };
-  return sim;
+  return measured(sim);
 }
 
 /** 旧：2026-12-13 より前の AquaLife.updateFish の写し（輪を回る目標点・群れの中の決まった位置・水流は位置へ 0.55 倍で足す） */
@@ -110,9 +129,11 @@ export function oldSwimSim(): SwimSim {
   const cur = [0, 0, 0];
   const sim: SwimSim = {
     fish: [],
+    groundSpeed: [],
     currents,
     reset(n) {
       let seed = 77;
+      school.a = 0;
       const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
       sim.fish.length = 0;
       for (let i = 0; i < n; i++) {
@@ -174,7 +195,7 @@ export function oldSwimSim(): SwimSim {
       return [Math.hypot(f.vx, f.vy, f.vz) / L, dt > 0 ? dh / dt : 0, undefined];
     },
   };
-  return sim;
+  return measured(sim);
 }
 
 /** 水槽の見た目（底・ガラスの枠・岩）と、水の動きを見せる漂う粒 */
@@ -243,8 +264,8 @@ export function swimMetrics(sim: SwimSim): string {
   const n = sim.fish.length;
   if (!n) return '';
   let sp = 0, still = 0, cx = 0, cy = 0, cz = 0;
-  for (const f of sim.fish) {
-    const v = Math.hypot(f.vx, f.vy, f.vz) / L;
+  for (const [i, f] of sim.fish.entries()) {
+    const v = sim.groundSpeed[i] ?? 0;
     sp += v; if (v < 0.3) still++;
     cx += f.x; cy += f.y; cz += f.z;
   }

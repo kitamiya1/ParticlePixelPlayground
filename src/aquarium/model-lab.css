@@ -8,6 +8,7 @@ h1 span { color: var(--muted); font-size: 13px; font-weight: 400; }
 h2 { font-size: 15px; margin: 10px 0 6px; }
 nav a { color: var(--muted); margin-left: 10px; }
 .bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 8px; }
+.bar[hidden] { display: none; }
 .bar label { color: var(--muted); font-size: 13px; }
 select, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 #subject { font-weight: 600; }

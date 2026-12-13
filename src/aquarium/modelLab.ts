@@ -388,7 +388,7 @@ interface Live {
   queries: WebGLQuery[];
 }
 let lives: Live[] = [];
-let subject = SUBJECTS[0];
+let subject = SUBJECTS.find(s => s.id === 'medaka')!;
 let instances = [1, 16, 64, 256].includes(Number(params.get('count'))) ? Number(params.get('count')) : 1;
 let yaw = Number(params.get('yaw') ?? 0.55), pitch = Number(params.get('pitch') ?? 0.25), zoom = 1;
 let motion = params.get('motion') ?? 'swim';
@@ -449,10 +449,13 @@ async function buildPanel(p: Panel): Promise<Live> {
 }
 
 async function loadSubject(s: Subject) {
+  const entering = s.swim && !subject.swim;
   subject = s;
   $('#swimbar').hidden = !s.swim;
+  $('#motion').parentElement!.hidden = !!s.swim;
+  $('#thick').parentElement!.hidden = !!s.swim;
   if (s.swim) {
-    if (instances < 8) { instances = 16; $<HTMLSelectElement>('#count').value = '16'; }
+    if (entering && instances === 1 && !params.has('count')) { instances = 16; $<HTMLSelectElement>('#count').value = '16'; }
     if (!params.has('yaw')) { yaw = 0.3; pitch = 0.32; }
   }
   for (const l of lives) for (const m of l.meshes) (m.material as THREE.Material).dispose();
@@ -544,20 +547,21 @@ function motionOf(t: number): Motion {
   }
 }
 
-/** 驚かす：カニの代わりの点が水槽を横切る（2.2 秒） */
+/** 通過が速すぎると気づく前に通り過ぎる。中央で少し減速して群れを横切る。 */
 let scareT = -1;
-const threat: Threat = { x: 99, y: 99, z: 99, speed: 0 };
+const threat: Threat = { x: 0, y: 99, z: 0, speed: 0 };
 function moveThreat(dt: number) {
-  if (scareT < 0) { threat.x = threat.y = threat.z = 99; threat.speed = 0; return; }
+  if (scareT < 0) { threat.x = threat.z = 0; threat.y = 99; threat.speed = 0; return; }
   scareT += dt;
-  const k = scareT / 2.2;
-  threat.x = (k - 0.5) * TANK.w * 1.1; threat.y = TANK.h * 0.6; threat.z = 0; threat.speed = 3;
+  const k = scareT / 5;
+  threat.x = (k - 0.5 + 0.05 * Math.sin(k * Math.PI * 2)) * TANK.w * 1.1;
+  threat.y = TANK.h * 0.62; threat.z = 0; threat.speed = 3;
   if (k >= 1) scareT = -1;
 }
 
 let last = performance.now(), frames = 0, acc = 0;
 function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   shared.uTime.value += dt;
   moveThreat(dt);
@@ -588,7 +592,7 @@ function frame(now: number) {
     const len = b?.length ?? 0.4;
     if (b?.swim) {
       // 水槽全体が入る距離（縦長の枠では幅に合わせて引く）
-      const dist = TANK.w * 1.05 / zoom / Math.min(1, l.cam.aspect * 0.62);
+      const dist = TANK.w * 1.32 / zoom / Math.min(1, l.cam.aspect * 0.64);
       l.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist + TANK.h * 0.45, Math.cos(yaw) * Math.cos(pitch) * dist);
       l.cam.lookAt(0, TANK.h * 0.42, 0);
     } else {
@@ -644,7 +648,7 @@ const dirSel = bind('#flowdir', (v) => (SWIM_LAB.dir = Number(v)));
 const turbSel = bind('#turb', (v) => (SWIM_LAB.turb = Number(v)));
 const nightSel = bind('#night', (v) => (SWIM_LAB.night = v === '1'));
 SWIM_LAB.flow = Number(params.get('flow') ?? 0); flowSel.value = String(SWIM_LAB.flow);
-SWIM_LAB.dir = Number(params.get('dir') ?? 0); dirSel.value = String(SWIM_LAB.dir);
+SWIM_LAB.dir = Number(params.get('dir') ?? dirSel.value); dirSel.value = String(SWIM_LAB.dir);
 SWIM_LAB.turb = Number(params.get('turb') ?? 0); turbSel.value = String(SWIM_LAB.turb);
 SWIM_LAB.night = params.get('night') === '1'; nightSel.value = SWIM_LAB.night ? '1' : '0';
 $('#scare').onclick = () => (scareT = 0);
@@ -660,7 +664,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerup', () => (drag = null));
 
-const first = SUBJECTS.find((s) => s.id === params.get('id')) ?? SUBJECTS[0];
+const first = SUBJECTS.find((s) => s.id === params.get('id')) ?? subject;
 sel.value = first.id;
 loadSubject(first).then(() => requestAnimationFrame(frame));
 // （検証用）

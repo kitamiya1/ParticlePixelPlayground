@@ -47,10 +47,10 @@ export interface SwimStyle {
 
 /**
  * メダカ（Oryzias latipes）。資料と値の理由は docs/aquarium/fish-swim/report.md
- * - 連続してくねって泳ぎ、突進と惰性はほとんど使わない（Harpaz ら 2026）→ glide 0.06（キットのメダカは 0.3）
+ * - 仔魚の観察で尾の連続したうねりと断続的な加速が見られる → glide 0.06（キットのメダカは 0.3）
  * - 突進は体長の 14〜24 倍/秒（ミナミメダカ）→ burst 15
  * - 止水・緩流に住み、水面近くで群れる・水面の餌をつつく → depth 上寄り、surfacePick 0.7
- * - 夜は動きが減って休む（野外の観察：21〜23 時）→ 夜は rest
+ * - 水槽の消灯を夜の目安にして休息を増やす
  */
 export const SWIM_STYLE = {
   medaka: {
@@ -143,7 +143,8 @@ export function swimStep(b: SwimBody, st: SwimStyle, cmd: SwimCommand, flow: { c
   if (b.escT >= 0) {
     b.escT += dt;
     const t = b.escT;
-    yawTo = b.escYaw;
+    // 跳び出しの一打ちを終えたら、減速中も前方の障害物を避けられるようにする。
+    if (t < 0.15) yawTo = b.escYaw;
     if (t < 0.06) { yawCap = 26; b.speed *= 1 - Math.min(1, dt * 6); target = b.speed; thrustT = 1; }
     else if (t < 0.15) { yawCap = 10; target = st.burst * L; accel = 30; thrustT = 1; }
     else if (t < 0.6) { target = Math.max(want, st.flee * L); accel = st.decel * 2.5; }
@@ -155,7 +156,8 @@ export function swimStep(b: SwimBody, st: SwimStyle, cmd: SwimCommand, flow: { c
   // ---- 向き：曲がる速さに上限と遅れ（急に向きが変わらない）
   const e2 = wrap(yawTo - b.heading);
   const cap = yawCap * (b.escT >= 0 ? 1 : cmd.turnK);
-  b.yawW += (clamp(e2 * 5, -cap, cap) - b.yawW) * Math.min(1, dt / (b.escT >= 0 ? 0.03 : st.turnLag));
+  const yawGain = b.escT >= 0 && b.escT < 0.15 ? 18 : 5;
+  b.yawW += (clamp(e2 * Math.min(yawGain, 1 / dt), -cap, cap) - b.yawW) * Math.min(1, dt / (b.escT >= 0 ? 0.03 : st.turnLag));
   // 頭と尾の流れの差で向きが揺れる（乱れ・流れの縁）
   let dist = 0;
   if (flow) {

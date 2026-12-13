@@ -134,7 +134,7 @@ export interface Threat {
  * 小さな生き物の調整値（開発用設定ボード「生き物の挙動」。ここの値が標準 = これまでの挙動）
  * - noticeFish / noticeShrimp：気づくまでの間（秒）・sneakSpeed：これより遅いカニは忍び寄っている（m/秒）
  * - fleeFish / fleeShrimp：逃げ始める距離（m）・sneakFish / sneakShrimp：忍び寄られたときの逃げ始める距離（m）
- * - fishSpeed：群れの回る速さの倍率・fishFear：小魚の逃げる強さ（加速度の係数）
+ * - fishSpeed：巡航速度の倍率・fishFear：跳び出した後の退避速度の係数
  * - shrimpWalk：エビの歩く速さ（m/秒）・shrimpDart：跳ねて逃げる速さ（m/秒）・shrimpRest：止まって休む時間の倍率（小さいほどよく動く）
  */
 export const LIFE_TUNE = {
@@ -274,8 +274,7 @@ export class AquaLife {
       const s = this.schools[f.school];
       if (s && back(f, preyRespawn.fish, s.c[0] + f.off[0], s.c[1] + f.off[1], s.c[2] + f.off[2])) {
         f.fear = f.alarm = 0;
-        f.speed = f.sx = f.sy = f.sz = f.wx = f.wz = 0;
-        f.escT = -1;
+        Object.assign(f, newSwimBody());
         f.act = undefined;
       }
     }
@@ -504,7 +503,8 @@ export class AquaLife {
         }
         if (d < st.align) { alX += Math.sin(o.heading); alZ += Math.cos(o.heading); alN++; }
         coX += ox; coY += oy; coZ += oz; coN++;
-        if (o.escT !== undefined && o.escT >= 0 && o.escT < 0.25 && d < 4) {
+        // 少し遅れて隣の魚に伝わる。配列の後ろまで同じフレームで連鎖させない。
+        if (o.escT !== undefined && o.escT >= 0.06 + 0.025 * d && o.escT < 0.3 && d < 4) {
           if (alarm < 0.5 && b.escT < 0) {
             startEscape(b, o.heading + (rng() - 0.5) * 1.2);
             f.act = 'flee'; f.actT = 0.8 + rng();
@@ -579,7 +579,8 @@ export class AquaLife {
         turnK = Math.max(turnK, rh.k);
       }
       // ---- 先読みで避ける：進む先の岩・流木・底・水面・ガラス
-      const cp = Math.cos(f.pitch), look = Math.max(0.8 * L, b.speed * 0.9);
+      // 逃避の最高速で遠くまで見通すと、手前の岩を飛び越えた位置を調べてしまう。
+      const cp = Math.cos(f.pitch), look = clamp(b.speed * 0.9, 0.8 * L, 2.5 * L);
       const px = f.x + hx * cp * look, py = f.y + Math.sin(f.pitch) * look, pz = f.z + hz * cp * look;
       const near = clearance + 1.2 * L, dS = w.contactSolid(px, py, pz);
       if (dS < near) {
@@ -603,14 +604,18 @@ export class AquaLife {
       }
       const dh = Math.hypot(dx, dz);
       const cmdYaw = dh > 1e-4 ? Math.atan2(dx, dz) : f.heading;
+      const edge = Math.min(B.maxX - f.x, f.x - B.minX, B.maxZ - f.z, f.z - B.minZ) - margin;
+      if (act === 'flee' && edge < 1.5 * L && Math.cos(cmdYaw - f.heading) < 0) {
+        b.speed *= Math.exp(-dtF * 9);
+      }
       const cmdPitch = clamp(Math.atan2(dy, Math.max(dh, 0.4)), -0.55, 0.55) * pitchK;
       // ---- 体：水に対して泳ぎ、流れに持っていかれる（頭・中心・尾の 3 点の流れ）
       let flow: typeof FLOW | null = null;
       if (flowing) {
-        const T = this.time, hl = 0.42 * L;
+        const T = this.time, hl = 0.42 * L * cp, hy = 0.42 * L * Math.sin(f.pitch);
         w.currents.flowAt(f.x, f.y, f.z, T, flowC);
-        w.currents.flowAt(f.x + hx * hl, f.y, f.z + hz * hl, T, flowH);
-        w.currents.flowAt(f.x - hx * hl, f.y, f.z - hz * hl, T, flowT);
+        w.currents.flowAt(f.x + hx * hl, f.y + hy, f.z + hz * hl, T, flowH);
+        w.currents.flowAt(f.x - hx * hl, f.y - hy, f.z - hz * hl, T, flowT);
         flow = FLOW;
       }
       swimStep(b, st, { want, yaw: cmdYaw, pitch: cmdPitch, alarm, turnK }, flow, dtF, L, velTmp);

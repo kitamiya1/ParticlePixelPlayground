@@ -41,11 +41,10 @@ const TURB = (() => {
     let kx = r() * 2 - 1, ky = (r() * 2 - 1) * 0.5, kz = r() * 2 - 1;
     const kl = Math.hypot(kx, ky, kz) || 1;
     kx /= kl; ky /= kl; kz /= kl;
-    let ax = r() * 2 - 1, ay = r() * 2 - 1, az = r() * 2 - 1;
+    let ax = r() * 2 - 1, ay = (r() * 2 - 1) * 0.6, az = r() * 2 - 1;
     const d = ax * kx + ay * ky + az * kz;
     ax -= d * kx; ay -= d * ky; az -= d * kz;
     const al = Math.hypot(ax, ay, az) || 1, big = Math.cbrt(lam / 1.5);
-    ay *= 0.6;
     const g = (2 * Math.PI) / lam;
     out.push({ k: [kx * g, ky * g, kz * g], a: [ax / al * big, ay / al * big, az / al * big], w: (2 * Math.PI) / (2.5 + 6 * r()), ph: r() * Math.PI * 2, eT: 7 + 12 * r(), eP: r() * Math.PI * 2 });
   }
@@ -99,9 +98,10 @@ export class TankCurrents {
    */
   flowAt(x: number, y: number, z: number, t: number, out: number[] = [0, 0, 0]): number[] {
     this.currentAt(x, y, z, out);
-    const A = this.ambient.turb + TURB_LOCAL * Math.hypot(out[0], out[1], out[2]);
-    if (A < 1e-4) return out;
     const ms = this.ambient.speed, mx = Math.sin(this.ambient.dir) * ms, mz = Math.cos(this.ambient.dir) * ms;
+    // 比較用の一様流は「乱れなし」なら一様のまま。吐出口などの局所流だけ乱れを生む。
+    const A = this.ambient.turb + TURB_LOCAL * Math.hypot(out[0] - mx, out[1], out[2] - mz);
+    if (A < 1e-4) return out;
     const px = x - mx * t, pz = z - mz * t;
     const swell = 0.6 + 0.25 * Math.sin(t * 0.083 + 1.1) + 0.15 * Math.sin(t * 0.191 + 0.3);
     for (const m of TURB) {
