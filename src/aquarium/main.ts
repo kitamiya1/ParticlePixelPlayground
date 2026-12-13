@@ -41,7 +41,7 @@ import { buildAquariumMeshes, buildAquariumSurfels, buildFieldBodyLod, buildMesh
 import { FRESH_CAP, FRESH_TUNE, FreshGrab, FreshLife, freshRadius, registerFreshTunables, type Critter } from './AquaFresh';
 import { createTankPopulation, FISH_KINDS, HABITATS, HOME_TANK, SPECIES } from './AquaPopulation';
 import { BUDDY_DESC, BUDDY_ID, BUDDY_NAME, BuddySystem, type BuddyPrompt } from './AquaBuddy';
-import { GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
+import { CLAW_TUNE, GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, type GrabSystem as GS, type Prop, type PropKind, type Tow } from './AquaGrab';
 import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type Food } from './AquaEat';
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
@@ -4147,9 +4147,10 @@ async function boot() {
       for (const [G, A, held, sx] of [[grab, aim, grabHeld, 1], [grabL, aimL, grabHeldL, -1]] as const) {
         const na = G.near?.at;
         if (G.aiming || !held || G.held || !na) continue;
-        const dx = na[0] - crab.x, dz = na[2] - crab.z, h = crab.heading;
-        A.x = clamp((dx * -Math.cos(h) + dz * Math.sin(h) - 0.06 * sx) / 0.13, -1, 1);
-        A.y = clamp((na[1] - crab.y - 0.33) / 0.12, -1, 1);
+        // （吸着の強さ CLAW_TUNE.snap：1 = 物の方へ腕を向けきる。小さいほど控えめに向ける）
+        const dx = na[0] - crab.x, dz = na[2] - crab.z, h = crab.heading, k = Math.min(CLAW_TUNE.snap, 1.5);
+        A.x = clamp(k * (dx * -Math.cos(h) + dz * Math.sin(h) - 0.06 * sx) / 0.13, -1, 1);
+        A.y = clamp(k * (na[1] - crab.y - 0.33) / 0.12, -1, 1);
       }
       rig.armAim.x = aim.x;
       rig.armAim.y = aim.y;
