@@ -280,7 +280,30 @@ export class KitShrimpHerd {
   update(dt: number, list: readonly HerdShrimp[]) {
     if (this.improved) return this.updateImproved(dt, list);
     this.want(list.length);
-    this.group.updateMatrixWorld();
+    this.inKitSpace(() => this.updatePlain(dt, list));
+  }
+
+  /**
+   * キットの計算を、キットの座標（群れの倍率をかけない m）で行う。
+   * 配布のテナガエビ（shrimp-kit.js の 2 つ目の体の型）は、脚の接地点・振り出しの起点を世界の座標（o.matrixWorld・localToWorld）で持ち、
+   * 振り出しの行き先（predictWorld）と地面の高さ（groundAt）は親の座標で扱う。配布元の場面ではエビを倍率 1 の場面へ直に置くので
+   * 両者は同じだが、ここでは群れ（group）の倍率 worldPerM の中に置くので食い違い、接地点が群れの原点へ縮んで、
+   * すべての歩脚が原点（比較ページの円の中心）へ伸びていた。キットを進める間だけ群れの世界の行列を単位にし、終わったら戻す
+   * （localToWorld は親の行列を計算し直すので、その間は群れの世界の行列の自動更新を止める。子の世界の行列は描画の前の
+   * 場面の更新で、倍率つきに計算し直される）。
+   * レッドビーの型は親の座標（o.matrix）で計算するので、この扱いの有無で動きは変わらない。改善版は骨の木を場面に入れないので不要。
+   */
+  private inKitSpace(run: () => void) {
+    const g = this.group;
+    g.matrixWorldAutoUpdate = false;
+    g.matrixWorld.identity();
+    try { run(); } finally {
+      g.matrixWorldAutoUpdate = true;
+      g.updateWorldMatrix(true, false);
+    }
+  }
+
+  private updatePlain(dt: number, list: readonly HerdShrimp[]) {
     const S = this.worldPerM;
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i], d = this.drives[i], s = list[i];
@@ -479,6 +502,10 @@ export class KitShrimpHerd {
    */
   kitAuto(n: number, homes: [number, number, number][], reset: boolean, dt = 0, ground?: (x: number, z: number) => number, blocked?: (x: number, z: number) => boolean, speeds?: number[], bl = 1) {
     this.want(n);
+    this.inKitSpace(() => this.kitAutoStep(n, homes, reset, dt, ground, blocked, speeds, bl));
+  }
+
+  private kitAutoStep(n: number, homes: [number, number, number][], reset: boolean, dt: number, ground?: (x: number, z: number) => number, blocked?: (x: number, z: number) => boolean, speeds?: number[], bl = 1) {
     const S = this.worldPerM;
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i], b = a.body, o = a.object, h = homes[i];

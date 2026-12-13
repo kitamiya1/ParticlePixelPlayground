@@ -15,7 +15,7 @@
   </header>
   <div class="bar">
     <select id="subject" aria-label="比べる生き物"></select>
-    <label>動き <select id="motion"><option value="swim">泳ぐ・歩く</option><option value="turn">曲がる</option><option value="dart">逃げる</option><option value="still">止まる</option></select></label>
+    <label>動き <select id="motion"><option value="swim">泳ぐ・歩く（直進）</option><option value="turn">曲がる（左右）</option><option value="pivot">その場で回る</option><option value="dart">逃げる</option><option value="still">止まる</option></select></label>
     <label>表示 <select id="pixel"><option value="0">そのまま</option><option value="3">画素（細）</option><option value="5">画素（本編に近い）</option><option value="8">画素（遠い）</option></select></label>
     <label>数 <select id="count"><option value="1">1</option><option value="8">8</option><option value="16">16</option><option value="64">64</option><option value="256">256</option></select></label>
     <label>テクスチャ <select id="tex"><option value="2048">2048</option><option value="512">512</option><option value="256">256</option><option value="128">128</option></select></label>
@@ -35,7 +35,7 @@
   <div id="stage">
     <canvas id="lab" aria-label="模型の比較　ドラッグで回転"></canvas>
     <div id="panels"></div>
-    <div class="views"><button id="side">横</button><button id="angle">斜め</button><button id="top">上</button><button id="zoomout" aria-label="縮小">−</button><button id="zoomin" aria-label="拡大">＋</button><span id="fps"></span></div>
+    <div class="views"><button id="side">横</button><button id="angle">斜め</button><button id="top">上</button><button id="zoomout" aria-label="縮小">−</button><button id="zoomin" aria-label="拡大">＋</button><button id="spin">自動で回す</button><span id="fps"></span></div>
   </div>
   <a id="gamelink" class="game" hidden>本編の水槽で見る（保存なし）↗</a>
   <table class="stats">
