@@ -16,6 +16,17 @@
       <button value="sawagani">サワガニ</button><button value="fiddler">シオマネキ</button><button value="akategani">アカテガニ</button>
     </nav>
   </section>
+  <nav id="akaFamily" hidden aria-label="アカテガニの制作系統">
+    <a href="?species=akategani&eyes">クラシック系</a>
+    <a href="?species=akategani&real">リアル系の資料</a>
+  </nav>
+  <section id="maleScan" hidden>
+    <h2>リアル系の基準資料　雄標本 S1</h2>
+    <p>ここで回せるのは配布元の原本です。リアル系の可動モデルは原本ファイルの取得待ちです。第1版はクラシック系に限って使用します。</p>
+    <iframe title="アカテガニ雄 S1 の配布元ビューア" allow="autoplay; fullscreen; xr-spatial-tracking" allowfullscreen></iframe>
+    <p><a href="https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3" target="_blank" rel="noopener">Sketchfab で原本を開く ↗</a>　ffish.asia / floraZia.com · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></p>
+    <p>実ファイルの取得にはログインが必要です。GLB（できれば4K）またはテクスチャを含む原本ZIPを手動でダウンロードしてください。原本の形と表面を保ち、軽量化と関節設定を行うために使用します。</p>
+  </section>
   <section class="bar">
     <nav id="view" aria-label="比較対象">
       <button value="skins" id="skins">骨格を比較</button>
@@ -27,10 +38,15 @@
       <button value="normal">通常</button><button value="pixel">本編ピクセル</button>
     </nav>
   </section>
-  <section id="aka" hidden aria-label="アカテガニ第1版">
+  <section id="eyeTools" hidden aria-label="クラシック系の目の選択">
+    <label id="eyeBefore">比較元<select id="eyeA" aria-label="比較元の目"></select></label>
+    <label><span id="eyeName">目</span><select id="eyeB" aria-label="候補の目"></select></label>
+    <button id="face" aria-pressed="false">目を拡大</button>
+  </section>
+  <section id="aka" hidden aria-label="クラシック系アカテガニ">
     <nav id="compare" aria-label="並べて比較">
-      <button value="solo">単体</button><button value="models">精細と軽量</button>
-      <button value="render">描画を比較</button><button value="photos">実写と比較</button>
+      <button value="eyes">目を比較</button><button value="solo">単体</button><button value="models">精細と軽量</button>
+      <button value="render">描画比較</button><button value="photos">実写比較</button>
     </nav>
     <div class="playback">
       <button id="move" aria-pressed="false">関節を再生</button>
@@ -119,7 +135,7 @@
     </div>
   </section>
   <section id="akaSources" hidden>
-    <h2>アカテガニ 第1版　｜　実写と立体標本</h2>
+    <h2>クラシック系　｜　実写と立体標本</h2>
     <p>基準は福岡県糸島市の雄 <a href="https://ffish.asia/s/49421">QUYK-09462</a>。甲幅は30 mmと仮定しています。写真と模型で腕や脚の姿勢は異なります。実写は撮影時の色を比較するため通常表示のままです。</p>
     <p><b>雄の標本 S1</b>　<a href="https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3">立体を見る</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>。配布あり。ダウンロードには認証が必要で、制作時は実ファイルを取得せず、公開ビューアで側面・腹側・後方を確認しました。</p>
     <p><b>雌の標本 S3</b>　<a href="https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586">立体を見る</a> · 掲載はCC0。<a href="https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-000/0422cebe7a454498b870e3aa83aa5586.glb">同一IDの配布GLB（約27 MB）</a>を取得し、ファイル内に明記された <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> を採用しました。</p>
@@ -133,8 +149,25 @@
   </footer>
 </main>
 <script type="module">
-  if (new URLSearchParams(location.search).get('species') === 'akategani') {
-    import('./src/aquarium/crabLab/Akategani.ts');
+  const params = new URLSearchParams(location.search);
+  if (params.get('species') === 'akategani') {
+    const real = params.has('real');
+    const family = document.getElementById('akaFamily');
+    family.hidden = false;
+    family.children[real ? 1 : 0].setAttribute('aria-current','page');
+    if (real) {
+      document.title = 'アカテガニ リアル系の資料 ｜ カニの形をくらべる';
+      for (const el of document.querySelectorAll('.bar, .grid, #controls, footer')) el.hidden = true;
+      for (const b of document.querySelectorAll('#species button')) {
+        b.setAttribute('aria-pressed',String(b.value === 'akategani'));
+        b.onclick = () => { if (b.value !== 'akategani') location.search = '?species='+b.value; };
+      }
+      const panel = document.getElementById('maleScan');
+      panel.hidden = false;
+      panel.querySelector('iframe').src='https://sketchfab.com/models/a12e384f84254f1dbf4bfd918e502fa3/embed?autostart=1&ui_infos=0';
+    } else {
+      import('./src/aquarium/crabLab/Akategani.ts');
+    }
   } else {
     import('./src/aquarium/crabLab/lab.ts');
   }

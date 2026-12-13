@@ -155,3 +155,39 @@ footer p{font-size:12px;color:#435a51}
   .akategani #labels span{padding-left:11px}
   #pairedPhoto span{top:6px;left:11px}
 }
+#akaFamily{gap:22px;border-bottom:1px solid var(--line);margin-bottom:12px}
+#akaFamily a{padding:9px 1px;font-weight:700;font-size:14px;text-decoration:none}
+#akaFamily a[aria-current]{color:var(--accent);box-shadow:inset 0 -3px var(--accent)}
+#maleScan{max-width:940px;margin:22px auto}
+#maleScan h2{font-size:20px}
+#maleScan iframe{display:block;border:0;border-radius:12px;background:#18211e;width:100%;height:clamp(320px,56vh,680px)}
+#eyeTools{display:flex;align-items:end;gap:12px;margin:6px 0 10px}
+#eyeTools label{align-items:start;gap:2px;flex-direction:column;font-size:12px;font-weight:600}
+#eyeTools select{min-width:145px;font-size:15px;min-height:42px;background:#fffef9}
+#face{border:1px solid #a8b9b0}
+.akategani #labels span{padding:3px 8px;margin-left:7px;align-self:flex-start;background:#f6f5eedb;border-radius:5px;flex:none}
+.akategani .stage.pair #labels{justify-content:space-between}
+.akategani .stage.pair #labels span{margin:0 8px}
+@media(max-width:620px){
+  #akaFamily{margin-bottom:8px;gap:20px}
+  #akaFamily a{font-size:13px;padding:6px 1px 8px}
+  #eyeTools{gap:6px;margin:0 0 6px}
+  #eyeTools label{min-width:0;flex:1;font-size:11px}
+  #eyeTools select{min-width:0;font-size:16px;padding:4px 0}
+  #face{padding:5px;font-size:12px}
+  .akategani .stage.pair canvas{height:99vw;max-height:600px}
+  .akategani .stage.pair #labels{display:grid;grid-template-rows:1fr 1fr;grid-template-columns:1fr;inset:0}
+  .akategani .stage.pair #labels span{justify-self:start;margin:6px 8px}
+  #compare button{padding:6px 2px;font-size:12px}
+  .akategani .hud{font-size:10px}
+}
+#pairedPhoto.close:is([data-angle=front],[data-angle=top]) img{
+  width:calc(100% * var(--magnify));height:auto;top:50%;left:50%;
+  transform:translate(-46.5%,-51.5%);
+}
+#pairedPhoto.close[data-angle=top] img{transform:translate(-51%,-32%)}
+#pairedPhoto span{background:#0009;border-radius:4px;padding:2px 6px}
+@media(max-width:620px){
+  .akategani .stage.pair canvas{height:101vw}
+  .akategani .stage.pair .hud{color:#fff;background:linear-gradient(transparent,#111b);padding-top:11px}
+}

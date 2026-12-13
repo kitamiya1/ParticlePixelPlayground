@@ -2,6 +2,24 @@
 
 2026-12-13　基準は main `fbd9ac9`。[スマホでサワガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sawagani) ／ [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler) ／ [旧台帳](model-ledger.md)
 
+## アカテガニのクラシック系とリアル系　2026-12-13
+
+[目の比較](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&eyes) ／ [第1版の全身](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani) ／ [リアル系の原本参照](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&real)
+
+**クラシック系**　AK-01 第1版は目以外がほぼ合格。原本を残して、[眼の候補](../../src/aquarium/crabLab/AkateganiEyes.ts)を比較時に差し替える。眼柄、甲、両鋏、歩脚、体色、軽量版の分割とモーションは共通。精細版・軽量版ともに GLB 内の Eyes の形と材質だけを交換し、左右の眼の逆バインド行列から中心を求めて既存の骨で駆動する。初期表示は第1版と C。採用候補は未決定。
+
+| 目 | 参考とした特徴 | 候補の形 |
+|---|---|---|
+| A 淡い複眼 | M1・M2 の淡い複眼と小さな黒点 | 外側へ傾く縦長の明るい殻に、暗い点と細い反射 |
+| B 丸い黒目 | [正式採用のクラシックサワガニ](../../src/aquarium/crabModel.ts) の球状の目と上方の白い反射 | 半径1.67 mmの黒い球に明点。黒と反射は共通の色値 |
+| C 青灰の縁 | 生体 K5（[Kim, Hyun-tae / Kim, Na-young](https://www.inaturalist.org/observations/2096574)）の青みとBの視認性 | 暗部を大きくし、青灰色の外周を残した楕円 |
+
+目の寸法は形を比較するための設定値。K5の写真データは配布・投影していない。「目を比較」で比較元・比較先を選び、通常と本編ピクセルを同じ角度で確認する。「全身に戻す」で縮小時の見え方、実写比較で M1・M2 の目元を確認できる。精細・軽量の正面静止画を第1版と照合し、画面幅390 pxで差分が目の周辺に限定され、第1版を選び直すと元画像に一致することを確認した。
+
+**リアル系**　AK-01 はリアル系には不採用。指定の雄 S1（ffish.asia / floraZia.com、公開表示 CC0、422,496面）は公式 API が HTTP 401 で、原本 GLB またはテクスチャ付き ZIP の手動取得待ち。比較室のリアル系タブは配布元の公開ビューアを表示する。独自の可動版、軽量化、ゲームへの組み込みは未実施。雌S3やクラシック版で代替しない。
+
+原本取得後は版・内蔵ライセンス・姿勢・UV・画像と骨格の有無を照合する。原形と質感を維持し、動作を妨げる癒着だけを分離する。リアルサワガニの部位IDと接触端の考え方を用い、雄固有の支点と可動域に基づき歩行・把持・成長・欠損・再生を検証する。
+
 ## アカテガニ 第1版（比較専用）
 
 [アカテガニを比較する](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani) ｜ 制作元 `458905a` のGLBをそのまま使用。比較室だけで読み込み、本編の模型・セーブ・ゲーム内の縮尺は変更しない。
