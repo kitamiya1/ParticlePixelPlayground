@@ -8,6 +8,119 @@
 
 主水槽では[配布キットのメダカ](fish-swim/report.md)を標準で読む。タカハヤとレッドビーはURL指定の試作。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
+## 生き物の3D素材
+
+2026-12-13 照合。[制作方針](game-design.md#生き物の制作方針) ／ [選定手順](creature-model-method/making/README.md#素材の選定と記録) ／ [カニ](#カニの素材) ／ [魚](#魚の素材) ／ [エビ・水生生物](#エビとその他の水生生物) ／ [昆虫など](#昆虫と陸上の生き物) ／ [保留](#適合する素材を確認できなかったもの)
+
+**制作の基準は正式採用済みのリアルサワガニと主水槽のメダカ。** この欄は既存の標本室IDと本編の生き物を素材に対応付けたもの。候補を見つけても本編の種・出現数・配置は増やさない。下の形状試作・寸法・参照資料は引き続き利用する。
+
+- **出典と条件**　ffish は ffish.asia / floraZia.com。Sketchfab は個別ページのモデルIDで[公開情報](https://api.sketchfab.com/v3/models/8f689be8a2734d6c905050c1da06f0a1)の提供者・ライセンス・配布可否・面数・画像数・動きの数を照合した。学名は配布表記または対象種の照合名。属・品種までしか特定できないものを種の同定に使わない。
+- **利用範囲**　[CC0](https://creativecommons.org/publicdomain/zero/1.0/deed.ja) は改変・商用利用・再配布可、表示不要。[CC BY](https://creativecommons.org/licenses/by/4.0/deed.ja) は作者・出典・ライセンス・変更内容を表示し、取得版の条件を引き継ぐ。配布サイト全体、外部写真、別ライブラリには広げない。なちゃっと水族館（cda-social）は[配布目録](https://cda-social.github.io/aquarium/kit/manifest.json)の [Fish Kit](../../public/creature-kit/LICENSE-fish-kit.txt) と [Squid & Shrimp Kit](../../public/creature-kit/LICENSE-squid-shrimp-kit.txt) のモデル・画像・コード・スクリプトがCC0。three.js は別途MIT。
+- **読み方**　面は三角形。Sketchfab の「画像」は公開テクスチャ数で、寸法・鮮明さ・UVの継ぎ目は記載がなければ未確認。「動き0」は登録アニメーション0件。骨の有無は別に扱う。原本を解析済みのものは実測を優先した。難度は本編への適用見積もりで、低は既存の移植経路を流用、中は固有の動き・材質・接触の調整、高は部位の分離や複数の関節・物理の連携が必要なもの。
+- **次の調査**　同じIDと取得版は下記の記録を再利用する。採用候補に絞って不足する骨格・画像・利用条件を確認し、変更があれば確認日と根拠を同じ行に追記する。面数の多さだけでは選ばない。
+
+### カニの素材
+
+操作比較の3種を先に扱う。アカテガニは既存の可動試作、シオマネキは解析済みの標本、ガザミは遊泳脚を含む標本から始める。[既存の解析記録](crab-lab.md#配布モデルの確認)・[形状と甲幅](#標本室の比較対象)も参照。
+
+| 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
+|---|---|---|---|---|---|---|
+| サワガニ `sawagani` | *Geothelphusa dehaani* | [ffish 可動雄](https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6) CC0 | 原本12,774面・2048²写真。採用版11,736面 | 原本183関節・動き1、採用版87行列 | 中 | **正式採用**。2色の原形・写真・固有関節を維持。成長、接地と指先の接触を[基準](crab-lab.md#正式採用)にする |
+| サワガニ（参照） | *Geothelphusa dehaani* | [ffish 高密度雄](https://sketchfab.com/3d-models/aaee9bc9d2d94b06aea231c42d8abd16) CC0 | 384,909面・最大8016² | 骨なし・動き0 | 高 | 形の照合用。既に不採用の断面転写を繰り返さない |
+| アカテガニ雄 `redhand` | *Chiromantes haematocheir* | AK-01 第1版 [原写真](https://ffish.asia/f/73086)・[S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 由来、CC BY 4.0 | 精細128,278面・2048²色と法線、軽量27,978面・1024²色 | 65骨・確認動作1（1.8秒） | 中 | **別ブランチの試作**。軽量版を先に比較。歩行・指の完全閉鎖・把持と陸上の接地は別途接続 |
+| アカテガニ 雄 `redhand` | *Chiromantes haematocheir* | [ffish](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) CC0 | 422,496面・画像2 | 骨未確認・動き0 | 高 | 雄S1は形の照合用。可動試作で足りない箇所だけを補う |
+| シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | スキン0・動き0 | 高 | 既存の転写試作と照合し、大鋏・小鋏・眼柄を分けて再構成。右の腕振りと左の採餌で支点を分ける |
+| ガザミ 雄 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/dccae23666244795b75254b8152886cd) CC0 | 519,061面・画像3 | 骨未確認・動き0 | 高 | 標本を軽量化。最後の一対を遊泳脚として独立させ、推進・着底・側棘の干渉を合わせる |
+| モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化して関節を設定。掌の毛束を残し、指先の接触と区別する |
+| トラフカラッパ `box` | *Calappa lophos* | [ffish](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) CC0 | 1,278,854面・画像4 | 骨未確認・動き0 | 高 | 甲と鋏が接している箇所を分離し、虎斑と防御姿勢での噛み合わせを保つ |
+| カイカムリ 雄 `sponge` | *Lauridromia dehaani* | [ffish](https://sketchfab.com/3d-models/6d53b6fe69ff4f88afa40658e022e3b2) CC0 | 1,144,002面・画像5 | 骨未確認・動き0 | 高 | 標本から後方二対の支点を復元し、背負う物の支持と歩行を分ける |
+| イソガニ 雌 `shore` | *Hemigrapsus sanguineus* | [ffish](https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26) CC0 | 358,675面・画像2 | 骨未確認・動き0 | 高 | 軽量化と関節設定。脚の縞・掌の斑点を維持して岩場での支持を合わせる。ケフサイソガニは別種 |
+| キンチャクガニ `boxer` | *Lybia tessellata* | [東京都公園協会の実物資料](https://www.tokyo-park.or.jp/park/hachijo/creature/detail/0869.html)・参照のみ | 同種の許諾済み3D未確認 | 外部骨格・動き未確認 | 高 | [現試作](#標本室の比較対象)を生かす。実写・学術資料から左右の鋏とイソギンチャクを分け、共生相手の保持を表現 |
+
+**アカテガニの版に注意**　ローカルの `codex/crab-reference-akategani`、コミット `458905a` の `docs/aquarium/nachatto/akategani/model/README.md` と同階層の `result/lite.glb` を参照。本ブランチには未収録。S3の公開表示はCC0だが、同作業で取得したGLBの記載はCC BY 4.0。AK-01は後者に従い、ffish.asia / floraZia.com の[背](https://ffish.asia/f/73086)・[正面](https://ffish.asia/f/73084)・[腹](https://ffish.asia/f/73085)・S3、部分投影・色調整・断面抽出と補間、ライセンスを明記する。雄S1の条件と混同しない。
+
+### 魚の素材
+
+[キット解析](creature-model-method/report.md)で確認した魚の移植方式は、通常・遠景GLB、皮とひれの透過画像、頭部画像、読込時の補正と `FishActor` を一緒に使う。解析済みの魚は骨やクリップを要しない頂点変形。目録だけで照合した種は同方式を前提とする候補で、ひれの接続・画質・泳ぎは未評価。和名が広い場合は対象を絞ってから使う。
+
+| 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
+|---|---|---|---|---|---|---|
+| メダカ `fish / medaka` | *Oryzias latipes*（照合種） | [なちゃっと medaka](https://cda-social.github.io/aquarium/fish/v2/medaka.glb) CC0 | 原本5,014面、遠景678面・本編512×320 | 骨なし・FishActor | 中 | **正式採用**。[主水槽](fish-swim/report.md)40 mm、標本室35 mm。対水速度・旋回と尾の拍を同期 |
+| カージナルテトラ `tetra` | *Paracheirodon axelrodi* | [なちゃっと cardinal](https://cda-social.github.io/aquarium/fish/v2/cardinal.glb) CC0 | 4,982面・透過アトラス | 骨なし・FishActor | 低 | 完成品を移植。青と赤の帯、群れの旋回を比較 |
+| マハゼ `bayGoby` | *Acanthogobius flavimanus* | [なちゃっと mahaze](https://cda-social.github.io/aquarium/fish/v2/mahaze.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 底での定位と短い遊泳を切り替え、腹側の接地を合わせる |
+| グッピー `guppy` | *Poecilia reticulata* | [なちゃっと guppy](https://cda-social.github.io/aquarium/fish/v2/guppy.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 低 | 雄の尾びれの形・斑紋を照合し、展開時の透けを保つ |
+| カクレクマノミ `clown` | *Amphiprion ocellaris* | [なちゃっと kakurekumanomi](https://cda-social.github.io/aquarium/fish/v2/kakurekumanomi.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 白帯と縁取りを維持し、隠れ場所付近の小回りを調整 |
+| ディスカス `discus` | *Symphysodon spp.* | [なちゃっと discus_turq](https://cda-social.github.io/aquarium/fish/v2/discus_turq.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 低 | 赤い筋の品種から比較。円盤状の側面と腹びれを維持 |
+| アピストグラマ・カカトゥオイデス `apisto` | *Apistogramma cacatuoides* | [なちゃっと apisto](https://cda-social.github.io/aquarium/fish/v2/apisto.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 低 | 背びれの突起の変形と尾の開きを比較 |
+| オトシンクルス `oto` | *Otocinclus spp.* | [なちゃっと otocinclus](https://cda-social.github.io/aquarium/fish/v2/otocinclus.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 参照種 O. vittatus との相違を確認し、吸着中の姿勢と口の接触を追加 |
+| ウツボ `moray` | *Gymnothorax kidako* | [なちゃっと utsubo](https://cda-social.github.io/aquarium/fish/v2/utsubo.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 全身のうねりと岩穴での胴の衝突を合わせる |
+| ドジョウ `loach` | *Misgurnus anguillicaudatus* | [なちゃっと dojou](https://cda-social.github.io/aquarium/fish/v2/dojou.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 完成品と既存の底魚を比較。ひげを保ち潜砂時の接触を合わせる |
+| タカハヤ 雌 `takahaya` | *Rhynchocypris oxycephalus jouyi*（配布表記。[琵琶湖博物館](https://jmapps.ne.jp/biwahaku_n/det.html?data_id=191485)では *R. oxycephala jouyi*） | [ffish](https://sketchfab.com/3d-models/774e791a64d84822bc7394c9fe8587cf) CC0 | 21,920面・画像1 | 骨未確認・動き1 | 中 | 可動版を[既存の画像由来試作](#カニ以外の生物と水草)と先に比較。遊泳の速度と尾の拍を接続 |
+| カワヨシノボリ 雄 `rockGoby` | *Rhinogobius flumineus* | [ffish](https://sketchfab.com/3d-models/fd7718d6144848b983fc9b6d94a4d3e5) CC0 | 669,170面・画像3 | 骨未確認・動き0 | 中 | 配布キットの総称「ヨシノボリ」は種未同定。同種標本を軽量化し背びれ2枚と腹側を残す |
+| トビハゼ `mudskipper` | *Periophthalmus modestus* | [ffish](https://sketchfab.com/3d-models/3e868e81be79482c80619d93476eb663) CC0 | 314,863面・画像2 | 骨未確認・動き0 | 高 | 胸びれ・眼を分け、泥上の支持と水中の推進を切り替える |
+| ナマズ `catfish` | *Silurus asotus* | [ffish](https://sketchfab.com/3d-models/6beb29062ece43299b52062173d8684b) CC0 | 749,386面・画像3 | 骨未確認・動き0 | 中 | 標本を軽量化。若魚の比率を確認し、口ひげと尾の連動を既存の底魚へ接続 |
+| ベタ `betta` | *Betta splendens* | [BlueMesh](https://sketchfab.com/3d-models/f4eeb7f50ad24873842bd954ad27d23b) CC BY | 10,668面・画像6 | 骨未確認・動き1 | 中 | 条件付き可動候補。雄の長いひれと色を照合し、動きと推進を同期 |
+
+### エビとその他の水生生物
+
+[現行のエビの比較](redbee/report.md)を再利用する。テナガエビとイカの数値はローカル `458905a:docs/aquarium/nachatto/README.md` の近景値。イカはキットの再利用例で、配置予定は未確定。
+
+| 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
+|---|---|---|---|---|---|---|
+| レッドビーシュリンプ `redBee` | *Caridina* sp.（改良品種） | [なちゃっと redbee](https://cda-social.github.io/aquarium/shrimp/redbee.glb) CC0 | 20,984面・横と上の投影、付属肢は頂点色 | 骨付き、脚IK・触角・腹肢、クリップなし | 中 | **試作**。`?nosave&redbee` の採餌・接地・尾の跳ねを流用。通常のエビと区別 |
+| テナガエビ | [*Macrobrachium nipponense*](https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57)（照合種） | [なちゃっと tenaga](https://cda-social.github.io/aquarium/tenaga/tenaga.glb) CC0 | 23,008面・斜めと上の投影 | 骨付き・脚IK、クリップなし | 中 | 同キットを移植。70 mmの原寸を確認し、長い腕の到達と干渉を調整 |
+| アオリイカ／コウイカ | *Sepioteuthis lessoniana* 種群／*Sepia esculenta* | なちゃっと [aori](https://cda-social.github.io/aquarium/squid/aori.json)・[kouika](https://cda-social.github.io/aquarium/squid/kouika.json) CC0 | 各11,012面・背・側・腹の3画像 | 骨・クリップなし、頂点更新 | 中 | 輪郭JSONと発色・ひれ・腕の処理を移植。推進と位置更新は本編で統一 |
+| アメリカザリガニ 雄 `crayfish` | *Procambarus clarkii* | [ffish](https://sketchfab.com/3d-models/2c8fd6e8f66742c48644fe725241c1a8) CC0 | 1,377,024面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化し、鋏・歩脚・腹節を分ける。既存の把持・欠損・再生と対応 |
+| アカハライモリ 雌 `newt` | *Cynops pyrrhogaster* | [ffish](https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab) CC0 | 23,030面・画像2 | 骨未確認・動き1 | 中 | 可動版の四肢と尾を既存の遊泳・捕食に合わせ、陸上で接地を確認 |
+| シャコ `coastalMantis` | *Oratosquilla oratoria* | [ffish](https://sketchfab.com/3d-models/5aa726fd3a0842e0b6e35681134ea2c5) CC0 | 2,345,377面・画像7 | 骨未確認・動き0 | 高 | 高密度標本から捕脚・腹節・尾扇を分離。モンハナシャコへの流用は避ける |
+| マダコ 雄 `octopus` | [*Octopus sinensis*](https://www.godac.jamstec.go.jp/bismal/j/view/9060818)（配布表記 *O. vulgaris*） | [ffish](https://sketchfab.com/3d-models/db7cab212b95485d8257deaf951e3706) CC0 | 1,238,896面・画像4 | 骨未確認・動き0 | 高 | 対象種を再照合し、腕ごとに曲げと吸着点を設定。吸盤列を保持 |
+| ニホンイシガメ 雌 `turtle` | *Mauremys japonica* | [ffish](https://sketchfab.com/3d-models/f9dbea5a423543a9a38dc0ec0c30a7a9) CC0 | 1,614,570面・画像2 | 骨未確認・動き0 | 高 | 台帳は雄。雌標本は甲の照合に限り、尾と比率は雄の資料を優先 |
+| イトマキヒトデ `star` | *Patiria pectinifera* | [ffish](https://sketchfab.com/3d-models/14319712a5f445fe8a1eb461eadf6527) CC0 | 723,304面・画像3 | 骨未確認・動き0 | 中 | 標本を軽量化。腹面を床に沿わせ腕を緩く変形 |
+| アサリ `clam` | *Ruditapes philippinarum* | [ffish](https://sketchfab.com/3d-models/b8e09b60b70944018dd15e50ca80b9d9) CC0 | 1,626,936面・画像6 | 骨未確認・動き0 | 中 | 殻紋を保持し左右の殻を分離、蝶番を設定して潜砂に同期 |
+| ヒメタニシ `pondSnail` | *Sinotaia quadrata* | [ffish](https://sketchfab.com/3d-models/2b854593a76c4cf3a638af1c148cf78c) CC0 | 549,178面・画像2 | 骨未確認・動き0 | 中 | 殻形を残し、軟体部と殻口の接続を補う |
+| カワニナ `snail` | *Semisulcospira libertina* | [ffish](https://sketchfab.com/3d-models/5255dea89c4a4c69bdea79aa9cbda09d) CC0 | 601,286面・画像2 | 骨未確認・動き0 | 中 | 殻を軽量化し、岩上の移動姿勢に追従 |
+| ミジンコ `daphnia` | *Daphnia sp.* | [チリ国立自然史博物館](https://sketchfab.com/3d-models/b605ff408ce347b2a690152efbe6aa2f) CC0 | 216,988面・画像3 | 骨未確認・動き0 | 中 | 展示用模型。触角と複眼を残し、跳ねる移動に同期。種・実寸は別資料で確認 |
+| ミドリイシの仲間 `coral` | *Acropora valenciennesi* | [Smithsonian Institution](https://sketchfab.com/3d-models/ad2212f48b0047809101354d096a8302) CC0 | 100,000面・画像3 | 骨未確認・動き0 | 低 | 標本から枝先を残して軽量化し、群体の寸法と設置面を合わせる |
+
+### 昆虫と陸上の生き物
+
+| 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
+|---|---|---|---|---|---|---|
+| カブトムシ雄 `beetle` | *Trypoxylus dichotomus* | [ffish](https://sketchfab.com/3d-models/4c63da789a9f441a98bef9ce83a7dc3e) CC0 | 374,354面・画像2 | 骨未確認・動き0 | 高 | 成虫標本を軽量化。角を除く体長で合わせ、胸部と6脚の支持を設定 |
+| ノコギリクワガタ 雄 `stag` | *Prosopocoilus inclinatus inclinatus* | [ffish](https://sketchfab.com/3d-models/5957188ae0994850add29f9038553c95) CC0 | 182,849面・画像2 | 骨未確認・動き0 | 高 | 大顎の左右の支点を復元。大顎込みの全長で接触と開閉を調整 |
+| オオカマキリ 雌 `mantid` | *Tenodera aridifolia* | [ffish](https://sketchfab.com/3d-models/1ad8391d8a1e421682e8f4db1902708a) CC0 | 279,036面・画像2 | 骨未確認・動き0 | 高 | 頭・鎌状の前脚と支持脚を分離。[軽量候補](https://sketchfab.com/3d-models/c43d018456204345b32d00df7d62b949)も同作者・CC0、11,003面、画像1、骨未確認・動き0 |
+| エンマコオロギ 雌 `cricket` | *Teleogryllus emma* | [ffish](https://sketchfab.com/3d-models/718fb6335a1c4b01a3a8a92d835d3020) CC0 | 150,893面・画像2 | 骨未確認・動き0 | 高 | 長い後脚と触角を分け、屈伸・跳躍・着地の順を合わせる |
+| イエバエ `fly` | *Musca domestica* | [DiNArDa](https://sketchfab.com/3d-models/157900941156422fbd9dcdfc38a3be19) CC0 | 96,816面・画像1 | 骨未確認・動き0 | 中 | 約5 mmのスキャン。胸の縞・複眼を維持して翅と脚を分け、台帳の7 mmとの差を確認 |
+| クロゴキブリ 雄 `roach` | *Periplaneta fuliginosa* | [ffish](https://sketchfab.com/3d-models/90cd28150c6b4bb2b777f3e4d398e20a) CC0 | 191,134面・画像3 | 骨未確認・動き0 | 高 | 扁平な胴と触角を保つ。壁面で脚先を支持面に合わせる |
+| トビズムカデ `centipede` | *Scolopendra mutilans* | [ffish](https://sketchfab.com/3d-models/8f8d1c0305d04637b7abaf4cb54d25a8) CC0 | 178,633面・画像2 | 骨未確認・動き0 | 高 | 節別に再構成し、脚列の位相と体の追従を合わせる |
+| オカダンゴムシ `woodlouse` | *Armadillidium vulgare* | [nferre53](https://sketchfab.com/3d-models/f2b3ef3543c24c2f981a18c783f84889) CC BY | 356,122面・画像4 | 骨未確認・動き0 | 高 | 条件付き標本。背板と7対の脚を分け、丸まる動きと接触を照合 |
+
+### 適合する素材を確認できなかったもの
+
+なちゃっとの配布目録と[Sketchfabの配布候補](https://sketchfab.com/search?type=models&features=downloadable)を和名・学名・英名から照合した範囲での保留。未発見は不存在を意味しない。リンクがない行は適合する外部3DのURL・提供元・許諾・メッシュ・画像・骨格・動作が未確認。[既存形状](#カニ以外の生物と水草)・[水域](#水域の魚と小動物追加21点)・[陸上](#陸上と室内の生き物追加10点)・[本編の資料](creature-scale/report.md)を先に使い、足りない部位だけ実物資料で補う。種未確定のものは検索用の代表種・分類群を記す。
+
+| 和名・ID | 照合名 | 難度 | 保留理由・適用案 |
+|---|---|---|---|
+| イシガキカエルウオ `blenny` ／ ギンガハゼ `watchman` | *Ecsenius yaeyamaensis* ／ *Cryptocentrus cinctus* | 中 | 同種未確認。前者は皮弁、後者は黄地と青斑を維持。ギンガハゼは共生相手との位置を調整 |
+| ブラインドケーブフィッシュ `cave` ／ マルチファスキアータス `shellDweller` | *Astyanax mexicanus*（洞窟型）／ *Neolamprologus multifasciatus* | 中 | 洞窟型の眼の形態、貝殻に入る際のひれのたたみ方をそれぞれ補う |
+| エビ `shrimp` ／ レッドチェリー `cherry` | *Neocaridina denticulata* 相当 ／ *N. davidi* 系 | 中 | 既存の25／23 mmを維持。レッドビーの脚IKは比較用。種ごとの額角・帯・背筋を照合 |
+| ヤマトヌマエビ `amano` | *Caridina multidentata* | 中 | 45 mmの体型と側面斑を実写から補う。配布エビの変形処理を活用 |
+| ニシキテッポウエビ `pistolShrimp` | *Alpheus bellulus* | 高 | [boxgizmoの科レベル候補](https://sketchfab.com/3d-models/662f6f42afc94b009d967d6a8ac60058) はFree Standard、123,873面・画像3、骨未確認・動き0。種と配布条件の確認まで保留。左右非対称の鋏を個別に扱う |
+| ホンヤドカリ `hermit` ／ スナモグリ `sunamogri` | *Pagurus filholi* ／ *Nihonotrypaea japonica* 相当 | 高 | 前者は殻と腹を分け、後者は現行の穴からの引き抜きに節の変形を合わせる |
+| モンハナシャコ `mantis` | *Odontodactylus scyllarus* | 高 | [splasq](https://sketchfab.com/3d-models/69306fe880fb43379b7c2b8cace45263) はFree Standard、852面・画像1、骨未確認・動き1。角張った様式が基準と合わず見送り。眼と捕脚を別に動かす |
+| ミズムシ `isopod` ／ ヨコエビ類 `amphipod` | *Asellus hilgendorfii* ／ Amphipoda | 中 | 扁平な体と側扁した体を区別。歩脚と腹肢の運動を補う |
+| アオウミウシ `seaSlug` | *Hypselodoris festiva* | 中 | [yuma727の菓子表現](https://sketchfab.com/3d-models/306e91f844be4471a399110e4c0e6902) はCC BY、10,240面・画像1、骨未確認・動き0。実物の鰓と触角の根拠に使わない |
+| キタムラサキウニ `urchin` ／ ウメボシイソギンチャク `anemone` | *Mesocentrotus nudus* ／ *Actinia equina* | 中 | 棘の長短と接地、触手の伸縮と水流応答を個別に補う |
+| ゴカイ `gokai` ／ イトミミズ `worms` ／ プラナリア `planaria` | *Hediste diadroma* 相当 ／ *Tubifex tubifex* ／ *Dugesia japonica* | 中 | 動的メッシュを生かし、節の伸縮、群れの揺れ、切断・再生をそれぞれ維持 |
+| トウキョウダルマガエルと幼生 `frog` ／ `tadpole` | *Pelophylax porosus porosus* | 高 | [ffishの別亜種](https://sketchfab.com/3d-models/05ed3e3e4c2047f3b077e03beb9d3c2a) はCC0、388,766面・画像2、骨未確認・動き0。成体と幼生の実物を別々に照合 |
+| ウーパールーパー `axolotl` | *Ambystoma mexicanum* | 高 | [Animal Animator](https://sketchfab.com/3d-models/d9740a64074d40c98f87bc793f12cef5) はCC BY-NC、140,694面・画像6、骨未確認・動き4。商用候補から除外。既存の外鰓と尾に四肢の支持を追加 |
+| トビケラ幼虫 `caddis` ／ カゲロウ幼虫 `mayfly` | *Goera japonica* ／ *Epeorus latifolium* 相当 | 中 | 成虫を除外。筒巣と体、腹部の鰓と尾毛を区別する |
+| クロオオアリ `ant` ／ ヒトスジシマカ `mosquito` | *Camponotus japonicus* ／ *Aedes albopictus* | 中 | 働きアリの触角と歩行、蚊の白線と翅の運動を実写で補う |
+| アダンソンハエトリ `spider` ／ ヤケヤスデ `millipede` | *Hasarius adansoni* ／ *Oxidus gracilis* | 高 | 眼と4対の脚、胴節ごとの脚列を個別に照合 |
+| ワラジムシ `sowbug` | *Porcellio scaber* | 中 | [EvoBiomech](https://sketchfab.com/3d-models/a64b7162dbde44daabe7a50c9233cd8f) はCC BY-NC、675,316面・画像1、骨未確認・動き0。商用候補から除外。既存の尾部の形と脚を維持 |
+| シマミミズ `earthworm` ／ ミスジマイマイ `landSnail` | *Eisenia fetida* ／ *Euhadra peliomphala* | 中 | 環帯を保って伸縮、殻を保って足を変形。各々の支持面を合わせる |
+| ヒョウモントカゲモドキ `gecko` | *Eublepharis macularius* | 高 | 四肢の指、太い尾と姿勢の連動を実物から補う |
+
 ## カニの形状
 
 ### 操作するサワガニ（2026-12-13 正式採用）
