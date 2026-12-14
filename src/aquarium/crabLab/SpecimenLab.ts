@@ -15,7 +15,7 @@ import { sandBath } from './SandBath';
 
 const id=new URLSearchParams(location.search).get('species') as Specimen;
 const query=new URLSearchParams(location.search);
-const reconstruction=id==='rock'||id==='mosaic';
+const reconstruction=id==='rock'||id==='mosaic'||id==='giant';
 const firstVersion=!reconstruction&&id!=='redhand'&&id!=='soldier';
 const revised=id==='soldier'||reconstruction||id==='redhand'||(firstVersion&&!query.has('v1'));
 const [name,latin,sex,source,actionName,note]=specimens[id];
@@ -34,7 +34,7 @@ const review={
   fiddler:'リアル · 実機承認済み', swimmer:'造形承認済み · 全身遊泳と青色は暫定OK · 青みはやや強め',
   mitten:'シェル採用 · 腹面と抱卵は不合格', redhand:'腹面と抱卵は不合格',
   box:'修正後の歩行は実機OK · 造形全体と防御は未承認', sponge:'造形承認済み · 前後歩行と背負い脚は暫定OK', shore:'リアル · 実機承認済み',
-  rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
+  rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み', giant:'独自造形 · 実機評価待ち',
 };
 el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
   (!revised&&id==='shore'?'左第2歩脚が欠けたと判断して補完したため、脚が重複しています。':id==='fiddler'&&revised?'歩脚で伸び上がり、大小の鋏を一緒に掲げます。拍ごとに強さと間が変わります。':note);
@@ -45,7 +45,7 @@ el('view').innerHTML='<button value="solo">可動標本</button><button value="p
   (id==='fiddler'&&!revised?'<a href="?species=fiddler&legacy">旧試作へ</a>':'');
 el('action').innerHTML='<button value="pause">静止</button><button value="walk">歩行</button><button value="run">走行（¼速）</button>'+
   '<button value="special">'+(id==='fiddler'&&revised?'招き':actionName)+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
-if(revised&&['fiddler','swimmer','sponge','shore','box','soldier','mosaic'].includes(id)){
+if(revised&&['fiddler','swimmer','sponge','shore','box','soldier','mosaic','giant'].includes(id)){
   el('view').insertAdjacentHTML('beforeend',`<a id="tryPlayer" href="./aquarium.html?trial=lab&nosave&play=${id}">水槽で操作する（保存なし）</a>`);
 }
 if(revised&&id==='sponge')el('view').insertAdjacentHTML('beforeend','<button value="gaits">旧歩行と比較</button>');
@@ -77,7 +77,8 @@ el('leftSize').hidden=el('displayControls').hidden=false;
 el('leftSize').parentElement!.querySelector('h2')!.textContent='成長';
 el('controls').querySelector('#displayControls h2')!.textContent='構え';
 document.querySelector('footer')!.innerHTML=`<p>比較専用。実寸の差を除き、甲幅・照明・床面をそろえています。左右はカニから見た向きです。${revised?'標本の姿勢は修復後の骨格の初期姿勢です。':'標本の姿勢は軽量化後の静止形状です。'}</p>
-  ${reconstruction?'<p>実物資料からの独自造形・着色。<a href="https://www.chiba-muse.or.jp/'+(id==='rock'?'umihaku/shizen/iso/kokakurui/iwagani':'UMIHAKU/shizen/iso/kokakurui/subesubemanju')+'.htm">千葉県立中央博物館 分館 海の博物館</a>の写真を形態照合に使用。</p>':`<p>原標本　ffish.asia / floraZia.com · <a href="https://sketchfab.com/3d-models/${source}">${latin}</a> ·
+  ${id==='giant'?'<p>実物資料からの独自造形・着色。利用許諾済みの同種3D素材は未確認。<a href="https://shapingtasmania.tmag.tas.gov.au/M/object.aspx?id=52">タスマニア博物館・美術館</a>と<a href="https://museumsvictoria.com.au/discover/websites/caughtandcoloured/the-collection-by-fauna/crustaceans/tasmanian-giant-crab-em-pseudocarcinus-gigas-em">ビクトリア博物館</a>の資料を形態・色の照合に使用。写真は転載していません。</p>':
+  reconstruction?'<p>実物資料からの独自造形・着色。<a href="https://www.chiba-muse.or.jp/'+(id==='rock'?'umihaku/shizen/iso/kokakurui/iwagani':'UMIHAKU/shizen/iso/kokakurui/subesubemanju')+'.htm">千葉県立中央博物館 分館 海の博物館</a>の写真を形態照合に使用。</p>':`<p>原標本　ffish.asia / floraZia.com · <a href="https://sketchfab.com/3d-models/${source}">${latin}</a> ·
   Objaverse 配布版 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。面数削減、写真の再投影、関節分離・補完、姿勢変更を行いました。${id==='swimmer'&&revised?'青色版は比較用に色調も変更しました。':''}</p>`}
   <p>比較基準　ffish.asia / floraZia.com の<a href="https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6">サワガニ</a>（CC0）
   <a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/crab-lab.md">制作記録 ↗</a></p>`;
@@ -90,7 +91,7 @@ function bind(group:string,initial:string,fn:(v:string)=>void){
 }
 bind('species',id,v=>{if(v!==id)location.search='?species='+v;});
 const motion={phase:0,amount:0,control:0,wave:undefined as Wave|undefined};
-const fit={soldier:1.06,shore:1.58,mitten:1.18,rock:1.44,mosaic:1.62,redhand:1.30,fiddler:1.03,swimmer:1.86,box:1.83,sponge:1.48}[id];
+const fit={soldier:1.06,shore:1.58,mitten:1.18,rock:1.44,mosaic:1.62,redhand:1.30,fiddler:1.03,swimmer:1.86,box:1.83,sponge:1.48,giant:1.22}[id];
 const dims=()=>({legLength:value('legs'),clawSizeL:value('clawL'),clawSizeR:value('claw')});
 type Model=ReturnType<typeof model>;
 let sample:Awaited<ReturnType<typeof loadSpecimen>>, current:Model;
@@ -475,6 +476,7 @@ function tick(now:number){
     if(action==='special'&&id==='redhand')motion.amount=redhandThreat(time);
     if(motion.wave)motion.amount=motion.wave.body;
     if(action==='special'&&id==='mosaic')motion.amount=Math.min(1,1.45*(1-Math.cos(time*1.4)));
+    if(action==='special'&&id==='giant')motion.amount=Math.min(1,1.6*(1-Math.cos(time*.6)));
     if(action==='spin')studio.yaw+=dt*.5;
     if(revised){
       const mode=action==='group'?'walk':waterAction();

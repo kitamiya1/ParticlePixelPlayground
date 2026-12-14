@@ -29,6 +29,8 @@ export const travelProfiles:Record<Specimen|'sawagani'|'boxer',TravelProfile>={
   mitten:ground(.44,.37,.72,.65,1.28,3.4),
   rock:ground(.33,.44,.72,.61,1.93,3.4),
   mosaic:ground(.18,.22,.72,.34,.98,4),
+  // 重い大型種。脚は太いが歩幅が短く、横歩きでもゆっくり。走行は短い突進。
+  giant:ground(.2,.22,.5,.38,1.02,1.9),
   boxer:ground(.21,.26,.42,.36,1.54,1.1),
 };
 

@@ -19,6 +19,7 @@
 | [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=box) | 120 mm | 4対 | 盾状の鋏を寄せ、短い歩脚を甲の下に畳む。修正後の歩行モーションは実機OK。造形全体と防御姿勢は未承認 |
 | [ミナミコメツキガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=soldier) | 10 mm | 4対 | 前歩き、左右交互の採餌姿勢、回転しながらの潜砂 |
 | [スベスベマンジュウガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=mosaic) | 45 mm | 4対 | クラシック系の太い鋏を体の前に収納 |
+| [タスマニアキングクラブ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=giant) | 200 mm | 4対 | 右の大鋏を顔の前に構え、開いて溜めてから一気に噛み合わせる。2026-12-14 追加の独自造形。[制作記録](crab-giant.md) |
 
 ## 接続と適用範囲
 

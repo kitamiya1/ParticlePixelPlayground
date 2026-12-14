@@ -17,7 +17,7 @@ import { mountPlayControls } from './PlayControls';
 
 const actions = {
   fiddler: '招き', swimmer: '遊泳', sponge: '背負い脚', shore: '踏ん張る',
-  box: '防御', soldier: '採餌', mosaic: '鋏をしまう',
+  box: '防御', soldier: '採餌', mosaic: '鋏をしまう', giant: '大鋏で砕く',
 };
 export type PlayId = keyof typeof actions;
 
@@ -111,7 +111,7 @@ export async function playable(params: URLSearchParams) {
     if (moving || working || !onSand || !parts.has('clawR') || !parts.has('clawL')) sand = false;
     depth = clamp(depth + dt * (sand ? .55 : -1.55), 0, 1);
     if (working || !c.grounded) depth = 0;
-    const available = id!=='fiddler' || parts.has('clawR');
+    const available = (id!=='fiddler' && id!=='giant') || parts.has('clawR');
     if (!available) special=false;
     const use = !working && !depth && available && (special || display);
     time = use ? time + dt : 0;
@@ -122,6 +122,8 @@ export async function playable(params: URLSearchParams) {
     motion.amount = working ? 0 : motion.amount + (target - motion.amount) * (1 - Math.exp(-8*dt));
     if (motion.wave) motion.amount = motion.wave.body;
     rig.displayTarget = motion.wave ? .67 * motion.wave.body : display && id !== 'box' && id !== 'mosaic' ? 1 : 0;
+    // 大鋏を構える間は脚先を前へ寄せて踏ん張る（脚の向きのずらし。体高は変えない）。
+    if (id === 'giant') rig.stanceOffset = .12 * motion.amount;
     if (id === 'mosaic') rig.stanceOffset = -.34 * motion.amount;
     if (id === 'soldier' && use) motion.phase = time;
     refresh(mm * unit / scale, special, sand, depth ? (sand ? '砂に潜る' : '浮上') :
