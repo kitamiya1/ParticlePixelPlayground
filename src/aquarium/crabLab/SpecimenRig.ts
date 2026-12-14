@@ -129,8 +129,8 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
       return {
         gait:new SawaganiGait(unit*(profile?.stride??(id==='box'?.48:id==='shore'?.68:1)),
           revised&&!motion.previousGait?{rows:support,forward:carrier?.08:id==='soldier'?.19:.44,swing:carrier?.36:.39,
-            lift:carrier?.092:.079,turnRadius,lean:carrier?.046:id==='soldier'?.03:0}:undefined),
-        leg(side,row,target){
+            lift:carrier?.092:.079,turnRadius,pace:id==='soldier'?[unit*travelProfiles[id].forward,unit*travelProfiles[id].run]:undefined,lean:carrier?.046:id==='soldier'?.03:0}:undefined),
+        leg(side,row,target,joints){
           const i=(side<0?0:4)+row, chain=chains[i], hip=chain[0];
           const {phase,amount}=motion;
           if((id==='sponge'&&row>=2)||(id==='swimmer'&&row===3)){
@@ -184,13 +184,16 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           axis.set(dx,0,dz).normalize();
           // リアルサワガニ同様、腕節から先の三節を合成して長節の角度を解く。
           let flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
+          // The box crab's short wrist forms a distinct hinge. Use the same
+          // angle in the reach constraint and the four rigid segment frames.
+          const wrist=id==='box'&&revised ? .73 : .34;
           if(id==='box'&&revised){
             // Share the swing between the merus and wrist. Avoid snapping the
             // toe backwards when the support point passes under the skirt.
             flex=Math.min(2.22,.52+.94*flex+.42*amount);
             // On the short proximal segments the returning toes have to fold
             // further during swing, otherwise the minimum IK radius is too large.
-            const radius=(f:number)=>Math.hypot(b+c*Math.cos(.34*f)+e*Math.cos(f),c*Math.sin(.34*f)+e*Math.sin(f));
+            const radius=(f:number)=>Math.hypot(b+c*Math.cos(wrist*f)+e*Math.cos(f),c*Math.sin(wrist*f)+e*Math.sin(f));
             if(radius(flex)>a+dist-.001){
               let lo=flex,hi=2.55;
               for(let k=0;k<12;k++){
@@ -201,17 +204,19 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
               flex=hi;
             }
           }
-          const u=b+c*Math.cos(.34*flex)+e*Math.cos(flex), v=c*Math.sin(.34*flex)+e*Math.sin(flex);
+          const u=b+c*Math.cos(wrist*flex)+e*Math.cos(flex), v=c*Math.sin(wrist*flex)+e*Math.sin(flex);
           const lower=Math.hypot(u,v), reach=clamp(dist,Math.abs(a-lower)+.00001,a+lower);
           const elevation=Math.atan2(dy,span);
           const up=elevation+Math.acos(clamp((a*a+reach*reach-lower*lower)/(2*a*reach),-1,1));
           const down=elevation-Math.acos(clamp((lower*lower+reach*reach-a*a)/(2*lower*reach),-1,1))+Math.atan2(v,u);
           point.copy(hip);
-          for(const [j,pitch] of [up,down,down-.34*flex,down-flex].entries()){
+          joints?.[0].copy(hip).applyMatrix4(body);
+          for(const [j,pitch] of [up,down,down-wrist*flex,down-flex].entries()){
             const length=legs[i].lengths[j];
             next.copy(point).addScaledVector(axis,length*Math.cos(pitch));
             next.y+=length*Math.sin(pitch);
             segment(i,j,point,next,scale);
+            joints?.[j+1].copy(next).applyMatrix4(body);
             if(j<2)pose[legBone(side,row,j===1)].copy(pose[slot(i)+j]);
             point.copy(next);
           }

@@ -112,6 +112,7 @@ export class DevParams {
     this.storage = opts.storage === undefined ? safeStorage() : opts.storage;
     this.migrate = opts.migrate;
     this.stored = this.read();
+    if (this.enabled && this.storage && typeof window !== 'undefined') window.addEventListener('pagehide', this.flush);
     if (this.enabled) for (const [k, v] of Object.entries(this.stored.overrides)) this.pending.set(k, v);
   }
 
@@ -476,14 +477,20 @@ export class DevParams {
   private persist() {
     if (!this.enabled || !this.storage) return;
     clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => {
-      try {
-        this.storage!.setItem(this.key, JSON.stringify(this.stored));
-      } catch {
-        /* 覚えられない環境では、このページの間だけ */
-      }
-    }, 120);
+    this.saveTimer = window.setTimeout(this.flush, 120);
   }
+
+  /** 変更直後にフィールドを適用・再読み込みしても、保留中の値だけは書き終える。 */
+  private readonly flush = () => {
+    if (!this.saveTimer || !this.storage) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    try {
+      this.storage.setItem(this.key, JSON.stringify(this.stored));
+    } catch {
+      /* 保存できない環境では、このページの間だけ */
+    }
+  };
 
   private read(): Stored {
     const empty: Stored = { v: 1, overrides: {}, presets: {}, ab: { A: null, B: null, active: 'A' } };

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node docs/aquarium/tools/check_field_standard.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "build:app": "tsc --noEmit && vite build --mode app",
     "tauri": "tauri",

@@ -7,9 +7,9 @@
 // Three.js に依存しない（AquariumStand から呼ぶので AquariumStand を import しない：循環を避ける）。
 
 import type { Sdf } from '../visual/sdf/sdf';
-import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
+import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import type { FieldBodyPhysics } from './AquariumWorld';
-import { clonesOf, editOf, effXf, IDENT, pivotOf, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldEntry, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
+import { hiddenField, boxCenter, type FieldLayout, clonesOf, editOf, effXf, IDENT, pivotOf, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldEntry, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
 
 interface MaterialModel { id:string; origin:V3; joint:Float64Array; mm:number }
 export interface FieldPropShape {
@@ -74,6 +74,25 @@ export function defineFieldProp(d: FieldPropDef) {
   FIELD_PROP_DEFS.push(d);
 }
 
+/** 属性変更・新規配置では編集中の一個だけを作り直す。 */
+function variant(d:FieldPropDef, id:string, layout:FieldLayout) {
+  const shape = d.shape(key => attrOf(id,key,d.attrs?.find(q=>q.key===key)?.def ?? 0,layout));
+  const {box, sd, color, draw} = shape;
+  return {box, sd, noContact:shape.solid===false, preview:() => {
+    const mb = new MeshBuilder();
+    if (draw) draw(mb,IDENT,d.pivot ?? boxCenter(box));
+    else {
+      const size=Math.max(...box.max.map((n,i)=>n-box.min[i]));
+      surfaceNets(sd,{ min:box.min.map(n=>n-.08) as V3, max:box.max.map(n=>n+.08) as V3 },
+        Math.min(.2,Math.max(.04,size/40)),mb,(x,y,z,nx,ny,nz)=>{
+          const channel=(shift:number)=>Math.round(((color>>shift)&255)*(.88+.12*ny));
+          return mb.vertex(x,y,z,nx,ny,nz,channel(16),channel(8),channel(0),.7,.15);
+        });
+    }
+    return mb.finish();
+  }};
+}
+
 /** 置き物を組み立てる（AquaStand.applyField から 1 回） */
 export function buildFieldProps(): FieldPropInst[] {
   const out: FieldPropInst[] = [];
@@ -88,6 +107,7 @@ export function buildFieldProps(): FieldPropInst[] {
         id, src: id === d.id ? undefined : d.id, label: id === d.id ? d.label : d.label+'（複製 '+id.split('~')[1]+'）',
         kind: 'prop', cat: d.cat ?? '置き物', adapter: 'static', box: s.box, sd: s.sd, attrs: d.attrs,
         parent: d.parent, pivot: d.pivot, anchors: s.anchors ?? d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
+        variant:(id,l)=>variant(d,id,l),
         preview: draw && (() => {
           const mb = new MeshBuilder();
           draw(mb, IDENT, pivotOf(entry));
@@ -95,7 +115,7 @@ export function buildFieldProps(): FieldPropInst[] {
         }),
         ops: d.ops ?? { rot: [true, true, true], scale: [true, true, true], create: true, dup: true, del: true },
       });
-      if (catalogOnly || editOf(id)?.deleted) continue;
+      if (catalogOnly || editOf(id)?.deleted || hiddenField(id)) continue;
       const pivot = pivotOf(entry), x = effXf(id);
       if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
       out.push({ fid: id, model:s.model && {...s.model,placement:xfMatrix(x,pivot)}, box: xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
@@ -118,7 +138,7 @@ function sdRoundBox(x: number, y: number, z: number, c: V3, h: V3, r: number): n
 defineFieldProp({
   id: 'prop:fieldSample',
   label: 'テスト用の置き物（共通登録の見本）',
-  note: '登録だけで編集できることの確認用（?fieldsample=1 のときだけ置く）。形・色・大きさなどは「反映してプレイ」で反映',
+  note: '登録だけで編集できることの確認用（?fieldsample=1 のときだけ置く）。形・色・大きさと当たり判定を編集中に確認できます',
   when: () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('fieldsample'),
   attrs: [
     { key: 'shape', label: '形', kind: 'enum', def: 0, options: [[0, '箱'], [1, '円柱'], [2, '楕円体']] },

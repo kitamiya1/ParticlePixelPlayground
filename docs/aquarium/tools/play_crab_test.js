@@ -56,3 +56,51 @@ export function checkPlayable(a = window.__aqua) {
     view.render=old;
   }
 }
+
+// 専用検証場の左壁・登攀壁。メッシュの姿勢に使う実際の節端を測る。
+// 比較室から取り込んだ7種またはリアルサワガニで実行し、終了後は再読み込みする。
+export function checkWalkingSpace(a=window.__aqua) {
+  const {world,crab,rig,input,view}=a, art=rig.articulation;
+  if (!world.stand.lab || !a.save.saver.suspended || !art) throw Error('保存なしの可動モデル検証専用');
+  const before={render:view.render,leg:art.leg,freeze:a.freeze,yaw:a.moveYaw,move:input.touchMove,run:input.touchRun};
+  const ends=new Map();
+  const place=(x,z)=>{
+    crab.teleport(x,z,1.27);
+    crab.heading=0;
+    input.touchMove={x:0,y:0};
+    input.touchRun=false;
+    a.step(36);
+  };
+  const lengths=()=>[...ends.values()].flatMap(row=>row.slice(1).map((v,i)=>v.distanceTo(row[i])));
+  try {
+    a.freeze=false;
+    a.moveYaw=Math.PI;
+    view.render=()=>{};
+    art.leg=function(side,row,target,joints,avoidance) {
+      const points=joints ?? Array.from({length:7},()=>target.clone());
+      before.leg.call(this,side,row,target,points,avoidance);
+      const k=(side===1?0:4)+row;
+      if (!rig.feet.missing[k]) ends.set(k,points.slice(0,1+(art.legSegments??4)).map(p=>p.clone().applyMatrix4(rig.root)));
+    };
+    place(-4,0);
+    const rest=lengths(), x=world.bounds.minX+crab.radius*1.15;
+    place(x,0);
+    const gap=Math.min(...[...ends.values()].flat().map(p=>p.x-world.bounds.minX));
+    const drift=Math.abs(x-crab.x), error=Math.max(...lengths().map((n,i)=>Math.abs(rest[i]-n)));
+    if (!(gap>=0 && drift<.001 && error<.0001)) throw Error(JSON.stringify({gap,drift,error}));
+    place(-17+crab.radius+.06,-7);
+    const grips=crab.climbStats.grabs;
+    input.touchMove={x:1,y:0};
+    a.step(135);
+    const climbed=crab.climbStats.grabs>grips;
+    if (!climbed) throw Error('登攀壁への移行に失敗');
+    return {gap,drift,error,climbed};
+  } finally {
+    view.render=before.render;
+    art.leg=before.leg;
+    a.freeze=before.freeze;
+    a.moveYaw=before.yaw;
+    input.touchMove=before.move;
+    input.touchRun=before.run;
+  }
+}

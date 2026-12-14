@@ -242,18 +242,29 @@ export async function realSkin() {
         }
         return {
           gait:new SawaganiGait(leg),
-          leg(sx,row,target){
-            const {first,base,hip,root,socket,lengths,yaw}=legs[row+(sx===1?4:0)];
+          legSegments:6,
+          leg(sx,row,target,joints,avoidance=0){
+            const {first,base,hip:restHip,root,socket,lengths,yaw}=legs[row+(sx===1?4:0)];
+            // 壁際で足場を横へ逃がすときは胸板に固定した基節と長節で振りを分担。
+            // 通常姿勢では原本の向きと支点をそのまま使う。
+            const aim=Math.atan2(target.z-restHip.z,sx*(target.x-restHip.x));
+            const swivel=clamp((aim-yaw)*.84,-1.04,1.04)*avoidance;
+            const rotationY=swivel ? new Quaternion().setFromAxisAngle(v(0,1,0),-sx*swivel).multiply(socket) : socket;
+            joints?.[0].copy(root).applyMatrix4(body);
             const width=scale*(d.legThickness??1);
             const [a,b,c,e]=lengths;
             let start=root;
+            // 左の最後の脚だけ基節が一つ短い。余分な区間をゼロ長にする。
+            if (joints && base-first===1) joints[1].copy(joints[0]);
             for(let i=first;i<base;i++){
-              const next=segmentPoints[i-first].subVectors(bind[i+1],bind[first]).applyQuaternion(socket).multiplyScalar(leg).add(root);
+              const next=segmentPoints[i-first].subVectors(bind[i+1],bind[first]).applyQuaternion(rotationY).multiplyScalar(leg).add(root);
+              joints?.[i-base+3].copy(next).applyMatrix4(body);
               segment(i,start,next,leg,width);
               start=next;
             }
+            const hip=swivel ? start : restHip;
             const dx=sx*(target.x-hip.x), dz=target.z-hip.z, dy=target.y-hip.y;
-            const angle=clamp(Math.atan2(dz,dx),yaw-.72,yaw+.72);
+            const angle=clamp(Math.atan2(dz,dx),yaw+swivel-.72,yaw+swivel+.72);
             const horizontal=v(sx*Math.cos(angle),0,Math.sin(angle));
             const span=Math.max(.075*leg,dx*Math.cos(angle)+dz*Math.sin(angle));
             const reach=Math.hypot(span,dy);
@@ -266,10 +277,12 @@ export async function realSkin() {
             const lift=clamp(incline+Math.acos(clamp((a*a+distance*distance-lower*lower)/(2*a*distance),-1,1)),-.78,1.47);
             const down=incline-Math.acos(clamp((lower*lower+distance*distance-a*a)/(2*lower*distance),-1,1))+Math.atan2(h,u);
             let joint=hip;
+            joints?.[2].copy(hip).applyMatrix4(body);
             for(const [j,pitch] of [lift,down,down-carpus,down-toe].entries()){
               const next=segmentPoints[2+j].copy(joint).addScaledVector(horizontal,lengths[j]*Math.cos(pitch));
               next.y+=lengths[j]*Math.sin(pitch);
               segment(base+j,joint,next,leg,width);
+              joints?.[j+3].copy(next).applyMatrix4(body);
               // 被食・接触・切り離しの共通座標も実際の長節と腕節に追従。
               if(j<2)pose[legBone(sx,row,j===1)].copy(body).multiply(matrix.makeTranslation(joint.x,joint.y,joint.z))
                 .multiply(matrix.makeRotationY(-sx*angle)).multiply(matrix.makeRotationZ(sx*pitch));

@@ -710,7 +710,7 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const rng = mulberry32(42);
   const { mesh: terrain, chunks: terrainChunks } = buildTerrain(world, light);
   lap('terrain');
-  const { mesh: pebbles, list: pebbleList } = buildPebbles(world, light, rng);
+  const { mesh: pebbles, list: pebbleList } = world.stand.lab ? { mesh:new MeshBuilder().finish(), list:[] } : buildPebbles(world, light, rng);
   lap('pebbles');
   // 岩・流木：物ごとの範囲と、遠くで使う粗い段（同じ SDF・色付けを格子 2 倍で。AquaScale.MeshCells）
   const rockG: MeshGroups = [], woodG: MeshGroups = [];
@@ -734,8 +734,10 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   // （粗い段は起動の後に作る：buildMeshLods）
   const lods = { rocks: [{ mesh: rocks, groups: rockG, detail: meanEdge(rocks) }], woods: [{ mesh: woods, groups: woodG, detail: meanEdge(woods) }] };
   const frame = buildFrame();
-  const room = buildRoom(world, false), roomFar = buildRoom(world, true);
-  const st = buildStandMeshes(world);
+  const empty = () => new MeshBuilder().finish();
+  const roomMesh = (far:boolean) => world.stand.lab ? {mesh:empty(),groups:[]} : buildRoom(world,far);
+  const room = roomMesh(false), roomFar = roomMesh(true);
+  const st = world.stand.lab ? { stand:empty(), cabinetOuter:empty(), emissive:empty() } : buildStandMeshes(world);
   lap('frame');
   return { meshes: { terrain, terrainChunks, pebbleList, pebbles, rocks, woods, fieldBodies, frame, room: room.mesh, roomFar: roomFar.mesh, roomGroups: room.groups, roomFarGroups: roomFar.groups, stand: st.stand, cabinetOuter: st.cabinetOuter, emissive: st.emissive, lods }, light, ms };
 }
@@ -1090,6 +1092,7 @@ export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { 
   const P = new PointsOut(light);
   const counts: Record<string, number> = {};
   const times: Record<string, number> = {};
+  if (world.stand.lab) return { ...P.toSet(rng), ms:0, counts, times };
   let last = 0, lastT = t0;
   const mark = (k: string) => {
     counts[k] = P.count - last;
