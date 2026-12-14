@@ -178,10 +178,17 @@ export function gapBelow(w: AquariumWorld, x: number, footY: number, z: number, 
  * 前方の縁を探す：(x, footY, z) から水平の単位 (ux, uz) の向きへ。縁が無い（平ら・緩い下り・上り・壁）なら null。
  * 戻り値：縁までの距離（a）・縁の上の高さ（lipY）・下の足場までの高さ（drop。深さ LEDGE.depth で切る）・縁の外向き（e）
  */
-export function scanLedge(w: AquariumWorld, x: number, footY: number, z: number, ux: number, uz: number): { a: number; lipY: number; drop: number; e: [number, number, number] } | null {
+export function scanLedge(w: AquariumWorld, x: number, footY: number, z: number, ux: number, uz: number, radius = 0): { a: number; lipY: number; drop: number; e: [number, number, number] } | null {
   const S = LEDGE.scanStep;
   const step = LEDGE.slopeDrop * (S / 0.05);
-  let prev = footY;
+  // 球の最下点は斜面の真上では浮く。初回だけ中心直下の床を基準にし、
+  // 既に縁から乗り出して床が無い場合は、最後に支持された高さを使う。
+  const floor = below(w, x, footY + .05, z, .05 + LEDGE.depth);
+  let prev = floor;
+  if (footY - floor > step) {
+    const n = w.contactNormal(x, floor, z);
+    if (n[1] <= .55 || footY - floor > .02 + radius * (1 / n[1] - 1)) prev = footY;
+  }
   for (let i = 1; i <= LEDGE.scanN; i++) {
     const a = i * S;
     const g = below(w, x + ux * a, footY + 0.3, z + uz * a, 0.3 + LEDGE.depth);

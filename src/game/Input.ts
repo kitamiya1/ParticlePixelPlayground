@@ -59,7 +59,12 @@ export class Input {
   /** 画面上の仮想スティック（x: 右, y: 前、長さ 0〜1） */
   touchMove = { x: 0, y: 0 };
   /** 画面上の走るボタン */
-  touchRun = false;
+  private touchRunning = false;
+  get touchRun() { return this.touchRunning; }
+  set touchRun(on: boolean) {
+    if (on && !this.isRunning()) this.runPress();
+    this.touchRunning = on;
+  }
   /** 画面上のジャンプボタン（水槽ゲーム用。押している間 true） */
   touchJump = false;
   /** 画面上の掘るボタン（水槽ゲーム用。押している間 true） */
@@ -85,7 +90,12 @@ export class Input {
    * 画面のスティック・ボタン・キーと同じ扱い（どれか 1 つでも押していれば押している）
    */
   padMove = { x: 0, y: 0 };
-  padRun = false;
+  private padRunning = false;
+  get padRun() { return this.padRunning; }
+  set padRun(on: boolean) {
+    if (on && !this.isRunning()) this.runPress();
+    this.padRunning = on;
+  }
   padJump = false;
   padEat = false;
   padDig = false;
@@ -137,6 +147,7 @@ export class Input {
   constructor(private readonly surface: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
+      if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !this.isRunning()) this.runPress();
       this.keys.add(e.code);
       if (!e.repeat && this.actionAllowed?.(e.code) !== false) this.actions.get(e.code)?.();
       // F を押したときのマウスの位置を、照準の基準にする
@@ -300,6 +311,7 @@ export class Input {
   /** 押している物をすべて終わらせ、画面上の入力・キーを離した状態に戻す */
   releaseAll() {
     for (const id of [...this.pointers.keys()]) this.release(id);
+    this.runAt = this.doubleRunAt = -Infinity;
     this.keys.clear();
     this.touches.clear();
     this.touchMove = { x: 0, y: 0 };
@@ -406,6 +418,24 @@ export class Input {
   }
 
   /** 走る入力（Shift または画面の走るボタン） */
+  private runAt = -Infinity;
+  private doubleRunAt = -Infinity;
+  // 低 FPS でもフレーム間に終わった短い押下を拾う。長押し・キーリピートは数えない。
+  private runPress() {
+    const now = performance.now();
+    if (now - this.runAt <= 280) {
+      this.doubleRunAt = now;
+      this.runAt = -Infinity;
+    } else this.runAt = now;
+  }
+
+  consumeDoubleRun(enabled: boolean): boolean {
+    const fire = enabled && performance.now() - this.doubleRunAt < 180;
+    this.doubleRunAt = -Infinity;
+    if (!enabled) this.runAt = -Infinity;
+    return fire;
+  }
+
   isRunning(): boolean {
     return this.touchRun || this.padRun || this.isDown('ShiftLeft') || this.isDown('ShiftRight');
   }

@@ -117,7 +117,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
       return {
         gait:new SawaganiGait(unit*(profile?.stride??(id==='box'?.48:id==='shore'?.68:1)),
           revised&&!motion.previousGait?{rows:support,forward:carrier?.08:id==='soldier'?.19:.44,swing:carrier?.36:.39,
-            lift:carrier?.092:.079,turnRadius,pace:id==='soldier'?[unit*travelProfiles[id].forward,unit*travelProfiles[id].run]:undefined,lean:carrier?.046:id==='soldier'?.03:0}:undefined),
+            lift:carrier?.092:.079,turnRadius,pace:id==='soldier'?[unit*travelProfiles[id].forward,unit*travelProfiles[id].run]:undefined,lean:carrier ? (worldScale ? .016 : .046) : id==='soldier' ? .03 : 0}:undefined),
         leg(side,row,target,joints){
           const i=(side<0?0:4)+row, chain=chains[i], hip=chain[0];
           const {phase,amount}=motion;
@@ -169,12 +169,22 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           const [a,b,c,e]=legs[i].lengths;
           const dx=target.x-hip.x, dz=target.z-hip.z, dy=target.y-hip.y;
           const span=Math.hypot(dx,dz), dist=Math.hypot(span,dy);
-          axis.set(dx,0,dz).normalize();
+          // 甲の下で足先が支点直下を横切っても屈曲面を裏返さない。
+          if (worldScale && revised && id==='box') {
+            const floor=(a+b+c+e)*.22;
+            // 滑らかな下限。通常の接地範囲では目標へ正確に向ける。
+            const outward=side*dx<floor*1.5 ? floor*(1+.5*Math.exp(2*side*dx/floor-3)) : side*dx;
+            axis.set(side*outward,0,dz).normalize();
+          } else axis.set(dx,0,dz).normalize();
+          if (worldScale) {
+            const yaw=this.gait!.joint(i,0,Math.atan2(axis.z,side*axis.x));
+            axis.set(side*Math.cos(yaw),0,Math.sin(yaw));
+          }
           // リアルサワガニ同様、腕節から先の三節を合成して長節の角度を解く。
           let flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
           // The box crab's short wrist forms a distinct hinge. Use the same
           // angle in the reach constraint and the four rigid segment frames.
-          const wrist=id==='box'&&revised ? .73 : .34;
+          const wrist=id==='box'&&revised ? (worldScale ? .81 : .73) : .34;
           if(id==='box'&&revised){
             // Share the swing between the merus and wrist. Avoid snapping the
             // toe backwards when the support point passes under the skirt.
@@ -182,24 +192,33 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             // On the short proximal segments the returning toes have to fold
             // further during swing, otherwise the minimum IK radius is too large.
             const radius=(f:number)=>Math.hypot(b+c*Math.cos(wrist*f)+e*Math.cos(f),c*Math.sin(wrist*f)+e*Math.sin(f));
-            if(radius(flex)>a+dist-.001){
+            const slack=worldScale ? .022*(a+b+c+e) : .001;
+            if(radius(flex)>a+dist-slack){
               let lo=flex,hi=2.55;
               for(let k=0;k<12;k++){
                 const mid=(lo+hi)/2;
-                if(radius(mid)>a+dist-.001)lo=mid;
+                if(radius(mid)>a+dist-slack)lo=mid;
                 else hi=mid;
               }
               flex=hi;
             }
           }
           const u=b+c*Math.cos(wrist*flex)+e*Math.cos(flex), v=c*Math.sin(wrist*flex)+e*Math.sin(flex);
-          const lower=Math.hypot(u,v), reach=clamp(dist,Math.abs(a-lower)+.00001,a+lower);
+          const lower=Math.hypot(u,v);
+          // 伸び切りで acos の勾配が発散しないよう、可動限界へ滑らかに近づける。
+          const min=Math.abs(a-lower), max=a+lower;
+          const pad=worldScale && revised && id==='box' ? .045*Math.min(a,lower) : 0;
+          const reach=pad && dist>max-2*pad ? max-pad*(1+Math.exp(-(dist-max+2*pad)/pad))
+            : pad && dist<min+2*pad ? min+pad*(1+Math.exp((dist-min-2*pad)/pad))
+            : clamp(dist,min+.00001,max);
           const elevation=Math.atan2(dy,span);
           const up=elevation+Math.acos(clamp((a*a+reach*reach-lower*lower)/(2*a*reach),-1,1));
           const down=elevation-Math.acos(clamp((lower*lower+reach*reach-a*a)/(2*lower*reach),-1,1))+Math.atan2(v,u);
           point.copy(hip);
           joints?.[0].copy(hip).applyMatrix4(body);
-          for(const [j,pitch] of [up,down,down-wrist*flex,down-flex].entries()){
+          for(let j=0;j<4;j++){
+            const raw=j===0?up:j===1?down:j===2?down-wrist*flex:down-flex;
+            const pitch=worldScale ? this.gait!.joint(i,j+1,raw) : raw;
             const length=legs[i].lengths[j];
             next.copy(point).addScaledVector(axis,length*Math.cos(pitch));
             next.y+=length*Math.sin(pitch);

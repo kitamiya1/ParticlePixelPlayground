@@ -59,6 +59,7 @@ export interface Foot {
   cool: number;
   /** 足場が見つからなかった：次に探すまでの時間・続けて見つからなかった回数（待つ時間を倍にしていく） */
   failT: number;
+  checkedHome: V3;
   failN: number;
   /** 止まってから踏ん張り直したか（1 回の停止で 1 回だけ） */
   settled: boolean;
@@ -237,7 +238,7 @@ export class CrabFeet {
 
   constructor(private readonly world: AquariumWorld) {
     for (let k = 0; k < 8; k++) {
-      this.feet.push({ pos: [0, 0, 0], n: [0, 1, 0], valid: false, swing: null, next: [0, 0, 0], hip: [0, 0, 0], reach: 0.4, stretch: 0, home: [0, 0, 0], dist: 0, idleT: 0, mat: 'none', cool: 0, failT: 0, failN: 0, settled: false, want: false, hang: false, seek: false, down: false, onFace: false });
+      this.feet.push({ pos: [0, 0, 0], n: [0, 1, 0], valid: false, swing: null, next: [0, 0, 0], hip: [0, 0, 0], reach: 0.4, stretch: 0, home: [0, 0, 0], dist: 0, idleT: 0, mat: 'none', cool: 0, failT: 0, checkedHome: [NaN,0,0], failN: 0, settled: false, want: false, hang: false, seek: false, down: false, onFace: false });
     }
   }
 
@@ -346,6 +347,7 @@ export class CrabFeet {
         f.valid = r.ok;
         f.mat = r.mat;
         f.cool = f.failT = f.failN = 0;
+        f.checkedHome[0] = NaN;
         f.hang = !r.ok;
         f.want = false;
         f.settled = true;
@@ -423,7 +425,7 @@ export class CrabFeet {
             for (let j = 0; j < 3; j++) f.pos[j] -= (n[j] / nl) * (d - 0.001);
             this.stats.snaps++;
           }
-          const g = Math.abs(this.world.contactSolid(f.pos[0], f.pos[1], f.pos[2]));
+          const g = Math.abs(d) > GAIT.snapTol ? Math.abs(this.world.contactSolid(f.pos[0], f.pos[1], f.pos[2])) : Math.abs(d);
           this.stats.gapMax = Math.max(this.stats.gapMax, g);
           this.stats.gapSum += g;
           this.stats.gapN++;
@@ -448,6 +450,10 @@ export class CrabFeet {
       if (unseek) f.seek = f.hang = false;
       // 急ぎ：伸びきった・足場が無い（足場が無い脚は、探し直す時間が来たら）
       // （足場が見つからずに待っている間でも、伸びきりを越えた脚・体から離れて宙に残った脚は待たない：脚が胴体に置いていかれない）
+      // 壁際の最寄りの足場は理想位置と異なる。同じ解を得た脚は、
+      // 支持面が失われるか、胴が動くか、可動域を超えるまでそのまま支える。
+      if (this.moving || !f.valid || FH || seekOn) f.checkedHome[0] = NaN;
+      else if (f.stretch <= 1 && Math.hypot(f.home[0]-f.checkedHome[0], f.home[1]-f.checkedHome[1], f.home[2]-f.checkedHome[2]) < Math.min(.035, f.reach*.08)) continue;
       const emergency = f.valid ? f.stretch > 0.95 && (f.failT <= 0 || f.stretch > 1.02) : (!f.hang && f.failT <= 0) || (f.dist > 0.2 && !f.seek) || unseek;
       f.idleT = !this.moving && f.dist > GAIT.settleTol ? f.idleT + dt : 0;
       if (emergency) {
@@ -529,6 +535,13 @@ export class CrabFeet {
       // （縁の下を探す脚は、縁の下の探す所）
       const target: V3 = w.seek ? this.seekTarget(f, hint!) : this.moving ? [f.home[0] + leadW[0], f.home[1] + leadW[1], f.home[2] + leadW[2]] : f.home;
       let r = this.probe(f, target, up, side, fwd, vl, climbN, w.seek ? hint : null);
+      // 長脚の坂下側では先読み先だけが可動域外になりやすい。宙に戻す前に
+      // 歩幅を短くして同じ支持面を探す。縁や次の面を探す脚は対象外。
+      if (!r.ok && this.moving && !w.seek && !climbN && !FH && lead>.05 && probes+1<PROBE_BUDGET) {
+        probes++;
+        const near: V3 = [f.home[0]+leadW[0]*.35,f.home[1]+leadW[1]*.35,f.home[2]+leadW[2]*.35];
+        r = this.probe(f,near,up,side,fwd,vl,null);
+      }
       // 第 10 段階：縁の下の真正面に届く足場が無ければ、縁に沿って左右・斜めへずらして探す（凸角・斜めの縁・脚の横の足場）
       if (!r.ok && w.seek) {
         const H = hint!;
@@ -585,7 +598,10 @@ export class CrabFeet {
       f.failN = 0;
       f.hang = false;
       // 行き先が今と変わらないなら踏み替えない
-      if (f.valid && Math.hypot(r.p[0] - f.pos[0], r.p[1] - f.pos[1], r.p[2] - f.pos[2]) < 0.025) continue;
+      if (f.valid && Math.hypot(r.p[0] - f.pos[0], r.p[1] - f.pos[1], r.p[2] - f.pos[2]) < 0.025) {
+        if (!this.moving) f.checkedHome.splice(0,3,...f.home);
+        continue;
+      }
       const from: V3 = [...f.pos];
       f.swing = { from, to: r.p, n: r.n, valid: true, t: 0, dur: w.seek ? Math.max(dur, 0.22) : w.emergency && !f.valid ? dur * 0.8 : w.settle || !this.moving ? Math.max(dur, 0.16) : dur };
       f.valid = false;
@@ -610,11 +626,11 @@ export class CrabFeet {
     }
     // 支え：脚が伸びきっているのに踏み替えられない間は速さを落とす（胴体だけ先へ行かない）
     const speedK = Math.max(0.5, Math.min(1, 1 - (maxStretch - 1.0) * 4));
-    const few = planted + this.feet.filter((f) => f.swing).length < Math.min(3, 8 - this.missing.filter(Boolean).length) ? 0.6 : 1;
+    const swingN = swinging();
+    const few = planted + swingN < Math.min(3, 8 - this.missing.filter(Boolean).length) ? 0.6 : 1;
     // 壁・天井：掛かっている脚が 2 本未満の状態が続くと、支えを失う
     this.lostT = climbN && onClimb < 2 ? this.lostT + dt : 0;
     this.bodyPose(dt, root, up, side, fwd);
-    const swingN = this.feet.filter((f) => f.swing).length;
     // 第 10 段階：速さに掛ける割合はなめらかに変える（接地の脚の数で 1 ↔ 0.6 と毎フレーム跳び、移動の速さが急に変わっていた）。
     // 下げるのは速く・戻すのはゆっくり（脚が届かない所へ胴体を先に進めない）
     const sk = speedK * few;
@@ -764,13 +780,14 @@ export class CrabFeet {
     let best: { p: V3; n: V3; ok: boolean; mat: string; score: number } | null = null;
     // 始めの所が固体の中（体が面にめり込んでいる・段差の中）なら、体の上の向きへ出るまで上げる
     for (let k = 0; k < 6 && w.contactSolid(start[0], start[1], start[2]) < 0; k++) for (let j = 0; j < 3; j++) start[j] += up[j] * 0.05;
+    const initial = w.contactSolid(...start);
     for (const d of PROBE_DIRS) {
       const dir: V3 = [out[0] * d[0] + up[0] * d[1] + mv[0] * d[2], out[1] * d[0] + up[1] * d[1] + mv[1] * d[2], out[2] * d[0] + up[2] * d[1] + mv[2] * d[2]];
       const dl = Math.hypot(...dir) || 1;
       for (let j = 0; j < 3; j++) dir[j] /= dl;
       // 距離関数を進める（最大 0.5）
       let s = 0, hit = -1;
-      let prev = w.contactSolid(start[0], start[1], start[2]);
+      let prev = initial;
       if (prev <= 0) continue;
       while (s < 0.5) {
         const st = Math.max(0.012, Math.min(0.05, prev * 0.9));

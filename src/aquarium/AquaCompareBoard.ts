@@ -66,10 +66,15 @@ export class AquaCompareBoard {
     this.tick();
   }
 
+  updateBadge() {
+    if (this.badge.hidden === !!COMPARE.split) this.badge.hidden = !COMPARE.split;
+    if (!COMPARE.split) return;
+    const label = `左 ${methodName(COMPARE.method)} / ${SILT_METHODS[STIR_TUNE.method]}　│　右 ${methodName(COMPARE.right)} / ${SILT_METHODS[COMPARE.siltRight]}`;
+    if (this.badge.textContent !== label) this.badge.textContent = label;
+  }
+
   tick() {
     const stats = this.view.compareStats;
-    this.badge.hidden = !COMPARE.split;
-    if (COMPARE.split) this.badge.textContent = `左 ${methodName(COMPARE.method)} / ${SILT_METHODS[STIR_TUNE.method]}　│　右 ${methodName(COMPARE.right)} / ${SILT_METHODS[COMPARE.siltRight]}`;
     if (!this.root?.getClientRects().length) return;
     const values: Record<string,number> = { 'compare.method':COMPARE.method,'compare.split':COMPARE.split,'compare.right':COMPARE.right,'compare.siltRight':COMPARE.siltRight,'stir.method':STIR_TUNE.method };
     for (const select of this.root.querySelectorAll<HTMLSelectElement>('select')) { select.value = String(values[select.dataset.param!]); select.disabled = this.running; }

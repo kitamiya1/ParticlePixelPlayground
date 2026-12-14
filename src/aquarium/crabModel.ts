@@ -89,6 +89,10 @@ export interface CrabArticulation {
 
 /** 操作個体にだけ適用。向きの固定中も速度は体軸から求める。 */
 export interface CrabTravel {
+  readonly jump: number;
+  readonly restPitch: number;
+  readonly endurance: number;
+  readonly ascent: number;
   forward: boolean;
   turn: number;
   lock: boolean;

@@ -1,3 +1,4 @@
+import type { DevParams } from '../../dev/DevParams';
 import { Matrix4, Vector3 } from 'three';
 import { clamp, smoothstep } from '../../core/math';
 import type { CrabDimensions } from '../AquaCrabBody';
@@ -38,26 +39,56 @@ export async function playable(params: URLSearchParams) {
   let refresh = (_width: number, _action: boolean, _sand: boolean, _note: string) => {};
   const point = new Vector3(), delta = new Matrix4(), tmp = new Matrix4();
 
+  // 操作用。標本比較室と原本の歩行係数は変更しない。
+  const tune = {
+    walk: id==='soldier'?1.32:id==='sponge'?1.48:id==='box'?1.55:1,
+    run: id==='soldier'?1.34:id==='sponge'?1.68:id==='box'?1.82:1,
+    back: id==='soldier'?1.45:id==='sponge'?1.13:1,
+    turn: id==='soldier'?3.3:id==='sponge'?2.2:id==='box'?1.35:profile.turn,
+    jump: id==='soldier'?1.08:id==='sponge'||id==='box'?1.12:1,
+    pitch: -3, swim: 1.85, ascent: 2.65, endurance: 5,
+  };
+  function register(dev:DevParams) {
+    const cat='カニの移動', group=specimens[id][0], prefix='travel.'+id;
+    const multiplier=(label:string)=>({cat,group,label,min:.5,max:3,step:.01,unit:'倍'});
+    dev.bind(tune,prefix,{
+      walk:multiplier('歩行倍率'), run:multiplier('走行倍率'), back:multiplier('後退補正'),
+      turn:{cat,group,label:'旋回上限',min:.4,max:6,step:.05,unit:'rad/秒'},
+      jump:{...multiplier('水中ジャンプ初速'),max:1.5},
+    });
+    if(id==='sponge') dev.bind(tune,prefix,{pitch:{cat,group,label:'背負いなしの前傾補正',min:-10,max:10,step:.5,unit:'°'}});
+    if(profile.swim) dev.bind(tune,prefix,{
+      swim:multiplier('遊泳倍率'), ascent:{cat,group,label:'浮上速度',min:.5,max:4,unit:'wu/秒'},
+      endurance:{...multiplier('遊泳持続倍率'),max:10},
+    });
+  }
+
   const travel: CrabTravel = {
-    forward: profile.preferred === 'forward', turn: profile.turn, lock: false, swim: !!profile.swim,
+    forward: profile.preferred === 'forward', get turn(){return tune.turn;},
+    get jump(){return tune.jump;},
+    get restPitch(){return id==='sponge' ? tune.pitch*Math.PI/180 : 0;},
+    get endurance(){return profile.swim ? tune.endurance : 1;},
+    get ascent(){return tune.ascent*paddle;},
+    lock: false, swim: !!profile.swim,
     speed(x, z, run, swimming) {
       const s = swimming && profile.swim ? profile.swim : profile;
       const angle = Math.atan2(Math.abs(x), Math.abs(z)) * 4 / Math.PI;
-      const fore = z < 0 ? s.backward : s.forward;
+      const fore = z < 0 ? s.backward * (swimming ? 1 : tune.back) : s.forward;
       const speed = angle < 1 ? fore + (s.diagonal - fore) * angle
         : s.diagonal + (s.side - s.diagonal) * (angle - 1);
       // Preserve the room's directional ratios under the game's water drag,
       // stamina, growth and load modifiers. Limit stride frequency on tiny legs.
-      if (swimming) return paddle * speed / s.side;
+      if (swimming) return paddle * tune.swim * speed / s.side;
+      const adjust=run?tune.run:tune.walk;
       // The controller's walk/run ratio is smaller than the room's. A
       // literal conversion would slow down the two forward walkers.
       // 比較室の速度はモデル原寸/秒。通常歩速の二重掛けを除き、水中を基準にする。
       if (id === 'soldier') {
         const rate = run ? profile.run / profile.forward : 1;
-        return unit * speed * rate / ((run ? 4.4 : 2.3) * .72);
+        return adjust * unit * speed * rate / ((run ? 4.4 : 2.3) * .72);
       }
       const gain = run ? Math.max(1, profile.run / (4 * Math.max(s.side, s.forward))) : 1 / .72;
-      return speed * gain * Math.min(1, unit);
+      return adjust * speed * gain * Math.min(1, unit);
     },
     legPoint(side, row, bones, out) {
       const i = row + (side < 0 ? 0 : 4);
@@ -137,11 +168,11 @@ export async function playable(params: URLSearchParams) {
   function finish(dt: number, c: CrabController, rig: CrabRig, busy: boolean) {
     const bones = rig.bones;
     if (profile.swim) {
-      const old = water.vx, speed = profile.swim.side / 3.3;
+      const old = water.vx, speed = profile.swim.side / (3.3*tune.swim);
       water.vx = c.localVX * speed;
       water.vz = c.localVZ * speed;
       const turn = c.heading - yaw;
-      water.omega = clamp(Math.atan2(Math.sin(turn),Math.cos(turn))/Math.max(dt,.001),-profile.turn,profile.turn);
+      water.omega = clamp(Math.atan2(Math.sin(turn),Math.cos(turn))/Math.max(dt,.001),-tune.turn,tune.turn);
       yaw = c.heading;
       water.bank += ((water.vx-old) - water.bank) * (1-Math.exp(-dt*7));
       water.lateral += clamp(water.vx/profile.swim.side-water.lateral,-dt*2.35,dt*2.35);
@@ -212,6 +243,6 @@ export async function playable(params: URLSearchParams) {
     });
   }
 
-  return { id, scale, mm, color: blue ? '青色版' : id==='mosaic' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
+  return { id, register, scale, mm, color: blue ? '青色版' : id==='mosaic' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
     mesh: () => tri, prepare, finish, start };
 }

@@ -104,3 +104,88 @@ export function checkWalkingSpace(a=window.__aqua) {
     input.touchRun=before.run;
   }
 }
+
+// 編集用検証場専用。実際に採用した最終解を記録し、回避探索中の候補は比較しない。
+export function checkTravelReview(a=window.__aqua) {
+  const {world:w,crab:c,rig:r,input:i,view:v}=a, art=r.articulation;
+  if (!w.stand.lab || !a.save.saver.suspended || !art) throw Error('保存なしの可動モデル検証専用');
+  const original={render:v.render,leg:art.leg,freeze:a.freeze,yaw:a.moveYaw,move:i.touchMove,run:i.touchRun};
+  const report={}, ends=[], forward=c.shape.travel?.forward;
+  const assert=(ok,why)=>{if(!ok) throw Error(why+' '+JSON.stringify(report))};
+  function place(x,z=0) {
+    i.touchMove={x:0,y:0};
+    i.touchRun=false;
+    c.teleport(x,z,w.groundAt(x,z)+.02);
+    c.heading=forward?-Math.PI/2:0;
+    a.step(80);
+  }
+  function measure(count) {
+    const stats=r.feet.stats, steps=stats.steps, probes=stats.probes;
+    let angle=0, tip=0, edges=0, prev;
+    for(let j=0;j<count;j++) {
+      a.step(1);
+      if(c.ledge) edges++;
+      if(prev) ends.forEach((pts,k)=>{
+        const p=prev[k];
+        tip=Math.max(tip,pts.at(-1).distanceTo(p.at(-1)));
+        for(let l=1;l<pts.length;l++) {
+          const u=pts[l].clone().sub(pts[l-1]), b=p[l].clone().sub(p[l-1]);
+          // サワガニ左後脚の基節には長さゼロの予約区間がある。
+          if(u.lengthSq()*b.lengthSq()>1e-16) angle=Math.max(angle,u.angleTo(b)*180/Math.PI);
+        }
+      });
+      prev=ends.slice();
+    }
+    return {tip,angle,edges,steps:stats.steps-steps,probes:stats.probes-probes};
+  }
+  try {
+    a.freeze=false;
+    a.moveYaw=Math.PI;
+    v.render=()=>{};
+    art.leg=function(side,row,target,joints,avoidance) {
+      const pts=joints??Array.from({length:7},()=>target.clone());
+      original.leg.call(this,side,row,target,pts,avoidance);
+      const k=(side===1?0:4)+row;
+      if(!r.feet.missing[k]) ends[k]=pts.slice(0,1+(art.legSegments??4)).map(p=>p.clone().applyMatrix4(r.root));
+    };
+    const x=w.bounds.minX+c.radius*1.15;
+    for(const [name,px,pz] of [['flat',-4,0],['side',x,0],['corner',x,w.bounds.minZ+c.radius*1.15]]) {
+      place(px,pz);
+      const q=report[name]=measure(90);
+      assert(q.steps===0 && q.probes===0 && q.tip<.01,name);
+    }
+    place(-17+c.radius+.06,-7);
+    i.touchMove={x:1,y:0}; i.touchRun=true;
+    for(let k=0;k<260 && !(c.climbing && c.y>2.1);k++) a.step(1);
+    i.touchMove={x:0,y:0}; i.touchRun=false;
+    a.step(100);
+    report.wall=measure(120);
+    assert(c.climbing && report.wall.steps===0 && report.wall.probes===0 && report.wall.tip<.01,'登攀静止');
+    place(12);
+    i.touchMove={x:1,y:0}; i.touchRun=true;
+    report.slope=measure(100);
+    report.down=12-c.x;
+    assert(report.down>.5 && report.slope.edges===0 && report.slope.angle<30,'下り坂');
+    place(-8,8);
+    i.touchMove={x:1,y:0};
+    report.step=measure(100);
+    assert(report.step.angle<35 && c.x< -8.1,'段差岩');
+    place(-4);
+    c.heading=0;
+    i.touchMove={x:forward?0:1,y:forward?-1:0};
+    i.consumeDoubleRun(false);
+    i.touchRun=true; a.step(1);
+    assert(!c.burstT,'単押し');
+    i.touchRun=false; a.step(1);
+    i.touchRun=true; a.step(1);
+    assert(c.burstT>0 && Math.abs(c.heading)<.4,'二度押し初動');
+    i.touchRun=false; a.step(15);
+    report.burst=[c.heading,c.speed];
+    assert(c.speed>0 && (forward?Math.cos(c.heading)<-.95:Math.abs(Math.sin(c.heading))<.1),'加速と旋回');
+    assert(a.save.store.stats.writes===0,'保存への書き込み');
+    return report;
+  } finally {
+    v.render=original.render; art.leg=original.leg; a.freeze=original.freeze;
+    a.moveYaw=original.yaw; i.touchMove=original.move; i.touchRun=original.run; i.consumeDoubleRun(false);
+  }
+}

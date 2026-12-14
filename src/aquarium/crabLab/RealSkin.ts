@@ -248,7 +248,8 @@ export async function realSkin() {
             // 壁際で足場を横へ逃がすときは胸板に固定した基節と長節で振りを分担。
             // 通常姿勢では原本の向きと支点をそのまま使う。
             const aim=Math.atan2(target.z-restHip.z,sx*(target.x-restHip.x));
-            const swivel=clamp((aim-yaw)*.84,-1.04,1.04)*avoidance;
+            const k=row+(sx===1?4:0);
+            const swivel=this.gait!.joint(k,0,clamp((aim-yaw)*.84,-1.04,1.04)*avoidance);
             const rotationY=swivel ? new Quaternion().setFromAxisAngle(v(0,1,0),-sx*swivel).multiply(socket) : socket;
             joints?.[0].copy(root).applyMatrix4(body);
             const width=scale*(d.legThickness??1);
@@ -264,7 +265,7 @@ export async function realSkin() {
             }
             const hip=swivel ? start : restHip;
             const dx=sx*(target.x-hip.x), dz=target.z-hip.z, dy=target.y-hip.y;
-            const angle=clamp(Math.atan2(dz,dx),yaw+swivel-.72,yaw+swivel+.72);
+            const angle=this.gait!.joint(k,1,clamp(Math.atan2(dz,dx),yaw+swivel-.72,yaw+swivel+.72));
             const horizontal=v(sx*Math.cos(angle),0,Math.sin(angle));
             const span=Math.max(.075*leg,dx*Math.cos(angle)+dz*Math.sin(angle));
             const reach=Math.hypot(span,dy);
@@ -278,7 +279,8 @@ export async function realSkin() {
             const down=incline-Math.acos(clamp((lower*lower+distance*distance-a*a)/(2*lower*distance),-1,1))+Math.atan2(h,u);
             let joint=hip;
             joints?.[2].copy(hip).applyMatrix4(body);
-            for(const [j,pitch] of [lift,down,down-carpus,down-toe].entries()){
+            for(let j=0;j<4;j++){
+              const pitch=this.gait!.joint(k,j+2,j===0?lift:j===1?down:j===2?down-carpus:down-toe);
               const next=segmentPoints[2+j].copy(joint).addScaledVector(horizontal,lengths[j]*Math.cos(pitch));
               next.y+=lengths[j]*Math.sin(pitch);
               segment(base+j,joint,next,leg,width);
