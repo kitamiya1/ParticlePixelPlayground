@@ -314,14 +314,22 @@ def export(name,out):
         else:
             contacts(row,points[joints==28+i*4],points[joints==29+i*4])
     if name in ('shore','sponge'):
-        # At x=135 and x=320 the eight fused bases span two rows in height.
-        # Keep P2..P5 distal sections, seat one rebuilt merus per socket.
         from reference_plates import Plates
         plates = Plates(False)
-        roots = [[147,5,254],[147,1,229],[148,2,203],[152,5,178],
-                 [315,6,255],[315,1,230],[314,2,204],[311,6,178]]
-        bases = 26+np.arange(8)*4
-        if name=='sponge':
+        if name=='shore':
+            # Ventral grooves (x=(px-40)/2, z=(1040-py)/2), depth from
+            # lateral slices. P1 sits medial and anterior to the first walker.
+            roots = [[159,-12,226],[155,-13,198],[158,-9,174],[171,2,154],
+                     [303,-15,226],[309,-16,197],[305,-12,173],[292,1,154],
+                     [178,-9,252],[284,-11,253]]
+            bases = 26+np.arange(10)*4
+            # Retract fused ventral stumps to the chest wall below the skirt.
+            x,y,z = points.T
+            wall = np.interp(z,[143,165,195,225,250,269,295],[52,67,72,70,54,56,80])
+            excess = np.maximum(0,abs(x-231)-wall)
+            weight = (joints==25)*np.clip((26-y)/26,0,1)*np.clip((294-z)/21,0,1)
+            x -= np.sign(x-231)*excess*weight*.91
+        else:
             # Each carrying leg folds back. The fused scan contains strips
             # of the adjacent leg and dorsal shield, even after voxel repair.
             # Interpolate between the measured bends, preserving asymmetry.
@@ -343,8 +351,19 @@ def export(name,out):
             row = lines[i]
             row[0,:3] = roots[i]
             a,b = row[:2,:3]
-            plates.ellipsoid(a,[13,13,11],0)
-            plates.segment(key,1,a,b,row[0,3]*.89,row[1,3],n=16,flat=.72,bow=2)
+            # One continuous coxa, neck and merus, all owned by this limb.
+            axis = normalize(b-a)
+            lateral = normalize(np.cross(axis,[0,1,0]))
+            up = np.cross(lateral,axis)
+            u = np.arange(16)*np.pi/8
+            width = [11,12,10,9,11,12,10,9,15,15][i]
+            rings = []
+            for t,r in [(-.09,.42),(-.04,.84),(.06,1),(.15,.94),(.19,.75),
+                        (.23,.86),(.44,1.12),(.73,1.08),(.94,.97),(1,.86),(1.06,.41)]:
+                thickness = r*(width*(1-t)+row[1,3]*t)
+                rings.append(a+t*(b-a)+up*(2*np.sin(np.pi*t))+
+                             thickness*(np.cos(u[:,None])*up+.81*np.sin(u[:,None])*lateral))
+            plates.loft(key,1,np.array(rings))
         faces = np.vstack([faces,np.array(plates.t)+len(points)])
         points = np.vstack([points,plates.p])
         joints = np.r_[joints,plates.skin]

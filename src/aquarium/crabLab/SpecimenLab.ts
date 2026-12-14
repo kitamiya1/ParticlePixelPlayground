@@ -4,7 +4,7 @@ import { LIMB_IDS, LIMB_LABEL, type LimbId } from '../AquaLimbs';
 import { Studio, limbs, model } from './Studio';
 import { loadSpecimen, specimens, slot, type Specimen } from './Specimen';
 import { mittenFur, type Coat } from './MittenFur';
-import { ventral, type Appearance } from './Ventral';
+import { ventral, previousS3, type Appearance } from './Ventral';
 import { specimenShape, redhandThreat } from './SpecimenRig';
 import { tubucaWave, type Wave } from './TubucaWave';
 import { realSkin } from './RealSkin';
@@ -27,8 +27,8 @@ el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
 const review={
   fiddler:'リアル · 実機承認済み', swimmer:'リアル · 実機承認済み',
-  mitten:'リアル · 造形と動作はほぼ承認', redhand:'リアル · 鋏脚を再分離',
-  box:'前版不合格 · 部位再構成の試作', sponge:'リアル · 背負い脚の試作', shore:'リアル · 8脚を再分離',
+  mitten:'リアル · シェル方式を採用', redhand:'リアル · 威嚇と腹面を再審査',
+  box:'不合格 · 鋏外面の復元試作', sponge:'リアル · 実機承認済み', shore:'リアル · 10本の基節を再構成',
   rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
 };
 el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
@@ -68,24 +68,28 @@ tools.hidden=false;
 tools.innerHTML='<button id="freeze" aria-pressed="false">一時停止</button><button id="advance">1コマ進める</button><output id="elapsed"></output>';
 let frozen=false,advance=false;
 let focus='all';
-let appearance:Appearance={sex:'F'},coat:Coat='cards',young=false;
+let previous=false,legacy:Awaited<ReturnType<typeof previousS3>>|undefined;
+let appearance:Appearance={sex:'F'},coat:Coat='shell',young=false;
 let abdomen:ReturnType<typeof ventral>,fur:ReturnType<typeof mittenFur>;
 const flow={vx:.29,vy:.07,vz:.12};
 if(revised&&(id==='mitten'||id==='redhand')){
   const panel=document.createElement('section');
   panel.className='tools';panel.id='appearance';
-  panel.innerHTML='<nav id="sex" aria-label="腹部と抱卵"><button value="male">雄</button><button value="female">雌・非抱卵</button><button value="brood">雌・抱卵中</button></nav>'+
-    (id==='mitten'?'<nav id="coat" aria-label="鋏の毛"><button value="scan">既存版</button><button value="cards">毛束</button><button value="shell">シェル試作</button></nav>'+
+  panel.innerHTML='<nav id="sex" aria-label="腹部と抱卵"><button value="old">以前の腹面</button><button value="male">雄</button><button value="female">雌・非抱卵</button><button value="brood">雌・抱卵中</button></nav>'+
+    (id==='mitten'?'<nav id="coat" aria-label="鋏の毛"><button value="scan">既存版</button><button value="cards">毛束</button><button value="shell">シェル</button></nav>'+
     '<label>毛の発達<select id="age"><option>成体</option><option>若齢</option></select></label>'+
     '<label>水流<select id="current"><option>右へ</option><option>左へ</option><option>なし</option></select></label>':'');
   tools.before(panel);
   bind('sex','female',v=>{
+    previous=v==='old';
     appearance={sex:v==='male'?'M':'F',egg:v==='brood'?{carrier:id}:undefined};
-    el('width').textContent=(v==='male'?'雄（推定）':v==='brood'?'雌・抱卵中':'雌・非抱卵')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
     if(view==='pair')el('view').querySelector<HTMLButtonElement>('[value="solo"]')!.click();
-    choose('detail',focus='body');
-    input('zoom').value='100';
-    el('angles').querySelector<HTMLButtonElement>('[value="belly"]')!.click();
+    if(focus!=='body'){
+      choose('detail',focus='body');
+      input('zoom').value='100';
+      el('angles').querySelector<HTMLButtonElement>('[value="belly"]')!.click();
+    }
+    choose('action',action='pause');time=0;motion.amount=0;
     rebuild();
   });
   if(id==='mitten'){
@@ -129,10 +133,12 @@ function frameSpecimen(){
   const index=selectedPart();
   const range=ranges.get(index);
   abdomen?.frame(index===-1||index===10);
-  mesh.geometry.setDrawRange(range?.start??0,range?.count??Infinity);
+  const skip=index===-1||index===10?abdomen?.removed??0:0;
+  mesh.geometry.setDrawRange((range?.start??0)+skip,(range?.count??Infinity)-skip);
   for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i+8===index)&&limbs.has(i?'clawL':'clawR');
-  mesh.position.set(0,raw?0:id==='rock'?-.177:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
+  mesh.position.set(0,raw?0:id==='rock'?-.177:id==='redhand'?-.21:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
   if(view==='pair'||focus==='all'){
+    if(!raw&&id==='redhand'&&action==='special'&&!baseline)mesh.position.y-=.10;
     if(!raw&&id==='fiddler')studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
     if(!raw&&id==='fiddler'&&action==='special'&&!baseline){
       studio.zoom*=.84;
@@ -188,14 +194,17 @@ function rebuild(){
   const shape=specimenShape(id,sample.chains,dims(),motion,revised);
   current=model({...sample,shape},sample.texture,limbs,-shape.bodyHeight);
   if(view!=='raw'&&revised&&(id==='mitten'||id==='redhand')){
-    abdomen=ventral(current,id==='mitten',appearance);
+    const state=previous?{sex:'F' as const,egg:{carrier:id}}:appearance;
+    abdomen=ventral(current,id==='mitten',state,sample.texture,legacy);
     if(id==='mitten')updateCoat();
   }
   if(view==='pair'&&reference){
     const tri=reference.mesh(false);
     baseline=model({tri,shape:reference.shape(1,dims()),uv:tri.skin!.uv},reference.texture,limbs,-.245);
   }
-  status.innerHTML=`<div>${view==='raw'?'標本の姿勢':'可動標本'}<b>${(view==='raw'?sample.sourceFaces:current.triangles).toLocaleString('ja-JP')} 三角形</b></div>
+  if(el('appearance'))el('width').textContent=(view==='raw'?sex:previous?'以前の腹面':appearance.sex==='M'?'雄（推定）':appearance.egg?'雌・抱卵中':'雌・非抱卵')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
+  const triangles=current.triangles+((abdomen?.added??0)-(abdomen?.removed??0))/3;
+  status.innerHTML=`<div>${view==='raw'?'標本の姿勢':'可動標本'}<b>${(view==='raw'?sample.sourceFaces:triangles).toLocaleString('ja-JP')} 三角形</b></div>
     <div>写真<b>2,048 × 2,048</b></div><div>標本バッファ<b>${Math.round(current.bytes/1024)} KiB</b></div>
     <p>${view==='raw'?'静止形状を回転して、甲と付け根を確認できます。':view==='pair'&&!reference?'サワガニを読み込み中…':'「小球をつかむ」で左右の指先の接触を確認できます。'}</p>`;
   current.mesh.position.y=view==='raw'?0:-shape.bodyHeight;
@@ -206,7 +215,6 @@ function rebuild(){
 let pending:ReturnType<typeof realSkin>|undefined;
 bind('view',view,async v=>{
   view=v;
-  if(el('appearance'))el('width').textContent=(view==='raw'?sex:appearance.sex==='M'?'雄（推定）':appearance.egg?'雌・抱卵中':'雌・非抱卵')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
   if(revised)el('detail').hidden=v==='pair';
   if(el('appearance'))el('appearance').hidden=v==='raw';
   stage.classList.toggle('pair',v==='pair');
@@ -280,7 +288,7 @@ function step(m:Model,dt:number){
   const rig=m.rig;
   if(id==='rock'&&m===current)m.shape.bodyHeight=.177-(special ? .039*motion.amount : 0);
   rig.stanceOffset=value('stance');
-  rig.displayTarget=signal ? .67*motion.wave!.body : display ? 1.42*motion.amount :
+  rig.displayTarget=signal ? .67*motion.wave!.body : display ? 1.12*motion.amount :
     ready||hold||special ? 0 : value('display');
   if(special&&id==='mosaic')rig.stanceOffset-=.34*motion.amount;
   m.step(dt,time,action==='walk',wave||open?a:value('left'),open?1-a:value('right'),ready||hold||open,wave,action==='run',r=>{
@@ -343,7 +351,9 @@ function tick(now:number){
 }
 el('labels').innerHTML='<span>'+name+'</span>';
 status.textContent='標本を読み込み中…';
-loadSpecimen(id,revised).then(data=>{
+Promise.all([loadSpecimen(id,revised),id==='redhand'?previousS3():undefined]).then(([data,old])=>{
+  if(old&&old.bytes!==data.bufferBytes)throw Error('S3 rig changed. Rebuild ventral patch.');
+  legacy=old;
   sample=data;
   if(revised){
     const joints=sample.tri.skin!.joints;
@@ -356,7 +366,10 @@ loadSpecimen(id,revised).then(data=>{
     }
   }
   rebuild();
-  if(query.get('action')==='special'){
+  const belly=query.get('belly');
+  if(belly&&['old','male','female','brood'].includes(belly)&&el('appearance')){
+    el('sex').querySelector<HTMLButtonElement>('[value="'+belly+'"]')!.click();
+  }else if(query.get('action')==='special'){
     el('angles').querySelector<HTMLButtonElement>('[value="front"]')!.click();
     el('action').querySelector<HTMLButtonElement>('[value="special"]')!.click();
   }

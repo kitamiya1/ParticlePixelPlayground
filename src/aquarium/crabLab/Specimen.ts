@@ -9,14 +9,46 @@ export const specimens = {
   redhand: ['アカテガニ','Chiromantes haematocheir','雌 S3','0422cebe7a454498b870e3aa83aa5586','威嚇する','歩脚で伸び上がり、肘を曲げて赤い掌を正面へ返します。腹面の雄は雌 S3 を基にした推定です。'],
   rock: ['イワガニ','Pachygrapsus crassipes','','','岩陰で踏ん張る','横すじのある扁平な甲を低くして歩脚を張ります。イソガニとは別種です。'],
   mosaic: ['スベスベマンジュウガニ','Atergatis floridus','','','鋏をしまう','体の前へ太い鋏を寄せて静止し、ゆっくり元の姿勢に戻ります。'],
-  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','原本の甲に、別に造形した鋏脚・歩脚・口器を組み合わせました。静止から防御に切り替えてください。'],
+  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','原本から甲と鋏の外面を採り、鋏の内面・歩脚・口器を補いました。静止から防御に切り替えてください。'],
   sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
-  shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。重なった脚先は高さで分け、癒着した付け根を節ごとに復元しました。'],
+  shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。鋏脚と歩脚の基節を腹面から取り直しました。付け根と各脚を個別に確認できます。'],
 } as const;
 export type Specimen = keyof typeof specimens;
 
 // 先頭25行列はCrabRigの部位マスク用。甲、左右の歩脚、両腕、眼柄の順。
 export const slot = (i:number) => 26 + i*4;
+// S3 の手首を固定し、左右それぞれの鋏の長軸と厚み方向を分ける。
+// 指の先端と蝶番には厚み補正を掛けず、閉鎖時の接点を維持する。
+function redhandPalms(chains:Vector3[][],pos:Float32Array,nrm:Float32Array,joints:Uint8Array){
+  const point=new Vector3(),normal=new Vector3();
+  for(const i of [8,9]){
+    const row=chains[i],wrist=row[2],length=1.14;
+    const axis=row[4].clone().sub(wrist),span=axis.length();
+    axis.normalize();
+    const depth=row[5].clone().sub(wrist).cross(axis).normalize();
+    const width=axis.clone().cross(depth);
+    for(let k=0;k<joints.length;k+=4){
+      const bone=joints[k]-slot(i);
+      if(bone!==2&&bone!==3)continue;
+      const offset=k/4*3;
+      point.fromArray(pos,offset).sub(wrist);
+      normal.fromArray(nrm,offset);
+      if(bone===2){
+        const t=Math.min(1,Math.max(0,point.dot(axis)/span));
+        const swell=Math.sin(t*Math.PI)**2;
+        for(const v of [depth,width]){
+          const gain=swell*(v===depth?.34:.19);
+          point.addScaledVector(v,gain*v.dot(point));
+          normal.addScaledVector(v,-gain/(1+gain)*v.dot(normal));
+        }
+      }
+      point.multiplyScalar(length).add(wrist).toArray(pos,offset);
+      normal.normalize().toArray(nrm,offset);
+    }
+    for(const p of row.slice(3))p.sub(wrist).multiplyScalar(length).add(wrist);
+  }
+}
+
 export async function loadSpecimen(id:Specimen, revised=false) {
   const batch=revised&&id!=='fiddler';
   const img=new Image();
@@ -58,9 +90,10 @@ export async function loadSpecimen(id:Specimen, revised=false) {
       weights[4*v]=1-w;weights[4*v+1]=w;
     }
   }
+  if(id==='redhand'&&revised)redhandPalms(chains,pos,nrm,joints);
   const texture=new Texture(img);
   texture.flipY=false;texture.generateMipmaps=false;texture.minFilter=LinearFilter;texture.needsUpdate=true;
   const tri:CrabSurface={pos,nrm,bone,index,vertexCount,triCount,col:new Uint8Array(pos.length),
     misc:new Uint8Array(vertexCount*2),skin:{joints,weights,uv,count,texture}};
-  return {tri,uv,texture,chains,sourceFaces,photograph:true};
+  return {tri,uv,texture,chains,sourceFaces,photograph:true,bufferBytes:buffer.byteLength};
 }
