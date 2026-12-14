@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path.home() / 'Documents/Codex/MCP-Tools'))
 from blender_bg_helpers import render_still
 
 out = Path(sys.argv[-2]) if sys.argv[-2]!='--' else Path(os.environ['BLENDER_AGENT_OUT'])
-tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic','box','sponge','shore')
+tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic','box','sponge','shore','frogM','frogF')
 origin = np.array([247,228,47] if tubuca else [250,250,0])
 sign = np.array([-1 if tubuca else 1,-1,1])
 order = slice(None,None,-1 if tubuca else 1)

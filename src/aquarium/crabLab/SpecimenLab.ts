@@ -8,6 +8,10 @@ import { ventral, previousS3, type Appearance } from './Ventral';
 import { specimenShape, redhandThreat } from './SpecimenRig';
 import { tubucaWave, type Wave } from './TubucaWave';
 import { realSkin } from './RealSkin';
+import { Travel, travelProfiles, swimActions } from './SpeciesMotion';
+import { travelControls } from './TravelControls';
+import { swimPose } from './Swimmer';
+import { sandBath } from './SandBath';
 
 const id=new URLSearchParams(location.search).get('species') as Specimen;
 const query=new URLSearchParams(location.search);
@@ -27,8 +31,8 @@ el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
 const review={
   fiddler:'リアル · 実機承認済み', swimmer:'リアル · 実機承認済み',
-  mitten:'リアル · シェル方式を採用', redhand:'リアル · 威嚇と腹面を再審査',
-  box:'不合格 · 鋏外面の復元試作', sponge:'リアル · 実機承認済み', shore:'リアル · 10本の基節を再構成',
+  mitten:'シェル採用 · 腹面と抱卵は不合格', redhand:'腹面と抱卵は不合格',
+  box:'再審査待ち · 歩脚の写真と歩行を改訂', sponge:'リアル · 実機承認済み', shore:'リアル · 実機承認済み',
   rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
 };
 el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
@@ -40,6 +44,13 @@ el('view').innerHTML='<button value="solo">可動標本</button><button value="p
   (id==='fiddler'&&!revised?'<a href="?species=fiddler&legacy">旧試作へ</a>':'');
 el('action').innerHTML='<button value="pause">静止</button><button value="walk">歩行</button><button value="run">走行（¼速）</button>'+
   '<button value="special">'+(id==='fiddler'&&revised?'招き':actionName)+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
+if(revised&&id==='sponge')el('view').insertAdjacentHTML('beforeend','<button value="gaits">旧歩行と比較</button>');
+if(revised&&id==='swimmer'){
+  el('action').querySelector('[value="special"]')!.textContent='遊泳の実演';
+  el('action').insertAdjacentHTML('beforeend',
+    '<button value="hover">静止遊泳</button><button value="slow">低速遊泳</button><button value="fast">高速遊泳</button>'+
+    '<button value="reverse">左右に反転</button><button value="land">着底して歩く</button><button value="bury">潜砂</button><button value="paddles">旧・遊泳脚のみ</button>');
+}
 el('leftSize').hidden=el('displayControls').hidden=false;
 el('leftSize').parentElement!.querySelector('h2')!.textContent='成長';
 el('controls').querySelector('#displayControls h2')!.textContent='構え';
@@ -67,21 +78,40 @@ const tools=el('pairOptions');
 tools.hidden=false;
 tools.innerHTML='<button id="freeze" aria-pressed="false">一時停止</button><button id="advance">1コマ進める</button><output id="elapsed"></output>';
 let frozen=false,advance=false;
+let sand:ReturnType<typeof sandBath>|undefined;
+const travel=new Travel(travelProfiles[id]);
+const previousWalk=new Travel(travelProfiles.sponge);
+const directions=travelControls(travel,()=>{
+  if(action==='reverse'||action==='hover'||action==='special'&&id==='swimmer'){
+    el('action').querySelector<HTMLButtonElement>('[value="fast"]')!.click();
+  }else if(!['walk','run','slow','fast'].includes(action)){
+    el('action').querySelector<HTMLButtonElement>('[value="walk"]')!.click();
+  }
+  change();
+});
+if(revised)tools.after(directions.panel);
+function waterAction(){
+  if(id!=='swimmer'||!revised)return action;
+  if(action!=='special')return action;
+  const t=time%12;
+  return t<2?'hover':t<4?'slow':t<6?'fast':t<9?'reverse':t<10?'slow':'land';
+}
 let focus='all';
-let previous=false,legacy:Awaited<ReturnType<typeof previousS3>>|undefined;
+let ventralView='scan',legacy:Awaited<ReturnType<typeof previousS3>>|undefined;
 let appearance:Appearance={sex:'F'},coat:Coat='shell',young=false;
 let abdomen:ReturnType<typeof ventral>,fur:ReturnType<typeof mittenFur>;
 const flow={vx:.29,vy:.07,vz:.12};
 if(revised&&(id==='mitten'||id==='redhand')){
   const panel=document.createElement('section');
   panel.className='tools';panel.id='appearance';
-  panel.innerHTML='<nav id="sex" aria-label="腹部と抱卵"><button value="old">以前の腹面</button><button value="male">雄</button><button value="female">雌・非抱卵</button><button value="brood">雌・抱卵中</button></nav>'+
+  panel.innerHTML='<nav id="sex" aria-label="標本と不合格版の比較"><button value="scan">標本の腹面</button><button value="male">旧・雄</button><button value="female">旧・非抱卵雌</button><button value="brood">旧・抱卵雌</button></nav>'+
+    '<small>標本の抱卵状態は未判定です。旧3案は不合格で、再制作は資料待ちです。</small>'+
     (id==='mitten'?'<nav id="coat" aria-label="鋏の毛"><button value="scan">既存版</button><button value="cards">毛束</button><button value="shell">シェル</button></nav>'+
     '<label>毛の発達<select id="age"><option>成体</option><option>若齢</option></select></label>'+
     '<label>水流<select id="current"><option>右へ</option><option>左へ</option><option>なし</option></select></label>':'');
   tools.before(panel);
-  bind('sex','female',v=>{
-    previous=v==='old';
+  bind('sex',ventralView,v=>{
+    ventralView=v;
     appearance={sex:v==='male'?'M':'F',egg:v==='brood'?{carrier:id}:undefined};
     if(view==='pair')el('view').querySelector<HTMLButtonElement>('[value="solo"]')!.click();
     if(focus!=='body'){
@@ -118,13 +148,18 @@ if(revised){
     nav.insertAdjacentHTML('beforeend','<button value="'+i+'">'+(i<4?'右':'左')+leg+'</button>');
   }
   stage.parentElement!.after(nav);
+  if(id==='swimmer'||id==='sponge'){
+    const actions=el('action').parentElement!;
+    actions.className='locomotion';
+    nav.before(actions);
+  }
   bind('detail',focus,v=>{focus=v;input('zoom').value='100';dirty=true;});
 }
 // 改訂版の三角形は部位順。共通マスクと独立の可動骨を区別する。
 const ranges=new Map<number,{start:number,count:number}>();
 const centre=new Vector3(),tipPoint=new Vector3();
 function selectedPart(){
-  if(view==='pair'||focus==='all'||focus==='hips')return -1;
+  if(view==='pair'||view==='gaits'||focus==='all'||focus==='hips')return -1;
   return focus==='right'?8:focus==='left'?9:focus==='body'?10:Number(focus);
 }
 function frameSpecimen(){
@@ -137,7 +172,9 @@ function frameSpecimen(){
   mesh.geometry.setDrawRange((range?.start??0)+skip,(range?.count??Infinity)-skip);
   for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i+8===index)&&limbs.has(i?'clawL':'clawR');
   mesh.position.set(0,raw?0:id==='rock'?-.177:id==='redhand'?-.21:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
-  if(view==='pair'||focus==='all'){
+  if(view==='pair'||view==='gaits'||focus==='all'){
+    if(travel.airborne&&!raw){mesh.position.y-=.08*travel.depth;studio.zoom*=1-.09*travel.depth;}
+    if(!raw&&action==='bury')studio.zoom*=.72;
     if(!raw&&id==='redhand'&&action==='special'&&!baseline)mesh.position.y-=.10;
     if(!raw&&id==='fiddler')studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
     if(!raw&&id==='fiddler'&&action==='special'&&!baseline){
@@ -194,15 +231,18 @@ function rebuild(){
   const shape=specimenShape(id,sample.chains,dims(),motion,revised);
   current=model({...sample,shape},sample.texture,limbs,-shape.bodyHeight);
   if(view!=='raw'&&revised&&(id==='mitten'||id==='redhand')){
-    const state=previous?{sex:'F' as const,egg:{carrier:id}}:appearance;
-    abdomen=ventral(current,id==='mitten',state,sample.texture,legacy);
+    if(ventralView!=='scan')abdomen=ventral(current,id==='mitten',appearance,sample.texture,legacy);
     if(id==='mitten')updateCoat();
+  }
+  if(view==='gaits'){
+    const old=specimenShape(id,sample.chains,dims(),{...motion,amount:0,previousGait:true},true);
+    baseline=model({...sample,shape:old},sample.texture,limbs,-old.bodyHeight);
   }
   if(view==='pair'&&reference){
     const tri=reference.mesh(false);
-    baseline=model({tri,shape:reference.shape(1,dims()),uv:tri.skin!.uv},reference.texture,limbs,-.245);
+    baseline=model({tri,pace:sample.pace,shape:reference.shape(1,dims()),uv:tri.skin!.uv},reference.texture,limbs,-.245);
   }
-  if(el('appearance'))el('width').textContent=(view==='raw'?sex:previous?'以前の腹面':appearance.sex==='M'?'雄（推定）':appearance.egg?'雌・抱卵中':'雌・非抱卵')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
+  if(el('appearance'))el('width').textContent=(view==='raw'||ventralView==='scan'?sex+'・標本':appearance.sex==='M'?'旧・雄（推定）':appearance.egg?'旧・抱卵雌':'旧・非抱卵雌')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
   const triangles=current.triangles+((abdomen?.added??0)-(abdomen?.removed??0))/3;
   status.innerHTML=`<div>${view==='raw'?'標本の姿勢':'可動標本'}<b>${(view==='raw'?sample.sourceFaces:triangles).toLocaleString('ja-JP')} 三角形</b></div>
     <div>写真<b>2,048 × 2,048</b></div><div>標本バッファ<b>${Math.round(current.bytes/1024)} KiB</b></div>
@@ -215,12 +255,15 @@ function rebuild(){
 let pending:ReturnType<typeof realSkin>|undefined;
 bind('view',view,async v=>{
   view=v;
-  if(revised)el('detail').hidden=v==='pair';
+  if(revised)el('detail').hidden=v==='pair'||v==='gaits';
+  directions.panel.hidden=v==='raw';
+  if(el('action').parentElement!.classList.contains('locomotion'))el('action').parentElement!.hidden=v==='raw';
   if(el('appearance'))el('appearance').hidden=v==='raw';
-  stage.classList.toggle('pair',v==='pair');
+  stage.classList.toggle('pair',v==='pair'||v==='gaits');
   tools.hidden=el('controls').hidden=v==='raw';
-  el('labels').innerHTML=(v==='pair'?'<span>リアルサワガニ</span>':'')+'<span>'+name+(v==='raw'?' · 標本の姿勢':'')+'</span>';
+  el('labels').innerHTML=v==='gaits'?'<span>従来 · 横歩き</span><span>改訂 · 種別移動</span>':(v==='pair'?'<span>リアルサワガニ</span>':'')+'<span>'+name+(v==='raw'?' · 標本の姿勢':'')+'</span>';
   rebuild();
+  if(v==='gaits')el('action').querySelector<HTMLButtonElement>('[value="walk"]')!.click();
   if(v==='pair'&&!reference){
     try{
       pending??=realSkin();
@@ -235,14 +278,42 @@ bind('view',view,async v=>{
 function change(){freeze(false);settle=.8;}
 bind('mode','normal',v=>{pixel=v==='pixel';dirty=true;});
 bind('action',action,v=>{
+  if(v==='land')travel.startLanding();
+  if(v==='bury')travel.yaw=0;
+  const auto=v==='reverse'||v==='special'&&id==='swimmer';
+  for(const b of directions.panel.querySelectorAll('button'))b.setAttribute('aria-pressed',String(!auto&&b.value===travel.direction));
   action=v;time=0;
-  if(v==='special'||v==='hold'){input('ready').checked=false;input('display').value='0';}
+  if(v==='special'||v==='hold'||v==='bury'||v==='paddles'||swimActions.includes(v)){
+    input('ready').checked=false;input('display').value='0';
+  }
   change();
 });
+function compareAngle(v:string){
+  if(!el('appearance'))return;
+  if(['front','side','belly','top'].includes(v)){
+    el('stages')?.querySelector<HTMLButtonElement>('[value="'+(v==='top'?'back':v)+'"]')?.click();
+  }
+  if(id!=='redhand')return;
+  const photo=v==='belly'?['M3','73085','腹面']:v==='front'?['M2','73084','正面']:v==='top'?['M1','73086','背面']:null;
+  const figure=document.querySelector('figure')!;
+  figure.hidden=!photo;
+  if(!photo)return;
+  const img=el<HTMLImageElement>('ref'),credit=el<HTMLAnchorElement>('credit');
+  img.src=new URL(`./akategani/${photo[0]}.webp`,import.meta.url).href;
+  img.alt='アカテガニ雄 QUYK-09462 の'+photo[2];
+  credit.textContent='ffish.asia · 雄 '+photo[0]+'（別個体）';
+  credit.href='https://ffish.asia/f/'+photo[1];
+  const license=figure.querySelector<HTMLAnchorElement>('figcaption a:last-child')!;
+  license.textContent='CC BY 4.0';
+  license.href='https://creativecommons.org/licenses/by/4.0/';
+  el('expand').onclick=()=>window.open(img.src,'_blank','noopener');
+}
 bind('angles','reset',v=>{
   studio.pitch=v==='top'?Math.PI/2:v==='belly'?-Math.PI/2:v==='reset'?.64:0;
   studio.yaw=v==='side'?-Math.PI/2:v==='back'?Math.PI:v==='reset'?.24:0;
+  travel.yaw=0;
   if(v==='reset'){input('zoom').value='100';if(revised)choose('detail',focus='all');}
+  compareAngle(v);
   if(action==='spin')choose('action',action='pause');
   dirty=true;
 });
@@ -264,7 +335,7 @@ el('molt').onclick=()=>{loss.value='';restore();};
 let x=0,y=0;
 function rotate(dx:number,dy:number){
   studio.yaw+=dx*.011;studio.pitch=Math.max(-1.57,Math.min(1.57,studio.pitch+dy*.011));
-  choose('angles','');dirty=true;
+  choose('angles','');compareAngle('');dirty=true;
 }
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);x=e.clientX;y=e.clientY;};
 canvas.onpointermove=e=>{
@@ -278,7 +349,10 @@ canvas.onkeydown=e=>{
 new ResizeObserver(()=>{dirty=true;}).observe(canvas);
 
 function step(m:Model,dt:number){
-  const special=action==='special'&&m===current;
+  const special=action==='special'&&m===current&&!(revised&&id==='swimmer');
+  const old=m===baseline&&view==='gaits';
+  const moving=!travel.airborne&&(action==='walk'||waterAction()==='land');
+  const inputMotion=revised&&!old?travel:undefined;
   const hold=action==='hold', ready=input('ready').checked;
   const wave=special&&id==='fiddler'&&!revised;
   const signal=special&&id==='fiddler'&&revised&&limbs.has('clawR');
@@ -291,7 +365,7 @@ function step(m:Model,dt:number){
   rig.displayTarget=signal ? .67*motion.wave!.body : display ? 1.12*motion.amount :
     ready||hold||special ? 0 : value('display');
   if(special&&id==='mosaic')rig.stanceOffset-=.34*motion.amount;
-  m.step(dt,time,action==='walk',wave||open?a:value('left'),open?1-a:value('right'),ready||hold||open,wave,action==='run',r=>{
+  m.step(dt,time,moving,wave||open?a:value('left'),open?1-a:value('right'),ready||hold||open,wave,action==='run',r=>{
     r.armAimL!.y=wave?-.9*a:open?.46*a:0;
     if(open)r.armAim.y=.46*(1-a);
     if(wave)r.gripL.on=limbs.has('clawL');
@@ -303,7 +377,14 @@ function step(m:Model,dt:number){
       g.grip=0;
       if(g.hold)g.close=1;
     }
-  });
+  },inputMotion);
+  if(m===current){
+    if(travel.airborne)swimPose(m.pose,sample.chains,travel);
+    else if(action==='bury'){
+      sand??=sandBath();
+      sand.frame(m,sample.chains,time);
+    }
+  }
   for(const [k,side] of (['R','L'] as const).entries()){
     const ball=markers[(m===current?0:2)+k];
     ball.visible=hold&&limbs.has(side==='R'?'clawR':'clawL')&&view!=='raw';
@@ -337,6 +418,12 @@ function tick(now:number){
     if(motion.wave)motion.amount=motion.wave.body;
     if(action==='special'&&id==='mosaic')motion.amount=Math.min(1,1.45*(1-Math.cos(time*1.4)));
     if(action==='spin')studio.yaw+=dt*.5;
+    if(revised){
+      const mode=waterAction();
+      travel.update(dt,mode,action==='special'&&id==='swimmer'?time%12-10:time);
+      directions.update();
+      if(id==='swimmer')motion.amount=action==='paddles'?1:0;
+    }
     if(baseline)step(baseline,dt);
     step(current,dt);
     el('poseScore').textContent=motion.wave?(motion.wave.arm+motion.wave.body<.01?'招きの間休み':'招き · 両鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
@@ -344,6 +431,15 @@ function tick(now:number){
   studio.zoom=value('zoom')*(baseline?Math.min(fit,1.04):view==='raw'?Math.min(fit,1.12):fit);
   frameSpecimen();
   const selected=selectedPart();
+  if(sand)sand.bed.visible=action==='bury'&&!travel.airborne&&view!=='raw'&&selected<0;
+  const moving=revised&&view!=='raw'&&selected<0&&(travel.speed>.001||travel.airborne||Math.abs(travel.omega)>.001);
+  current.track(moving?travel:undefined);
+  if(!moving&&view!=='raw'&&selected<0)current.mesh.rotation.y=travel.yaw;
+  if(baseline&&view==='pair')baseline.track(moving&&!travel.airborne?travel:undefined);
+  if(baseline&&view==='gaits'){
+    previousWalk.x=time*(action==='run'?4:.72);
+    baseline.track(action==='walk'||action==='run'?previousWalk:undefined);
+  }
   const hair=fur?.frame(time,selected,Math.min(canvas.clientWidth,canvas.clientHeight)*studio.zoom*(baseline ? .22 : .44),flow);
   const calls=studio.draw(baseline?[baseline,current]:[current],pixel,true);
   el('metrics').textContent=calls+' draw calls'+(hair&&fur?' · 毛 '+fur.triangles.toLocaleString()+' 面 · '+Math.round(fur.bytes/1024)+' KiB':'');
@@ -366,15 +462,29 @@ Promise.all([loadSpecimen(id,revised),id==='redhand'?previousS3():undefined]).th
     }
   }
   rebuild();
+  if(id==='sponge'&&revised&&query.has('gaits'))el('view').querySelector<HTMLButtonElement>('[value="gaits"]')!.click();
   const belly=query.get('belly');
-  if(belly&&['old','male','female','brood'].includes(belly)&&el('appearance')){
-    el('sex').querySelector<HTMLButtonElement>('[value="'+belly+'"]')!.click();
+  if(belly&&['old','scan','male','female','brood'].includes(belly)&&el('appearance')){
+    // 以前の腹面と旧抱卵案は同一。旧リンクも比較資料へ案内する。
+    el('sex').querySelector<HTMLButtonElement>('[value="'+(belly==='old'?'brood':belly)+'"]')!.click();
+    const angle=query.get('angle');
+    if(angle==='front'||angle==='side')el('angles').querySelector<HTMLButtonElement>('[value="'+angle+'"]')!.click();
+  }else if(query.has('action')&&query.get('action')!=='special'){
+    const button=Array.from(el('action').querySelectorAll('button')).find(b=>b.value===query.get('action'));
+    button?.click();
   }else if(query.get('action')==='special'){
     el('angles').querySelector<HTMLButtonElement>('[value="front"]')!.click();
     el('action').querySelector<HTMLButtonElement>('[value="special"]')!.click();
   }
+  const camera=query.get('camera');
+  if(camera&&['top','side','front','belly','back'].includes(camera))
+    el('angles').querySelector<HTMLButtonElement>('[value="'+camera+'"]')!.click();
   requestAnimationFrame(tick);
-  if(revised) void import('./TubucaStages').then(({showStages})=>showStages(sample.chains,id,name));
+  if(revised) void import('./TubucaStages').then(({showStages})=>{
+    showStages(sample.chains,id,name);
+    const angle=el('angles').querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.value;
+    if(angle)compareAngle(angle);
+  });
 }).catch(error=>{
   status.textContent='標本を読み込めません。ページを再読み込みしてください。';
   console.error(error);

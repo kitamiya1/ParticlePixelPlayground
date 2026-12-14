@@ -1,8 +1,10 @@
 # カニ比較室の実機レビュー反映
 
+[後続の移動改訂](crab-motion.md)でカイカムリの前後歩行とガザミの全身遊泳を追加。造形・骨格・鋏の開閉の承認を維持し、新しい移動の判定は別に行う。
+
 ## 実機判定と保護
 
-2026-12-14、main `9a7009f` から更新。以下が現行の判定。後続の旧記録は当時の制作判断を残した。比較室専用の変更で本編・セーブ・基準甲幅を維持。
+2026-12-14、今回の起点は `8f720ba`。並行作業の `b03fd10` を取り込み、型検査・ブラウザ版ビルドと2種の900コマ検査を再実施。以下が現行の判定。後続の旧記録は当時の制作判断を残した。比較室専用の変更で本編・セーブ・基準甲幅を維持。
 
 | 対象 | 判定 |
 |---|---|
@@ -10,8 +12,44 @@
 | シオマネキ雄・ガザミ雌 | 実機承認済み |
 | [カイカムリ雄](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&rig&action=special) | 今回実機承認 |
 | スベスベマンジュウガニ | クラシック系として承認済み |
+| [イソガニ雌](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore&rig&action=special) | 基節改訂後のモデルと動作を実機承認。25,644面 |
+| モクズガニ・アカテガニ | 腹面・抱卵の旧3案は不合格。再制作保留。モクズガニの4層シェルを維持 |
+| トラフカラッパ | 歩脚・防御の比較試作。実機未承認 |
 
-5種のモデルと写真を [approved.py](creature-model-method/making/scripts/crabs/approved.py) に登録。Pages のビルド前に SHA-256 を照合する。制作物の掲載時にも比較版の上書きを検査する。動作コードはハッシュ検査の対象外。今回の承認で他種を本編に追加していない。
+6種のモデルと写真を [approved.py](creature-model-method/making/scripts/crabs/approved.py) に登録。Pages のビルド前に SHA-256 を照合する。制作物の掲載時にも比較版の上書きを検査する。イソガニの動作は別に [check-tubuca.mjs](creature-model-method/making/scripts/crabs/check-tubuca.mjs) で、歩行・走行・踏ん張り2姿勢・開閉の6コマの姿勢行列を小数5桁で照合する。Pages の自動照合は素材のみ。今回の承認で他種を本編に追加していない。
+
+### 腹面の資料と採否
+
+[モクズガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&rig&belly=scan)と[アカテガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=redhand&rig&belly=scan)の初期表示は原標本由来の腹面。雌と判明しているが抱卵状態は未判定。旧雄・非抱卵雌・抱卵雌は不合格の比較資料としてのみ残す。従来の「以前の腹面」と「抱卵中」は同じ面を使っていたので統合した。飼育記録は読み書きしない。
+
+| 必要資料 | モクズガニ *Eriocheir japonica* | アカテガニ *Chiromantes haematocheir* |
+|---|---|---|
+| 雄の腹面 | [佐賀県有明海漁協](https://www.jf-sariake.or.jp/page/maeumimon_mokuzugani.html)に雌雄の幅の差。雄の高精細面と側面が不足 | [QUYK-09462 M3](https://ffish.asia/f/73085) で明るい胸板、細く前へすぼまる腹部、縁の濃色を確認。正面 M2・背面 M1 も同梱。雄 S1 は原データ未取得、M3 の厚さは不明 |
+| 非抱卵雌の腹面 | [雌標本](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) は淡灰白色、幅広い腹節に横溝と褐色の周縁。非抱卵の裏付けが不足 | [S3 雌](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) は明るい地に橙の帯と斑。横溝が続く。非抱卵の裏付けが不足 |
+| 抱卵雌の腹面 | [仙台市科学館 図2〜4](https://www.kagakukan.sendai-c.ed.jp/wp/gamoh/report/No_356)には胸部と腹節の間に暗い粒状の塊。標本には境界なし | [野島公園の放仔資料](https://www.hama-midorinokyokai.or.jp/park/nojima/details/post-210.php)は参考。S3 の橙斑を卵と同定できない |
+| 抱卵雌の側面 | 同個体で腹節の開きと塊の厚みを測れる資料なし | 同左。M3 は別個体の雄 |
+| 卵塊の拡大 | 仙台市科学館 図4で光沢のある暗褐色の密集した粒を確認。縮尺なし。[熊本県調査](https://www.pref.kumamoto.jp/uploaded/attachment/189969.pdf)では赤茶色と黒色を記録 | 粒径・密度・表面を判定できる尺度付き写真なし |
+
+Sketchfab と [Objaverse 索引](https://huggingface.co/datasets/allenai/objaverse/blob/main/object-paths.json.gz) を照合。既存のモクズガニ雌以外に条件を満たす同種標本は見つからなかった。アカテガニ雄 S1 は同索引に未収録。[雌 S2](https://sketchfab.com/3d-models/dddb9180df394788933bdfa712cf9782) を [Objaverse](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-148/dddb9180df394788933bdfa712cf9782.glb) から取得し、Blender で4方向を照合。撮影台と一体で、腹側を正対させると台が遮る。斜めに一部が見えるだけで厚みと抱卵状態の根拠にできず、ゲーム未使用。SHA-256 `222e40195f90f178c31d9d26c0dbd49a90499a4da3136215fc78def685aa36cd`。
+
+ffish.asia / floraZia.com の雌標本3点は取得版 CC BY 4.0、M1〜M3 も [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。外部観察写真は転載・投影していない。
+
+- 既存2種とも共通の陰影式で胸板と腹節を作り、抱卵時には旧腹面全体へ戻していた。独立した卵塊、隠れた腹節や非抱卵時の表面を分離できないため、この方法を廃止。[新しい制作手順](creature-model-method/making/README.md#静止標本から可動モデルを作る標準手順)の資料がそろうまで新作・繁殖切替の適用は保留。
+- 比較室では「標本の腹面」と旧3案を同じ倍率・光源で切り替える。正面・側面・腹面を選ぶと下の制作工程も同期する。モクズガニは元の可動データ・写真との一致を確認して側面4工程を追加。アカテガニでは向きに対応する実写も表示（別個体、側面なし、実写の遠近・照明は異なる）。Edge で2種×4表示×3方向を確認。新作との三者比較は未実施。
+
+### トラフカラッパの歩脚
+
+[歩行](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box&rig&action=walk)・[防御](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box&rig&action=special)。[原標本](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) と同じ Objaverse 取得版の撮影テクスチャを再利用。甲・鋏を含む30,592面の rig.bin は変更なし。
+
+- 折り畳んだ脚の最近面投影は部位を限定せず、第1歩脚に鋏下縁と同系の赤褐色が広く現れた。個別の誤投影元の面番号は未確定。[calappa.py](creature-model-method/making/scripts/crabs/calappa.py) の export 工程で原本の UV を腹側から照明なしで投影し、8脚×長節・腕節・前節・指節ごとに採取範囲を指定した。長節の橙白のむら、先端寄りの黄白色と褐色の継ぎ目を参照。暗い隙間は同じ範囲内の近傍色で補った。隠れた裏側の模様と色は外挿。全体の WebP 再圧縮による微差がある。
+- 共通のサワガニ歩行で歩幅倍率だけを0.14にすると、0.72 wu/s を維持するため高速化していた。実写照合後は歩行0.26 wu/s、走行0.86 wu/s（表示は¼速）、歩幅倍率0.42、脚を張る半径の倍率は前3対0.76・短い第4歩脚0.72。後脚を同じ幅にすると第4歩脚の接地目標が最大0.00471 wu届かなかった。比較中はサワガニにも同じ移動速度を指定。左右各4支点、長節と腕節の曲げ面、節長を維持し、末端への曲げの集中を緩和。防御は鋏と連動して足先を内側に最大34%引く。
+- [日本水中映像の同種映像](https://www.youtube.com/watch?v=NtelxoujXfg&t=11s)（[撮影情報](https://www.juf.co.jp/video/トラフカラッパ/)）の0.90〜4.35秒を0.15秒刻み、11.00〜13.75秒を0.125秒刻みで照合。11秒台は顔の前に両鋏を寄せたまま片側の脚を張り、反対側が追い、12秒台後半は動きが小さくなる。[ダイブテリーズ](https://www.youtube.com/watch?v=NDQWjHOu4lI&t=7s) でも甲の下から脚を出す場面を確認。[美ら海水族館](https://churaumi.okinawa/sp/blog/1663563578/)の正面写真で歩脚先の黄白色と鋏の合わせ方を比較。歩行時の鋏の開きを抑え、手動操作・把持に従って開く。旧試作の毎秒約2回から減速し、一歩を広げた。遮蔽、転向、カメラ移動があり実物の周期や隠れた関節軸は厳密には測定できない。動画・写真は照合のみ。
+- Edge の描画に使う骨行列・頂点を60 Hzで4秒追跡し、最初の1秒を除いて計測。同一脚の周期は毎秒11.79回から1.42〜1.43回、胴に対する足先の横移動幅は0.0391から0.1173 wu。1周期の前進量は約0.183 wu。接地は約60〜65%、足上げ0.0265〜0.0352 wu。長節の仰角変化は約19〜33°、隣接節間の角度変化は近位から28〜39°、16〜22°、32〜42°。生体の実測値ではない。
+- 足先の骨より指節メッシュが6.5%長かったため、終端面の中心で接地。歩行中の最下点は床下約0.005から0.0003 wu以内に改善。支持中の速度換算誤差は1コマ0.00001 wu未満。連続描画、正面、側面、腹面、閉鎖を確認。イソガニと各900コマの支点・接地目標・閉鎖検査を実施。実機再審査は未了。隠れた節の角度・歩調は試作値。
+
+## 前回の制作記録（9a7009f からの改訂）
+
+以下の判定・初期表示は当時のもの。
 
 ### 雌雄と抱卵
 

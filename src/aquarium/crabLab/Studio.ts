@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Travel } from './SpeciesMotion';
 import { PixelPipeline } from '../../render/PixelPipeline';
 import { triGeometry, crabSkinVertex, crabPigment, type CrabSurface } from '../AquariumRenderer';
 import { AquariumWorld } from '../AquariumWorld';
@@ -50,7 +51,7 @@ function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograp
   return material;
 }
 
-export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean},atlas?:THREE.Texture,parts=limbs, floor?:number) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};
@@ -64,14 +65,41 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,pho
   const pivot=new THREE.Group();
   mesh.position.set(0,floor ?? -shape.bodyHeight,-.04);
   pivot.add(mesh);
+  // A body-following camera. The floor moves by exactly the controller
+  // displacement, including sideways and backward travel during a turn.
+  let floorDots:THREE.Points<THREE.BufferGeometry,THREE.PointsMaterial>|undefined;
+  function track(move?:Travel){
+    if(!move){mesh.rotation.y=0;if(floorDots)floorDots.visible=false;return;}
+    mesh.rotation.y=move.yaw;
+    const spacing=.115;
+    if(!floorDots){
+      const coords=[];
+      for(let i=-6;i<=6;i++)for(let j=-6;j<=6;j++)if(i*i+j*j<42)coords.push(i*spacing,0,j*spacing);
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
+      floorDots=new THREE.Points(geo,new THREE.PointsMaterial({size:2,color:0x426c64,sizeAttenuation:false,transparent:true,opacity:.45,depthWrite:false}));
+      pivot.add(floorDots);
+    }
+    floorDots.visible=true;
+    floorDots.position.set(Math.round(move.x/spacing)*spacing-move.x,-shape.bodyHeight,Math.round(move.z/spacing)*spacing-move.z+mesh.position.z);
+  }
   const bytes=tri.pos.byteLength+tri.nrm.byteLength+tri.col.byteLength+tri.misc.byteLength+tri.index.byteLength+tri.bone!.byteLength;
-  return {pivot,pose,rig,mesh,shape,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
-    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false,drive?:(rig:CrabRig)=>void){
+  return {pivot,pose,rig,mesh,shape,track,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
+    step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false,drive?:(rig:CrabRig)=>void,travel?:Travel){
       crab.state=run?'run':walk?'walk':'idle';
-      crab.localVX=crab.speed=run?4:walk?.72:0;
+      crab.heading=travel?.yaw??0;
+      if(travel){
+        crab.localVX=travel.airborne?0:travel.vx;
+        crab.localVZ=travel.airborne?0:travel.vz;
+        crab.speed=Math.hypot(crab.localVX,crab.localVZ);
+        crab.x=travel.x;crab.z=travel.z;
+      }else{
+        crab.localVZ=0;
+        crab.localVX=crab.speed=run?(data.pace?.run??4):walk?(data.pace?.walk??.72):0;
+        if(shape.articulate)crab.x+=crab.speed*dt;
+      }
       // 比較室では同一の移動速度を与え、模型ごとの歩幅で位相を決める。
       crab.stridePhase=floor!==undefined&&crab.speed ? t*crab.speed/(.64*strideLen(crab.speed)) : t*5;
-      if(shape.articulate)crab.x+=crab.speed*dt;
       const lift=wave&&parts.has('clawR')?(1-Math.cos(t*3.6))*.5:0;
       rig.armAim.y=lift;
       rig.armAim.x=.6*lift;
@@ -88,7 +116,7 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,pho
       const mask=parts.lost.reduce((bits,id)=>bits|limbMask(id),0);
       pose.forEach((p,i)=>{if(i<CRAB_BONE_COUNT&&mask&(1<<i)) p.makeScale(0,0,0);else p.copy(rig.bones[i]);});
     },
-    dispose(){pivot.removeFromParent();mesh.geometry.dispose();material.dispose();}
+    dispose(){floorDots?.geometry.dispose();floorDots?.material.dispose();pivot.removeFromParent();mesh.geometry.dispose();material.dispose();}
   };
 }
 

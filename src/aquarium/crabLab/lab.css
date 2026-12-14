@@ -207,3 +207,17 @@ footer p{font-size:12px;color:#435a51}
 #openScan{display:block;margin:12px 0;text-decoration:none}
 #openScan img{max-height:none;background:#000;border-radius:12px}
 #openScan span{display:inline-block;background:var(--ink);color:white;padding:11px 16px;border-radius:7px;margin-top:8px;font-weight:600}
+
+.travel{padding:10px 14px;background:#e7ede5;border-radius:10px;margin:10px 0 14px;font-size:13px}
+.travel>div{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.travel output{margin-left:auto;font-variant-numeric:tabular-nums}
+.travel button{padding:7px 12px;font-size:13px;min-height:37px}
+@media(max-width:680px){
+  .travel nav{display:grid;grid-template-columns:repeat(5,1fr)}
+  .travel button{padding:5px 1px}
+  .travel{padding:9px;font-size:12px}
+}
+
+.locomotion{margin:10px 0;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.locomotion h2{margin:0 0 4px}
+.locomotion #action button{font-size:13px;padding:7px 10px;min-height:38px}

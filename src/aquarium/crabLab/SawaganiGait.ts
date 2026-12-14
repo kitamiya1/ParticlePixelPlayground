@@ -4,6 +4,7 @@ import { runBlend, type CrabController } from '../CrabController';
 
 // 実物由来の長い脚用。足場探索と同じ2組を、進行側から少しずつずらして運ぶ。
 export class SawaganiGait {
+  pitch = 0;
   phase = 0;
   stride = 0;
   lift = 0;
@@ -24,7 +25,9 @@ export class SawaganiGait {
   }));
   private readonly point = new Vector3();
 
-  constructor(private readonly scale:number) {}
+  constructor(private readonly scale:number, private readonly tuning?:{
+    rows:number; forward:number; swing:number; lift:number; turnRadius:number; lean:number;
+  }) {}
 
   advance(dt:number, c:CrabController) {
     if(this.heading===undefined)this.cycle=((c.stridePhase/(2*Math.PI)+.25)%1+1)%1;
@@ -34,21 +37,23 @@ export class SawaganiGait {
       const omega=c.frameMode ? 0 : clamp(Math.atan2(Math.sin(turn),Math.cos(turn))/dt,-6,6);
       this.yaw+=(omega-this.yaw)*(1-Math.exp(-dt*22));
     }
-    const reach=.64*this.scale;
+    const reach=this.tuning?.turnRadius??.64*this.scale;
     this.speed=Math.hypot(c.speed,reach*this.yaw);
     if(this.speed>=.045*this.scale)this.settle=0;
     else this.settle=Math.min(1,this.settle+dt*5);
+    this.pitch=(this.tuning?.lean??0)*clamp(c.localVZ/.43,-1,1);
     const run=runBlend(c.speed);
     const forward=Math.abs(c.localVZ)/Math.max(.01,this.speed);
     // 前後進や旋回では足同士が交差しないよう、一歩を短くして拍数を増やす。
-    this.stride=this.scale*lerp(.218,.306,run)*(1-.44*forward-.28*Math.abs(this.yaw)*reach/Math.max(.01,this.speed));
-    this.swing=lerp(.39,.485,run);
-    this.lift=this.scale*lerp(.079,.114,run)*smoothstep(0,.5*this.scale,this.speed);
+    this.stride=this.scale*lerp(.218,.306,run)*(1-(this.tuning?.forward??.44)*forward-.28*Math.abs(this.yaw)*reach/Math.max(.01,this.speed));
+    this.swing=lerp(this.tuning?.swing??.39,.485,run);
+    this.lift=this.scale*lerp(this.tuning?.lift??.079,.114,run)*smoothstep(0,.5*this.scale,this.speed);
     this.cycle=(this.cycle+.5*this.speed*dt/this.stride)%1;
     this.phase=(this.cycle-.25)*2*Math.PI;
   }
 
   target(c:CrabController, root:Matrix4, inverse:Matrix4, side:number, row:number, x:number, z:number) {
+    if(this.tuning&&row>=this.tuning.rows)return null;
     const foot=this.feet[row+(side===1?0:4)];
     const out=this.point.set(x,0,z);
     const speed=this.speed;
