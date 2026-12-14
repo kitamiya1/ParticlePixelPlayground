@@ -130,7 +130,7 @@ export class CreatureLab {
   constructor(private readonly c: LabCtx) {}
 
   get label() {
-    return '検証場・' + HABITAT_LABEL[this.c.population.habitat];
+    return HABITAT_LABEL[this.c.population.habitat] + 'ラボ';
   }
 
   /** 水中・陸の開けた所（near に近い順で、空きの広い所）。見つからなければ null */
