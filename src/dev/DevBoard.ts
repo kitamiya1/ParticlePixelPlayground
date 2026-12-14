@@ -149,6 +149,11 @@ export class DevBoard {
 
   // ---------------- 画面の状態 ----------------
 
+  openTab(tab: Tab) {
+    this.tab = tab;
+    this.setState('open');
+  }
+
   setState(s: 'open' | 'min' | 'hidden') {
     this.state = s;
     this.root.classList.toggle('show', s === 'open');

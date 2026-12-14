@@ -22,6 +22,8 @@ export interface FieldPropShape {
   solid?: boolean;
   /** 登攀でき、鋏で保持できる固定面の名前。 */
   gripName?: string;
+  /** 開度などの属性を適用した後の接続点。 */
+  anchors?: Record<string,V3>;
   /** 粗い表面では接地中の横滑りを抑える。 */
   highFriction?: boolean;
   /** 部品ごとに色や解像度を持つ模型は、同じ形を個別に描く。 */
@@ -82,7 +84,7 @@ export function buildFieldProps(): FieldPropInst[] {
       const entry: FieldEntry = registerField({
         id, src: id === d.id ? undefined : d.id, label: id === d.id ? d.label : d.label+'（複製 '+id.split('~')[1]+'）',
         kind: 'prop', cat: d.cat ?? '置き物', adapter: 'static', box: s.box, sd: s.sd, attrs: d.attrs,
-        parent: d.parent, pivot: d.pivot, anchors: d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
+        parent: d.parent, pivot: d.pivot, anchors: s.anchors ?? d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
         preview: draw && (() => {
           const mb = new MeshBuilder();
           draw(mb, IDENT, pivotOf(entry));

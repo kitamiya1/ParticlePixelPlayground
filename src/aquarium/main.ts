@@ -4029,6 +4029,14 @@ async function boot() {
         onHover: (over) => (input.mouseBlocked = over),
       })
     : null;
+  if (params.has('editor') && board && fieldEd) {
+    board.openTab('field');
+    fieldEd.openCatalog(params.get('editor') === '1' ? '' : params.get('editor')!);
+    // 反映後のリロードは通常のプレイで開始する。
+    const url = new URL(location.href);
+    url.searchParams.delete('editor');
+    history.replaceState(history.state, '', url);
+  }
   readyToReturn = true;
   // 画面の左上を素早く 5 回たたく：開発者モードへ入る（再読み込み）/ 隠したボードを出す
   secretGesture(() => {

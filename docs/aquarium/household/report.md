@@ -2,12 +2,18 @@
 
 [三段棚](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:openShelfFine&versions=1) ／ [食器棚の扉](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:cupboardFine&versions=1&open=40) ／ [中央の引き出し](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:cupboardTrayFine&versions=1&open=60) ／ [フィールド](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=household) ／ [床でカメラを試す](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=household&start=floor) ／ [配置 JSON](placement.json)
 
+## 現代の住戸の追加素材
+
+[追加素材を分類別に見る](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&versions=1) ／ [冷蔵庫の三者比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:fridgeFine&versions=1&open=90&grip=1) ／ [台帳と保留事項](../model-ledger.md#現代の住戸の追加素材)
+
+「住戸の追加素材」の選択欄は分類別。ゲームのピクセル描画を外すと通常解像度で比較できる。原本のない物は「並べてみる」で既存の標本やサワガニを選び、同じ縮尺にする。配置可否と評価状況を確認し、標本ごとのリンクで試作の一覧を絞り込める。試作には従来の配置がある。通常の3LDKを編集する場合は[こちら](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1)。
+
 ## 評価の手順
 
 - 標本室で「既存・原本・改善案を比較」を選ぶ。左が #125、中央は取得した GLB の該当品、右は候補。同じ縮尺、回転、ズームで比較する。原本は元の UV・材質を使い閉じた状態。左右はゲーム用の頂点色と標本用シェーダー。開き具合と把持点を確認できる。
 - 試作には既存家具を残し、蛇腹ホース・主槽と比較槽のろ過マットの配置、植生の間引き、流木の移設、経路用の天井許可を撤回した。常設の循環系統は変更していない。以前のタブに下書きが残っていれば先に JSON を書き出し、標準へ戻すと新しい初期状態を確認できる。
 - 開発用設定ボードの「フィールド」で確認・編集を開始。一覧の「家具」「飼育設備」「生活用品」から「新規配置」し、向きや倍率、扉・引き出しの開き具合を設定する。[登攀の範囲・角度](../field-editor/registry.md#登攀と天井歩行の許可範囲)を決めたら「反映してプレイ」。試作の下書きはタブ内のみ。正式反映には配置 JSON を使う。
-- 標本の縮尺は 1 m = 23.2 wu。改善案は未承認で、通常プレイにも試作にも自動配置しない。扉と引き出しは個別に検証するため別の候補。開度は配置属性であり、プレイ中の手動開閉には対応していない。
+- 標本の縮尺は 1 m = 23.2 wu。PR #129 の改善案は暫定OKで、通常プレイにも試作にも自動配置しない。扉と引き出しは個別に検証するため別の候補。開度は配置属性であり、プレイ中の手動開閉には対応していない。
 
 ## 代表例の選定
 
@@ -33,6 +39,8 @@
 | drawers / bucket / food | [既存台帳](../model-ledger.md#室内の道具と家具追加17点)の三段収納・バケツ・餌の容器を彩色、接触形状とともに再利用。 |
 
 ## ブラウザ検証
+
+追加素材は新しいタブの `aquarium.html?trial=household&editor=1` で `window.__aqua` の初期化後に `editModern()` を実行。65点の原型、当たり範囲、冷蔵庫と洗濯機の開口・把持点、検索、配置と削除、複製ごとの開度、登攀設定、可動化、配置JSONの復元を検査する。反映後はロボット掃除機、二台の冷蔵庫、スマートフォンが追加され、最後の一台だけが追加分の剛体となる。試作タブを閉じると下書きは消える。
 
 [Vite 上の確認用モジュール](../tools/household_trial_test.js)の testHousehold は初期配置と保存領域、開閉時の接触、棚の把持、ろ材の持ち上げを確認する。testClimb は棚の下半分を許可して反映した後に実行し、接地 IK と通常移動で側面を登る。testCamera は主槽、室内、比較槽で体格・距離と方式を変え、回転・静止時の侵入と掘削・盛土への追従を検査する。穴と盛土の検査は試作タブのみで行う。
 

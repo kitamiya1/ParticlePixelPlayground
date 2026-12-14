@@ -518,7 +518,7 @@ export function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[],
  * 観賞魚のエサの袋：中身でふくらんだ袋（縁は薄く、真ん中が厚い）・上の熱で閉じた封（細かなギザギザの筋）・黄色の地に赤い帯と
  * 白い文字の印・白い窓に描いた魚の絵（橙色の魚と水色の水）。face = 絵の面の向き（箱の薄い向き）。当たり判定は箱のまま
  */
-export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number], opened = false) {
+export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number], opened = false, outputScale = 1) {
   const cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2;
   const alongX = Math.abs(face[2]) > 0.5;
   // 袋の座標：u = 横（幅）、v = 上、w = 絵の面の向き（厚み）
@@ -588,7 +588,7 @@ export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number],
   const m = 0.08;
   surfaceNets(sdf, { min: [p.min[0] - m, p.min[1] - m, p.min[2] - m], max: [p.max[0] + m, p.max[1] + m, p.max[2] + m] }, 0.06, mb, (x, y, z, nx, ny, nz) => {
     const c = color(x, y, z);
-    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 0.75, 0.15);
+    return mb.vertex(x * outputScale, y * outputScale, z * outputScale, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 0.75, 0.15);
   });
 }
 
