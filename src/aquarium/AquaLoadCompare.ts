@@ -107,6 +107,8 @@ export function loadCases(): LoadCase[] {
     { id: 'dpr1', group: '解像度', label: '画面の解像度の上限 1 倍', def: true, apply: () => (RUNTIME.dprCap = 1), same: offIf(() => Math.min(window.devicePixelRatio || 1, RUNTIME.dprCap) > 1, '画面の倍率は 1') },
     { id: 'surfel60', group: '解像度', label: '水草・葉の円盤の量 0.6', def: false, apply: () => (RUNTIME.surfelDensity = Math.min(RUNTIME.surfelDensity, 0.6)), same: offIf(() => RUNTIME.surfelDensity > 0.6, '円盤の量は 0.6 以下') },
     // ---------------- 描画の上限 ----------------
+    { id: 'fps60', group: '描画の上限', label: '60 FPS', def: false, apply: () => (RUNTIME.fpsCap = 60) },
+    { id: 'fps24', group: '描画の上限', label: '24 FPS', def: false, apply: () => (RUNTIME.fpsCap = 24) },
     { id: 'fps45', group: '描画の上限', label: '45 FPS', def: false, apply: () => (RUNTIME.fpsCap = 45) },
     { id: 'fps30', group: '描画の上限', label: '30 FPS', def: true, apply: () => (RUNTIME.fpsCap = 30) },
   ];

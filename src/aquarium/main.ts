@@ -239,7 +239,7 @@ async function boot() {
   }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
   let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : labTrial ? '生き物検証場' : null;
-  const dev = new DevParams(trial || labTrial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
+  const dev = new DevParams(labTrial ? 'aquarium-lab' : trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, storage: labTrial ? null : undefined, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
@@ -1506,7 +1506,7 @@ async function boot() {
     }
   }
   updateHomeTime(playTime);
-  if (trial) help.show('closed');
+  if (trial || labTrial) help.show('closed');
   if (meshUi || crabTrial) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
@@ -2342,6 +2342,8 @@ async function boot() {
     touchUi?.setGrabReady(!!pr);
     touchUi?.setGrabReady(!!grabL.hint, 'L');
     // 輪：届く物 → 明るく、近い物 → 薄く（挟んでいる間・何も無いときは出さない）
+    // 案内を隠している間は画面座標への変換・レイアウトの読み直しも省く。
+    if (!uiPrefs.prefs.guides) return;
     const at = grab.hintAt ?? grab.near?.at ?? null;
     const qc = at && !grab.held ? view.project(at[0], at[1], at[2]) : null;
     grabCursor.className = qc ? (grab.hintAt ? 'show ready' : 'show near') : '';
@@ -3010,10 +3012,10 @@ async function boot() {
       return;
     }
     const cap = RUNTIME.autoTarget || effectiveFpsCap() || 60;
-    const s = perf.summary(1);
-    if (s.samples < 10) return;
+    const frameAvg = perf.frameAverage(1, 10);
+    if (frameAvg === null) return;
     const budget = 1000 / cap;
-    autoQ.badT = s.frameAvg > budget * 1.3 ? autoQ.badT + dtRaw : 0;
+    autoQ.badT = frameAvg > budget * 1.3 ? autoQ.badT + dtRaw : 0;
     if (autoQ.level > RUNTIME.autoMax) {
       autoQ.level = RUNTIME.autoMax;
       applyRender();
@@ -3024,7 +3026,7 @@ async function boot() {
       autoQ.upT = 0;
       autoQ.changes++;
       applyRender();
-      diag(`autoQuality down ${autoQ.level} frame=${s.frameAvg}ms`);
+      diag(`autoQuality down ${autoQ.level} frame=${frameAvg.toFixed(2)}ms`);
     } else if (autoQ.level > 0) {
       autoQ.upT += dtRaw;
       if (autoQ.upT > 12 * (1 + autoQ.backoff)) {
@@ -3227,6 +3229,7 @@ async function boot() {
   let dbgSaveStop: string | null = null;
   let dbgPaused = false;
   const dbgCtx: DebugCtx = {
+    lab: labTrial,
     loadCompare: (o, onLine) => {
       // 測る間はボードを小さくする（ボードの書き直しを測る値に入れない）。終わったら元の状態へ
       let was: 'open' | 'min' | 'hidden' | null = null;
@@ -3758,6 +3761,25 @@ async function boot() {
   // 生き物検証場（AquaCreatureLab）：実装済みの生き物を一覧から選んで、そのいる所・開けた所へ移る。開発用設定ボードの「生き物検証場」
   const creatureLab = dbgTools ? new CreatureLab({
     tools: dbgTools, world, plants: plantField, population, crab, labMode: labTrial, toast,
+    ready: () => death.t < 0 && molt.t < 0 && !creative?.mode,
+    singleton: (id,x,z,yaw) => {
+      if (id === 'crayfish') {
+        const cf = enemy.cf, y = world.surfaceBelow(x, 8, z);
+        if (y > TANK.waterY - .6 || !cf.fits(x,y,z,yaw)) return false;
+        enemy.testOn = true;
+        enemy.setPresent(false);
+        cf.setHome(x,z);
+        cf.homeYaw = yaw;
+        if (enemy.deadT !== null) enemy.restoreCray({ at: cf.home, heading: yaw, lost: [], regenT: 0, moltT: 0, deadT: null, remains: [] });
+        enemy.setPresent(true);
+        return cf.present;
+      }
+      if (id === 'sunamogri') {
+        buddy.restore({ ...buddy.toSave(), found: true, mode: 'free', home: [x,z], x, y: world.groundAt(x,z), z }, true);
+        return !buddy.absent;
+      }
+      return false;
+    },
     where: (id) => {
       const out: (readonly number[])[] = [];
       if (id === 'fish' || id in FISH_KINDS) {
@@ -3765,25 +3787,25 @@ async function boot() {
       } else if (id === 'shrimp') {
         for (const s of life.shrimp) if ((life.shrimpOn || s.debug) && !s.eat?.gone) out.push([s.x, s.y, s.z]);
       } else if (id === 'loach' || id === 'catfish') {
-        for (const f of bottomLife.fish) if (f.kind === id && bottomLife.active(f)) out.push([f.x, f.y, f.z]);
+        for (const f of bottomLife.fish) if (f.kind === id && bottomLife.active(f) && f.state !== 'burrow') out.push([f.x, f.y, f.z]);
       } else if (id === 'newt') {
         for (const f of newts.animals) if (newts.active(f)) out.push([f.x, f.y, f.z]);
       } else if (id === 'frog') {
         for (const f of frogs.animals) if (frogs.active(f)) out.push([f.x, f.y, f.z]);
       } else if (id === 'gokai') {
-        // （砂に潜っている個体も数える。出てくるのを待って観察・掘って挟む）
-        for (const w of worms.worms) if (!w.absent) out.push([w.x[0], w.x[1], w.x[2]]);
+        // 砂に潜った個体は全身が見えないので移動先から外す。
+        for (const w of worms.worms) if (!w.absent && !w.gone && (w.life === 'free' || w.life === 'seek')) out.push([w.x[0], w.x[1], w.x[2]]);
       } else if (id === 'sunamogri') {
-        if (!buddy.absent) out.push([buddy.burrow[0], buddy.burrow[1], buddy.burrow[2]]);
+        if (!buddy.absent && buddy.found) out.push([buddy.x, buddy.y, buddy.z]);
       } else if (id === 'crayfish') {
         if (enemy.cf.present) out.push([enemy.cf.x, enemy.cf.y, enemy.cf.z]);
       } else {
         const list = id === 'caddis' ? fresh.larvae : id === 'mayfly' ? fresh.mayflies : id === 'snail' ? fresh.snails : id === 'planaria' ? fresh.planaria : [];
-        for (const c of list) if (fresh.active(c) && !c.eat?.gone) out.push([c.x, c.y, c.z]);
+        for (const c of list) if (fresh.active(c) && !c.eat?.gone && c.state !== 'hidden') out.push([c.x, c.y, c.z]);
       }
       return out;
     },
-    moveCrab: (x, z, heading) => {
+    moveCrab: (x, z, heading, zoom, pitch) => {
       if (death.t >= 0 || molt.t >= 0 || creative?.mode) return false;
       const y = world.contactSurfaceBelow(x, TANK.topY, z) + .02;
       if (![x, y, z].every(Number.isFinite) || !(world.contactSolid(x, y + crab.radius, z) >= crab.radius * .82)) return false;
@@ -3796,21 +3818,23 @@ async function boot() {
       crab.teleport(x, z, y);
       crab.heading = heading;
       camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);
-      camera.adventure.zoom = 1.7;
-      camera.adventure.pitch = .5;
-      camera.placeBehind(crab);
+      setView('tps');
+      camera.frameSubject(crab, zoom, pitch);
+      hud.setOpen(false, false);
+      moveLatch = null;
+      help.show('closed');
+      board?.setState('min');
       return true;
     },
     setHabitat: (h) => {
+      if (h !== 'fresh') {
+        enemy.testOn = false;
+        enemy.setPresent(false);
+      }
       population.environment.env = HABITATS.indexOf(h);
       applyEnv();
     },
   }) : null;
-  if (creatureLab && enemy) creatureLab.summon = (id) => {
-    if (id !== 'crayfish') return false;
-    enemy.testOn = true;
-    return true;
-  };
   // 引っ掛かりの診断（CrabController.STUCK_DIAG）：開発者モードだけ、進めない状態が続いたら記録する。記録に足すゲームの情報
   // （歩き方・鋏の把持・集中モード・描画の上限・自動の画質・区画と詳細度（AquaScale）・水槽の外の場所）
   STUCK_DIAG.on = devOn;
@@ -4031,7 +4055,7 @@ async function boot() {
     : null;
   const board = devOn
     ? new DevBoard(dev, perf, {
-        temporary: !!trial,
+        temporary: !!trial || labTrial,
         tuneActions: cat => cat === LOOK_CATS.light ? lightActions : [],
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
@@ -4088,11 +4112,9 @@ async function boot() {
       })
     : null;
   if (labTrial && board) {
-    board.setState('open');
     board.openTab('creatures');
     lighting.set('fish', true);
     LIGHT_TUNE.ambient = Math.max(.6, LIGHT_TUNE.ambient);
-    setTimeout(() => toast('生き物検証場・保存なし：「生き物検証場」の一覧から選んで移動します'), 1500);
   }
   if (params.has('editor') && board && fieldEd) {
     board.openTab('field');
@@ -4560,8 +4582,10 @@ async function boot() {
       updatePlants(dt);
       weeds.update(dt);
       updateTug(dt);
-      showGrabHint();
-      showDigMode();
+      if (draw) {
+        showGrabHint();
+        showDigMode();
+      }
       // 初回のボタンの名前：説明を閉じてから 12 秒で消す
       if (coachT > 0) {
         if (coachT === Infinity && help && help.state === 'closed') coachT = 12;
@@ -4643,10 +4667,10 @@ async function boot() {
           recordVisit(p, 'spots', e.spot.id);
           recordVisit(p, 'spots', e.spot.parent);
         });
-        showBanner(e.spot, e.first, e.parentFirst);
+        if (!labTrial) showBanner(e.spot, e.first, e.parentFirst);
         if (e.first) saver.markImportant();
       }
-      camera.setVista(tracker.current?.vista ?? null);
+      camera.setVista(labTrial ? null : tracker.current?.vista ?? null);
       const before = playTime;
       playTime += dt;
       updateHomeTime(before);
@@ -4768,7 +4792,7 @@ async function boot() {
       const fs = view.digFx.stats;
       const nf = world.dig.fillCount;
       hud.update({
-        place: tracker.current ? tracker.current.name : `${REGION_LABEL[crab.region]}のどこか`,
+        place: labTrial && creatureLab ? creatureLab.label : tracker.current ? tracker.current.name : `${REGION_LABEL[crab.region]}のどこか`,
         placeHidden: tracker.current?.kind === 'hidden',
         sand: Math.min(1, held / Math.max(1e-6, crab.sandCap)),
         cups,
@@ -4905,6 +4929,8 @@ async function boot() {
     },
     toast,
   );
+  // 別タブからの「移動」は生成ログが使う時刻と描画の初期化が済んでから、最初のフレームの前に実行する。
+  if (labTrial) creatureLab?.start(params);
   loading.remove();
   /** 起動から最初のフレームまで（生成 + 保存データの読み込み・復元） */
   const bootMs = performance.now() - t0;

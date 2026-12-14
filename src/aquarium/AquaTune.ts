@@ -7,6 +7,7 @@
 // 新しい機能・生き物を足すとき：その機能のモジュールに `export const XXX_TUNE = { ... }` を置いて毎フレーム読み、
 // register() の中で `P.bind(XXX_TUNE, 'xxx', { 名前: { label, cat, min, max, unit, desc } })` を 1 行ずつ足す（範囲は物理が壊れない所まで）。
 
+import { isTouchDevice } from '../ui/TouchControls';
 import { SCALE } from './AquaScale';
 import type { DevParams, ParamSpec } from '../dev/DevParams';
 import { TOUCH_TUNE } from '../ui/TouchControls';
@@ -97,7 +98,7 @@ export function registerCrabModelTunables(P: DevParams, model: { kind: number; l
 
 /**
  * 描画・電力・景色の実行時の値（main が毎フレーム読む。画質の段階で標準値が変わる）
- * - fpsCap：描画の上限（0 = 制限なし、60、45、30）。物理・操作は 1/60 秒の固定の刻みで進めるので、上限を変えても速さ・結果は変わらない
+ * - fpsCap：描画の上限（0 = 制限なし、60、45、30、24）。物理・操作は 1/60 秒の固定の刻みで進めるので、上限を変えても速さ・結果は変わらない
  *   （刻みが進まないフレームは描かない：120 Hz の画面でも描くのは最大 60 回 / 秒）
  * - postLow：輪郭・ディザ・減色を低解像度の画素ごとに 1 回だけ計算する（切 = 変更前の画面の画素ごと。比較用。絵は同じ）
  * - dprCap：画面へ出す解像度の上限（端末の画素倍率の頭打ち）・pixelScale：ドットの大きさ（画面の px）
@@ -127,9 +128,11 @@ export const RUNTIME = {
 };
 
 /** 画質の段階ごとの標準値（DevParams.rebase。開発用設定ボードで個別に変えた値はそのまま） */
+// タッチ端末では物理の刻みと内部ドット数を維持し、画面へ転送する量と描画頻度を抑える。
+const mobile = typeof window !== 'undefined' && isTouchDevice();
 export const QUALITY_PROFILE: Record<Quality, Record<string, number>> = {
-  power: { 'render.fpsCap': 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1, 'render.lodBias': 1.4 },
-  standard: { 'render.fpsCap': 60, 'render.dprCap': 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 9, 'render.autoQuality': 1, 'render.lodBias': 1 },
+  power: { 'render.fpsCap': mobile ? 24 : 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1, 'render.lodBias': 1.4 },
+  standard: { 'render.fpsCap': mobile ? 30 : 60, 'render.dprCap': mobile ? 1.5 : 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': mobile ? 6 : 9, 'render.autoQuality': 1, 'render.lodBias': mobile ? 1.2 : 1 },
   high: { 'render.fpsCap': 0, 'render.dprCap': 3, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 0, 'render.autoQuality': 0, 'render.lodBias': 1 },
 };
 
@@ -255,6 +258,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     softTint: { label: 'ソフトシェルの色の強さ', cat: GW, min: 0, max: 1 },
     shedMax: { label: '残す抜け殻の数', cat: GW, kind: 'int', min: 1, max: 8 },
     shedColor: { label: '抜け殻の色', cat: GW, group: '抜け殻・脱皮の動き', kind: 'color', min: 0, max: 0xffffff },
+    shedStyle: { label: '抜け殻の材質', cat: GW, group: '抜け殻・脱皮の動き', kind: 'enum', options: [[1, '薄い外骨格'], [0, '従来のディザ'], [2, '薄色・不透明']], desc: '残っている殻にもすぐ反映。殻の形や把持は共通' },
     shedTint: { label: '抜け殻の色の強さ', cat: GW, group: '抜け殻・脱皮の動き', min: 0, max: 1, desc: '古い殻の色をどれだけ残すか（0 = 脱皮前の色のまま）' },
     moltOpen: { label: '甲羅の開き方', cat: GW, group: '抜け殻・脱皮の動き', min: 0, max: 1.2, step: 0.01, unit: 'rad', desc: '甲羅の後ろが前を軸に持ち上がる角度（抜け殻にも残る）' },
     moltPull: { label: '体・脚を抜く速さ', cat: GW, group: '抜け殻・脱皮の動き', min: 0.4, max: 2.5, step: 0.05, unit: '倍', desc: '古い殻から後ろへ抜け出す速さ（体の長さの分を、脱皮の時間の半分で抜ける = 1）' },
@@ -663,7 +667,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 描画と電力 ----------------
   const RD = '描画と電力';
   P.bind(RUNTIME, 'render', {
-    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '制限なし'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS']], desc: '物理・操作は 1/60 秒の固定の刻みで進めるので、速さ・動きの結果は変わらない（刻みが進まないフレームは描かないので、制限なしでも最大 60 回 / 秒）', apply: h.onRender },
+    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '制限なし'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS'], [24, '24 FPS']], desc: '物理・操作は 1/60 秒の固定の刻みで進めるので、速さ・動きの結果は変わらない（刻みが進まないフレームは描かないので、制限なしでも最大 60 回 / 秒）', apply: h.onRender },
     dprCap: { label: '画面の解像度の上限', cat: RD, min: 0.5, max: 3, step: 0.25, unit: '倍', desc: '端末の画素倍率の頭打ち（ドットの大きさは変わらない。後処理の重さが減る）', apply: h.onRender },
     pixelScale: { label: 'ドットの大きさ', cat: RD, kind: 'int', min: 1, max: 6, unit: 'px', desc: '大きいほど描く画素が減る（見た目が粗くなる）', apply: h.onRender },
     surfelDensity: { label: '水草・葉の円盤の量', cat: RD, min: 0.3, max: 1, desc: '少ないほど 1 枚を大きく描く（GPU の負荷が減る）', apply: h.onRender },
@@ -673,7 +677,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     postLow: { label: '後処理を低解像度で計算', cat: RD, desc: '輪郭・ディザ・減色をドット 1 つにつき 1 回だけ計算する（切 = 変更前：画面の画素ごとに計算。絵は同じで GPU の負荷だけが違う。比較用）', apply: h.onRender },
     autoQuality: { label: '重いときに自動で下げる', cat: RD, desc: 'フレーム時間が長い状態が 3 秒続くと、遠くの詳細度 → 円盤の量 → 水中の効果 → 解像度 1.5 倍 → 1 倍 → 30 FPS の順に 1 段ずつ下げ、軽い状態が続くと戻す。切 = 手動の設定に戻す（いま下げている項目は「性能」の「自動の画質」）' },
     autoMax: { label: '自動で下げてよい段', cat: RD, kind: 'int', min: 0, max: 6, desc: '自動の画質が下げる段の上限（1 = 遠くの詳細度だけ・2 = 円盤まで・3 = 水中の効果まで・4・5 = 解像度・6 = 30 FPS まで）', apply: h.onRender },
-    autoTarget: { label: '自動の画質の目標', cat: RD, kind: 'enum', options: [[0, '描画の上限'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS']], desc: 'これより遅い状態が続いたら下げる' },
+    autoTarget: { label: '自動の画質の目標', cat: RD, kind: 'enum', options: [[0, '描画の上限'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS'], [24, '24 FPS']], desc: 'これより遅い状態が続いたら下げる' },
     lodBias: { label: '遠くを粗く描く強さ', cat: RD, min: 0.5, max: 3, step: 0.1, desc: '大きいほど近くから粗い形・少ない円盤に切り替える（1 = 見た目がほぼ変わらない値。省電力 1.4）', apply: h.onRender },
   });
   // ---------------- 規模に依存しにくい描画（AquaScale。2026-12-05） ----------------

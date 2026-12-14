@@ -2316,14 +2316,14 @@ export class WormSystem {
   /**
    * 開発用設定ボード：(x, z) の近くの石の隙間の巣穴に 1 匹置く（隙間が無ければ砂の上を這わせる）。保存しない
    */
-  spawnDebug(x: number, z: number, k: number): Worm {
+  spawnDebug(x: number, z: number, k: number, surface = false): Worm {
     const rng = mulberry32(9000 + k * 31);
     const tr: WormTraits = { len: 0.72 + rng() * 0.3, thick: 0.85 + rng() * 0.3, tone: rng(), seed: Math.floor(rng() * 1e6) };
     const W = this.world;
     const w = new Worm(`gokai-dbg${k}`, W, tr, wormSpec(this.feel), [x, W.groundAt(x, z), z], mulberry32(tr.seed + 17));
     w.debug = true;
     let ok = false;
-    for (let i = 0; i < 12 && !ok; i++) {
+    for (let i = 0; !surface && i < 12 && !ok; i++) {
       const a = i * 2.4, r = 0.15 * i;
       const cr = w.creviceAt(x + Math.sin(a) * r, z + Math.cos(a) * r);
       if (cr && w.placeBuried(cr.m, cr.yaw)) {

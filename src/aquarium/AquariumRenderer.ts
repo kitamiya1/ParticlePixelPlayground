@@ -317,14 +317,14 @@ varying vec3 vBind;
 #endif
 #ifdef SHED
 varying float vLid;
+uniform vec4 uShed; // w: 0 従来、1 薄い外骨格、2 薄色のみ
 #endif
 ${OCCLUDER_CUT_CHUNK}
 void main() {
 #ifdef SHED
   // 甲羅と胴の切れ目をまたぐ三角形（開くと引き伸ばされる）は描かない＝殻の縁が開いて見える
   if (vLid > 0.02 && vLid < 0.98) discard;
-  // 薄く軽い殻：ところどころ透かす（ディザ）
-  if (bayer4(gl_FragCoord.xy) < 0.13) discard;
+  if (uShed.w < 0.5 && bayer4(gl_FragCoord.xy) < 0.13) discard;
 #endif
 #ifdef USE_BONES
   if (uCrabFade.x > 0.01) {
@@ -434,9 +434,15 @@ ${KIT_SHRIMP_FRAG}
   if (uCrabSoft.w > 0.001) base = mix(base, uCrabSoft.rgb * (0.62 + 0.75 * dot(base, vec3(0.3333))), uCrabSoft.w);
 #endif
 #ifdef SHED
-  // 殻の内側（裏面）：中身の無い薄い殻の、暗い琥珀色の内壁
-  if (!gl_FrontFacing) {
-    n = -n;
+  // 深度・輪郭は残し、薄い歩脚と甲の縁で透過光を近似。乾いた部分は白っぽく、内面は淡い象牙色。
+  float dry = smoothstep(uWaterY - .04, uWaterY + .12, vWorld.y);
+  float thin = step(${CRAB_BONE.fingerR + 0.5}, vBone);
+  if (!gl_FrontFacing) n = -n;
+  if (uShed.w > .5) {
+    float bleached = .09 + .10 * thin + .16 * dry;
+    base = mix(base, vec3(.94,.85,.69), bleached);
+    if (!gl_FrontFacing) base = mix(base, vec3(.85,.76,.61), .69) * .76;
+  } else if (!gl_FrontFacing) {
     base = mix(base, vec3(0.4, 0.28, 0.18), 0.65) * 0.6;
   }
 #endif
@@ -474,7 +480,25 @@ ${KIT_SHRIMP_FRAG}
   // 方式 F v2 のキャラクターの持ち上げと同じ（背景の岩・砂から浮かせる。小さな生き物にも弱めに使う）
   vec3 vd = normalize(cameraPosition - vWorld);
   float rim = pow(1.0 - clamp(dot(n, vd), 0.0, 1.0), 2.0);
+#ifdef SHED
+  if (uShed.w > .5 && uShed.w < 1.5) {
+    for (int i = 0; i < uTankCount; i++) {
+      TankLight lamp = pppTankLight(i, vWorld, vec3(0.));
+      vec3 incident = lamp.color * lamp.direct * pppTankInterior(vWorld);
+      float gloss = pow(max(dot(n, normalize(lamp.dir + vd)), 0.), 34.);
+      float through = max(dot(-n, lamp.dir), 0.) * (.12 + .14 * thin + .16 * rim);
+      c += incident * (base * through + gloss * mix(.28, .055, dry));
+    }
+  }
+#endif
   c *= 1.0 + uCharLift * (1.0 + rim * 1.5);
+#ifdef SHED
+  // 陸の強い照明で甲と脚が一面に白く飛ぶのを抑え、縁に透過光を残す。
+  if (uShed.w > .5) {
+    c /= 1. + .32 * dry * max(c.r, max(c.g,c.b));
+    if (uShed.w < 1.5) c += rim * base * (.075 + .065 * thin);
+  }
+#endif
 #endif
   gl_FragColor = vec4(c, 1.0);
 }
@@ -1312,7 +1336,7 @@ export class AquariumRenderer {
       const kinds = [main, ...new Set(L.fish.map(f => L.fishKind(f)).filter(sp => sp !== main))];
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
-        const cap = L.fish.filter(f => L.fishKind(f) === sp).length + (sp === main ? DEBUG_EXTRA : 4);
+        const cap = L.fish.filter(f => L.fishKind(f) === sp).length + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
         const mesh = this.creatureMesh(explore.fishMesh, cap, true, {}, model);
         mesh.count = 0;
         this.fishBatches.push({ species: sp, mesh, model, n: 0 });
@@ -2177,6 +2201,10 @@ export class AquariumRenderer {
       const k = p.scale / Math.max(1e-3, v.gScale);
       this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
       this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(k));
+      v.open.w = GROWTH_TUNE.shedStyle;
+      const tint = (v.mesh.material as THREE.ShaderMaterial).uniforms.uCrabSoft.value as THREE.Vector4;
+      const sc = GROWTH_TUNE.shedColor;
+      tint.set(((sc >> 16) & 255) / 255, ((sc >> 8) & 255) / 255, (sc & 255) / 255, GROWTH_TUNE.shedTint);
       v.mesh.matrix.copy(this.m4).multiply(this.shedOff.makeTranslation(0, v.off, 0));
       v.mesh.matrixWorld.copy(v.mesh.matrix);
     }

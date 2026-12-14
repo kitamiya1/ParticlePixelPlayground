@@ -1147,14 +1147,14 @@ export class FreshLife {
   // ---------------- 開発用設定ボード（テスト） ----------------
 
   /** (x, z) のまわりに 1 匹置く（保存しない。debug）。置けなければ null */
-  spawn(kind: FreshKind, x: number, z: number): Critter | null {
+  spawn(kind: FreshKind, x: number, z: number, exposed = false): Critter | null {
     const W = this.world;
     const g = W.groundAt(x, z);
     if (kind === 'caddis') {
       if (this.cases.length >= FRESH_CAP.case) return null;
       // 近くの岩・流木の面（無ければ砂の上）に巣ごと置く
       let s: Site | null = null;
-      for (let k = 0; k < 16 && !s; k++) {
+      for (let k = 0; !exposed && k < 16 && !s; k++) {
         const a = k * 2.4, r = 0.2 + k * 0.06;
         const q = this.snap(x + Math.sin(a) * r, g + 0.3 + (k % 3) * 0.2, z + Math.cos(a) * r, ['rock', 'wood']);
         if (q && q.n[1] > 0.1 && this.okWater(q.p, 0.3)) s = q;
@@ -1168,7 +1168,7 @@ export class FreshLife {
     const c = this.make(kind, x, y + 0.004, z);
     c.debug = true;
     if (kind === 'mayfly') {
-      const pr = this.findShelter(x, z, 0.6);
+      const pr = exposed ? null : this.findShelter(x, z, 0.6);
       if (pr) this.hideUnder(c, pr, this.rng() * 6.28);
       else {
         c.state = 'seek';

@@ -61,6 +61,7 @@ export const GROWTH_TUNE = {
   shedMax: 3,
   shedColor: 0xe6c49a,
   shedTint: 0.42,
+  shedStyle: 1,
   moltOpen: 0.5,
   moltPull: 1,
 };
