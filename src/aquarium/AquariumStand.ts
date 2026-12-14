@@ -13,7 +13,7 @@ import { clamp } from '../core/math';
 import { ApartmentField, HOME_BOUNDS } from './ApartmentField';
 export { sdBox } from './aquaConst';
 import { TANK, sdBox } from './aquaConst';
-import { applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
+import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
 import { buildFieldProps, type FieldPropInst } from './AquaFieldProps';
 
 export type Vec3 = [number, number, number];
@@ -415,14 +415,21 @@ export interface Flow {
 
 // ---------------- 全体 ----------------
 
+function returnColumn(pts:Vec3[]) {
+  const i=pts.findIndex((a,i)=>i<pts.length-1 && Math.abs(a[0]-pts[i+1][0])<1e-3 && Math.abs(a[2]-pts[i+1][2])<1e-3
+    && Math.min(a[1],pts[i+1][1])<DECK.y0 && Math.max(a[1],pts[i+1][1])>TANK.floorY);
+  return i<0 ? Math.min(4,pts.length-2) : i;
+}
+
 export class AquaStand {
+  readonly lab = FIELD_TRIAL === 'lab';
   /** 縦穴式の排水管（透明）。上端が水面の少し下に開く */
-  readonly drain: Pipe;
+  drain: Pipe;
   /** ポンプからの給水管（透明） */
-  readonly ret: Pipe;
+  ret: Pipe;
   /** 排水管の軸（x, z）と上端の高さ */
   readonly drainAxis: [number, number];
-  readonly drainRim: number;
+  drainRim: number;
   /** 水面の穴の半径（渦の外側） */
   readonly mouthR = 1.6;
   /** 砂・底板・天板を縦に貫く管の柱（x, z, 外径, 内径, 上端の高さ）：排水管・給水管の縦の部分 */
@@ -447,7 +454,7 @@ export class AquaStand {
    * 外側は当たり判定がある（上に乗れば足場）が、登れる面（climbSolid）には入れない（つるつるで、ふつうの壁登りでは登れない）。
    * 管の上は裏の棚（エサの袋）へ続く（将来の探索の道）
    */
-  readonly fall: Pipe;
+  fall: Pipe;
   /**
    * 大きなカニが管の口をふさいでいる（体が管の内径より大きい：main が毎フレーム決める）。当たり判定は変えない（体が口の縁・内壁に
    * 引っかかるのは管の形そのもの）。ふさいでいる間は排水口の渦・吸い込み口の流れを弱める（口へ押し付け続けて震えない）
@@ -510,8 +517,7 @@ export class AquaStand {
     const od = Math.hypot(this.outlet[0] - ol[0], this.outlet[1] - ol[1], this.outlet[2] - ol[2]) || 1;
     this.outletDir = [(this.outlet[0] - ol[0]) / od, (this.outlet[1] - ol[1]) / od, (this.outlet[2] - ol[2]) / od];
     // 給水管の縦の部分（水槽の底を貫く区間。標準は retPts[4] → [5]）：上端は吐き出し口へ曲がる手前（角の丸めの分だけ下）
-    let rc = rp.findIndex((a, i) => i < rp.length - 1 && Math.abs(a[0] - rp[i + 1][0]) < 1e-3 && Math.abs(a[2] - rp[i + 1][2]) < 1e-3 && Math.min(a[1], rp[i + 1][1]) < DECK.y0 && Math.max(a[1], rp[i + 1][1]) > TANK.floorY);
-    if (rc < 0) rc = Math.min(4, rp.length - 2);
+    const rc = returnColumn(rp);
     this.columns = [
       { x: this.drainAxis[0], z: this.drainAxis[1], r: this.drain.outer, inner: this.drain.inner, top: this.drainRim },
       { x: rp[rc][0], z: rp[rc][2], r: this.ret.outer, inner: this.ret.inner, top: Math.max(rp[rc][1], rp[rc + 1][1]) - 0.9 },
@@ -529,6 +535,14 @@ export class AquaStand {
       box(TANK.minX, gy0, TANK.minZ - G, TANK.maxX, gy1, TANK.minZ),
       box(TANK.minX, gy0, TANK.maxZ, TANK.maxX, gy1, TANK.maxZ + G),
     );
+
+    if (this.lab) {
+      this.columns = [];
+      this.doorway = { x0:0,x1:0,y0:0,y1:0 };
+      this.lid = this.pumpHousing = this.deckBoard;
+      this.props = buildFieldProps();
+      return;
+    }
 
     // ---- 水槽台の箱 ----
     const C = CABINET, w = C.wall;
@@ -659,6 +673,7 @@ export class AquaStand {
 
   /** 配管の標準の折れ線を記録し、配置データがあれば置き換えた折れ線と内径を返す */
   private basePipe(name: string, label: string, pts: Vec3[], inner: number): { pts: Vec3[]; inner: number } {
+    if (this.lab) return {pts,inner};
     PIPE_BASE[name] = { pts: pts.map((p) => [...p] as Vec3), inner, label };
     const r = pipeOf(name, pts, inner);
     // （配管は折れ線の拡張で編集する：形・外接箱はエディターが下書きの折れ線から作る）
@@ -733,12 +748,33 @@ export class AquaStand {
     this.props = buildFieldProps();
   }
 
+  /** 編集中の一本だけを差し替える。砂と登攀にも同じ貫通位置を渡す。 */
+  editPipe(name:string, pts:Vec3[], inner:number) {
+    if (name==='drain') {
+      this.drain = new Pipe(name,pts,inner,.08);
+      const [x,y,z]=pts[0];
+      this.drainAxis[0]=x;
+      this.drainAxis[1]=z;
+      this.drainRim=y;
+      Object.assign(this.columns[0],{x,z,r:this.drain.outer,inner,top:y});
+      return this.drain;
+    }
+    if (name==='ret') {
+      this.ret = new Pipe('return',pts,inner,.07,.9);
+      const i=returnColumn(pts);
+      Object.assign(this.columns[1],{x:pts[i][0],z:pts[i][2],r:this.ret.outer,inner,top:Math.max(pts[i][1],pts[i+1][1])-.9});
+      return this.ret;
+    }
+    return this.fall = new Pipe('fall',pts,inner,.08,.45);
+  }
+
   /** 右の扉の開口部（x の範囲・高さ） */
   readonly doorway: { x0: number; x1: number; y0: number; y1: number };
 
   // ---------------- 距離関数 ----------------
 
   pipeWalls(x: number, y: number, z: number): number {
+    if (this.lab) return Infinity;
     return Math.min(this.drain.wall(x, y, z), this.ret.wall(x, y, z), this.fall.wall(x, y, z));
   }
 
@@ -760,7 +796,7 @@ export class AquaStand {
   deck(x: number, y: number, z: number): number {
     if (y > DECK.top + 1.5 || y < DECK.y0 - 1.5) return Math.min(Math.abs(y - DECK.top), Math.abs(y - DECK.y0));
     const d = Math.min(sdBox(x, y, z, this.deckPlate), sdBox(x, y, z, this.deckBoard));
-    if (d > 1.2) return d;
+    if (this.lab || d > 1.2) return d;
     // （滝へ戻る管が台の天板を貫く穴）
     return Math.max(d, -this.columnInterior(x, y, z), -this.fall.interior(x, y, z));
   }
@@ -772,6 +808,7 @@ export class AquaStand {
   }
 
   acrylicSolid(x: number, y: number, z: number): number {
+    if (this.lab) return Infinity;
     // 濾過槽から離れていれば箱までの距離（下限）
     const o = boxOutside({ min: [SUMP.minX, SUMP.bottomY, SUMP.minZ], max: [SUMP.maxX, SUMP.rimY + SUMP_LID.t, SUMP.maxZ] }, x, y, z);
     if (o > 0.6) return o;
@@ -787,8 +824,9 @@ export class AquaStand {
 
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
   opaqueSolid(x: number, y: number, z: number, includeApartment = true, limit = Infinity): number {
-    let d = limit;
+    let d = Math.min(limit,previewDistance(x,y,z,'stand'));
     for (const b of this.opaque) {
+      if (replaced(b.fid)) continue;
       // 各軸の距離は箱の符号付き距離の下限。配管の穴を抜いても距離は小さくならない。
       if (y-b.max[1] >= d || b.min[1]-y >= d || x-b.max[0] >= d || b.min[0]-x >= d ||
           z-b.max[2] >= d || b.min[2]-z >= d) continue;
@@ -798,11 +836,11 @@ export class AquaStand {
       else if (e < 0.8 && b.name === 'back') e = Math.max(e, -this.fall.interior(x, y, z));
       d = Math.min(d, e);
     }
-    for (const c of this.cyls) d = Math.min(d, sdCyl(x, y, z, c));
-    for (const o of this.oriented) d = Math.min(d, sdOriented(x, y, z, o));
-    for (const o of this.tilted) d = Math.min(d, sdTilted(x, y, z, o));
+    for (const c of this.cyls) if (!replaced(c.fid)) d = Math.min(d, sdCyl(x, y, z, c));
+    for (const o of this.oriented) if (!replaced(o.fid)) d = Math.min(d, sdOriented(x, y, z, o));
+    for (const o of this.tilted) if (!replaced(o.fid)) d = Math.min(d, sdTilted(x, y, z, o));
     for (const p of this.props) {
-      if (!p.solid) continue;
+      if (!p.solid || replaced(p.fid)) continue;
       const e = boxOutside(p.box, x, y, z);
       // 外接箱は距離の下限だけ。成長して半径が 0.3 を超えても、空洞や曲面の外に壁を作らない。
       if (e === 0 || e < d) d = Math.min(d, p.sd(x, y, z));
@@ -817,6 +855,7 @@ export class AquaStand {
   // ---------------- 区画・水・流れ ----------------
 
   regionAt(x: number, y: number, z: number): Region {
+    if (this.lab) return x>TANK.minX && x<TANK.maxX && z>TANK.minZ && z<TANK.maxZ && y>DECK.top-.1 ? 'tank' : 'room';
     if (this.drain.interior(x, y, z) < 0) return 'drain';
     if (this.ret.interior(x, y, z) < 0 || this.fall.interior(x, y, z) < 0) return 'return';
     if (x > TANK.minX && x < TANK.maxX && z > TANK.minZ && z < TANK.maxZ && y > DECK.top - 0.1) return 'tank';
@@ -849,6 +888,7 @@ export class AquaStand {
     out.vx = out.vy = out.vz = 0;
     out.k = 0;
     out.ride = false;
+    if (this.lab) return out;
     // ポンプ（2026-12-03）：pk = 流れの強さ。管の中は止まっていても脚で進める（crawl）。管の外の流れは pk に比例して弱まる
     const pk = this.power.pumpK, ps = Math.max(pk, this.power.crawl);
     const [ax, az] = this.drainAxis;
@@ -973,6 +1013,7 @@ export class AquaStand {
 
   /** 水槽の中の管（縦の柱 + 給水管の吐き出し口）からの水平の余白（植物・小石・生き物を管に重ねないため） */
   pipeClear(x: number, z: number): number {
+    if (this.lab) return Infinity;
     const r = this.outlet, c = this.columns[1];
     const d2 = Math.hypot(x - r[0], z - Math.min(Math.max(z, c.z), r[2])) - this.ret.outer;
     return Math.min(this.columnClear(x, z), d2);

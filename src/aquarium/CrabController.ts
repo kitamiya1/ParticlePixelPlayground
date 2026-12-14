@@ -1769,7 +1769,8 @@ export class CrabController {
       const run = this.runSpeed * (travel?.speed(this.localVX,this.localVZ,true,false) ?? 1);
       const mid = (walk + run) * 0.5 * lerp(1, 0.72, s), hy = GAIT_TUNE.runHys;
       const prev = this.state;
-      const idleV = (prev === 'walk' || prev === 'run' ? 0.18 : 0.25) * (travel ? Math.min(1,walk) : 1);
+      const idleV = (prev === 'walk' || prev === 'run' ? 0.18 : 0.25)
+        * (travel ? Math.min(1,walk * lerp(1,.72,s)) : 1);
       const runV = prev === 'run' ? mid * (1 - hy) : prev === 'walk' ? mid * (1 + hy * 0.5) : mid;
       this.state = this.speed < idleV ? 'idle' : this.speed < runV ? 'walk' : 'run';
     }

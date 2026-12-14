@@ -1,4 +1,4 @@
-import { applyLayoutTo, customClimb, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
+import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, customClimb, boxCenter, IDENT, mapPoint, registerField, xfBox, xfInverse, xfMatrix, type FieldLayout, type V3 } from './AquaField';
 import { apartmentPlan, apartmentRoomLocator, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
 import { apartmentLightingFixtures } from './ApartmentLightingPlan';
 import { HOUSE_TO_MAIN, HOUSE_FROM_MAIN, housePoint, sdBox } from './aquaConst';
@@ -75,7 +75,7 @@ function bound(b: Box, x: number, y: number, z: number) {
 function nearest(n: Branch<Shape>, x: number, y: number, z: number, d: number): number {
   if (bound(n.box, x, y, z) >= d) return d;
   if (n.shapes) {
-    for (const s of n.shapes) if (bound(s.box, x, y, z) < d) d = Math.min(d, s.sd(x, y, z));
+    for (const s of n.shapes) if (!replaced(s.fid) && bound(s.box, x, y, z) < d) d = Math.min(d, s.sd(x, y, z));
     return d;
   }
   const l = n.left!, r = n.right!;
@@ -119,11 +119,11 @@ export class ApartmentField {
       }
       return out;
     };
-    const plan = apartmentPlan();
+    const plan = FIELD_TRIAL === 'lab' ? [] : apartmentPlan();
     this.locateRoom = apartmentRoomLocator(plan);
-    this.shapes = [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
+    this.shapes = FIELD_TRIAL === 'lab' ? [] : [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
     applyLayoutTo(this.shapes, s => s.id, (s, id) => registerField({
-      id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static',
+      id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static', nativeClimb:s.climb,
       box: xfBox(s.box, HOUSE_TO_MAIN), pivot: housePoint(boxCenter(s.box)),
       sd: (x, y, z) => s.sd(...mapPoint(HOUSE_FROM_MAIN, x, y, z)),
       parent: s.parent,
@@ -146,7 +146,7 @@ export class ApartmentField {
       .map(p => ({ box: xfBox(p.box, s.matrix) }))));
   }
   distance(x: number, y: number, z: number, limit: number) {
-    return nearest(this.root, x, y, z, limit);
+    return nearest(this.root, x, y, z, Math.min(limit,previewDistance(x,y,z,'home')));
   }
 
   roomAt(x: number, y: number, z: number) {
@@ -157,6 +157,7 @@ export class ApartmentField {
   cameraFloor(x: number, y: number, z: number) {
     let d = y - HOME_BOUNDS.minY;
     for (const floor of this.floors) {
+      if (replaced(floor.fid)) continue;
       const top = floor.box.max[1];
       if (y-top >= d || bound(floor.box,x,top,z) > .5) continue;
       d = Math.min(d, Math.max(y-top, floor.sd(x,(top+floor.box.min[1])/2,z)));
@@ -165,7 +166,7 @@ export class ApartmentField {
   }
 
   climbDistance(x: number, y: number, z: number) {
-    return nearest(this.climbRoot, x, y, z, 1);
+    return nearest(this.climbRoot, x, y, z, Math.min(1,previewDistance(x,y,z,'home',true)));
   }
 
   /** 照度格子を焼く時だけ使用。戸と家具の箱で遮り、ガラス面は光を通す。 */

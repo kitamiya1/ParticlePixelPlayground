@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { attrOf, boxCenter, clonesOf, editOf, effXf, FIELD, FIELD_LIVE_LAYOUT, FIELD_MIGRATE,
+import { ownEdit, attrOf, boxCenter, clonesOf, editOf, effXf, FIELD, FIELD_LIVE_LAYOUT, FIELD_MIGRATE,
   mapPoint, migrateLayout, registerField, unregisterField, xfBox, xfMatrix, type FieldAttr, type FieldLayout, type FieldXf,
   type V3 } from './AquaField';
 import { RACK, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
@@ -179,13 +179,23 @@ export class TankFixtures {
     for (const [id, value] of Object.entries(on ?? {})) this.set(id,value);
   }
 
+  private readonly applied = new Map<string,string>();
   private apply(layout: FieldLayout) {
+    let changed = false;
     const keep = new Set<string>();
     for (const spec of this.specs) {
       for (const id of [spec.id,...clonesOf(spec.id,layout).map(c => c.id)]) {
         const old = this.parts.get(id);
-        const part = new TankFixture(id,spec,effXf(id,layout),layout);
         const exists = !editOf(id,layout)?.deleted;
+        const xf = effXf(id,layout);
+        const key = JSON.stringify([xf,exists,ownEdit(id,layout)?.a]);
+        if (this.applied.get(id) === key) {
+          if (exists) keep.add(id);
+          continue;
+        }
+        changed = true;
+        this.applied.set(id,key);
+        const part = new TankFixture(id,spec,xf,layout);
         if (exists) {
           keep.add(id);
           part.gain = old?.gain ?? Number(this.stand.power.lampK > .5 && ((this.preview ? undefined : this.switches.get(id)) ?? part.defaultOn));
@@ -205,11 +215,14 @@ export class TankFixtures {
       }
     }
     for (const id of this.parts.keys()) if (!keep.has(id)) {
+      changed = true;
+      if (id.includes('~')) this.applied.delete(id);
       this.parts.delete(id);
       this.geometryRevision++;
       if (id.includes('~')) unregisterField(id);
     }
     // Keep other equipment in its original order and use the current parts for collision and shadow rays.
+    if (!changed) return;
     const movers = this.stand.movers;
     for (let i=movers.length-1; i>=0; i--) if (this.installed.has(movers[i])) movers.splice(i,1);
     this.installed.clear();

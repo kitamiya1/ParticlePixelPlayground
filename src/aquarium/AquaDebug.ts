@@ -166,7 +166,7 @@ export const SPAWN_DEFS: SpawnDef[] = [
   },
   { id: 'takahaya', label: '生き物：タカハヤ', group: 'fish', radius: () => CREATURE_SCALE.takahaya.model * CREATURE_SIZE.takahaya / 2,
     make: (c,x,y0,z) => {
-      const school = c.life.fish.find(f => f.species === 'takahaya')?.school;
+      const school = c.life.fish.find(f => f.species === 'takahaya')?.school ?? (c.lab ? 0 : undefined);
       if (school === undefined) return null;
       const y = Math.min(c.world.contactSurfaceBelow(x,y0,z) + .5, TANK.waterY - .2);
       const f = c.life.spawnFish(x,y,z);

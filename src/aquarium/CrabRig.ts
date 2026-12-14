@@ -82,6 +82,9 @@ const ikMax = (j: number) => Math.max(ikMin(j) + 0.05, j === 0 ? ARM_TUNE.yawMax
  * - outMin：足先を付け根から外へ出す最小（脚の届く長さに対する割合。体の下へ入れない）
  * 宙・水中・沈む・転ぶ間は（脚を大きく漕ぐので）制限を緩める
  */
+const ESCAPE_ANGLES = [1.5,1.64,1.83,2.08];
+const ESCAPE_SPANS = [.77,.46,.86,.86,.45,.45,.73,.73,.73,.73,.46,.46,.46,.46,.15,.15,.15];
+
 export const LEG_TUNE = { yawRange: 0.34, hipMin: -0.45, hipMax: 0.85, kneeMin: 0.3, kneeMax: 2.5, outMin: 0.25 };
 /**
  * 脚ごとの足先の目標（休みの位置）のずれ（m。左右対称。0 = 前脚 … 3 = 後脚）：out = 外へ・fwd = 前へ。
@@ -679,7 +682,8 @@ export class CrabRig {
           fy = lerp(fy, this.fv.y, planted);
           fz = lerp(fz, this.fv.z, planted);
         }
-        this.solveLeg(sx, i, fx, fy, fz, planted);
+        if (this.world && !this.feet?.missing[k8]) this.placeLeg(dt, sx, i, k8, fx, fy, fz, planted);
+        else this.solveLeg(sx, i, fx, fy, fz, planted);
       });
     }
 
@@ -1309,16 +1313,100 @@ export class CrabRig {
     return Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2]);
   }
 
-  /**
-   * 歩脚の 2 関節 IK。足先 (fx, fy, fz) は根の座標（y = 地面からの高さ）。
-   * 付け根の向き（前後の振り）→ 長節の持ち上げ → 下の節の曲げ、の順に回す。
-   */
-  private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number, planted: number) {
+  private readonly legJoints = Array.from({length: 7}, () => new THREE.Vector3());
+  private readonly legPull = Array.from({length: 8}, () => new THREE.Vector3());
+  private readonly evade = new Float32Array(8);
+  private readonly probeJoint = new THREE.Vector3();
+
+  /** 接地面を保ったまま同じ IK で候補を解く。骨行列の伸縮や胴体の補正はしない。 */
+  private placeLeg(dt:number, side:1|-1, row:number, index:number, x:number, y:number, z:number, planted:number) {
+    const world = this.world!, joints = this.legJoints, offset = this.legPull[index];
+    const leg = (side === 1 && this.shape.leftLegs || this.legs)[row];
+    const reach = leg.l1 + leg.a + leg.b;
+    const hip = this.probeJoint.set(side*leg.hip[0],leg.hip[1],leg.hip[2]).applyMatrix4(this.body);
+    const hx = hip.x, hz = hip.z;
+    hip.applyMatrix4(this.root);
+    // 薄いガラスの反対側で距離が再び正になっても、内側の解を優先する。
+    const bounds=world.bounds, root=this.root.elements;
+    const inside=world.insideTank(root[12],root[14]) && root[13]>=bounds.floorY && root[13]<bounds.topY;
+    const distance=(p:THREE.Vector3) => {
+      const d=world.contactWithoutSubstrate(p.x,p.y,p.z);
+      return !inside || p.y>=bounds.topY ? d : Math.min(d,p.x-bounds.minX,bounds.maxX-p.x,p.z-bounds.minZ,bounds.maxZ-p.z);
+    };
+    const clear = distance(hip);
+    const relax=Math.exp(-dt*10);
+    offset.multiplyScalar(relax);
+    this.evade[index] *= relax;
+    if (this.evade[index]<.001) this.evade[index]=0;
+    if (offset.lengthSq() < 1e-8) offset.setScalar(0);
+    if (clear > reach*1.12) return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
+
+    // 節の両端の距離で棄却し、薄い板をまたぐ区間だけを内側から細分する。
+    const check = (dx:number,dy:number,dz:number,fold:number) => {
+      this.solveLeg(side,row,x+dx,y+dy,z+dz,planted,joints,fold);
+      let count = (this.articulation?.legSegments ?? 4)+1;
+      if (!this.articulation) {
+        const upper = this.bones[legBone(side,row,false)], lower = this.bones[legBone(side,row,true)];
+        const tip = legTip(leg);
+        joints[0].setFromMatrixPosition(upper);
+        joints[1].setFromMatrixPosition(lower);
+        joints[2].set(side*leg.a,0,0).applyMatrix4(lower);
+        joints[3].set(side*tip.u,tip.v,0).applyMatrix4(lower);
+        count = 4;
+      }
+      joints[0].applyMatrix4(this.root);
+      let penalty = 0, prev = this.articulation?.legSegments ? distance(joints[0]) : clear;
+      for (let j=1; j<count; j++) {
+        const a=joints[j-1], b=joints[j].applyMatrix4(this.root);
+        const gap=distance(b);
+        const len=a.distanceTo(b), thickness=reach*(j===1?.042:.025);
+        const tip=j===count-1;
+        let depth=(tip ? -.002 : thickness)-gap;
+        if (prev+gap < len+2*thickness) {
+          const n=Math.min(12,Math.max(2,Math.ceil(len/Math.max(.035,reach*.065))));
+          for (let k=1;k<n;k++) {
+            const t=k/n, p=this.probeJoint.lerpVectors(a,b,t);
+            const d=distance(p);
+            depth=Math.max(depth,(tip ? thickness*(1-t) : thickness)-d);
+          }
+        }
+        penalty+=Math.max(0,depth);
+        prev=gap;
+      }
+      return penalty;
+    };
+    let bx=offset.x, by=offset.y, bz=offset.z;
+    let fold=this.evade[index], best=check(bx,by,bz,fold);
+    if (best<=0) return;
+    const ux=side*(x-hx), uz=z-hz, span=Math.hypot(ux,uz);
+    const rest=Math.atan2(leg.rest.fwd-leg.hip[2],leg.rest.out-leg.hip[0]);
+    const yaw=Math.atan2(uz,ux), sign=rest<0?-1:1;
+    // 短く踏み直す → 前後へ逃がす → 支持できない場合だけ脚を上げる。
+    for (let k=0;k<ESCAPE_SPANS.length;k++) {
+      const direction=sign*(k%2 ? -1 : 1);
+      const angle = k<2 ? yaw : k<6 ? rest+direction*.76
+        : k<14 ? direction*ESCAPE_ANGLES[(k-6)>>1] : rest;
+      const length=span*ESCAPE_SPANS[k];
+      const dx=side*(length*Math.cos(angle)-ux), dz=length*Math.sin(angle)-uz;
+      const dy=k<14 ? 0 : reach*(k-13)*.16;
+      const swivel=k>=6 && k<14 ? 1 : 0;
+      const cost=check(dx,dy,dz,swivel);
+      if (cost<best) {
+        bx=dx; by=dy; bz=dz; best=cost; fold=swivel;
+        if (cost<=0) break;
+      }
+    }
+    offset.set(bx,by,bz);
+    this.evade[index]=fold;
+    this.solveLeg(side,row,x+bx,y+by,z+bz,planted,undefined,fold);
+  }
+
+  private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number, planted: number, joints?: THREE.Vector3[], avoidance=0) {
     const L = (sx === 1 && this.shape.leftLegs || this.legs)[i];
     // 足先の目標を胸板の座標へ戻してから曲げる。胴の揺れを足先へ二重に足さない。
     if (this.shape.streamGait) {
       this.fv.set(fx, fy, fz).applyMatrix4(this.thoraxInv);
-      if (this.articulation) return this.articulation.leg(sx, i, this.fv);
+      if (this.articulation) return this.articulation.leg(sx, i, this.fv, joints, avoidance);
       fx = this.fv.x; fy = this.fv.y; fz = this.fv.z;
     }
     const hipX = sx * L.hip[0], hipY = L.hip[1] + (this.shape.streamGait ? 0 : this.body.elements[13]), hipZ = L.hip[2];
@@ -1331,9 +1419,11 @@ export class CrabRig {
     // 関節の可動域（LEG_TUNE）：付け根の前後の振りは休みの向き ± yawRange（となりの脚と交差・体の内へ反転しない）。
     // 宙・水中（limW → 0）は大きく漕ぐので緩める
     const T = LEG_TUNE, slack = (1 - this.limW) * 1.6;
+    // 掛かりを失って横へ畳む脚だけ、非支持時と同じ振りの上限で逃がす。
+    const yawLimit = T.yawRange + Math.max(slack,1.6*avoidance);
     const psiRest = Math.atan2(L.rest.fwd - L.hip[2], Math.max(L.rest.out - L.hip[0], 0.02));
-    const psiRaw = Math.atan2(fwd, Math.max(out, 0.02));
-    const psi = clamp(psiRaw, psiRest - T.yawRange - slack, psiRest + T.yawRange + slack);
+    const psiRaw = Math.atan2(fwd, lerp(Math.max(out, 0.02), out, avoidance));
+    const psi = clamp(psiRaw, psiRest - yawLimit, psiRest + yawLimit);
     // 振りを制限した向きへ足先を写し、付け根から外へ outMin より近づけない（体の下へ入れない）
     let u = Math.max(0, out * Math.cos(psi) + fwd * Math.sin(psi));
     u = Math.max(u, T.outMin * (l1 + l2) * this.limW);

@@ -17,7 +17,7 @@
 //   発散しやすいので、目標の角速度へ寄せるだけにする）。
 // - 見た目の接触：鋏は物のつかみ点へ伸ばす（CrabRig.grip.target）。物はばねで遅れても、鋏はいつも物の表面を挟んで見える。
 
-import { customClimb } from './AquaField';
+import { customClimb, replaced } from './AquaField';
 import { clamp, lerp, smoothstep } from '../core/math';
 import { ROOM } from './AquariumStand';
 import { TANK, type AquariumWorld, type FieldBodyPhysics, type SurfaceMaterial } from './AquariumWorld';
@@ -855,7 +855,7 @@ export class PropSystem {
   fieldDist(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld = false, climbing = false): number {
     let d = Infinity;
     for (const [id,pr] of this.fieldBodies) {
-      if (climbing && customClimb(id)) continue;
+      if (replaced(id) || (climbing && customClimb(id))) continue;
       if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held && !pr.anchored) || (material && pr.field!.material !== material)) continue;
       const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
       const bound = Math.hypot(dx, dy, dz) - pr.rb;
@@ -966,7 +966,7 @@ export class PropSystem {
     if (x < lo[0] - margin || x > hi[0] + margin || y < lo[1] - margin || y > hi[1] + margin || z < lo[2] - margin || z > hi[2] + margin) return limit;
     let d = limit;
     for (const b of this.boxes) {
-      if (b === this.exclude || (!includeHeld && this.skipHeld && b.held && !b.anchored)) continue;
+      if (replaced(b.id) || b === this.exclude || (!includeHeld && this.skipHeld && b.held && !b.anchored)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
       const c = Math.hypot(dx, dy, dz) - (b.field ? b.rb : b.rb * 1.75);
       if (c > 0 && c > d) continue;

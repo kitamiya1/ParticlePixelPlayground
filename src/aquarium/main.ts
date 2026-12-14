@@ -211,12 +211,12 @@ async function boot() {
   // ?nosave：保存せず、保存データも読まない（自動検証が同じブラウザの中で前のページの穴を持ち込まないように）
   const params = new URLSearchParams(location.search);
   const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
-  // 生き物検証場（?trial=lab。AquaCreatureLab）：本編の主水槽と標準の配置のまま、保存・生活記録・配置の下書き・調整値を通常のプレイと分ける
+  // 生き物検証場（?trial=lab。AquaCreatureLab）：専用の平地を使い、保存・生活記録・配置の下書き・調整値を通常のプレイと分ける
   const labTrial = FIELD_TRIAL === 'lab' && !meshUi && !IS_APP;
   const play = labTrial && params.has('play') ? await (await import('./crabLab/Playable')).playable(params) : null;
   const trial = FIELD_TRIAL && FIELD_TRIAL !== 'lab' && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
   const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial');
-  const noSave = !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
+  const noSave = FIELD.test || FIELD.local || !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
@@ -234,12 +234,12 @@ async function boot() {
   }
 
   const devOn = !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
-  if (devOn || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
+  if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
       Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
     (await import('./HouseholdTrial')).registerHousehold();
   }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
-  let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : labTrial ? '生き物検証場' : null;
+  let lifeRecordingStop: string | null = FIELD.local || FIELD.test ? '個人用の配置' : trial ? '配置と体型の比較' : labTrial ? '生き物検証場' : null;
   const dev = new DevParams(labTrial ? 'aquarium-lab' : trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, storage: labTrial ? null : undefined, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
@@ -305,6 +305,7 @@ async function boot() {
 
   const world = new AquariumWorld();
   const crab = new CrabController(world, shape);
+  world.contactRadius = crab.radius;
   const tanks = new TankSpace(world, () => saver.markDirty(), () => ({ point: [crab.x, crab.y + crab.radius, crab.z], radius: crab.radius }), trial?.fish);
   world.tanks = tanks;
   const rig = new CrabRig(shape);
@@ -335,11 +336,11 @@ async function boot() {
   modelDirty = false;
   let activeModel = model.kind, modelKey = meshKey();
   // 探索：名前の付いた場所と発見物、小さな生き物
-  const { spots, finds } = buildSpots(world);
+  const { spots, finds } = labTrial ? {spots:[], finds:[]} : buildSpots(world);
   // 発見物（貝殻・光る石・泡の湧く所）のまわりは掘らない（掘ると宙に浮くので）
   for (const f of finds) world.dig.protectPoint(f.pos[0], f.pos[1], f.pos[2], 0.45 + 0.25 * f.scale);
   const tracker = new DiscoveryTracker(spots);
-  const population = createTankPopulation(HOME_TANK, HABITATS[Math.round(attrOf(MAIN_TANK_FIELD_ID, 'habitat', 0 as number))]);
+  const population = labTrial ? createTankPopulation('lab','fresh',true) : createTankPopulation(HOME_TANK, HABITATS[Math.round(attrOf(MAIN_TANK_FIELD_ID, 'habitat', 0 as number))]);
   const life = new AquaLife(world, population);
   const frogs = new FrogLife(world, event => view.swimmerSurface(event), f => {
     const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
@@ -351,7 +352,7 @@ async function boot() {
   bottomLife.surface = event => view.swimmerSurface(event);
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
-  world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
+  if (!labTrial) world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
   // ゴカイ：岩・流木が砂に接する根元の石の隙間に 3 匹（スタート地点の近くに 1 匹。スナモグリの巣穴・発見物・挟める物からは離す）。
   // まわりの砂は掘れるが、隙間の巣は壊れない。手応えの設定は表示の設定（uiPrefs）が決まってから入れる
   const worms = new WormSystem(world, {
@@ -366,16 +367,20 @@ async function boot() {
     ],
   });
   // 挟める小石・貝殻・重い石。
-  PROPS.forEach(([x, z, kind, s, yaw], i) => props.add(`${kind}${i}`, kind, x, z, 6, s, yaw));
+  if (labTrial) {
+    props.add('lab-light','pebble',-8,5,6,1,0);
+    props.add('lab-heavy','stone',-9,5,6,1.2,0);
+  } else PROPS.forEach(([x, z, kind, s, yaw], i) => props.add(`${kind}${i}`, kind, x, z, 6, s, yaw));
   // エアレーションのエアストーン（AquaAir。2026-12-04）：挟んで運べる円柱の物。描画の種類ごとのメッシュに入れるため、描画を作る前に足す
   const airStone = props.add('airstone', 'airstone', -1.6, -9.0, 6, 1, 0.35);
   // 積み木・物理パズルの検証エリア（箱の物。保存する：版 4）
-  const blocksArea = addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
-  const blocks = blocksArea.list;
+  if (labTrial) props.remove(airStone);
+  const blocksArea = labTrial ? null : addBlocks(props, world, BLOCKS_XZ[0], BLOCKS_XZ[1]);
+  const blocks = blocksArea?.list ?? [];
   const fieldBodies = [...props.fieldBodies.values()];
   lighting.watchTankOccluders(fieldBodies);
   const fractures = new FractureSystem(world, props);
-  const packing = addPackingFoam(fractures);
+  const packing = labTrial ? [] : addPackingFoam(fractures);
   props.checkFieldSupports();
   // 淡水の小さな生き物（AquaFresh）：トビケラの巣（岩・流木）・隠れ石の下のカゲロウ・カワニナ・プラナリア。
   // スナモグリの巣穴・発見物・挟める物・検証エリアからは離す（隠れ石は挟める物として足す）
@@ -430,7 +435,7 @@ async function boot() {
   for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
   // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
-  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, population.fishGroups.map(g => g.species), population.count('loach') > 0);
+  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && params.get('species') === 'takahaya' ? ['takahaya'] : population.fishGroups.map(g => g.species), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
   // アカハライモリの承認済み可動モデル（NewtRig。?newt=old で従来の形）。この水槽にイモリが居るときだけ読む
   const newtRig = params.get('newt') === 'old' || population.count('newt') <= 0 ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
@@ -502,7 +507,7 @@ async function boot() {
   };
   view.surfel.enablePlantBend(plants.plants.plantId, plantField.uniforms);
   // 検証エリアの石の床の下の植物・景色の小石は隠す（床を突き抜けて見えない・挟めない）
-  {
+  if (blocksArea) {
     const fr = floorRect(blocksArea.floor), T = plantField.table;
     for (let i = 0; i < plantField.removed.length; i++) {
       const x = T.root[i * 3], y = T.root[i * 3 + 1], z = T.root[i * 3 + 2];
@@ -554,8 +559,8 @@ async function boot() {
   // 水槽の設備と生活用品（AquaEquip。2026-12-03）：照明・電源タップのスイッチ（口ごとのシーソー）・台の中のエサの袋。
   // どれも同じ鋏の仕組み（GrabCreature）で、左右の鋏・集中モード・4 本指・パッドのどれでも挟んで動かせる
   const equip = new Equip(world.stand, props, fixtures);
-  for (const g of equip.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
-  const equipView = new EquipView(view.equipHost(), equip);
+  if (!labTrial) for (const g of equip.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
+  const equipView = labTrial ? null : new EquipView(view.equipHost(), equip);
   const roomLightsView = new AquaLightingView(view.equipHost(), lighting);
   for (const control of [...lighting.rockers.values(), ...lighting.remotes.values()]) {
     grab.creatures.push(control);
@@ -568,8 +573,8 @@ async function boot() {
     waterLevel: (x, y, z) => world.waterLevelAt(x, y, z),
     sandWake: (min, max) => sandFlowRef.cur?.activateBox(min, max),
   });
-  for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
-  const airView = new AirView(view.airHost(), air, world);
+  if (!labTrial) for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
+  const airView = labTrial ? null : new AirView(view.airHost(), air, world);
   /** 負荷の表示（開発用設定ボードの「設備」）：流れる砂・砂煙り・エアレーションの 1 フレームあたりの時間（ms、平均） */
   const fxLoad = { sand: 0, silt: 0, prevSand: 0 };
   let airDialSaved = air.pump.dial;
@@ -1421,6 +1426,7 @@ async function boot() {
     : store.kind === 'localStorage' ? '保存先（IndexedDB）を開けなかったため、予備の保存先（localStorage）に保存しています。IndexedDB に以前の進捗があっても消えてはいません。次に IndexedDB を開けた起動で自動で引き継ぎます（両方に進捗があれば両方残します）。'
     : store.info.fromJournal ? '前回は閉じる・読み込み直す直前の保存が終わらなかったため、その直前の控えから再開しました（進捗は失われていません）。'
     : store.info.orphan ? '前回閉じる直前の進捗（控え）は、別のタブの保存の方が新しかったため使いませんでした。「使わなかった進捗を書き出す」でファイルに残せます。'
+    : FIELD.local || FIELD.test ? '個人用の配置でプレイ中です。通常の進行セーブは読み書きしません。'
     : noSave ? '自動検証のため保存しません（?nosave）。'
     : null;
   // 知らせは利用者が気にすべきときだけ（控えから戻したのは、再読み込み・タブを閉じたときのふつうの流れなので出さない）
@@ -1484,7 +1490,7 @@ async function boot() {
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
-  if (meshUi || crabTrial || play) {
+  if (meshUi || crabTrial || labTrial || FIELD.local || FIELD.test) {
     saver.suspended = true;
     saveMenu.button.style.display = 'none';
   }
@@ -3788,6 +3794,8 @@ async function boot() {
         return cf.present;
       }
       if (id === 'sunamogri') {
+        buddyTestOn = true;
+        buddy.absent = false;
         buddy.restore({ ...buddy.toSave(), found: true, mode: 'free', home: [x,z], x, y: world.groundAt(x,z), z }, true);
         return !buddy.absent;
       }
@@ -4000,10 +4008,12 @@ async function boot() {
     } else if (!FIELD.test && FIELD_TRIAL !== 'nursery') setTimeout(() => toast(trial.label+'の操作比較・保存なし。DEV → フィールドで配置を編集できます。'), 1500);
   }
   // フィールドの編集テスト中（「反映してプレイ」で読み込み直した）：自動保存を止め、設備の値・開始の条件を当てる
+  if (!fieldEd) applyFieldLive(FIELD.layout, dev);
+  if (FIELD.local && !FIELD_TRIAL) {
+    setTimeout(() => toast('このブラウザの保存配置でプレイ中。進行は保存されません。'), 1500);
+  }
   if (FIELD.test) {
     dbgCtx.stopSave('フィールドの編集テスト（反映してプレイ）');
-    // live の物（照明・エサの袋…）と固有属性を配置データに合わせる（旧形式の equip も共通の形へ移してから）
-    applyFieldLive(FIELD.layout, dev);
     const st = FIELD.start;
     if (st?.molts !== undefined) setMolts(st.molts);
     if (st?.soft) growth.soft = st.soft;
@@ -4073,7 +4083,8 @@ async function boot() {
     : null;
   const board = devOn
     ? new DevBoard(dev, perf, {
-        temporary: !!trial || labTrial,
+        playerSettings: () => audioMenu.toggle(true),
+        temporary: !!trial || labTrial, initialCategory: play ? 'カニの移動' : 'カメラ',
         tuneActions: cat => cat === LOOK_CATS.light ? lightActions : [],
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
@@ -4132,7 +4143,7 @@ async function boot() {
   if (labTrial && board) {
     if (!play) board.openTab('creatures');
     lighting.set('fish', true);
-    LIGHT_TUNE.ambient = Math.max(.6, LIGHT_TUNE.ambient);
+    LIGHT_TUNE.ambient = .4;
   }
   if (params.has('editor') && board && fieldEd) {
     board.openTab('field');
@@ -4199,6 +4210,7 @@ async function boot() {
         modelKey = key;
         if (reposition) {
           crab.shape = shape;
+          world.contactRadius = crab.radius;
           rig.setShape(shape);
           grab.setClawShape(shape, 'R');
           grabL.setClawShape(shape, 'L');
@@ -4440,7 +4452,7 @@ async function boot() {
       // （左右のドラッグはカニの向きへ渡したので、カメラ自身は回さない：camera.update が引く分を先に足しておく。触った判定は残す）
       if (lockYaw) camera.adventure.yaw += input.dragDX * 0.006;
       if (moltOn) moltBackOut(dt);
-      fallErode.update(dt);
+      if (!labTrial) fallErode.update(dt);
       sandFlow.update(dt);
       corpses.update(dt, enemy.cf.present ? enemy.cf : null);
       sandBack.update(dt);
@@ -4553,9 +4565,9 @@ async function boot() {
         guideToast(`${control.name}で${on ? '点灯した' : '消灯した'}`);
         lighting.refresh();
       });
-      equipView.update(dt);
+      equipView?.update(dt);
       // エアレーション：電源・ダイヤル → 風量 → 共通の水流・エアストーンのチューブの長さ・底の砂。見た目（泡・チューブ）と音
-      air.update(dt);
+      if (!labTrial) air.update(dt);
       for (const e of air.drain()) {
         const pan = Math.max(-1, Math.min(1, (e.at[0] - crab.x) * 0.2));
         if (e.kind === 'dialStop') audio.clawTouch('shell', pan, 0.3);
@@ -4564,7 +4576,7 @@ async function boot() {
         airDialSaved = air.pump.dial;
         saver.markDirty();
       }
-      airView.update(dt);
+      airView?.update(dt);
       {
         const P = air.pump, s = air.stone.p;
         const dp = Math.hypot(P.x - crab.x, P.y - crab.y, P.z - crab.z), ds = Math.hypot(s[0] - crab.x, s[1] - crab.y, s[2] - crab.z);
@@ -4710,7 +4722,7 @@ async function boot() {
     if (debug.freeze && dbgPaused && !statusPanel.isOpen) {
       camera.update(Math.min(dtRaw, 0.05), input, crab);
       // フィールドエディターで動かした設備の形（吸盤・チューブ・ポンプ）は止めている間も引き直す
-      airView.syncShape();
+      airView?.syncShape();
     }
     if (bannerT > 0) {
       bannerT -= dtRaw;
@@ -4729,7 +4741,7 @@ async function boot() {
     perf.gpuTimer?.begin();
     fractureView.update(fractures);
     if (dbgPaused && !creative?.mode) equip.updatePower(dtRaw);
-    if (creative?.mode || dbgPaused) equipView.update(0);
+    if (creative?.mode || dbgPaused) equipView?.update(0);
     lighting.refresh();
     roomLightsView.update();
     view.render(settings, camera, crab, time, renderDt);
@@ -4952,9 +4964,11 @@ async function boot() {
     toast,
   );
   // 別タブからの「移動」は生成ログが使う時刻と描画の初期化が済んでから、最初のフレームの前に実行する。
-  if (labTrial && !play) creatureLab?.start(params);
+  if (labTrial && !play) {
+    creatureLab?.start(params);
+    if (params.has('species')) board?.setState('min');
+  }
   if (play) {
-    view.lowLightFloor = 1.06;
     creatureLab!.start(new URLSearchParams({ water: play.id==='soldier'?'brackish':'marine' }));
     play.start(world, crab, creatureLab!, () => {
       setView('tps');

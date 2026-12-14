@@ -5,8 +5,7 @@
 // - 編集：画面で直接選ぶ / 一覧から選ぶ → ギズモ（TransformControls）または数値で移動・回転・拡大、複製・削除・Undo / Redo。
 //   編集は下書き（AquaField の FieldLayout。localStorage）に入り、岩・流木・家具は元の三角形を隠して編集後の位置に写した影を描く
 //   （見た目は同じ三角形。当たり判定の形は「当たり判定」で確認）。配管は折れ線と内径の下書きを線で示す。
-// - 反映：「反映してプレイ」で下書きを組み立てに使って読み込み直す（見た目・当たり判定・水草・光がすべて配置データから作り直される）。
-//   その間は自動保存を止める（通常のセーブデータは変わらない）。「通常のプレイへ戻る」で標準の配置に戻る。
+// - 編集中は変更した形で衝突と登攀を判定。下書きと保存配置は通常進行から独立して試せる。
 // - 物は共通の登録（AquaField の FIELD_REG。作る側が registerField する）だけを読む。物の種類ごとの分岐はここに書かない：
 //   できる操作（ops）・扱い方（adapter：static / live / pipe / group）・固有属性（attrs：入力欄を自動で作る）・親（移動の追従）は登録に従う。
 //   特殊な編集は adapter ごとの拡張（いまは配管の折れ線だけ）。登録方法：docs/aquarium/field-editor/registry.md
@@ -16,7 +15,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  hiddenField, editOf, clearPreview, previewField, activateLayout, commitLayout, savedLayout, FIELD_TRIAL, baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
@@ -44,6 +43,7 @@ interface FObj {
   applied: FieldXf | null;
   /** 見た目の三角形の範囲の ID（下書きだけの複製は元の物） */
   rangeId: string;
+  variant?: string;
   move: B3;
   rot: B3;
   scale: B3;
@@ -177,7 +177,7 @@ export class FieldEditor {
   /** 配管の選んだ点（−1 = 管ぜんたい） */
   private pipePt = -1;
   /** 表示だけ隠す・透過（枠線）にする物（配置データには入らない） */
-  private viewHidden = new Set<string>();
+  private hidden(o:FObj) { return hiddenField(o.id,this.draft); }
   private xray = new Set<string>();
   private ghosts = new Map<string, THREE.Mesh[]>();
   private wires = new Map<string, THREE.Mesh[]>();
@@ -225,7 +225,7 @@ export class FieldEditor {
     (this.selBox.material as THREE.Material).depthTest = false;
     this.tc.addEventListener('mouseDown', () => this.pushUndo());
     this.tc.addEventListener('objectChange', () => this.fromHandle());
-    this.tc.addEventListener('mouseUp', () => this.commit());
+    this.tc.addEventListener('mouseUp', () => { this.buildCollWire(); this.commit(); });
     this.bindPointer();
     this.bindKeys();
     if (FIELD.start) this.start = { ...FIELD.start };
@@ -236,8 +236,19 @@ export class FieldEditor {
 
   // ---------------- 物の一覧（共通の登録から） ----------------
 
+  private readonly previews = new Map<string,string>();
+  private readonly variants = new Map<string,string>();
   private objOf(e: FieldEntry, id: string, label: string, rangeId: string): FObj {
-    return {
+    let variant: string | undefined;
+    if (this.active && e.variant) {
+      const attrs=JSON.stringify(ownEdit(id,this.draft)?.a ?? {});
+      if (id!==rangeId || attrs!==JSON.stringify(ownEdit(id)?.a ?? {}) || !FIELD_RANGES.has(id)) {
+        variant = attrs;
+        const cached=this.byId.get(id);
+        e=cached?.variant===attrs ? cached.e : {...e,...e.variant(id,this.draft)};
+      }
+    }
+    return { variant,
       id, label, cat: e.cat, e, pivot: pivotOf(e), baseBox: e.box, applied: e.adapter === 'static' ? effXf(id, FIELD.layout) : null, rangeId,
       move: e.ops.move ?? ALL3, rot: e.ops.rot ?? NO3, scale: e.ops.scale ?? NO3,
     };
@@ -252,7 +263,7 @@ export class FieldEditor {
       if (have.has(c.id)) continue;
       const src = FIELD_REG.get(c.src);
       if (!src || !src.ops.dup) continue;
-      list.push(this.objOf(src, c.id, `${src.label}（複製・未反映）`, src.id));
+      list.push(this.objOf(src, c.id, `${src.label}（複製・下書き）`, src.id));
       have.add(c.id);
     }
     this.objs = list;
@@ -274,11 +285,11 @@ export class FieldEditor {
   }
 
   private pipePts(name: string): V3[] {
-    return this.draft.pipes[name]?.pts ?? FIELD.layout.pipes[name]?.pts ?? PIPE_BASE[name].pts;
+    return this.draft.pipes[name]?.pts ?? PIPE_BASE[name].pts;
   }
 
   private pipeInner(name: string): number {
-    return this.draft.pipes[name]?.inner ?? FIELD.layout.pipes[name]?.inner ?? PIPE_BASE[name].inner;
+    return this.draft.pipes[name]?.inner ?? PIPE_BASE[name].inner;
   }
 
   private ptsBox(pts: V3[], m: number): Box {
@@ -383,8 +394,7 @@ export class FieldEditor {
 
   /** 操作の区切り：下書きを保存し、表示を整える */
   private commit(keepInputs = false) {
-    saveDraft(this.draft);
-    this.buildCollWire();
+    if (!saveDraft(this.draft)) this.C.toast('下書きを保存できません。JSON を書き出してください');
     this.renderPanel(keepInputs);
   }
 
@@ -438,9 +448,10 @@ export class FieldEditor {
   }
 
   /** 物の三角形を写したメッシュ（同じ材質）。wire = 重ね描きの枠線 */
-  private copyMeshes(rangeId: string, wire: boolean): THREE.Mesh[] {
+  private copyMeshes(o:FObj, wire: boolean): THREE.Mesh[] {
+    const rangeId=o.rangeId;
     const out: THREE.Mesh[] = [];
-    for (const r of FIELD_RANGES.get(rangeId) ?? []) {
+    for (const r of o.variant ? [] : FIELD_RANGES.get(rangeId) ?? []) {
       const src = this.C.view.fieldMesh(r.mesh);
       const g = new THREE.BufferGeometry();
       if (wire) g.setAttribute('position', src.geometry.getAttribute('position'));
@@ -453,9 +464,16 @@ export class FieldEditor {
       out.push(m);
     }
     // 未配置の原型には描画範囲がない。追加時だけ同じ部品からプレビューを生成する。
-    const preview = FIELD_REG.get(rangeId)?.preview;
-    if (!out.length && preview && !wire) {
-      const mesh = new THREE.Mesh(triGeometry(preview()), this.C.view.fieldMeshes.stand.material);
+    const preview = o.e.preview ?? (o.e.sd && !out.length ? () => {
+      // 起動時に非表示・削除済みだった形にはコピー元がない。復元する一個だけを距離関数から生成。
+      const mb=new MeshBuilder(), b=o.baseBox;
+      const size=Math.max(...b.max.map((n,i)=>n-b.min[i]));
+      surfaceNets(o.e.sd!,{min:b.min.map(n=>n-.1) as V3,max:b.max.map(n=>n+.1) as V3},
+        Math.max(.045,size/64),mb,(x,y,z,nx,ny,nz)=>mb.vertex(x,y,z,nx,ny,nz,151,151,139,.75,.2));
+      return mb.finish();
+    } : undefined);
+    if (!out.length && preview) {
+      const mesh = new THREE.Mesh(triGeometry(preview()), wire ? new THREE.MeshBasicMaterial({color:0x9ff3ff, wireframe:true}) : this.C.view.fieldMeshes.stand.material);
       mesh.matrixAutoUpdate = false;
       mesh.frustumCulled = false;
       out.push(mesh);
@@ -466,7 +484,7 @@ export class FieldEditor {
   private ghostMatrix(o: FObj): THREE.Matrix4 {
     const d = m4(xfMatrix(this.dxf(o), o.pivot));
     const applied = o.rangeId !== o.id ? this.byId.get(o.rangeId)?.applied : o.applied;
-    return applied && FIELD_RANGES.has(o.rangeId) ? d.multiply(m4(xfInverse(applied, o.pivot))) : d;
+    return !o.variant && applied && FIELD_RANGES.has(o.rangeId) ? d.multiply(m4(xfInverse(applied, o.pivot))) : d;
   }
 
   private moved(o: FObj): boolean {
@@ -477,21 +495,54 @@ export class FieldEditor {
 
   /** 表示だけ隠す・透過・影が使えるか（三角形の範囲を持つ static の物） */
   private hasRange(o: FObj): boolean {
-    return this.ad(o) === 'static' && FIELD_RANGES.has(o.rangeId);
+    return this.ad(o) === 'static' && !!o.e.sd && !!o.e.ops.del && (FIELD_RANGES.has(o.rangeId) || this.hidden(o) || !!o.variant || hiddenField(o.id));
+  }
+
+  private clearCopies(id:string) {
+    for (const copies of [this.ghosts,this.wires]) {
+      for (const mesh of copies.get(id) ?? []) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        if (copies===this.wires) (mesh.material as THREE.Material).dispose();
+      }
+      copies.delete(id);
+    }
+    this.variants.delete(id);
   }
 
   private sync(o: FObj) {
+    if (!this.active) return;
+    if (o.e.sd) {
+      const remove=this.deleted(o) || this.hidden(o);
+      const changed=remove || o.id!==o.rangeId || this.moved(o) ||
+        JSON.stringify(ownEdit(o.id,this.draft))!==JSON.stringify(ownEdit(o.id)) ||
+        !!editOf(o.id)?.deleted || FIELD_RANGES.get(o.id)?.some(r=>r.mesh.startsWith('body:'));
+      if (changed) {
+        const sig=JSON.stringify([remove,this.dxf(o),this.draftEntry(o.id)?.a]);
+        if (this.previews.get(o.id)!==sig) {
+          previewField({...o.e,id:o.id,catalogOnly:false},this.draft,remove);
+          this.previews.set(o.id,sig);
+        }
+      } else if (this.previews.delete(o.id)) clearPreview(o.id);
+    }
     if (this.ad(o) !== 'static') return;
+    if (!this.previews.has(o.id) && !this.hiddenNow.has(o.id) && !this.xray.has(o.id)
+        && !this.ghosts.has(o.id) && !this.wires.has(o.id) && !o.variant && !this.moved(o)
+        && !this.deleted(o) && o.id===o.rangeId) return;
+    if (this.variants.get(o.id)!==o.variant) {
+      this.clearCopies(o.id);
+      if (o.variant) this.variants.set(o.id,o.variant);
+    }
     const draftOnly = o.rangeId !== o.id;
-    const del = this.deleted(o), hid = this.viewHidden.has(o.id), xr = this.xray.has(o.id);
-    const mv = this.moved(o) || draftOnly;
+    const del = this.deleted(o), hid = this.hidden(o), xr = this.xray.has(o.id);
+    const mv = this.moved(o) || draftOnly || !!o.variant || !!editOf(o.id)?.deleted || hiddenField(o.id);
     if (!draftOnly) this.setRangeHidden(o.id, del || hid || xr || mv);
     const M = this.ghostMatrix(o);
     // 影（編集後の位置の三角形）
     const showGhost = this.active && !del && !hid && !xr && mv;
     let g = this.ghosts.get(o.id);
     if (showGhost) {
-      if (!g) this.ghosts.set(o.id, (g = this.copyMeshes(o.rangeId, false)));
+      if (!g) this.ghosts.set(o.id, (g = this.copyMeshes(o, false)));
       for (const m of g) {
         m.matrix.copy(M);
         m.matrixWorld.copy(M);
@@ -501,7 +552,7 @@ export class FieldEditor {
     // 透過（枠線）
     let w = this.wires.get(o.id);
     if (this.active && xr && !del && !hid) {
-      if (!w) this.wires.set(o.id, (w = this.copyMeshes(o.rangeId, true)));
+      if (!w) this.wires.set(o.id, (w = this.copyMeshes(o, true)));
       for (const m of w) {
         m.matrix.copy(M);
         m.matrixWorld.copy(M);
@@ -511,14 +562,13 @@ export class FieldEditor {
   }
 
   private refreshAll() {
-    this.applyLive();
+    if (this.active) this.applyLive();
     this.buildList();
-    // 一覧から消えた物の影を片付ける
-    for (const [id, g] of this.ghosts) if (!this.byId.has(id)) {
-      for (const m of g) { m.removeFromParent(); m.geometry.dispose(); }
-      this.ghosts.delete(id);
+    for (const id of this.previews.keys()) if (!this.byId.has(id)) {
+      clearPreview(id);
+      this.previews.delete(id);
     }
-    for (const [id, g] of this.wires) if (!this.byId.has(id)) for (const m of g) m.removeFromParent();
+    for (const id of [...this.ghosts.keys(),...this.wires.keys()]) if (!this.byId.has(id)) this.clearCopies(id);
     for (const o of this.objs) this.sync(o);
     if (this.sel) this.sel = this.byId.get(this.sel.id) ?? null;
     this.placeHandle();
@@ -550,7 +600,7 @@ export class FieldEditor {
   private placeHandle() {
     const o = this.sel, tc = this.tc;
     const helper = tc.getHelper();
-    if (!o || !this.active || this.deleted(o)) {
+    if (!o || !this.active || this.deleted(o) || this.hidden(o)) {
       tc.detach();
       helper.visible = false;
       this.climbWire.visible = this.selBox.visible = false;
@@ -676,7 +726,7 @@ export class FieldEditor {
     }
     const o = this.sel;
     const sd = o ? this.sdOf(o) : null;
-    if (!o || !sd || !this.active || !this.collOn || this.ad(o) === 'pipe' || this.deleted(o)) return;
+    if (!o || !sd || this.hidden(o) || o.e.noContact || !this.active || !this.collOn || this.ad(o) === 'pipe' || this.deleted(o)) return;
     // static は標準の座標の形を下書きの変換で写す。live は今の座標の形をそのまま
     const live = this.ad(o) === 'live';
     const b = live ? this.curBox(o) : o.baseBox;
@@ -708,14 +758,24 @@ export class FieldEditor {
     if (Number.isFinite(min[0])) this.dims = { w: max[0] - min[0], h: max[1] - min[1], d: max[2] - min[2], top: max[1], bottom: min[1] };
   }
 
+  private readonly pipeKeys = new Map<string,string>();
   private drawPipes() {
     const G = this.pipeView;
     for (const c of [...G.children]) {
       c.removeFromParent();
       ((c as THREE.Mesh).geometry as THREE.BufferGeometry | undefined)?.dispose();
+      ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
-    if (!this.active) return;
-    for (const name of Object.keys(PIPE_BASE)) {
+    for (const [name,base] of Object.entries(PIPE_BASE)) {
+      const target=(this.active ? this.draft : FIELD.layout).pipes[name];
+      const key=JSON.stringify(target ?? null);
+      if (key !== (this.pipeKeys.get(name) ?? JSON.stringify(FIELD.layout.pipes[name] ?? null))) {
+        const pts=target?.pts ?? base.pts;
+        const pipe=this.C.world.stand.editPipe(name,pts,target?.inner ?? base.inner);
+        this.C.view.plumbing?.updatePipe(pipe);
+        this.pipeKeys.set(name,key);
+      }
+      if (!this.active) continue;
       const pts = this.pipePts(name);
       const sel = this.sel?.id === `pipe:${name}`;
       const changed = JSON.stringify(pts) !== JSON.stringify(FIELD.layout.pipes[name]?.pts ?? PIPE_BASE[name].pts) || this.pipeInner(name) !== (FIELD.layout.pipes[name]?.inner ?? PIPE_BASE[name].inner);
@@ -750,7 +810,7 @@ export class FieldEditor {
     if (!on || !this.active) return;
     const g = new THREE.Group();
     for (const o of this.objs) {
-      if (this.deleted(o)) continue;
+      if (this.deleted(o) || this.hidden(o)) continue;
       const b = this.curBox(o);
       const h = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)), 0x8090ff);
       (h.material as THREE.Material).depthTest = false;
@@ -965,13 +1025,13 @@ export class FieldEditor {
     const tri = new THREE.Vector3(), ra = new THREE.Vector3(), rb = new THREE.Vector3(), rc = new THREE.Vector3(), lr = new THREE.Ray();
     let best: { o: FObj; t: number } | null = null, bestX: { o: FObj; t: number } | null = null;
     for (const o of this.objs) {
-      if (this.deleted(o) || this.viewHidden.has(o.id)) continue;
+      if (this.deleted(o) || this.hidden(o)) continue;
       const bx = rayBox(O, D, this.curBox(o));
       if (!bx || bx[1] < tMin) continue;
       const lim = Math.min(tSand + 0.02, best ? best.t : Infinity);
       if (bx[0] > lim) continue;
       let th = Infinity;
-      const ranges = this.ad(o) === 'static' ? FIELD_RANGES.get(o.rangeId) : undefined;
+      const ranges = !o.variant && this.ad(o) === 'static' ? FIELD_RANGES.get(o.rangeId) : undefined;
       if (ranges && ranges.length) {
         // 描いている三角形（標準の位置の三角形を編集後の位置へ写す行列の逆でレイを戻す）
         const M = this.ghostMatrix(o), Mi = M.clone().invert();
@@ -1065,7 +1125,9 @@ export class FieldEditor {
       this.tc.enabled = true;
       this.refreshAll();
     } else {
-      for (const apply of FIELD_LIVE_LAYOUT) apply(FIELD.layout,false);
+      for (const id of this.previews.keys()) clearPreview(id);
+      this.previews.clear();
+      applyLiveLayout(FIELD.layout,this.C.params,this.lastLive,false);
       V.fieldView = null;
       this.tc.enabled = false;
       this.tc.detach();
@@ -1104,7 +1166,7 @@ export class FieldEditor {
   // ---------------- テストの反映 ----------------
 
   private applyAndPlay() {
-    saveDraft(this.draft);
+    if (!saveDraft(this.draft)) return this.C.toast('下書きを保存できません');
     try {
       sessionStorage.setItem(FIELD_TEST_KEY, '1');
       sessionStorage.setItem(FIELD_START_KEY, JSON.stringify(this.start));
@@ -1114,14 +1176,32 @@ export class FieldEditor {
     this.C.reloadNoSave();
   }
 
-  private backToNormal() {
+  private layoutAction(action: 'save'|'use'|'normal'|'discard'|'backup') {
     try {
-      sessionStorage.removeItem(FIELD_TEST_KEY);
-      sessionStorage.removeItem(FIELD_START_KEY);
-    } catch {
-      /* 無視 */
+      if (action === 'save') {
+        commitLayout(this.draft);
+        this.C.toast(FIELD_TRIAL ? 'このタブの検証用配置を保存しました' : 'このブラウザに配置を保存しました');
+        this.renderPanel();
+        return;
+      }
+      if (action === 'discard' || action === 'backup') {
+        const restored = migrateLayout(savedLayout(action === 'backup'));
+        this.change(() => { this.draft = restored; });
+        this.C.toast('下書きに戻しました。元に戻す操作も使えます');
+        return;
+      }
+      if (action === 'use' && JSON.stringify(savedLayout()) !== JSON.stringify(parseLayout(JSON.stringify(this.draft)))
+          && !confirm('下書きの変更を保留して、保存済みの配置で遊びますか？')) return;
+      activateLayout(action === 'use');
+      const url = new URL(location.href);
+      url.searchParams.delete('field');
+      url.searchParams.delete('editor');
+      if (!FIELD_TRIAL) url.searchParams.delete('nosave');
+      history.replaceState(history.state,'',url);
+      this.C.reloadNoSave();
+    } catch (error) {
+      this.C.toast('配置の操作に失敗しました。' + (error as Error).message);
     }
-    this.C.reloadNoSave();
   }
 
   private pendingCount(): number {
@@ -1269,7 +1349,7 @@ export class FieldEditor {
         if (d) L.push(`実寸（当たり判定）：幅 ${d.w.toFixed(2)} × 高さ ${d.h.toFixed(2)} × 奥行 ${d.d.toFixed(2)}・上端 y ${d.top.toFixed(2)}（水面 ${d.top >= TANK.waterY ? '+' : ''}${(d.top - TANK.waterY).toFixed(2)}・縁 ${(d.top - TANK.topY).toFixed(2)}）・下端 y ${d.bottom.toFixed(2)}`);
         else L.push(`外接箱：${(b.max[0] - b.min[0]).toFixed(2)} × ${(b.max[1] - b.min[1]).toFixed(2)} × ${(b.max[2] - b.min[2]).toFixed(2)}・上端 y ${b.max[1].toFixed(2)}`);
       }
-      const st = this.ad(o) !== 'static' ? '' : o.e.catalogOnly && !this.isClone(o.id) ? '未配置' : this.deleted(o) ? '削除（未反映）' : o.rangeId !== o.id ? '複製（未反映）' : this.moved(o) ? '変更（未反映）' : '';
+      const st = this.ad(o) !== 'static' ? '' : o.e.catalogOnly && !this.isClone(o.id) ? '未配置' : this.deleted(o) ? '削除（下書き）' : o.rangeId !== o.id ? '複製（下書き）' : this.moved(o) ? '変更（下書き）' : '';
       if (st) L.push(`状態：${st}`);
     } else L.push('物を選んでいません（画面をクリック / たたく、または下の一覧から）');
     const M = this.measure;
@@ -1309,8 +1389,12 @@ export class FieldEditor {
     const b = (act: string, label: string, cls = '') => `<button type="button" data-a="${act}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
     const chk = (k: string, label: string) => `<label><input type="checkbox" data-v="${k}"${this.catVis[k] !== false ? ' checked' : ''}> ${label}</label>`;
     const pend = this.pendingCount();
-    let h = `<p class="db-note">フィールドの確認・編集。編集は下書き（このブラウザに保存）で、${FIELD.test ? '<b>いまは編集テスト中（下書きで組み立て・自動保存は停止）</b>' : 'いまは標準の配置'}。「反映してプレイ」で下書きから見た目・当たり判定・水草を組み直して読み込み直します（通常のセーブは変わりません）。考え方：docs/aquarium/field-design.md</p>`;
-    h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">未反映の変更 ${pend} 件</span></div>`;
+    const scope = FIELD_TRIAL ? '検証場・このタブのみ' : 'このブラウザのみ';
+    const current = FIELD.test ? '下書きでテスト中' : FIELD.local ? '保存配置でプレイ中' : '標準配置';
+    let h = `<p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
+      <div class="db-bar">${b('save','配置を保存','fe-main')}${b('use','保存配置で遊ぶ')}${b('normal','標準で遊ぶ')}</div>
+      <div class="db-bar">${b('discard','保存時に戻す')}${b('backup','前の保存を復元')}</div>`;
+    h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">プレイ中の配置との差 ${pend} 件</span></div>`;
     if (on) {
       const c = this.cam;
       h += `<div class="db-bar"><span>視点</span>${b('v:free', '自由')}${b('v:top', '上')}${b('v:front', '正面')}${b('v:back', '背面')}${b('v:left', '左')}${b('v:right', '右')}${b('ortho', c.ortho ? '正投影 ✓' : '透視投影 ✓')}${b('tocrab', 'カニへ')}${o ? b('focus', '選んだ物へ（F）') + b('visit', 'クリエイティブで物体の前へ') : ''}</div>`;
@@ -1326,7 +1410,7 @@ export class FieldEditor {
         if (o.e.ops.create) h += b('create', '新規配置');
         if (o.e.ops.dup && !del) h += b('dup', '複製（Ctrl+D）');
         if (o.e.ops.del && !del) h += b('del', '削除（Del）');
-        if (this.hasRange(o)) h += `${b('hide', this.viewHidden.has(o.id) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
+        if (this.hasRange(o)) h += `${b('hide', this.hidden(o) ? '非表示 ✓' : '非表示')}${b('xray', this.xray.has(o.id) ? '透過 ✓' : '透過')}`;
         if (o.e.parent && this.byId.has(o.e.parent)) h += b(`sel:${o.e.parent}`, `親を選ぶ（${esc(this.byId.get(o.e.parent)!.label)}）`);
         h += `${b('reset', 'この物を標準へ')}${b('desel', '選択をやめる（Esc）')}</div>`;
         if (o.e.note) h += `<p class="db-note">${esc(o.e.note)}</p>`;
@@ -1334,7 +1418,7 @@ export class FieldEditor {
           const name = o.id.slice(5), pts = this.pipePts(name);
           h += `<div class="db-bar"><label>内径（半径）<input type="number" data-a="inner" step="0.01" min="0.1" value="${this.pipeInner(name)}"></label>${b('pt:-1', `管ぜんたい${this.pipePt < 0 ? ' ✓' : ''}`)}</div><div class="fe-pts">`;
           pts.forEach((p, i) => (h += `<div class="db-bar">${b(`pt:${i}`, `点 ${i + 1}${i === this.pipePt ? ' ✓' : ''}`)}${[0, 1, 2].map((k) => `<input type="number" step="0.05" data-a="pp:${i}:${k}" value="${f2(p[k])}">`).join('')}${b(`pins:${i}`, '後ろに足す')}${pts.length > 2 ? b(`pdel:${i}`, '消す') : ''}</div>`));
-          h += `</div><p class="db-note">配管の形は「反映してプレイ」で描画・当たり判定・水の流れ・砂の穴に反映されます（橙の線 = 未反映の下書き）。排水管の始点 = 水面の口・給水管の終点 = 吐き出し口・滝へ戻る管の終点 = 滝の口。</p>`;
+          h += `</div><p class="db-note">管と当たり判定は即時更新。水流と砂の開口部の描画はプレイ開始時に更新します（橙の線は下書き）。排水管の始点 = 水面の口・給水管の終点 = 吐き出し口・滝へ戻る管の終点 = 滝の口。</p>`;
         } else if (!del) {
           const x = this.oxf(o);
           const row = (f: 't' | 'r' | 's', label: string, ok: B3) => (ok.some(Boolean) ? `<div class="db-bar"><span class="fe-l">${label}</span>${[0, 1, 2].map((k) => `<input type="number" step="${f === 'r' ? 5 : 0.05}" data-a="n:${f}:${k}" value="${f === 'r' ? x.r[k].toFixed(1) : f2(x[f][k])}"${ok[k] ? '' : ' disabled'}>`).join('')}</div>` : '');
@@ -1357,10 +1441,13 @@ export class FieldEditor {
       h += `<details><summary>体の大きさと通れる所（段階ごと）</summary><pre class="db-growth">${this.bodyText()}</pre><p class="db-note">硬 = 硬い殻・柔 = 脱皮直後（体を縮められる）。段の目安 = 越えられる段の高さ（半径 × 0.75）。成長の段階は「成長」の欄・下の「テストの開始」で変えられます。</p></details>`;
     }
     const st = this.start;
-    h += `<details${on ? '' : ' open'}><summary>テストの開始（反映してプレイ）</summary><div class="db-bar"><span>位置 ${st.pos ? `(${st.pos.map(f2).join(', ')})` : 'セーブの位置'}</span>${on ? b('startpick', this.measure.mode === 'start' ? 'クリックで選ぶ ✓' : 'クリックで選ぶ') : ''}${b('startcrab', '今のカニの位置')}${b('startclr', '指定しない')}</div>
+    h += `<details${on ? '' : ' open'}><summary>テストの開始（反映してプレイ）</summary><div class="db-bar"><span>位置 ${st.pos ? `(${st.pos.map(f2).join(', ')})` : '開始地点'}</span>${on ? b('startpick', this.measure.mode === 'start' ? 'クリックで選ぶ ✓' : 'クリックで選ぶ') : ''}${b('startcrab', '今のカニの位置')}${b('startclr', '指定しない')}</div>
       <div class="db-bar"><label>成長の段階 <select data-a="molts"><option value="">今のまま</option>${Array.from({ length: MOLT_AT.length + 1 }, (_, i) => `<option value="${i}"${st.molts === i ? ' selected' : ''}>${i}</option>`).join('')}</select></label><label><input type="checkbox" data-a="soft"${st.soft ? ' checked' : ''}> ソフトシェル（脱皮直後）</label></div>
-      <div class="db-bar">${b('play', '反映してプレイ（読み込み直す）', 'fe-main')}${FIELD.test ? b('normal', '通常のプレイへ戻る（標準・自動保存あり）') : ''}</div></details>`;
-    h += `<details><summary>配置データ（JSON）</summary><div class="db-bar">${b('export', '書き出す')}${b('import', '読み込む')}${b('copy', 'コピー')}${b('std', 'すべて標準へ戻す')}</div><input type="file" accept=".json,application/json" class="fe-file" hidden><p class="db-note">書き出した JSON をエージェントに渡すと、同じ配置を正式なフィールド（AquaField の FIELD_STANDARD）として組み込めます。</p></details>`;
+      <div class="db-bar">${b('play', '反映してプレイ（読み込み直す）', 'fe-main')}${FIELD.test ? b('normal', '標準の配置に戻る') : ''}</div></details>`;
+    h += `<details><summary>配置データ（JSON）</summary><div class="db-bar">${b('export', '書き出す')}${b('import', '読み込む')}${b('copy', 'コピー')}${b('std', 'すべて標準へ戻す')}</div><input type="file" accept=".json,application/json" class="fe-file" hidden><p class="db-note">書き出し・読み込みはバックアップ用です。</p></details>`;
+    if (!FIELD_TRIAL) h += `<details><summary>正式公開（全プレイヤー）</summary>
+      <p class="db-note">現在の下書きをコピーし、GitHub にログインして配置ファイルの全文を置き換えます。新しいブランチで変更を提案し、確認後に main へ統合すると Pages が更新されます。</p>
+      <div class="db-bar">${b('copy','公開用にコピー')}<a target="_blank" rel="noopener noreferrer" href="https://github.com/kitamiya1/ParticlePixelPlayground/edit/main/src/aquarium/fieldStandard.json">GitHub で配置を編集 ↗</a></div><p class="db-note">ブラウザ内の保存では公開されません。</p></details>`;
     if (keepInputs) {
       // change はフォーカス移動前にも起きる。欄を作り直すと入力中のキーボードや次にタップした欄を失う。
       const next = document.createElement('template');
@@ -1372,7 +1459,7 @@ export class FieldEditor {
         const value = values.get(key(input));
         if (value !== undefined) input.defaultValue = input.value = value;
       }
-      el.querySelector('.fe-pend')!.textContent = `未反映の変更 ${pend} 件`;
+      el.querySelector('.fe-pend')!.textContent = `プレイ中の配置との差 ${pend} 件`;
       return;
     }
     const expanded = el.querySelector<HTMLDetailsElement>('.fe-list')?.open;
@@ -1395,6 +1482,17 @@ export class FieldEditor {
     el.onchange = (e) => this.onChange(e);
     el.oninput = (e) => {
       const t = e.target as HTMLInputElement;
+      if (t.type === 'range' && t.dataset.a?.startsWith('at:') && this.sel) {
+        if (!this.rangeEdit) {
+          this.pushUndo();
+          this.rangeEdit = true;
+        }
+        const key = t.dataset.a.slice(3);
+        this.setAttr(this.sel,key,t.valueAsNumber);
+        this.refreshAll();
+        const n=t.parentElement?.querySelector<HTMLInputElement>('input[type=number]');
+        if (n) n.value=t.value;
+      }
       if (t.dataset.a === 'cut') {
         this.cam.cut = Number(t.value);
         (t.nextElementSibling as HTMLElement).textContent = this.cam.cut ? this.cam.cut.toFixed(1) : '切らない';
@@ -1413,6 +1511,7 @@ export class FieldEditor {
   }
 
   private snapT = 0;
+  private rangeEdit = false;
 
   /** 配置データ（JSON の文字列）を下書きへ読み込む（旧形式は共通の形へ移す） */
   importText(text: string) {
@@ -1452,8 +1551,8 @@ export class FieldEditor {
       const a = groups.get(cat)!;
       h += `<div class="fe-cat"><b>${esc(cat)}</b>（${a.length}）<div class="db-bar">${a.map((o) => {
         const ed = this.draftEntry(o.id);
-        const mark = o.e.catalogOnly && !this.isClone(o.id) ? '＋' : this.deleted(o) ? '✕' : o.rangeId !== o.id ? '＋' : this.moved(o) || (this.ad(o) !== 'static' && ed && (!isIdent(xfOf(ed)) || ed.a)) ? '＊' : '';
-        return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
+        const mark = o.e.catalogOnly && !this.isClone(o.id) ? '＋' : this.deleted(o) ? '✕' : this.hidden(o) ? '非表示 ' : o.rangeId !== o.id ? '＋' : this.moved(o) || (this.ad(o) !== 'static' && ed && (!isIdent(xfOf(ed)) || ed.a)) ? '＊' : '';
+        return `<button type="button" data-a="sel:${esc(o.id)}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
       }).join('')}</div></div>`;
     }
     return h + '<p class="db-note">＊ 変更・＋ 未配置または複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽の内寸・水位・底床厚は、選択した物の固有属性から変更します。</p>';
@@ -1486,7 +1585,7 @@ export class FieldEditor {
       default:
         c = `<input type="range" data-a="${id}" min="${d.min}" max="${d.max}" step="${d.step}" value="${Number(v)}">${num(Number(v))}`;
     }
-    return `<div class="db-bar fe-attr"><span class="fe-l">${esc(d.label)}${set ? ' ＊' : ''}</span>${c}${d.unit ? `<small>${esc(d.unit)}</small>` : ''}<button type="button" data-a="atr:${d.key}" title="標準へ">↺</button><small>${d.live ? 'すぐ反映' : '反映してプレイで反映'}</small></div>${d.desc ? `<p class="db-note">${esc(d.desc)}</p>` : ''}`;
+    return `<div class="db-bar fe-attr"><span class="fe-l">${esc(d.label)}${set ? ' ＊' : ''}</span>${c}${d.unit ? `<small>${esc(d.unit)}</small>` : ''}<button type="button" data-a="atr:${d.key}" title="標準へ">↺</button><small>${d.live || o.e.variant || /^(climb|ceiling)/.test(d.key) ? 'すぐ反映' : 'プレイ時に適用'}</small></div>${d.desc ? `<p class="db-note">${esc(d.desc)}</p>` : ''}`;
   }
 
   private onClick(e: MouseEvent) {
@@ -1579,9 +1678,11 @@ export class FieldEditor {
       case 'del':
         return this.remove();
       case 'hide':
+        if (o) this.change(()=>this.setAttr(o,'fieldVisible',this.hidden(o) ? undefined : false));
+        return;
       case 'xray':
         if (o) {
-          const s = a === 'hide' ? this.viewHidden : this.xray;
+          const s = this.xray;
           s.has(o.id) ? s.delete(o.id) : s.add(o.id);
           this.sync(o);
         }
@@ -1602,8 +1703,12 @@ export class FieldEditor {
         break;
       case 'play':
         return this.applyAndPlay();
+      case 'save':
+      case 'use':
+      case 'discard':
+      case 'backup':
       case 'normal':
-        return this.backToNormal();
+        return this.layoutAction(a);
       case 'export':
         void this.C.saveFile(JSON.stringify(this.draft, null, 2), `aqua-field-${new Date().toISOString().slice(0, 10)}.json`).then((ok) => ok && this.C.toast('配置データを書き出しました'));
         return;
@@ -1615,7 +1720,7 @@ export class FieldEditor {
         return;
       case 'std':
         this.change(() => (this.draft = migrateLayout(baseLayout())));
-        this.C.toast('下書きを標準の配置へ戻しました（「反映してプレイ」で確認・「通常のプレイへ戻る」で標準）');
+        this.C.toast('下書きを標準配置に戻しました。保存配置は変更していません');
         return;
     }
     this.renderPanel();
@@ -1673,6 +1778,11 @@ export class FieldEditor {
         pts[i][k] = num;
         this.draft.pipes[name] = { ...this.draft.pipes[name], pts };
       }, numberInput);
+      return;
+    }
+    if (t.type==='range' && this.rangeEdit) {
+      this.rangeEdit=false;
+      this.commit();
       return;
     }
     if (a.startsWith('at:')) {

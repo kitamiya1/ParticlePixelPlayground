@@ -195,6 +195,15 @@ interface FreeParticle {
 }
 
 export class AquariumPlumbingFx {
+  private readonly tubes = new Map<string,THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>>();
+  updatePipe(pipe:Pipe) {
+    const mesh = this.tubes.get(pipe.name);
+    if (!mesh) return;
+    mesh.geometry.dispose();
+    mesh.geometry = tubeGeometry(pipe);
+    if (pipe.name==='drain') mesh.material.uniforms.uTopY.value=this.world.stand.drainRim;
+  }
+
   readonly waterMats: THREE.ShaderMaterial[] = [];
   readonly waterSurfaces: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   private readonly drainMat: THREE.ShaderMaterial;
@@ -232,6 +241,7 @@ export class AquariumPlumbingFx {
         }),
       );
       m.frustumCulled = false;
+      this.tubes.set(p.name,m);
       m.renderOrder = 1.5;
       scenes.alpha.add(m);
       return m;

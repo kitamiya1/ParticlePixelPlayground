@@ -16,7 +16,7 @@ import { LAMP_DIR, mainTankDimensions, sdBox, TANK } from './aquaConst';
 import { AquaStand, DECK, ROOM, type Flow, type Region } from './AquariumStand';
 import { DigField, type DigMaterial, type DigView } from './AquariumDig';
 import { AquaDigCollision } from './AquaDigCollision';
-import { applyLayoutTo, attrOf, boxCenter, customClimb, fieldClimbDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
+import { previewDistance, replaced, applyLayoutTo, attrOf, boxCenter, customClimb, fieldClimbDistance, FIELD, fieldPoint, registerField, xfBox, xfMatrix, xfSdf, type FieldAttr, type V3 } from './AquaField';
 import { homeCurrents, TankCurrents } from './AquaCurrent';
 import { tankPanels, type TankPlacement } from './AquaTankPlacement';
 import type { TankSpace } from './AquaTankSpace';
@@ -237,17 +237,35 @@ export class AquariumWorld {
       this.spawn.x = this.spawn.z = 0;
       return;
     }
-    this.buildRocks();
-    this.buildWoods();
+    if (this.stand.lab) {
+      // 中央は大型個体の旋回用。左奥に登攀面、左手前に低い段、奥に屋根付きの暗所。
+      const block = (name:string,min:V3,max:V3): RockFormation => {
+        const box = {min,max};
+        return {name,zone:'water',parts:[],holes:[],
+          box:{min:min.map(n=>n-.3) as V3,max:max.map(n=>n+.3) as V3},seed:42,rough:0,
+          sdf:(x,y,z) => sdBox(x,y,z,box)};
+      };
+      this.rocks.push(
+        block('検証壁',[-19,.7,-10],[-17,5.2,-3]),
+        makeRock('段差岩','water',[{c:[-12,1.15,8],r:[2.4,1.05,1.8]}],29,.08,[],1.93),
+        block('岩陰の屋根',[-5,4.6,-13],[4,5.4,-6]),
+        block('岩陰の左壁',[-5,.8,-13],[-4.4,4.6,-6]),
+        block('岩陰の右壁',[3.4,.8,-13],[4,4.6,-6]),
+      );
+    } else {
+      this.buildRocks();
+      this.buildWoods();
+    }
     this.applyField();
     this.fieldShapes.push(...this.rocks, ...this.woods);
-    this.buildForestPath();
+    if (!this.stand.lab) this.buildForestPath();
     // （以前の見えないエアストーンの泡の湧き場所 (-16.6, -8.6) は廃止。エアストーンは AquaAir の物：2026-12-04）
   }
 
   /** 底床の形：水中の砂地（手前が低く奥が高い）→ 曲がった汀線の緩やかな斜面 → 陸地 */
   private rawHeight(x: number, z: number): number {
     if (this.placement) return this.placement.substrate;
+    if (this.stand.lab) return lerp(1.25,this.bounds.waterY+.85,smoothstep(5,16,x));
     // 汀線を z 方向にうねらせる
     const xs = x + 2.4 * Math.sin(z * 0.26 + 0.6);
     const back = (this.bounds.maxZ - z) / (this.bounds.maxZ - this.bounds.minZ); // 0 = 手前, 1 = 奥
@@ -634,9 +652,9 @@ export class AquariumWorld {
     if (!this.insideTank(x, z)) return { t, p, material: 'glass' };
     // 当たった物のうち、いちばん近い面の物
     const sand = this.sandSolid(x, y, z);
-    let rock = Infinity, wood = Infinity;
-    for (const r of this.rocks) if ((!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.3) rock = Math.min(rock, r.sdf(x, y, z));
-    for (const w of this.woods) if ((!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.3) wood = Math.min(wood, w.sdf(x, y, z));
+    let rock = previewDistance(x,y,z,'rock'), wood = previewDistance(x,y,z,'wood');
+    for (const r of this.rocks) if (!replaced(r.fid) && (!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.3) rock = Math.min(rock, r.sdf(x, y, z));
+    for (const w of this.woods) if (!replaced(w.fid) && (!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.3) wood = Math.min(wood, w.sdf(x, y, z));
     const S = this.stand;
     const pipe = this.placement ? Infinity : S.pipeWalls(x, y, z);
     const fix = this.placement ? this.panelDistance(x, y, z) : Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), pipe);
@@ -710,13 +728,18 @@ export class AquariumWorld {
     return Math.min(this.fixedHardSolid(x, y, z), this.dyn?.fieldDist?.(x, y, z) ?? Infinity);
   }
 
-  private fixedHardSolid(x: number, y: number, z: number, climbing = false): number {
-    let d = Infinity;
+  // 大型個体では外接箱の余白が接触球に届く。接触・法線・登攀のどれも
+  // 球の届く距離までは箱の下限で打ち切らず実際の形を調べる。
+  contactRadius = 0;
+  private fixedHardSolid(x: number, y: number, z: number, climbing = false, reach = 0): number {
+    const exact = Math.max(.5,reach,this.contactRadius + .2);
+    let d = previewDistance(x,y,z,'hard',climbing);
     for (const shape of this.fieldShapes) {
+      if (replaced(shape.fid)) continue;
       if (climbing && customClimb(shape.fid!)) continue;
       if (this.dyn?.fieldDist && shape.physics) continue;
       const bd = boxDist(shape.box, x, y, z);
-      d = Math.min(d, bd > 0.5 || (bd > 0 && bd > d) ? bd : shape.sdf(x, y, z));
+      d = Math.min(d, bd > exact || (bd > 0 && bd > d) ? bd : shape.sdf(x, y, z));
     }
     return d;
   }
@@ -779,7 +802,7 @@ export class AquariumWorld {
     if (!this.placement) d = S.opaqueSolid(x, y, z, true, d);
     if (this.tanks) d = this.tanks.distance(x, y, z, d, 'contact', bodyReach, view, bedAllowance);
     if (this.insideTank(x, z) && y > this.bounds.floorY - .5) {
-      d = Math.min(d, this.fixedHardSolid(x, y, z));
+      d = Math.min(d, this.fixedHardSolid(x, y, z, false, bodyReach));
       if (bedAllowance !== Infinity) {
         let sand = this.substrateDistance(x, y, z, view, loose);
         if (bodyReach > 0 && sand < d) sand = this.refineBodySand(sand, x, y, z, bodyReach);
@@ -890,7 +913,7 @@ export class AquariumWorld {
     const e = Math.min(x - this.bounds.minX, this.bounds.maxX - x, z - this.bounds.minZ, this.bounds.maxZ - z);
     const moving = this.dyn?.fieldDist?.(x,y,z,undefined,false,true) ?? Infinity;
     if (e < -0.6 || y < DECK.top - 0.5) return Math.min(extra, moving, Math.max(-e, DECK.top - 0.5 - y, 0.6));
-    const hard = Math.min(this.fixedHardSolid(x,y,z,true), moving);
+    const hard = Math.min(this.fixedHardSolid(x,y,z,true,bodyReach), moving);
     let sand = customClimb('terrain:substrate') ? Infinity : this.substrateDistance(x, y, z, 'live');
     if (bodyReach > 0 && sand < hard && this.insideTank(x, z)) sand = this.refineBodySand(sand, x, y, z, bodyReach);
     let d = Math.min(sand, hard);
@@ -939,10 +962,10 @@ export class AquariumWorld {
     let wood = this.dyn?.fieldDist?.(x, y, z, 'wood') ?? Infinity;
     if (this.insideTank(x, z) && y > DECK.top - 0.5) {
       parts.push([y > this.bounds.waterY ? 'soil' : 'sand', this.sandSolid(x, y, z)]);
-      for (const r of this.rocks) if ((!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.5) rock = Math.min(rock, r.sdf(x, y, z));
-      for (const w of this.woods) if ((!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.5) wood = Math.min(wood, w.sdf(x, y, z));
+      for (const r of this.rocks) if (!replaced(r.fid) && (!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.5) rock = Math.min(rock, r.sdf(x, y, z));
+      for (const w of this.woods) if (!replaced(w.fid) && (!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.5) wood = Math.min(wood, w.sdf(x, y, z));
     }
-    parts.push(['rock', rock], ['wood', wood]);
+    parts.push(['rock', Math.min(rock,previewDistance(x,y,z,'rock'))], ['wood', Math.min(wood,previewDistance(x,y,z,'wood'))]);
     let best: SurfaceMaterial = 'none', bd = Infinity;
     for (const [m, d] of parts) if (d < bd) { bd = d; best = m; }
     return best;

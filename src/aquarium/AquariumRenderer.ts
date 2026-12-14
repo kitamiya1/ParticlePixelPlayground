@@ -969,7 +969,7 @@ export class AquariumRenderer {
   private readonly cutSandU = { value: new THREE.Vector4() };
   /** 断面を塗るときに両面を描くマテリアル（砂と、抜ける岩・流木など） */
   private capMats: THREE.ShaderMaterial[] = [];
-  readonly plumbing: AquariumPlumbingFx;
+  readonly plumbing: AquariumPlumbingFx | null;
   readonly meshScene = new THREE.Scene();
   readonly fxScene = new THREE.Scene();
   readonly alphaScene = new THREE.Scene();
@@ -1360,6 +1360,7 @@ export class AquariumRenderer {
     {
       const L = explore.life, main = L.fishSpecies;
       const kinds = [main, ...new Set(L.fish.map(f => L.fishKind(f)).filter(sp => sp !== main))];
+      if (world.stand.lab && !kinds.includes('takahaya')) kinds.push('takahaya');
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
         const cap = L.fish.filter(f => L.fishKind(f) === sp).length + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
@@ -1477,7 +1478,7 @@ export class AquariumRenderer {
 
     // 不透明の効果：滝・浮遊粒子・泡
     this.fallMat = new THREE.ShaderMaterial({ vertexShader: fallVertex, fragmentShader: fallFragment, uniforms: { uTime: u.uTime, uLen: { value: 4 }, uFallFx: { value: new THREE.Vector4(1, 1, 1, 0) } }, side: THREE.DoubleSide });
-    this.rebuildWaterfall();
+    if (!world.stand.lab) this.rebuildWaterfall();
     this.fxObjs.motes = this.buildMotes();
     this.fxScene.add(this.fxObjs.motes);
     this.bubbleGeo = new THREE.BufferGeometry();
@@ -1508,13 +1509,13 @@ export class AquariumRenderer {
         uSwimWave: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector4(0,0,-10,0)) },
         uSwimShape: { value: Array.from({length:SWIM_WAVE_SLOTS},()=>new THREE.Vector3()) },
         uRipple: { value: new THREE.Vector4(0, 0, -10, 0) }, uRipple2: { value: new THREE.Vector4(0, 0, -10, 0) },
-        uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], 0.8) },
+        uFall: { value: new THREE.Vector3(wf.bottom[0], wf.bottom[2], world.stand.lab ? 0 : 0.8) },
         // 滝の着水点の波紋・乱れの強さと、泡の広がり（AquaFall の FALL_TUNE。0 なら従来どおり）
         uFallFx: { value: new THREE.Vector2(1, 0.4) },
         // エアレーション（AquaAirView）：泡の柱が水面へ着く所の泡立ち（x, z, 半径, 強さ。0 = 無し）
         uAir: { value: new THREE.Vector4(0, 0, 0.5, 0) },
         // 縦穴式の排水口：水面に丸い穴（この中は水面を描かない）
-        uDrain: { value: new THREE.Vector3(world.stand.drainAxis[0], world.stand.drainAxis[1], world.stand.mouthR) },
+        uDrain: { value: new THREE.Vector3(world.stand.drainAxis[0], world.stand.drainAxis[1], world.stand.lab ? 0 : world.stand.mouthR) },
         uDrainRim: { value: world.stand.drainRim },
       },
       transparent: true,
@@ -1538,10 +1539,10 @@ export class AquariumRenderer {
     }
 
     // 配管・濾過槽
-    this.plumbing = new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene });
+    this.plumbing = world.stand.lab ? null : new AquariumPlumbingFx(world, u, { fx: this.fxScene, alpha: this.alphaScene });
     this.waterPass = new AquaWaterPass(this.pipeline, [
       { min: u.uTankMin.value, max: new THREE.Vector3(TANK.maxX, TANK.waterY, TANK.maxZ), surface: water },
-      ...this.plumbing.waterSurfaces.map((surface, i) => ({ min: u.uSumpMin.value[i], max: u.uSumpMax.value[i], surface })),
+      ...(this.plumbing?.waterSurfaces ?? []).map((surface, i) => ({ min: u.uSumpMin.value[i], max: u.uSumpMax.value[i], surface })),
     ], u);
   }
 
@@ -2424,7 +2425,7 @@ export class AquariumRenderer {
       }
     }
     // 滝壺：しぶき（落ちる水の幅に散る）・巻き込まれて深く潜ってから浮かび上がる泡・頂上の岩に当たる水しぶき（FALL_TUNE）
-    {
+    if (!this.world.stand.lab) {
       const FT = FALL_TUNE, wf = this.world.waterfall;
       this.rebuildWaterfall();
       // （ポンプの流れの強さ：止めると数秒かけて帯・しぶき・泡・波紋が消える。2026-12-03）
@@ -2543,7 +2544,7 @@ export class AquariumRenderer {
       this.siltFx.update(dt, [cp.x, cp.y, cp.z], sandFlowRef.cur);
     }
     this.stats.tris = this.baseTris + this.digFx.stats.tris - this.digFx.stats.hiddenTris;
-    this.plumbing.update(dt, time);
+    this.plumbing?.update(dt, time);
     this.cutU.uCutaway.value = cam.mode === 'diorama' ? 1 : 0;
     const cut = cam.cut;
     this.cutU.uCutTo.value.set(cut.to[0], cut.to[1], cut.to[2]);
@@ -2556,7 +2557,7 @@ export class AquariumRenderer {
       this.cutU.uCap.value = cap;
       for (const m of this.capMats) m.side = cap ? THREE.DoubleSide : THREE.FrontSide;
     }
-    this.plumbing.boost.value = cam.mode === 'diorama' ? 1 : 0;
+    if (this.plumbing) this.plumbing.boost.value = cam.mode === 'diorama' ? 1 : 0;
     const fade = cam.mode === 'adventure' ? cam.crabFade : 0;
     this.crabFadeU.value.set(fade, fade * 0.45);
     const clear = cam.mode === 'observe' && crab.region === 'tank' ? 1 : 0;

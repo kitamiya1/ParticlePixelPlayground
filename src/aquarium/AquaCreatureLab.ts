@@ -181,7 +181,7 @@ export class CreatureLab {
         plants.nearestStem([x,y+.12,z], .42)) return false;
     const gap = .92 + radius;
     // 縦長の画面でも横に広がる体を収める。
-    const zoom = Math.max(1.45, radius * Math.max(2, innerHeight / innerWidth * 1.65));
+    const zoom = Math.max(innerHeight > innerWidth ? 2.2 : 1.45, radius * Math.max(2, innerHeight / innerWidth * 1.65));
     for (let k = 0; k < 16; k++) {
       const heading = crab.heading + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
       const dx = Math.sin(heading), dz = Math.cos(heading);
@@ -299,16 +299,16 @@ export class CreatureLab {
     this.el = el;
     this.lastHtml = '';
     el.innerHTML = `
-      <p class="db-note">実装済みの生き物を、ふだんのカニの操作で確かめる場。${this.c.labMode ? '保存なしの検証場（?trial=lab）：配置・保存・生活記録は通常のプレイと別。' : '移動・再生成は保存なしの別タブで開きます。 <a href="./aquarium.html?trial=lab&dev">生き物検証場</a>。'}</p>
+      <p class="db-note">実装済みの生き物を、ふだんのカニの操作で確かめる場。${this.c.labMode ? '進行保存なし。右は陸、左奥は登攀壁、奥は岩陰、左手前は段差と軽石・重石。' : '移動・再生成は保存なしの別タブで開きます。 <a href="./aquarium.html?trial=lab&dev">生き物検証場</a>。'}</p>
       <div class="db-bar">${this.c.labMode ? `<label>水質 <select class="cl-water">${HABITATS.map(h => `<option value="${h}">${HABITAT_LABEL[h]}</option>`).join('')}</select></label>` : ''}
         <label>水陸両生 <select class="cl-where"><option value="water">水中に出す</option><option value="land">陸に出す</option></select></label>
         <label>個体数 <input type="number" class="cl-n" value="${this.n}" min="1" max="12" step="1" style="width:3.5em"></label>
         <label>大きさ <input type="number" class="cl-size" value="${this.size}" min="0.5" max="2" step="0.1" style="width:4em"> 倍</label></div>
       <div class="cl-list"></div>
       <div class="cl-sel db-note"></div>
-      <p class="db-note">「移動」：生息環境に合う見通しのよい個体へ。いなければ岩・水草から離れた開けた所へ生成してから移る。
+      <details><summary>移動・再生成の使い方</summary><p class="db-note">「移動」：生息環境に合う見通しのよい個体へ。いなければ岩・水草から離れた開けた所へ生成してから移る。
       「再生成」：この場で出した個体を消し、個体数・大きさで出し直す。形状試作のみの種は比較ページ・本編の試し（URL）で見る。
-      観察・追跡・把持・捕食・逃避・衝突は、ふだんの操作（挟む・食べる・集中モード）でそのまま確かめる。</p>`;
+      観察・追跡・把持・捕食・逃避・衝突は、ふだんの操作（挟む・食べる・集中モード）でそのまま確かめる。</p></details>`;
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
     q<HTMLSelectElement>('.cl-water')?.addEventListener('change', e => this.changeWater((e.target as HTMLSelectElement).value as Habitat));
     q<HTMLSelectElement>('.cl-where').addEventListener('change', (e) => { this.where = (e.target as HTMLSelectElement).value as 'water' | 'land'; });

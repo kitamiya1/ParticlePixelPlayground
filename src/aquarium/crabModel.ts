@@ -80,7 +80,9 @@ export function clawReach(shape: CrabShape, side: 'L' | 'R'): number {
 // 描画関節の本数や各節の解き方は個々の模型が決める。
 export interface CrabArticulation {
   gait?: import('./crabLab/SawaganiGait').SawaganiGait;
-  leg(side: 1|-1, row: number, target: import('three').Vector3): void;
+  /** 可動の基節を含む、回避判定用の節数。 */
+  legSegments?: number;
+  leg(side: 1|-1, row: number, target: import('three').Vector3, joints?: import('three').Vector3[], avoidance?: number): void;
   claw(side: 1|-1): void;
   mouth(): void;
 }

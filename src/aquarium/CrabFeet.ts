@@ -489,11 +489,12 @@ export class CrabFeet {
     // 踏み替えの順番：急ぐ順。歩いている間は組ごとなので、となりを待たない。止まっている間は、となりが踏み替え中なら待つ
     // （急ぎは待たない）。4 本より多くは同時に上げない
     want.sort((a, b) => b.urg - a.urg);
+    const maxSwing = Math.max(1, Math.floor((8 - this.missing.filter(Boolean).length) / 2));
     const swinging = () => this.feet.filter((f) => f.swing).length;
     for (const w of want) {
       if (probes >= PROBE_BUDGET) break;
       const f = this.feet[w.k];
-      if (swinging() >= 4 && !w.emergency) break;
+      if (swinging() >= maxSwing && !w.emergency) break;
       if (!this.moving && !w.emergency && this.neighbors(w.k).some((j) => this.feet[j].swing)) continue;
       if (w.face) {
         // 次の面に足場を探す（同時に運ぶのは FACE_SEEK.maxSwing 本まで：順番に掛ける）
@@ -635,6 +636,7 @@ export class CrabFeet {
     let maxAbs = 0, lo = Infinity, hi = -Infinity, nDev = 0, hang = 0;
     for (let k = 0; k < 8; k++) {
       const f = this.feet[k];
+      if (this.missing[k]) { this.localY[k] = NaN; continue; }
       if (f.valid && !f.swing) {
         const h = (f.pos[0] - e[12]) * up[0] + (f.pos[1] - e[13]) * up[1] + (f.pos[2] - e[14]) * up[2];
         this.localY[k] = h;
@@ -743,6 +745,21 @@ export class CrabFeet {
     // 進む向き（体の座標の水平。止まっているときは体の前）
     const vL = Math.hypot(vl[0], vl[1]);
     const mv: V3 = vL > 0.1 ? [side[0] * vl[0] / vL + fwd[0] * vl[1] / vL, side[1] * vl[0] / vL + fwd[1] * vl[1] / vL, side[2] * vl[0] / vL + fwd[2] * vl[1] / vL] : [fwd[0], fwd[1], fwd[2]];
+    // ガラスの向こうの砂や、岩の反対側を足場に選ばない。脚の高さで
+    // 内側から探し、遮られた場合だけ通常の接地探索の始点を寄せる。
+    if (!seek && !climbN) {
+      const hip = f.hip;
+      let t = 0;
+      for (let k = 0; k < 8 && t < ol; k++) {
+        const gap = w.contactWithoutSubstrate(hip[0]+t*out[0],hip[1]+t*out[1],hip[2]+t*out[2]);
+        if (gap < .018) {
+          const pull = Math.max(0, ol - t + .025);
+          home = [home[0]-out[0]*pull,home[1]-out[1]*pull,home[2]-out[2]*pull];
+          break;
+        }
+        t += gap * .95;
+      }
+    }
     const start: V3 = [home[0] + up[0] * 0.16, home[1] + up[1] * 0.16, home[2] + up[2] * 0.16];
     let best: { p: V3; n: V3; ok: boolean; mat: string; score: number } | null = null;
     // 始めの所が固体の中（体が面にめり込んでいる・段差の中）なら、体の上の向きへ出るまで上げる
