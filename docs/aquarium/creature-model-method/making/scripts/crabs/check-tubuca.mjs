@@ -167,7 +167,7 @@ export async function checkTubuca(id='fiddler', render=false) {
         const span=Math.max(...x)-Math.min(...x);
         const rises=height.filter((h,i)=>h>.0001&&height[i-1]<=.0001).length;
         const planted=height.filter(h=>Math.abs(h)<.0001).length;
-        if(span<.085||span>.12||Math.max(...height)<.02||rises<1||rises>3||planted<32||planted>42)
+        if(span<.105||span>.13||Math.max(...height)<.02||rises<1||rises>2||planted<26||planted>47)
           throw Error('Calappa gait '+JSON.stringify({span,rises,planted}));
       }
     }

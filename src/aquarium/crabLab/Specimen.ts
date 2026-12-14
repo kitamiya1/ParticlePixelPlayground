@@ -9,7 +9,7 @@ export const specimens = {
   redhand: ['アカテガニ','Chiromantes haematocheir','雌 S3','0422cebe7a454498b870e3aa83aa5586','威嚇する','歩脚で伸び上がり、肘を曲げて赤い掌を正面へ返します。腹面の雄は雌 S3 を基にした推定です。'],
   rock: ['イワガニ','Pachygrapsus crassipes','','','岩陰で踏ん張る','横すじのある扁平な甲を低くして歩脚を張ります。イソガニとは別種です。'],
   mosaic: ['スベスベマンジュウガニ','Atergatis floridus','','','鋏をしまう','体の前へ太い鋏を寄せて静止し、ゆっくり元の姿勢に戻ります。'],
-  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','原本から甲と鋏の外面を採り、鋏の内面・歩脚・口器を補いました。歩行では左右交互に接地し、防御時は鋏と一緒に脚を引き込みます。歩調は暫定値です。'],
+  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','原本から甲と鋏の外面を採り、鋏の内面・歩脚・口器を補いました。横歩きでも鋏を顔の前に保ちます。防御時は歩脚を引き込み、鋏を合わせます。'],
   sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
   shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。鋏脚と歩脚の基節を腹面から取り直しました。付け根と各脚を個別に確認できます。'],
 } as const;
@@ -111,6 +111,6 @@ export async function loadSpecimen(id:Specimen, revised=false) {
   const tri:CrabSurface={pos,nrm,bone,index,vertexCount,triCount,col:new Uint8Array(pos.length),
     misc:new Uint8Array(vertexCount*2),skin:{joints,weights,uv,count,texture}};
   // 短い歩脚の支持区間で運べる速度。比較相手にも同じ移動量を渡す。
-  const pace=revised&&id==='box'?{walk:.32,run:.86}:undefined;
+  const pace=revised&&id==='box'?{walk:.26,run:.86}:undefined;
   return {tri,uv,texture,chains,pace,sourceFaces,photograph:true,bufferBytes:buffer.byteLength};
 }

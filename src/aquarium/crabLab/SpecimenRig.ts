@@ -28,7 +28,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
     shore:{yaw:[.67,.19,-.38,-1.03],span:.58,stride:.51,arm:.18,fold:.16},
     sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
-    box:{yaw:[.087,.018,-.12,-.31],span:.76,stride:.36,arm:.24,fold:.12},
+    box:{yaw:[.087,.018,-.12,-.31],span:.76,stride:.42,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.63,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
@@ -41,7 +41,9 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     const lengths=points.slice(1).map((p,j)=>scale*p.distanceTo(points[j]));
     const [l1,a,b,c]=lengths, reach=l1+a+b+c;
     const yaw=(profile?.yaw??[.75,.23,-.32,-.93])[row];
-    const span=Math.sqrt(Math.max(.0001,reach**2-(bodyHeight+hip.y)**2))*(profile?.span??(id==='box'?.55:.68));
+    // The short last pair needs room to extend at the end of stance.
+    const spread=revised&&id==='box'&&row===3?.72:profile?.span??(id==='box'?.55:.68);
+    const span=Math.sqrt(Math.max(.0001,reach**2-(bodyHeight+hip.y)**2))*spread;
     // 長節と腕節が作る曲げ面を基準に、各節の長軸まわりの向きを固定。
     const frames:Matrix4[]=[];
     if(revised){
@@ -205,7 +207,8 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             // existing grip angle in this wrist frame for the marker and skin.
             const palm=pose[arm+1],finger=pose[arm+2],chain=chains[i];
             const grip=frame.copy(palm).invert().multiply(finger);
-            const unfold=1-motion.amount;
+            // 生体は横歩きでも鋏を顔の前に保つ。手動の構え・把持時だけ腕を開く。
+            const unfold=(.04+.96*motion.control)*(1-motion.amount);
             const opening=[-.23,.19,.57];
             local.copy(body);
             for(let j=0;j<3;j++){
