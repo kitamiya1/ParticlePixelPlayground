@@ -9,12 +9,11 @@
 // - SPECIES に種を足し、SPAWN_DEFS に同じ id の生成を足せば「本編の行動あり」として並ぶ（移動・個体数・大きさ・再生成が使える）
 // - 登録表（CREATURE_ROSTER）だけにある種は「形状試作のみ」として並び、比較ページ・本編の試し（URL）へのリンクを出す
 // - 使用モデルの説明は LAB_MODEL に 1 行（無ければ登録表の素材の説明）
-// 選んだ種の「移動」：いる個体（自然・生成）のいちばん近い所へ。いなければ、岩・水草から離れた開けた所（水中・陸を種の暮らす場所で
-// 選ぶ）に生成してから、カニをその手前へ移し、近いカメラで生き物の方へ向ける。生息環境が合わなければ水槽の環境を切り替える
-// （?trial=lab の時だけ。通常の開発用では切り替えず、環境に関係なく出せるテスト生成で出す）。
+// 通常のプレイからは選択を URL に渡し、保存なしのタブだけで環境・個体・視点を変える。
 import { CREATURE_ROSTER, type RosterEntry } from './AquaCreatureRoster';
 import { HABITAT_LABEL, HABITATS, SPECIES, type Habitat, type Realm, type SpeciesId, type TankPopulation } from './AquaPopulation';
 import { SPAWN_DEFS, type DebugTools, type SpawnDef } from './AquaDebug';
+import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { TANK } from './aquaConst';
 import type { AquariumWorld } from './AquariumWorld';
 import type { PlantField } from './AquaPlants';
@@ -64,7 +63,7 @@ const SPAWN_ALIAS: Partial<Record<string, string>> = {};
 const SKIP = new Set<string>(['sawagani']);
 
 const ROSTER_STAGE: Record<RosterEntry['status'], string> = {
-  trial: '試作', specimen: '標本（動きなし）', reuse: '既存を再利用', approved: '造形承認・本編未導入', introduced: '本編へ導入（実機評価待ち）', adopted: '正式採用',
+  trial: '試作', specimen: '標本（動きなし）', reuse: '既存を再利用', approved: '造形承認', introduced: '本編へ導入（実機評価待ち）', adopted: '正式採用',
 };
 
 /** 一覧（SPECIES・SPAWN_DEFS・CREATURE_ROSTER から作る） */
@@ -88,7 +87,7 @@ export function labSpecies(): LabSpecies[] {
     const live = r.status === 'introduced' || r.status === 'adopted';
     out.push({
       id: r.id, name: r.ja, status: live ? 'behavior' : 'shape',
-      stage: live ? `本編の行動あり・${ROSTER_STAGE[r.status]}` : `形状試作のみ・${ROSTER_STAGE[r.status]}${r.provisional ? '（暫定）' : ''}`,
+      spawn: SPAWN_DEFS.find(d => d.id === r.id), stage: live ? `本編の行動あり・${ROSTER_STAGE[r.status]}` : `形状試作のみ・${ROSTER_STAGE[r.status]}${r.provisional ? '（暫定）' : ''}`,
       model: LAB_MODEL[r.id] ?? r.source.label, water: [r.habitat.water], realm: 'water', lab: r.lab, game: r.game,
     });
   }
@@ -107,7 +106,9 @@ export interface LabCtx {
   /** いる個体の位置（自然・生成。いなければ空） */
   where: (id: string) => readonly (readonly number[])[];
   /** カニを (x, z) へ移して heading へ向け、近いカメラにする（挟んでいる物は離す）。移せなければ false */
-  moveCrab: (x: number, z: number, heading: number) => boolean;
+  moveCrab: (x: number, z: number, heading: number, zoom: number, pitch: number) => boolean;
+  ready: () => boolean;
+  singleton: (id: string, x: number, z: number, yaw: number) => boolean;
   setHabitat: (h: Habitat) => void;
   toast: (msg: string) => void;
 }
@@ -120,15 +121,17 @@ export class CreatureLab {
   private el: HTMLElement | null = null;
   private sel: LabSpecies | null = null;
   /** 検証場で生成した個体（種ごと。再生成で入れ替える） */
-  private readonly mine = new Map<string, unknown[]>();
+  private readonly mine = new Map<string, DebugTools['spawned']>();
   private where: 'water' | 'land' = 'water';
-  private n = 3;
+  private n = 1;
   private size = 1;
   private tickT = 0;
-  /** 生成のない種を出す（ザリガニ：外敵のテストの出現）。出せたら true */
-  summon: ((id: string) => boolean) | null = null;
-
+  private lastHtml = '';
   constructor(private readonly c: LabCtx) {}
+
+  get label() {
+    return HABITAT_LABEL[this.c.population.habitat] + 'ラボ';
+  }
 
   /** 水中・陸の開けた所（near に近い順で、空きの広い所）。見つからなければ null */
   openSpot(where: 'water' | 'land', near: readonly number[]): [number, number, number] | null {
@@ -167,107 +170,147 @@ export class CreatureLab {
     return out;
   }
 
-  /** 選んだ種のいる所へ移る（いなければ開けた所に生成してから） */
+  /** 視線と足場を一緒に選ぶ。水面を挟んだ岸・頭上の岩・カメラの手前の茎も避ける。 */
+  private approach(p: readonly number[], land: boolean, radius: number) {
+    const { world: W, plants, crab } = this.c;
+    const [x, y, z] = p;
+    if (![x, y, z].every(Number.isFinite) || !W.insideTank(x, z, .35)) return false;
+    const floor = W.groundAt(x, z);
+    if ((land ? floor < TANK.waterY + .03 : floor > TANK.waterY - .45 || y > TANK.waterY) ||
+        y < floor - .08 || y > floor + 1.15 || W.hardSolid(x,y+.15,z) < .16 ||
+        plants.nearestStem([x,y+.12,z], .42)) return false;
+    const gap = .92 + radius;
+    // 縦長の画面でも横に広がる体を収める。
+    const zoom = Math.max(1.45, radius * Math.max(2, innerHeight / innerWidth * 1.65));
+    for (let k = 0; k < 16; k++) {
+      const heading = crab.heading + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+      const dx = Math.sin(heading), dz = Math.cos(heading);
+      const cx = x - dx * gap, cz = z - dz * gap;
+      if (!W.insideTank(cx,cz,.4)) continue;
+      const cy = W.contactSurfaceBelow(cx,TANK.topY,cz);
+      if (Math.abs(cy-floor) > .42 || (land ? cy < TANK.waterY : cy > TANK.waterY-.32)) continue;
+      const pitch = Math.max(.4, Math.min(.93, .77 - (y - cy) * .36));
+      const length = gap + zoom * Math.cos(pitch);
+      const height = cy + .3 + zoom * Math.sin(pitch);
+      let clear = true;
+      for (let d = .16; d <= length; d += .18) {
+        const px = x - dx*d, pz = z - dz*d;
+        const py = y + .12 + (height - y - .12)*d/length;
+        if (W.contactSolid(px,py,pz) < Math.min(.24,.08+d*.2) ||
+            plants.nearestStem([px,py,pz], .35)) { clear = false; break; }
+      }
+      if (clear && this.c.moveCrab(cx, cz, heading, zoom, pitch)) return true;
+    }
+    return false;
+  }
+
   go(sp: LabSpecies, respawn = false) {
     const C = this.c;
-    if (sp.status === 'shape') {
-      C.toast(`${sp.name} は形状試作のみ（本編の行動は未実装）。比較ページ・URL の試しで確認します`);
+    if (sp.status !== 'behavior') return;
+    if (!C.labMode) {
+      const q = new URLSearchParams({ trial: 'lab', species: sp.id, where: this.where,
+        count: String(this.n), size: String(this.size), again: respawn ? '1' : '0' });
+      window.open('./aquarium.html?' + q, '_blank', 'noopener');
       return;
     }
-    if (C.labMode && sp.realm !== 'land' && !sp.water.includes(C.population.habitat)) {
-      C.setHabitat(sp.water[0]);
-      C.toast(`水槽の環境を${HABITAT_LABEL[sp.water[0]]}にしました（${sp.name}）`);
+    if (!C.ready()) return C.toast('脱皮・死亡・編集中は移動できません');
+    if (sp.realm !== 'land' && !sp.water.includes(C.population.habitat)) this.changeWater(sp.water[0]);
+    const land = sp.realm === 'land' || (sp.realm === 'both' && this.where === 'land');
+    const radius = sp.id === 'fish' || sp.id === 'takahaya'
+      ? CREATURE_SCALE[sp.id].model * CREATURE_SIZE[sp.id] / 2
+      : sp.spawn?.radius(this.size) ?? .85;
+    const dist = (p: readonly number[]) => Math.hypot(p[0]-C.crab.x, p[2]-C.crab.z);
+
+    if (!respawn) {
+      for (const p of [...C.where(sp.id)].sort((a,b) => dist(a)-dist(b))) {
+        if (this.approach(p, land, radius)) return this.render();
+      }
     }
-    // （生成のない種の「再生成」は、いる個体へ移るだけ）
-    let at = respawn && sp.spawn ? null : this.nearest(C.where(sp.id));
-    if (!at) {
-      if (!sp.spawn) {
-        // 生成のない種（ザリガニ：外敵のテストの出現）は出してから、その場所へ
-        const ok = !!this.summon?.(sp.id);
-        at = ok ? this.nearest(C.where(sp.id)) : null;
-        if (!at) {
-          // （出現が次のフレームになる時は、もう一度押してもらう）
-          C.toast(ok ? `${sp.name} を出しました。もう一度「移動」で近くへ移ります` : `${sp.name} は今この水槽にいません（生成は未対応）`);
-          this.render();
-          return;
+    this.clear(sp);
+    // 体の大きい種は8方向すべてに向き直れる砂底が必要。広い候補から試し、周囲も細かく探す。
+    const spots = this.openSpots(land ? 'land' : 'water', [C.crab.x, C.crab.y, C.crab.z], 32);
+    if (radius > .7) {
+      for (const [x,y,z] of [...spots]) {
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4;
+          const px = x + Math.sin(a)*.7, pz = z + Math.cos(a)*.7;
+          if (C.world.insideTank(px,pz,.4)) spots.push([px,y,pz]);
         }
       }
     }
-    if (!at) {
-      const where = sp.realm === 'water' ? 'water' : sp.realm === 'land' ? 'land' : this.where;
-      const spots = this.openSpots(where, [C.crab.x, C.crab.y, C.crab.z], 8);
-      this.clear(sp);
-      let made = 0;
-      // 体の大きい種（ナマズなど）は開けた所の真ん中に収まらないことがあるので、周り（0.7・1.4 m）もずらして試す
-      search: for (const spot of spots) {
-        for (const r of [0, 0.7, 1.4]) {
-          for (let k = 0; k < (r ? 8 : 1); k++) {
-            const x = spot[0] + Math.sin((k * Math.PI) / 4) * r, z = spot[2] + Math.cos((k * Math.PI) / 4) * r;
-            if (!C.world.insideTank(x, z, 0.4)) continue;
-            made = C.tools.spawn(sp.spawn!, this.n, this.size, { x, z });
-            if (!made) continue;
-            const now = C.tools.spawned.slice(-made);
-            this.mine.set(sp.id, now);
-            // 生成は空いた所を渦巻き状に探すので、実際の位置（最初の個体）へ向かう
-            const p0 = now[0]?.pos?.();
-            at = p0 ? [p0[0], p0[1], p0[2]] : [x, C.world.groundAt(x, z), z];
-            break search;
-          }
-        }
+    for (const [x,,z] of spots) {
+      if (!sp.spawn || sp.id === 'sunamogri') {
+        if (C.singleton(sp.id,x,z,C.crab.heading) &&
+            C.where(sp.id).some(p => this.approach(p,land,radius))) return this.render();
+        continue;
       }
-      if (!at) {
-        C.toast(`${where === 'water' ? '水中' : '陸'}に${sp.name}の収まる開けた所が見つかりません`);
-        this.render();
-        return;
+      const made = C.tools.spawn(sp.spawn, 1, this.size, { x,z });
+      if (!made) continue;
+      const first = C.tools.spawned.at(-1)!;
+      const p = first.pos?.() ?? (first.critter && [first.critter.x, first.critter.y, first.critter.z]);
+      if (p && this.approach(p, land, radius)) {
+        const extra = this.n > 1 ? C.tools.spawn(sp.spawn, this.n-1, this.size, {x,z}) : 0;
+        this.mine.set(sp.id, C.tools.spawned.slice(-1-extra));
+        if (extra + 1 < this.n) C.toast(sp.name + '：' + (extra + 1) + ' / ' + this.n + ' 匹を出しました');
+        return this.render();
       }
-      if (made < this.n) C.toast(`${sp.name}：${made} / ${this.n} 匹を出せました（周りに収まる所が足りない分は省きました）`);
-    }
-    // カニは生き物の手前 0.9 m ＋ 体の半径（開けた向きを探す）・生き物の方へ向く
-    const gap = 0.9 + (sp.spawn ? sp.spawn.radius(this.size) : 0);
-    for (let k = 0; k < 12; k++) {
-      const a = C.crab.heading + Math.PI + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 6);
-      const x = at[0] + Math.sin(a) * gap, z = at[2] + Math.cos(a) * gap;
-      if (!C.world.insideTank(x, z, 0.3)) continue;
-      if (C.moveCrab(x, z, Math.atan2(at[0] - x, at[2] - z))) break;
+      C.tools.remove(first);
     }
     this.render();
+    C.toast(sp.name + 'を見通せる足場が見つかりません。大きさを下げてください');
+  }
+
+  private changeWater(h: Habitat) {
+    if (!this.c.labMode || !HABITATS.includes(h)) return;
+    for (const s of this.list) if (s.realm !== 'land' && !s.water.includes(h)) this.clear(s);
+    this.c.setHabitat(h);
+    this.render();
+  }
+
+  /** 通常の設定ボードの「移動」から引き継ぐ。 */
+  start(params: URLSearchParams) {
+    const water = HABITATS.find(h => h === params.get('water'));
+    if (water) this.changeWater(water);
+    const sp = this.list.find(s => s.id === params.get('species') && s.status === 'behavior');
+    if (!sp || !this.el) return;
+    this.sel = sp;
+    this.where = params.get('where') === 'land' ? 'land' : 'water';
+    this.n = Math.max(1, Math.min(12, Math.round(Number(params.get('count')) || 1)));
+    this.size = Math.max(.5, Math.min(2, Number(params.get('size')) || 1));
+    this.el.querySelector<HTMLSelectElement>('.cl-where')!.value = this.where;
+    this.el.querySelector<HTMLInputElement>('.cl-n')!.value = String(this.n);
+    this.el.querySelector<HTMLInputElement>('.cl-size')!.value = String(this.size);
+    this.go(sp, params.get('again') === '1');
   }
 
   /** 検証場で生成したこの種の個体を取り除く */
   clear(sp: LabSpecies) {
     const T = this.c.tools;
     for (const s of this.mine.get(sp.id) ?? []) {
-      const i = T.spawned.indexOf(s as (typeof T.spawned)[number]);
+      const i = T.spawned.indexOf(s);
       if (i >= 0) T.remove(T.spawned[i]);
     }
     this.mine.delete(sp.id);
-  }
-
-  private nearest(ps: readonly (readonly number[])[]): [number, number, number] | null {
-    const C = this.c.crab;
-    let best: readonly number[] | null = null, bd = Infinity;
-    for (const p of ps) {
-      const d = Math.hypot(p[0] - C.x, p[2] - C.z);
-      if (d < bd) { bd = d; best = p; }
-    }
-    return best ? [best[0], best[1], best[2]] : null;
   }
 
   // ---------------- 画面（開発用設定ボードの「生き物検証場」） ----------------
 
   mount(el: HTMLElement) {
     this.el = el;
+    this.lastHtml = '';
     el.innerHTML = `
-      <p class="db-note">実装済みの生き物を、ふだんのカニの操作で確かめる場。${this.c.labMode ? '保存なしの検証場（?trial=lab）：配置・保存・生活記録は通常のプレイと別。' : '通常のプレイ中：生成した個体は保存しない（水槽の環境は切り替えない）。保存なしで試すなら <a href="./aquarium.html?trial=lab&dev">生き物検証場</a>。'}</p>
-      <div class="db-bar"><label>暮らす場所が水陸の種 <select class="cl-where"><option value="water">水中に出す</option><option value="land">陸に出す</option></select></label>
+      <p class="db-note">実装済みの生き物を、ふだんのカニの操作で確かめる場。${this.c.labMode ? '保存なしの検証場（?trial=lab）：配置・保存・生活記録は通常のプレイと別。' : '移動・再生成は保存なしの別タブで開きます。 <a href="./aquarium.html?trial=lab&dev">生き物検証場</a>。'}</p>
+      <div class="db-bar">${this.c.labMode ? `<label>水質 <select class="cl-water">${HABITATS.map(h => `<option value="${h}">${HABITAT_LABEL[h]}</option>`).join('')}</select></label>` : ''}
+        <label>水陸両生 <select class="cl-where"><option value="water">水中に出す</option><option value="land">陸に出す</option></select></label>
         <label>個体数 <input type="number" class="cl-n" value="${this.n}" min="1" max="12" step="1" style="width:3.5em"></label>
         <label>大きさ <input type="number" class="cl-size" value="${this.size}" min="0.5" max="2" step="0.1" style="width:4em"> 倍</label></div>
       <div class="cl-list"></div>
       <div class="cl-sel db-note"></div>
-      <p class="db-note">「移動」：いる個体（自然・生成）のいちばん近い所へ。いなければ岩・水草から離れた開けた所へ生成してから移る。
+      <p class="db-note">「移動」：生息環境に合う見通しのよい個体へ。いなければ岩・水草から離れた開けた所へ生成してから移る。
       「再生成」：この場で出した個体を消し、個体数・大きさで出し直す。形状試作のみの種は比較ページ・本編の試し（URL）で見る。
       観察・追跡・把持・捕食・逃避・衝突は、ふだんの操作（挟む・食べる・集中モード）でそのまま確かめる。</p>`;
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
+    q<HTMLSelectElement>('.cl-water')?.addEventListener('change', e => this.changeWater((e.target as HTMLSelectElement).value as Habitat));
     q<HTMLSelectElement>('.cl-where').addEventListener('change', (e) => { this.where = (e.target as HTMLSelectElement).value as 'water' | 'land'; });
     q<HTMLInputElement>('.cl-n').addEventListener('change', (e) => { this.n = Math.max(1, Math.min(12, Math.round(Number((e.target as HTMLInputElement).value) || 1))); });
     q<HTMLInputElement>('.cl-size').addEventListener('change', (e) => { this.size = Math.max(0.5, Math.min(2, Number((e.target as HTMLInputElement).value) || 1)); });
@@ -297,6 +340,8 @@ export class CreatureLab {
     const el = this.el;
     if (!el) return;
     const hab = this.c.population.habitat;
+    const water = el.querySelector<HTMLSelectElement>('.cl-water');
+    if (water) water.value = hab;
     const rows = [...this.list].sort((a, b) => (a.status === b.status ? 0 : a.status === 'behavior' ? -1 : 1)).map((s) => {
       const n = this.c.where(s.id).length, mine = this.mine.get(s.id)?.length ?? 0;
       const fit = s.realm === 'land' || s.water.includes(hab);
@@ -308,8 +353,13 @@ export class CreatureLab {
         <td>${s.status === 'behavior' ? '<b>行動あり</b>' : '形のみ'}</td><td>${s.water.map((h) => HABITAT_LABEL[h]).join('・')}${s.realm === 'both' ? '・陸' : s.realm === 'land' ? '（陸）' : ''}${s.status === 'behavior' && !fit ? '<small>（今の環境に合わない）</small>' : ''}</td>
         <td>${s.status === 'behavior' ? `${n}${mine ? `（出した ${mine}）` : ''}` : '―'}</td><td>${act} ${links}</td></tr>`;
     }).join('');
-    el.querySelector('.cl-list')!.innerHTML = `<p class="db-note">水槽の環境：${HABITAT_LABEL[hab]}（${HABITATS.map((h) => HABITAT_LABEL[h]).join('・')}）</p>
-      <table class="cl-table"><thead><tr><th>名前</th><th>状態</th><th>生息環境</th><th>いる数</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    const html = `<p class="db-note">水質が合わなければ移動時に自動で切り替えます。</p>
+      <table class="cl-table"><thead><tr><th>名前</th><th>状態</th><th>生息環境</th><th>候補</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    const list = el.querySelector('.cl-list')!;
+    if (this.lastHtml !== html) {
+      list.innerHTML = html;
+      this.lastHtml = html;
+    }
     const s = this.sel;
     el.querySelector('.cl-sel')!.innerHTML = s
       ? `<b>${s.name}</b>　${s.stage}<br>使用モデル：${s.model}${s.spawn ? `<br>生成：${s.spawn.label}` : ''}`

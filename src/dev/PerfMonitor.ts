@@ -87,6 +87,18 @@ export class PerfMonitor {
     }
   }
 
+  /** 自動画質は毎フレーム平均だけを使う。記録用の配列の生成・95%点のソートを省く。 */
+  frameAverage(sec: number, minSamples: number) {
+    const since = performance.now() - sec * 1000;
+    let total = 0, k = 0;
+    for (; k < this.n; k++) {
+      const i = (this.head - 1 - k + RING) % RING;
+      if (this.tAt[i] < since) break;
+      total += this.dt[i];
+    }
+    return k >= minSamples ? total / k : null;
+  }
+
   /** 直近 sec 秒のまとめ */
   summary(sec = 2): PerfSummary {
     const now = performance.now();

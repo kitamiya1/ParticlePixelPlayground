@@ -314,6 +314,19 @@ export class AquaCamera {
     this.target.z = c.z;
   }
 
+  /** 検証場の移動直後に、前の障害物・肩越し視点からの補間を持ち越さない。 */
+  frameSubject(c: CrabController, zoom: number, pitch: number) {
+    this.placeBehind(c);
+    this.adventure.yaw = c.heading + Math.PI;
+    this.adventure.pitch = pitch;
+    this.adventure.zoom = this.dist = zoom;
+    this.closeW = this.fpW = this.aimW = 0;
+    this.floorPitch = -2;
+    this.ceilPitch = 2;
+    this.prevPassed = [];
+    this.traverse = null;
+  }
+
   /** 方式を変える（close は三人称の方式を変えずに重ねる。自由追従から close へは三人称へ戻してから重ねる） */
   setStyle(s: CamStyle) {
     if (s === 'close') {

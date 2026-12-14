@@ -775,7 +775,8 @@ export class AquariumWorld {
   staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0, bodyReach = 0): number {
     const S = this.stand;
     let d = this.placement ? this.panelDistance(x, y, z)
-      : Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.opaqueSolid(x, y, z), S.pipeWalls(x, y, z));
+      : Math.min(S.deck(x, y, z), S.glassSolid(x, y, z), S.acrylicSolid(x, y, z), S.pipeWalls(x, y, z));
+    if (!this.placement) d = S.opaqueSolid(x, y, z, true, d);
     if (this.tanks) d = this.tanks.distance(x, y, z, d, 'contact', bodyReach, view, bedAllowance);
     if (this.insideTank(x, z) && y > this.bounds.floorY - .5) {
       d = Math.min(d, this.fixedHardSolid(x, y, z));

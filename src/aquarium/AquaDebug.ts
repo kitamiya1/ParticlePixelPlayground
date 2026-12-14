@@ -11,7 +11,7 @@
 import { FROG_BODY, FROG_STATES, FrogGrip, type FrogLife } from './AquaFrog';
 import { NEWT_BODY, NEWT_STATES, NewtGrip, type NewtLife } from './AquaNewt';
 import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from './AquaBottomFish';
-import { CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
 import { ARM_REACH, CLAW_TUNE, PROP_KIND, propSd, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
@@ -61,6 +61,8 @@ export function registerDebugViews(P: DevParams) {
 
 /** ボードが使うゲームの物（main が渡す） */
 export interface DebugCtx {
+  /** 検証場の初期位置だけは、巣穴や石の裏を避ける。 */
+  lab?: boolean;
   /** 負荷の比較（AquaLoadCompare。砂・効果の処理・描画の機能・解像度・描画の上限を選んだ組ごとに切り替えて測る）。onLine = 1 行ずつ */
   loadCompare?: (o: LoadOptions, onLine: (s: string) => void) => Promise<string>;
   world: AquariumWorld;
@@ -162,6 +164,16 @@ export const SPAWN_DEFS: SpawnDef[] = [
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
     },
   },
+  { id: 'takahaya', label: '生き物：タカハヤ', group: 'fish', radius: () => CREATURE_SCALE.takahaya.model * CREATURE_SIZE.takahaya / 2,
+    make: (c,x,y0,z) => {
+      const school = c.life.fish.find(f => f.species === 'takahaya')?.school;
+      if (school === undefined) return null;
+      const y = Math.min(c.world.contactSurfaceBelow(x,y0,z) + .5, TANK.waterY - .2);
+      const f = c.life.spawnFish(x,y,z);
+      f.species = 'takahaya';
+      f.school = school;
+      return { label: 'タカハヤ', critter: f };
+    } },
   { id: 'newt', label: '生き物：アカハライモリ', group: 'newt', radius: size => NEWT_BODY.half * size * CREATURE_SIZE.newt,
     make: (c, x, _y, z, size, k) => {
       const f = c.newts.spawn(x,z,size,`test-newt-${k}`,c.crab.heading);
@@ -193,14 +205,14 @@ export const SPAWN_DEFS: SpawnDef[] = [
   ...(Object.keys(FRESH_CAP).filter((k) => k !== 'case') as FreshKind[]).map((kind): SpawnDef => ({
     id: kind, label: `生き物：${SPECIES[kind].name}`, radius: () => 0.12 * CREATURE_SIZE[kind],
     make: (c, x, _y, z) => {
-      const cr = c.fresh.spawn(kind, x, z);
+      const cr = c.fresh.spawn(kind, x, z, c.lab);
       return cr ? { label: SPECIES[kind].name, obj: cr, drop: () => c.fresh.remove(cr), pos: () => [cr.x, cr.y, cr.z] } : null;
     },
   })),
   {
     id: 'gokai', label: '生き物：ゴカイ（汽水・海水）', group: 'worm', radius: () => 0.3 * CREATURE_SIZE.gokai,
     make: (c, x, _y, z, _s, k) => {
-      const w: Worm = c.worms.spawnDebug(x, z, k);
+      const w: Worm = c.worms.spawnDebug(x, z, k, c.lab);
       c.addCreature(w);
       c.addCreature(w.grip2);
       return {

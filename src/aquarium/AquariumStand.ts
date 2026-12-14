@@ -786,9 +786,12 @@ export class AquaStand {
   }
 
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
-  opaqueSolid(x: number, y: number, z: number, includeApartment = true): number {
-    let d = Infinity;
+  opaqueSolid(x: number, y: number, z: number, includeApartment = true, limit = Infinity): number {
+    let d = limit;
     for (const b of this.opaque) {
+      // 各軸の距離は箱の符号付き距離の下限。配管の穴を抜いても距離は小さくならない。
+      if (y-b.max[1] >= d || b.min[1]-y >= d || x-b.max[0] >= d || b.min[0]-x >= d ||
+          z-b.max[2] >= d || b.min[2]-z >= d) continue;
       let e = sdBox(x, y, z, b);
       if (e < 0.8 && b.name === 'pump') e = Math.max(e, -this.ret.interior(x, y, z));
       // （滝へ戻る管が台の奥の板を貫く穴）

@@ -91,3 +91,8 @@
 .cl-table .cl-name { background: none; border: 0; color: inherit; padding: 0; text-decoration: underline dotted; cursor: pointer; }
 .cl-table small { opacity: 0.7; }
 .cl-table a { color: #9cd2ff; }
+@media (pointer: coarse) {
+  #dev-board .cl-table button[data-cl] { min-height: 40px; min-width: 44px; margin: 2px 0; }
+  .cl-table td:last-child { min-width: 64px; }
+  .cl-table td { overflow-wrap: anywhere; }
+}
