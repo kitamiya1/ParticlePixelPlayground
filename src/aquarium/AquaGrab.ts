@@ -129,6 +129,12 @@ export const ASSIST_R = 0.8; // （標準値。実際に使うのは CLAW_TUNE.a
 const SLIP_REACH = 0.05;
 /** 当たり判定の皮（これより近づけない） */
 const SKIN = 0.002;
+/**
+ * 鋏が届かない（IK の解の残り）を体の寄せで受け始める距離と、1 フレームに寄せる割合（GrabSystem.leash）。
+ * 腕の長さを越えた分（armReach + reachSlack）とは別に、関節の範囲で届かない分。小さな残りは描画の誤差として寄せない
+ */
+const REACH_TOL = 0.02;
+const REACH_PULL = 0.8;
 
 /**
  * 鋏の調整値（開発用設定ボードで変える。ここの値が標準。比較用の変更前の値は AquaTune.ts の「変更前」プリセット）。
@@ -348,6 +354,11 @@ export class Prop {
   /** 挟まれている（左右どちらか・両方の鋏。holders = 挟んでいる鋏の数） */
   held = false;
   holders = 0;
+  /**
+   * 挟んでいるが持ち上げられない（重さ × 重力が、挟んでいる鋏の持ち上げる力を越える：水槽の岩・流木・柱）。カニ自身の当たり判定から
+   * 外さない（skipHeld）。外すと、岩の面を挟んだまま押す・登ると体が岩の中へ入った（2026-12-14 実機レビュー）
+   */
+  anchored = false;
   /** 箱（積み木の検証エリア）：剛体として解く。invI = 体の座標の慣性モーメントの逆数、samples = 当たりを調べる表面の点（体の座標） */
   readonly box: boolean;
   /** 円柱（箱と同じ剛体の解き方。軸は物の x） */
@@ -721,9 +732,21 @@ export class PropSystem {
   private exclude: Prop | null = null;
   /**
    * カニ自身の当たり判定（体・脚）を進めている間 true（main が立てる）：鋏で挟んでいる箱を数えない。挟んだ板が体の下へ入り、
-   * 自分の持つ板の上へ段差のように乗って浮いたまま歩けた（2026-12-02）。物どうし・物と地形の当たりは変えない
+   * 自分の持つ板の上へ段差のように乗って浮いたまま歩けた（2026-12-02）。物どうし・物と地形の当たりは変えない。
+   * 持ち上げられない物（Prop.anchored：岩・流木・柱）は挟んでいても数える
    */
   skipHeld = false;
+
+  /**
+   * 挟んでいる鋏で持ち上げられる物か：水中・空中の重さ（重さ × 重力）が、腕の力 × 持ち上げる力の割合 × 挟んでいる鋏の数 以下。
+   * 持ち上げられない物は Prop.anchored（カニ自身の当たりに残す）
+   */
+  liftable(pr: Prop): boolean {
+    if (pr.fixed) return false;
+    const level = this.world.waterLevelAt(...pr.p);
+    const g = pr.field ? this.fieldGravity(pr) : lerp(PROP_TUNE.gAir, pr.spec.sinkG * PROP_TUNE.sink, smoothstep(level + pr.rm, level - pr.rm, pr.p[1]));
+    return pr.mass * g <= propArmForce(pr.mass) * CLAW_TUNE.lift * Math.max(1, pr.holders);
+  }
   /** 箱の全体の外接箱（遠い点は箱を調べない） */
   private readonly bmin: V3 = [0, 0, 0];
   private readonly bmax: V3 = [0, 0, 0];
@@ -830,7 +853,7 @@ export class PropSystem {
     let d = Infinity;
     for (const [id,pr] of this.fieldBodies) {
       if (climbing && customClimb(id)) continue;
-      if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held) || (material && pr.field!.material !== material)) continue;
+      if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held && !pr.anchored) || (material && pr.field!.material !== material)) continue;
       const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
       const bound = Math.hypot(dx, dy, dz) - pr.rb;
       if (bound > 0.5 || (bound > 0 && bound > d)) d = Math.min(d, bound);
@@ -853,7 +876,7 @@ export class PropSystem {
   fieldAt(p: readonly number[], tolerance: number, hydroTolerance = tolerance): Prop | null {
     let best: Prop | null = null, bd = Math.max(tolerance, hydroTolerance);
     for (const pr of this.fieldBodies.values()) {
-      if ((this.skipHeld && pr.held) || Math.hypot(p[0] - pr.p[0], p[1] - pr.p[1], p[2] - pr.p[2]) > pr.rb + bd) continue;
+      if ((this.skipHeld && pr.held && !pr.anchored) || Math.hypot(p[0] - pr.p[0], p[1] - pr.p[1], p[2] - pr.p[2]) > pr.rb + bd) continue;
       const d = Math.abs(propSd(pr, ...this.toLocal(pr, p, this.tmpL)));
       if (d < Math.min(bd, pr.field?.hydro ? hydroTolerance : tolerance)) { best = pr; bd = d; }
     }
@@ -940,7 +963,7 @@ export class PropSystem {
     if (x < lo[0] - margin || x > hi[0] + margin || y < lo[1] - margin || y > hi[1] + margin || z < lo[2] - margin || z > hi[2] + margin) return limit;
     let d = limit;
     for (const b of this.boxes) {
-      if (b === this.exclude || (!includeHeld && this.skipHeld && b.held)) continue;
+      if (b === this.exclude || (!includeHeld && this.skipHeld && b.held && !b.anchored)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
       const c = Math.hypot(dx, dy, dz) - (b.field ? b.rb : b.rb * 1.75);
       if (c > 0 && c > d) continue;
@@ -1196,7 +1219,10 @@ export class PropSystem {
       // 開いた鋏の先が触れそう
       else for (const t of tips) if (t.skip !== pr && Math.hypot(pr.p[0] - t.p[0], pr.p[1] - t.p[1], pr.p[2] - t.p[2]) < pr.rb + t.r + 0.03 && (!pr.field || surfaceDist(pr, t.p[0], t.p[1], t.p[2]) < t.r)) pr.wake();
     }
-    for (const h of holds) h.prop.wake();
+    for (const h of holds) {
+      h.prop.wake();
+      h.prop.anchored = !this.liftable(h.prop);
+    }
     // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。
     // 抵抗 = 水の抵抗 × 流れの速さ、摩擦 = 摩擦の係数 × 沈む強さ（重い石・エアストーン自身は起きない＝毎回起きて眠るを繰り返さない）
     this.curWakeT -= dt;
@@ -2350,6 +2376,11 @@ export interface Tow {
   az: number;
   /** 速さの上限に掛ける割合（重い物ほど小さい） */
   slow: number;
+  /**
+   * 持ち上げられない物（岩・流木を除く：床に置いた重い石・柱）を引きずっている。壁に張り付かない（石を下に残して体だけ登り、
+   * 腕の届かない体の後ろへ石が回って鋏から離れて見えた。2026-12-14 実機レビュー）
+   */
+  anchor?: boolean;
 }
 
 /**
@@ -2487,12 +2518,14 @@ export class GrabSystem {
   private holdProp(pr: Prop) {
     pr.holders++;
     pr.held = true;
+    pr.anchored = !this.props.liftable(pr);
     pr.wake();
   }
 
   private unholdProp(pr: Prop) {
     pr.holders = Math.max(0, pr.holders - 1);
     pr.held = pr.holders > 0;
+    if (!pr.held) pr.anchored = false;
     if (!pr.held) pr.eating = false;
     pr.wake();
   }
@@ -2568,7 +2601,7 @@ export class GrabSystem {
    * 鋏の構え（CrabRig.grip へ渡す）。target = 鋏を伸ばす所（世界）。width = 物に触れる指の開き、pre = 近づく間の開き、
    * analog = 開閉が握る強さに従う（集中モード）、grip = 握る強さ
    */
-  rigGrip(): { on: boolean; close: number; hold: boolean; target: [number, number, number] | null; shake: number; width: number; pre: number; analog: boolean; grip: number; c0: number; soft: number } {
+  rigGrip(): { on: boolean; close: number; hold: boolean; target: [number, number, number] | null; shake: number; width: number; pre: number; analog: boolean; grip: number; c0: number; soft: number; hang: boolean } {
     const busy = this.state === 'closing' || this.state === 'holding';
     let t: [number, number, number] | null = null;
     if (busy && this.target) t = this.props.toWorld(this.target, this.local);
@@ -2580,6 +2613,7 @@ export class GrabSystem {
       // （集中モードでは開いていても鋏の先をいつも目標へ：操作した所に鋏がある）
       on: this.state !== 'idle' || this.aiming || this.focus, close: this.close, hold: this.state === 'holding', target: t, shake: this.warn,
       width: this.width, pre: this.preOpen, analog: this.focus, grip: this.state === 'holding' ? this.gripNow : 0, c0: this.c0, soft: this.softness,
+      hang: this.state === 'holding' && this.hangNow,
     };
   }
 
@@ -3134,7 +3168,7 @@ export class GrabSystem {
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.4));
       // （第 5 段階：重さによる歩きの遅れを弱めた。以前は 1 − 0.45 × strain²）
       const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3 * (crab.bodyGrowth?.bulk ?? 1);
-      this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain };
+      this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain, anchor: pr.anchored && !pr.field };
       // 把持を保つ（2026-12-14）：伸びすぎ・鋏が届かない状態は、離さずに警告（鋏の震え・きしみ）だけにする。
       // 届かない分は leash（腕が伸びきった所のつなぎ）でカニの体が引かれる。以前はこの状態が slipT 秒続くと滑り落ちた
       const over = !this.feeding && (r.stretch > CLAW_TUNE.slipStretch || claw.reachErr > SLIP_REACH);
@@ -3229,12 +3263,16 @@ export class GrabSystem {
   }
 
   /**
-   * カニの体を (dx, dy, dz) だけ寄せる（把持を保つつなぎ）。地面にいる間は横だけ（持ち上げはしない）、壁に張り付いている間は寄せない。
+   * カニの体を (dx, dy, dz) だけ寄せる（把持を保つつなぎ）。地面にいる間は横だけ（持ち上げはしない）、壁に張り付いている間は面に沿う分だけ
+   * （2026-12-14 実機レビュー：以前は壁の上では寄せず、持ち上がらない石を挟んだまま登ると、石を下に残して体だけ登り、鋏と石が離れて見えた）。
    * 寄せた先に体が入らなければ半分・やめる（地形にめり込ませない）。寄せる向きと逆へ動く速さを消す（行ったり来たりの震えを防ぐ）
    */
   private moveCrab(crab: CrabController, dx: number, dy: number, dz: number) {
-    if (crab.climbing || crab.state === 'ride') return;
-    if (crab.grounded) dy = 0;
+    if (crab.state === 'ride') return;
+    if (crab.climbing) {
+      const n = crab.climbN, dn = dx * n[0] + dy * n[1] + dz * n[2];
+      dx -= n[0] * dn; dy -= n[1] * dn; dz -= n[2] * dn;
+    } else if (crab.grounded) dy = 0;
     let l = Math.hypot(dx, dy, dz);
     if (l < 1e-5) return;
     // 1 フレームに寄せる量の上限（大きく離れていても瞬間移動しない）
@@ -3266,15 +3304,26 @@ export class GrabSystem {
    */
   private leash(crab: CrabController, claw: ClawView) {
     this.leashStats.last = 0;
+    this.hangNow = false;
     if (this.state !== 'holding' || this.feeding || this.blockedNow) return;
     const g = this.gripAt();
     if (!g) return;
-    const sh = claw.shoulder;
-    const ex = g[0] - sh[0], ey = g[1] - sh[1], ez = g[2] - sh[2], d = Math.hypot(ex, ey, ez);
-    const lim = this.armReach + CLAW_TUNE.reachSlack + (this.focus ? 0.02 : 0);
-    if (d <= lim) return;
-    const over = d - lim;
     const pr = this.holding, cr = this.holdingCreature;
+    const sh = claw.shoulder;
+    let ex = g[0] - sh[0], ey = g[1] - sh[1], ez = g[2] - sh[2], d = Math.hypot(ex, ey, ez);
+    const lim = this.armReach + CLAW_TUNE.reachSlack + (this.focus ? 0.02 : 0);
+    let over = d - lim;
+    if (over <= 0) {
+      // 腕の長さの内でも、関節の範囲・体の向きで鋏が届かない（壁を登る体の後ろ下に残した石・体の真横の物）：描いた鋏の先から
+      // つかみ点までの残り（IK の解の残り reachErr）を同じ重さの比で寄せる（物 = 重いほどカニが寄る・獲物 = 軽いので体の側はほとんど
+      // 動かない）。水草・巣穴の触角（重さを持たない生き物）は自分のしなり・抜ける処理で受けるので寄せない
+      if (!pr && cr?.mass === undefined) return;
+      const pc = claw.pinch, rx = g[0] - pc[0], ry = g[1] - pc[1], rz = g[2] - pc[2], rl = Math.hypot(rx, ry, rz);
+      const gap = Math.min(claw.reachErr, rl) - REACH_TOL;
+      if (gap <= 0 || rl < 1e-5) return;
+      ex = rx; ey = ry; ez = rz; d = rl;
+      over = gap * REACH_PULL;
+    }
     let w = 1;
     if (pr) {
       if (pr.fixed) w = 1;
@@ -3286,7 +3335,12 @@ export class GrabSystem {
       }
     } else if (cr && cr.mass !== undefined) w = cr.mass / (cr.mass + this.crabMass(crab));
     this.moveCrab(crab, (ex / d) * over * w, (ey / d) * over * w, (ez / d) * over * w);
+    // ぶら下がっている：足が着かず、つかんだ所がカニの体を上へ支えている（体の傾きは CrabRig が支点の下へ振る）
+    this.hangNow = !crab.grounded && !crab.climbing && ey > 0 && w > 0.5;
   }
+
+  /** このフレーム、つかんだ所にぶら下がっている（leash が体を上へ支えた。CrabRig の体の傾き） */
+  private hangNow = false;
 
   /** いま挟んでいる・挟もうとしている所（世界。案内の印を出す所） */
   gripAt(): V3 | null {

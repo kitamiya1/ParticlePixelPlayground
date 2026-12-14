@@ -7,7 +7,7 @@ import type { SplatPointSet } from '../render/shared/PointSet';
 import type { DevParams } from '../dev/DevParams';
 
 /** 比較対象は不透明な地形。動く生物・水草・透明物は共通描画。標準Fは従来の経路そのもの。 */
-export const COMPARE = { method: 5, split: 0, right: 0, siltRight: 1, spacing: 0.12, maxSamples: 60000, lockQuality: 1 };
+export const COMPARE = { method: 5, split: 0, right: 0, siltRight: 0, spacing: 0.12, maxSamples: 60000, lockQuality: 1 };
 export const methodName = (n: number) => METHOD_NAME[RENDER_METHODS[n] ?? 'hybrid'];
 export function registerCompare(P: DevParams) {
   const cat = '描画方式の比較', options = RENDER_METHODS.map((_, i) => [i, methodName(i)] as const);

@@ -1,7 +1,7 @@
 // 同じ AquaStir の雲を描く比較用シェーダー。体積は楕円体の光路長を解析的に積分する最小構成。
 import { LIGHTING_CHUNK } from '../render/shaders';
 
-export const SILT_METHODS = ['ディザ（現行）', '柔らかい半透明', '微細な砂粒', '床沿いの砂煙り', '局所ボリューム', '複合'];
+export const SILT_METHODS = ['ディザ（旧既定）', '柔らかい半透明（既定）', '微細な砂粒', '床沿いの砂煙り', '局所ボリューム', '複合'];
 
 export const softCloudFragment = /* glsl */ `
 varying vec3 vColor;
