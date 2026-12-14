@@ -158,7 +158,10 @@ function pencilTin(b:Assembly) {
   b.plate(0,30,0,190,3,68,red,true);
   b.plate(-47,33,0,58,1,28,cream,true);
   for(let j=0;j<3;j++)b.plate(-49,34,-8+7*j,34-j*5,.7,2,teak,true);
-  b.plate(0,22,35,24,8,5,steel,true);
+  b.plate(0,9,36,24,21,5,steel,true);
+  b.plate(0,9,40,24,5,6,white,true);
+  b.plate(-22,10,35,14,12,6,steel);
+  b.plate(-22,12,39,10,8,3,sun);
 }
 
 function capsuleStand(b:Assembly) {
@@ -353,7 +356,7 @@ const rows:HouseholdRow[]=[
   ['pedalBin','ふた付きゴミ箱','生活用品','幅',240,'踏み板と後ろの軸。中は空洞。',pedalBin,
     {axis:'x',pivot:[0,332,-135],amount:-96,grip:[0,340,140],label:'ふた'}],
   ['pencilTin','缶の筆箱','生活用品','幅',190,'名札のついたふた。長さの違う色鉛筆が四本。',pencilTin,
-    {axis:'x',pivot:[0,25,-34],amount:-116,grip:[0,26,35],label:'ふた'}],
+    {axis:'x',pivot:[0,25,-34],amount:-116,grip:[0,14,40],label:'ふた'}],
   ['capsuleStand','カプセル玩具機','生活用品','高さ',540,'窓越しに見える色とりどりのカプセル。つまみを手で回す形の試作。',capsuleStand,
     {axis:'z',pivot:[65,141,166],amount:-360,grip:[92,141,210],label:'つまみ'}],
   ['mediaBench','テレビとローボード','家具','台の幅',1050,'低い木の台。棚に並ぶケースと再生機。',mediaBench],

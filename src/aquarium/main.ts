@@ -592,7 +592,7 @@ async function boot() {
   });
   if (!labTrial) for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const airView = labTrial ? null : new AirView(view.airHost(), air);
-  const flex = new FlexSystem(world, props, air, fixtures, view, grab, grabL);
+  const flex = new FlexSystem(world, props, air, fixtures, view, grab, grabL, equip.plugs);
   const visitPlants = () => {
     const root = plantField.table.root, x = root[0], z = root[2] - crab.radius - .32;
     if (!plantField.n) return;
@@ -2997,7 +2997,7 @@ async function boot() {
     // 方向キー：右の鋏（マウスの代わり）・Enter 右を閉じる
     R.mx += k('ArrowRight') - k('ArrowLeft');
     R.my += k('ArrowUp') - k('ArrowDown');
-    if (shape.articulate) R.lift += k('PageUp') - k('PageDown');
+    R.lift += k('PageUp') - k('PageDown');
     if (input.isDown('Enter')) R.close = 1;
     const T = focusTouch;
     if (T) {
@@ -4008,8 +4008,7 @@ async function boot() {
       destinations.push({ label, point: [target[0] + x * 1.7, target[1], target[2] + z * 1.7], target });
     for (const r of lighting.rockers.values()) control(r.name, r.pivot, Math.sin(r.yaw), Math.cos(r.yaw));
     for (const r of lighting.remotes.values()) control(r.name, r.origin, r.normal[0], r.normal[2]);
-    const r = equip.switches.rockers[POWER_STRIP.light];
-    control('水槽照明のスイッチ', r.pivot, 0, 1);
+    for(const r of equip.switches.rockers)control('電源タップ '+(r.i+1)+'口目',r.pivot,0,1);
   }
   const creativeBoard = creative ? new CreativeBoard(creative, {
     start: startCreative, stop: stopCreative, destinations,
@@ -4055,11 +4054,24 @@ async function boot() {
     const pos = trial.start(world,tanks);
     if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
       crab.teleport(pos[0],pos[2],pos[1]);
+      if (FIELD_TRIAL === 'workshop') crab.heading = params.get('start')==='plug'?-Math.PI/2:Math.PI;
       if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
       if (FIELD_TRIAL === 'household') crab.heading = -Math.PI/2;
       camera.placeBehind(crab);
     }
-    if (FIELD_TRIAL === 'household') {
+    if(FIELD_TRIAL==='workshop'){
+      const hints:Record<string,string>={
+        hose:'青緑のホースは先を持って向きを変える。途中を強く挟むと水が止まります。',
+        plug:'プラグを上に抜き、空き口の上で押し下げる。赤いスイッチは手前側。',
+        pedal:'踏み板に乗るか、ろ材を置く。ふたの縁も挟めます。',
+        drawer:'上段の横棒を挟んで後ずさり。両方の鋏で引くと力が合わさります。',
+        door:'引き手のひもを挟んで後ろへ。扉は左の軸で開きます。',
+        box:'隔離箱のふたの手前を挟んで持ち上げる。',
+      };
+      const hint=hints[params.get('start')??'']??'黄色の留め金と銀の縁を両方挟み、集中で右を上げて放す。';
+      trial.workshopMenu(hint);
+      setTimeout(()=>toast('道具の試し場・保存なし。'+hint),1500);
+    } else if (FIELD_TRIAL === 'household') {
       const hint=params.get('start')==='floor' ? '白い棚に向かって登り、天板で左へ。橙のマットから主槽へ。'
         : params.get('start')==='hose' ? '青緑のホースを伝って隣の槽へ。床からは白い棚の側面を登れます。'
         : '橙のマットに向かって進むと登れます。白い棚から青緑のマットで隣の槽へ。帰りはホースも使えます。';
@@ -4119,12 +4131,18 @@ async function boot() {
   if (trial) {
     // 初期位置から遠い区画へ補間すると、途中の壁に三人称カメラだけが残る。
     camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);
-    lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : FIELD_TRIAL === 'household' ? 'living' : 'fish', true);
+    lighting.set(FIELD_TRIAL === 'desk' ? 'bed' : FIELD_TRIAL === 'household'||FIELD_TRIAL==='workshop' ? 'living' : 'fish', true);
     if (FIELD_TRIAL !== 'desk') {
       // 大きな個体の背から脚先まで見えるよう、比較槽内では斜め上から開始。
       const school = FIELD_TRIAL === 'shoal';
       camera.adventure.pitch = FIELD_TRIAL === 'reef' || school ? .94 : .58;
       camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
+      if(FIELD_TRIAL==='workshop'){
+        camera.adventure.yaw=params.get('start')==='plug'?Math.PI/2:0;
+        camera.adventure.pitch=.55;
+        camera.adventure.zoom=2.7;
+        lighting.set('fish',true);
+      }
       if (FIELD_TRIAL === 'household') {
         camera.adventure.yaw = Math.PI/2;
         camera.adventure.zoom = 5.4;
@@ -4614,7 +4632,10 @@ async function boot() {
       plantGrabL.flush();
       // 設備：スイッチの板・袋を鋏の力で動かす → 電源（ポンプ・照明）の切り替え・袋の開封と粒の餌（音と案内）
       FOOD_KIND.pellet.nutrition = EQUIP_TUNE.pelletNutri;
-      equip.update(dt, [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }]);
+      const blockers = [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }];
+      if(!buddy.absent&&buddy.found)blockers.push({x:buddy.x,y:buddy.y+.1,z:buddy.z,r:.1});
+      equip.update(dt,blockers);
+      if(equip.moved)saver.markMoved();
       for (const e of equip.drain()) {
         const pan = Math.max(-1, Math.min(1, (e.at[0] - crab.x) * 0.2));
         if (e.kind === 'switch') {
@@ -4624,6 +4645,13 @@ async function boot() {
           }
           saver.markDirty();
           if (e.device !== 'none') guideToast(`${e.device === 'pump' ? 'ポンプ' : e.device === 'light' ? '照明' : 'エアポンプ'}のスイッチを${e.on ? '入れた' : '切った'}`);
+        } else if (e.kind === 'plug') {
+          if(!audio.hit('switch',.45,pan))audio.clawTouch('shell',pan,.6);
+          guideToast(e.slot<0?e.label+'のプラグを抜いた':e.label+'を'+(e.slot+1)+'口目に接続・'+(equip.switches.rockers[e.slot].on?'入':'切'));
+          saver.markImportant();
+        } else if(e.kind==='joint'){
+          audio.clawTouch(e.stop?'shell':'wood',pan,e.stop ? .55 : .3);
+          saver.markDirty();
         } else if (e.kind === 'thud') {
           if (!audio.hit('bagThud', .3 + e.power * .4, pan)) audio.clawTouch('wood', pan, Math.min(1, 0.4 + e.power));
         } else if (e.kind === 'rip') {

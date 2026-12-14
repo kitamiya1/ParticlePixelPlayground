@@ -427,7 +427,14 @@ export class AquariumPlumbingFx {
         const ch1 = SUMP.chambers[0].level;
         this.free.push({ x: ax + (r() - 0.5) * 1.2, y: bottom - 0.1 - r() * 0.6, z: az + (r() - 0.5) * 1.2, vx: (r() - 0.5) * 0.4, vy: 0.6 + r() * 0.4, vz: (r() - 0.5) * 0.4, life: 0, max: 3, kind: 0, size: 0.03 + r() * 0.04, top: ch1 - 0.03 });
       }
-      if (r() < 0.35) {
+      if(S.hoseJets.size){
+        for(const jet of S.hoseJets.values()){
+          if(r()>=jet.speed*.45)continue;
+          const [dx,dy,dz]=jet.dir;
+          this.free.push({x:jet.x,y:jet.y,z:jet.z,vx:dx*jet.speed,vy:dy*jet.speed+.1,vz:dz*jet.speed,
+            life:0,max:1.2,kind:0,size:.025+r()*.025,top:TANK.waterY-.03});
+        }
+      } else if (r() < 0.35) {
         const o = S.outlet;
         this.free.push({ x: o[0] + (r() - 0.5) * 0.5, y: o[1] + (r() - 0.5) * 0.5, z: o[2] + 0.1, vx: (r() - 0.5) * 0.4, vy: 0.4 + r() * 0.3, vz: 2.4 + r() * 1.5, life: 0, max: 3, kind: 0, size: 0.03 + r() * 0.04, top: TANK.waterY - 0.03 });
       }

@@ -3,6 +3,7 @@ import { FIELD_TRIAL, SCHOOL_WATER, mapPoint, type V3 } from './AquaField';
 import { defineFieldProp } from './AquaFieldProps';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 import type { CrabDimensions } from './AquaCrabBody';
+import { socket } from './AquaPlugs';
 import { housePoint } from './aquaConst';
 import { planPoint } from './ApartmentPlan';
 import { itemParts } from './StudyObjects';
@@ -43,7 +44,7 @@ export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
   const shoal=FIELD_TRIAL==='shoal';
   const id=shoal ? ({fresh:'sawagani',brackish:'fiddler',marine:'swimmer'} as const)[SCHOOL_WATER]
-    : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+    : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'||FIELD_TRIAL==='workshop'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
   const candidate=shoal ? studyById('home',new URLSearchParams(location.search).get('fish')??'home:tetra') : undefined;
   const row=studyById('home','home:'+id)!;
   const m=row.morph;
@@ -51,6 +52,32 @@ export function prepareTrial() {
   const keys=Object.keys(profile) as (keyof CrabDimensions)[];
   return {
     label:row.label,
+    workshopMenu(tip:string){
+      const menu=document.createElement('details');
+      menu.className='workshop-menu';
+      const title=document.createElement('summary');
+      menu.append(title);
+      const current=new URLSearchParams(location.search).get('start')||'tin';
+      title.textContent='道具の試し場';
+      for(const [key,label] of [['tin','筆箱と留め金'],['door','ひも付き収納扉'],['pedal','踏み板とろ材'],
+        ['plug','電源タップ'],['hose','給水ホース'],['box','隔離箱'],['drawer','三段引き出し']]){
+        const link=document.createElement('a');
+        link.href='?trial=workshop&start='+key;
+        link.textContent=label;
+        if(current===key){
+          title.textContent='試し場　'+label;
+          link.setAttribute('aria-current','page');
+        }
+        menu.append(link);
+      }
+      const hint=document.createElement('p');
+      hint.textContent=tip;
+      title.after(hint);
+      const note=document.createElement('small');
+      note.textContent='場所を選ぶと最初から。通常セーブは変わりません。';
+      menu.append(note);
+      document.body.append(menu);
+    },
     fish:candidate?.school && candidate.habitat?.includes(SCHOOL_WATER) ? candidate : undefined,
     mm:row.mm,
     scale:row.scale,
@@ -61,6 +88,19 @@ export function prepareTrial() {
       return d;
     },
     start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
+      if(FIELD_TRIAL==='workshop'){
+        const start=new URLSearchParams(location.search).get('start');
+        if(start==='hose')return [1.55,world.contactSurfaceBelow(1.55,5.4,-4.94)+.04,-4.94];
+        if(start==='plug'){
+          const [x,y,z]=socket(2);
+          return [x+.64,y-.18,z];
+        }
+        if(start==='pedal')return [-31,-11.97,-.15];
+        if(start==='box')return [-23,-11.97,5.1];
+        if(start==='door')return [-36.62,-11.97,-.92];
+        if(start==='drawer')return [-31.12,-12+806*mm,15.7];
+        return [-23.25,-11.97,-1.66];
+      }
       if (FIELD_TRIAL === 'household') {
         // 操作比較の開始位置だけを切り替える。以後は同じ物理で自力移動。
         const start=new URLSearchParams(location.search).get('start');

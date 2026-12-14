@@ -8,6 +8,7 @@ import type { SoftTop } from './AquaIndent';
 import { FlexBody, FlexContacts, FlexPairs, SurfaceGrip, boxGap } from './AquaFlex';
 import { fabricOf, materialAttrs, registerFlex } from './AquaFlexField';
 import type { Pusher } from './AquaPlants';
+import { ReturnHose } from './AquaHose';
 import { wiring } from './AquaFlexRoutes';
 import { FlexView } from './AquaFlexView';
 import { attrOf, registerField, unregisterField } from './AquaField';
@@ -15,6 +16,7 @@ import { attrOf, registerField, unregisterField } from './AquaField';
 export class FlexSystem {
   readonly bodies=new Map<string,FlexBody>();
   readonly stats={physics:0,draw:0,nodes:0,sleeping:0,steps:0};
+  private readonly hoses=new Map<FlexBody,ReturnHose>();
   private readonly views=new Map<FlexBody,FlexView>();
   private readonly contacts=new FlexContacts();
   private readonly pairs=new FlexPairs();
@@ -36,6 +38,7 @@ export class FlexSystem {
     this.enabled=on;
     for(const b of this.bodies.values()) b.enabled=on;
     if(!on) {
+      for(const hose of this.hoses.values())hose.clear(this.world);
       this.changing=false;
       this.stats.physics=0;
     }
@@ -45,7 +48,7 @@ export class FlexSystem {
   private geometryRev=-1;
   private tail=-1;
   constructor(readonly world:AquariumWorld,private props:PropSystem,private air:AirSystem,private fixtures:TankFixtures,
-    private renderer:AquariumRenderer,private right:GrabSystem,private left:GrabSystem){
+    private renderer:AquariumRenderer,private right:GrabSystem,private left:GrabSystem,private plugs:readonly import('./AquaPlugs').Plug[]=[]){
     for(const p of world.stand.opaque) if(p.top) this.tops.push(p.top);
     this.standTops=this.tops.length;
     for(const s of world.stand.apartment.shapes) for(const p of s.pieces) if(p.top) this.tops.push(p.top);
@@ -87,9 +90,26 @@ export class FlexSystem {
     if(b.rows!==1) return;
     for(const key of ['from','to']){
       const id=attrOf<string>(b.id,key,'');
-      if(!id || id.includes('#')) continue;
+      if(!id)continue;
       const pin=b.pins.find(p=>p.i===(key==='from'?0:b.pos.length-1));
       if(!pin) continue;
+      if(id.includes('#')){
+        if(id==='pipe:ret#outlet'&&b.id.startsWith('flex:hose~')&&!this.world.stand.lab){
+          const stand=this.world.stand;
+          pin.update=v=>{
+            const points=stand.ret.pts;
+            for(let i=0;i<3;i++)v[i]=points[points.length-1][i];
+          };
+          this.hoses.set(b,new ReturnHose(b,key==='to'));
+        }
+        const [fid,anchor]=id.split('#');
+        const joint=anchor==='grip'&&this.world.stand.props.find(q=>q.fid===fid)?.joint;
+        if(joint){
+          pin.update=v=>{for(let i=0;i<3;i++)v[i]=joint.center[i]};
+          pin.pull=joint.pull;
+        }
+        continue;
+      }
       const body=id==='equip:airStone'?this.air.stone:this.props.fieldBodies.get(id) ?? this.props.props.find(p=>p.id===id);
       if(!body || !this.props.props.includes(body)) continue;
       pin.body=body;
@@ -127,6 +147,8 @@ export class FlexSystem {
     if(b.held) return;
     if(b.id.startsWith('lab:')) for(const pin of b.pins) if(pin.body && !pin.body.held) this.props.reset(pin.body);
     this.views.get(b)?.dispose(); this.views.delete(b);
+    this.hoses.get(b)?.clear(this.world);
+    this.hoses.delete(b);
     this.bodies.delete(b.id);
     for(const other of this.bodies.values()) other.lostSupport(this.bodies);
     if(b.layers===2){
@@ -146,6 +168,7 @@ export class FlexSystem {
     }
     for(const {id,label,mat,pattern} of wiring(this.air,this.world.stand,this.fixtures)){
       const b=this.add(new FlexBody(id,label,fabricOf(id,mat),pattern));
+      this.plugs.find(p=>p.cordId===id)?.attach(b);
       if(id==='equip:airTube'){
         const end=b.pins[b.pins.length-1];
         end.body=this.air.stone;
@@ -157,6 +180,8 @@ export class FlexSystem {
     }
   }
   step(dt:number,crab:{x:number;y:number;z:number;radius:number},tips:readonly {p:readonly number[];r:number}[]){
+    const tube=this.bodies.get('equip:airTube');
+    this.air.tubeFlow=this.enabled&&tube ? (1-tube.grips[0].compression)*(1-tube.grips[1].compression) : 1;
     if(dt<=0 || !this.enabled) return;
     const start=performance.now();
     this.syncWiring();
@@ -189,6 +214,7 @@ export class FlexSystem {
       if(b.sleeping) s.sleeping++;
     }
     this.solving=undefined;
+    for(const hose of this.hoses.values())hose.update(this.world,this.hoses.size);
     s.steps++;
     s.physics+=(performance.now()-start-s.physics)*.05;
   }

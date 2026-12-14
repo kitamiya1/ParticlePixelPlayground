@@ -2804,6 +2804,7 @@ export class AquariumRenderer {
     // インスタンスの束（小さな生き物・挟める物）・ボーンで動かすメッシュ（ほかのカニなど）
     for (const il of this.instLods) on ? il.apply(v) : il.off();
     this.shrimpHerd?.applyScale(v, on);
+    this.fieldMaterials.updateJoints();
     this.updateBonedLods(v);
     this.fieldMaterials.draw(v, editing, hid, this.fieldMeshes.stand.visible || hid.includes(this.fieldMeshes.stand));
     return () => {

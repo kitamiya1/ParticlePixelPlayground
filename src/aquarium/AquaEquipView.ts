@@ -21,6 +21,7 @@ export class EquipView {
   private wiring: THREE.Mesh | null = null;
   private wiredRevision = -1;
   private readonly rockers: { g: THREE.Group; lit: THREE.Mesh }[] = [];
+  private readonly plugs:THREE.Mesh[]=[];
   private readonly bagClosed: THREE.Mesh;
   private readonly bagOpen: THREE.Mesh;
   private t = 0;
@@ -57,6 +58,18 @@ export class EquipView {
       g.add(m, lit);
       H.scene.add(g);
       this.rockers.push({ g, lit });
+    }
+    for(const plug of equip.plugs){
+      const mb=new MeshBuilder(),pump=plug.device==='pump';
+      const color=plug.device==='air'?'#349eac':pump?'#ffac58':'#ffc840';
+      flatBox(mb,{min:[-.26,-.21,-.3],max:[.26,.21,.3]},f=>hex(pump?(f==='top'?'#5a5d62':'#46494e'):(f==='top'?'#f4f2ec':'#d8d4ca')),.75);
+      for(const x of [-.17,.17]){
+        flatBox(mb,{min:[x-.022,-.4,-.09],max:[x+.022,-.21,.09]},()=>hex('#ccb48b'),.8);
+        flatBox(mb,{min:[x-.04,.21,-.23],max:[x+.04,.224,.23]},()=>hex(color),.82);
+      }
+      const mesh=this.add(mb,H.solid);
+      mesh.position.set(...plug.center);
+      this.plugs.push(mesh);
     }
     // ---- エサの袋（閉じた袋・開いた袋。袋の座標で作る：x = 厚み（−W..0）、y = 高さ、z = 幅） ----
     const mkBag = (opened: boolean) => {
@@ -167,6 +180,7 @@ export class EquipView {
     const E = this.equip;
     this.t += dt;
     this.updateFixtures();
+    for(let i=0;i<this.plugs.length;i++)this.plugs[i].position.set(...E.plugs[i].center);
     E.switches.rockers.forEach((r, i) => {
       const v = this.rockers[i];
       v.g.rotation.x = r.ang;

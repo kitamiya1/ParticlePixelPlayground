@@ -18,6 +18,8 @@
 
 import { clamp } from '../core/math';
 import { CLAW_TUNE, clawSpring, GRIP_FORCE, Prop, type GrabCreature, type PropSystem, type V3 } from './AquaGrab';
+import { makePlugs, type Appliance, type PlugState } from './AquaPlugs';
+import type { Blocker, FieldJoint } from './AquaJoint';
 import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
@@ -66,7 +68,7 @@ export const EQUIP_TUNE = {
 };
 
 /** 電源タップの口の機器の名前（スイッチの案内） */
-const OUTLET_NAME = (i: number): string => (i === POWER_STRIP.plug ? 'ポンプ' : i === POWER_STRIP.light ? '照明' : i === POWER_STRIP.air ? 'エアポンプ' : '空き');
+const OUTLET_NAME = (device:OutletDevice) => ({pump:'ポンプ',light:'照明',air:'エアポンプ',none:'空き'})[device];
 
 /** 口の機器（スイッチの出来事） */
 export type OutletDevice = 'pump' | 'light' | 'air' | 'none';
@@ -74,6 +76,8 @@ const OUTLET_DEVICE = (i: number): OutletDevice => (i === POWER_STRIP.plug ? 'pu
 
 export type EquipEvent =
   | { kind: 'switch'; i: number; on: boolean; device: OutletDevice; at: V3 }
+  | { kind: 'plug'; at: V3; label:string; slot:number }
+  | { kind: 'joint'; at: V3; stop:boolean }
   | { kind: 'thud'; at: V3; power: number }
   | { kind: 'rip'; at: V3 }
   | { kind: 'spill'; at: V3; n: number }
@@ -127,6 +131,7 @@ export class SwitchRocker implements GrabCreature {
   constructor(readonly i: number, on: boolean, private readonly wall?: { pivot: V3; yaw: number; label: string }) {
     const P = POWER_STRIP;
     const cx = P.x0 + P.pitch * (i + 0.5) - 0.12;
+    this.device=OUTLET_DEVICE(i);
     this.pivot = wall?.pivot ?? [cx, P.y0 + 0.07 + ROCKER.hy + 0.02, P.z1];
     this.yaw = wall?.yaw ?? 0;
     this.cy = Math.cos(this.yaw);
@@ -137,8 +142,9 @@ export class SwitchRocker implements GrabCreature {
     this.toWorld([0, 0, .05], this.p);
   }
 
+  device:OutletDevice='none';
   get name(): string {
-    return `スイッチ（${this.wall?.label ?? OUTLET_NAME(this.i)}）`;
+    return `スイッチ（${this.wall?.label ?? OUTLET_NAME(this.device)}）`;
   }
 
   get grip(): number {
@@ -264,7 +270,7 @@ export class SwitchBank {
     for (const r of this.rockers) {
       if (r.update(dt)) {
         const at = r.toWorld([0, 0, ROCKER.z1], [0, 0, 0]);
-        out.push({ kind: 'switch', i: r.i, on: r.on, device: OUTLET_DEVICE(r.i), at });
+        out.push({ kind: 'switch', i: r.i, on: r.on, device: r.device, at });
       }
     }
   }
@@ -641,6 +647,8 @@ export class BagSealGrip implements GrabCreature {
 // ---------------- 全体 ----------------
 
 export interface EquipSave {
+  plugs?: PlugState[];
+  openings?: Record<string,number>;
   flex?: Record<string,number[]>;
   /** 電源タップの口ごとのスイッチ（入 = true） */
   sw: boolean[];
@@ -666,22 +674,30 @@ export interface AirSave {
 
 export class Equip {
   readonly switches: SwitchBank;
+  readonly plugs;
+  readonly joints=new Map<string,FieldJoint>();
+  private rewire(){
+    for(const r of this.switches.rockers)r.device=this.plugs.find(p=>p.slot===r.i)?.device??'none';
+  }
+  private powered(device:Appliance){
+    return this.switches.rockers.some(r=>r.device===device&&r.on);
+  }
   readonly bag = new FoodBag();
   readonly bagBody: BagBodyGrip;
   readonly bagSeal: BagSealGrip;
   /** 床・水槽に出ている粒の餌 */
   readonly pellets: Prop[] = [];
   readonly events: EquipEvent[] = [];
-  /** 照明・ポンプの電源（スイッチの状態） */
+  /** 接続中の口のスイッチ。抜いてある間は切。 */
   get pumpOn(): boolean {
-    return this.switches.rockers[POWER_STRIP.plug].on;
+    return this.powered('pump');
   }
   get lightOn(): boolean {
-    return this.switches.rockers[POWER_STRIP.light].on;
+    return this.powered('light');
   }
-  /** エアポンプの電源（1 口目のスイッチ。2026-12-04。AquaAir が読む） */
+  /** エアポンプの電源。AquaAir が読む。 */
   get airOn(): boolean {
-    return this.switches.rockers[POWER_STRIP.air].on;
+    return this.powered('air');
   }
   /** 照明の明るさ（0..1。点く / 消えるの途中も） */
   get lampK(): number {
@@ -695,6 +711,9 @@ export class Equip {
 
   constructor(private readonly stand: AquaStand, private readonly props: PropSystem, readonly fixtures: TankFixtures) {
     this.switches = new SwitchBank([]);
+    this.plugs=makePlugs(stand);
+    if(!stand.lab)this.rewire();
+    for(const p of stand.props)if(p.joint)this.joints.set(p.fid,p.joint);
     this.bagBody = new BagBodyGrip(this.bag);
     this.bagSeal = new BagSealGrip(this.bag, () => {
       this.stats.opened++;
@@ -743,11 +762,28 @@ export class Equip {
 
   /** 鋏で挟める部品（GrabSystem.creatures へ足す） */
   get grabbables(): GrabCreature[] {
-    return [...this.switches.rockers, this.bagSeal, this.bagBody];
+    return [...this.switches.rockers, this.bagSeal, this.bagBody,
+      ...this.plugs.flatMap(p=>p.hands),...[...this.joints.values()].flatMap(j=>j.hands)];
   }
 
-  update(dt: number, blockers: readonly { x: number; y: number; z: number; r: number }[]) {
+  update(dt: number, blockers: readonly Blocker[]) {
     const T = EQUIP_TUNE;
+    this.moved=false;
+    if(dt>0){
+      for(const plug of this.plugs){
+        const slot=plug.slot;
+        if(!plug.step(dt,this.plugs,this.stand,blockers))continue;
+        this.moved=true;
+        this.props.wakeNear(...plug.center,.8);
+        if(slot!==plug.slot){
+          this.rewire();
+          this.events.push({kind:'plug',at:plug.center,label:plug.label,slot:plug.slot});
+        }
+      }
+      for(const joint of this.joints.values()){
+        if(joint.step(dt,blockers,this.props,this.jointSound))this.moved=true;
+      }
+    }
     this.switches.update(dt, this.events);
     for (const e of this.events) if (e.kind === 'switch') this.stats.clicks++;
     this.updatePower(dt);
@@ -771,6 +807,9 @@ export class Equip {
       if (n > 0) this.events.push({ kind: 'spill', at: B.mouth([0, 0, 0]), n });
     }
   }
+
+  moved=false;
+  private jointSound=(at:V3,stop:boolean)=>this.events.push({kind:'joint',at,stop});
 
   /** 出来事を取り出す（main が音・表示へ） */
   drain(): EquipEvent[] {
@@ -821,7 +860,7 @@ export class Equip {
   }
 
   setPower(device: 'pump' | 'light' | 'air', on: boolean) {
-    this.switches.set(device === 'pump' ? POWER_STRIP.plug : device === 'air' ? POWER_STRIP.air : POWER_STRIP.light, on);
+    this.switches.rockers.find(r=>r.device===device)?.set(on);
   }
 
   updatePower(dt: number) {
@@ -838,6 +877,8 @@ export class Equip {
     const lights = this.fixtures.snapshot();
     return {
       sw: this.switches.states,
+      plugs:this.plugs.map(p=>p.snapshot()),
+      openings:Object.fromEntries([...this.joints].map(([id,j])=>[id,j.value])),
       ...(Object.keys(lights).length ? { lights } : {}),
       bag: { x: B.px, z: B.pz, phi: B.phi, open: B.open, left: B.left },
       pellets: this.pellets.slice(0, Math.max(0, Math.round(EQUIP_TUNE.pelletMax))).map((p) => [p.p[0], p.p[1], p.p[2]] as [number, number, number]),
@@ -847,6 +888,10 @@ export class Equip {
   }
 
   restore(s: EquipSave) {
+    const saved=s.plugs;
+    this.plugs.forEach((p,i)=>p.restore(saved?.length===this.plugs.length?saved[i]:p.standard()));
+    if(!this.stand.lab)this.rewire();
+    for(const [id,j] of this.joints)j.set(s.openings?.[id]??j.initial);
     s.sw.forEach((on, i) => this.switches.set(i, on));
     const P = this.stand.power;
     P.pumpK = this.pumpOn ? 1 : 0;

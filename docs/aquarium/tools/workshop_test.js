@@ -1,0 +1,95 @@
+// Vite の aquarium.html?trial=workshop で実行。通常セーブ・配置は変更しない。
+// await (await import('/docs/aquarium/tools/workshop_test.js')).run()
+import { validateSave } from '/src/aquarium/AquaSave.ts';
+import { HOLD_CTX } from '/src/aquarium/AquaGrab.ts';
+import { FIELD_TRIAL, FIELD_REG, anchorOf } from '/src/aquarium/AquaField.ts';
+import { FIELD_PROP_DEFS } from '/src/aquarium/AquaFieldProps.ts';
+
+export function run(a=window.__aqua){
+  const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+  check(FIELD_TRIAL==='workshop'&&a.save.store.kind==='memory','試し場のみ');
+  const {equip:e,props,world,flex,air,crab}=a,t=1/60;
+  const id=k=>'prop:trial-'+k,part=k=>e.joints.get(id(k));
+  const tick=(n=1,blocks=[])=>{for(let i=0;i<n;i++)e.update(t,blocks)};
+  const grip=(h,off=0)=>{const p=[...h.center];p[0]+=off;h.aim(p);h.onGrab()};
+  const pull=(h,x,y,z)=>{const p=h.gripPoint();h.stepHeld(t,p,[p[0]+x,p[1]+y,p[2]+z])};
+  const old={...HOLD_CTX},saved=e.toSave(0),ring=props.fieldBodies.get(id('spareRing')),home=[...ring.p];
+  const tube=flex.bodies.get('equip:airTube'),hose=flex.bodies.get('flex:hose~1');
+  const jet=()=>world.stand.hoseJets.get(hose.id);
+  const results=[];
+  try{
+    HOLD_CTX.arm=8;HOLD_CTX.friction=14;
+    const tin=part('pencilTin'),hand=tin.hands[0];
+    tin.set(0);
+    grip(hand);pull(hand,0,.08,0);tick(8);
+    check(!tin.value&&hand.held,'単独で留め金を貫通');
+    grip(tin.press);tick(10);hand.onRelease();tin.press.onRelease();tick(100);
+    check(tin.value===1&&world.contactSolid(-23,-12+31*.0232,-3)>.16,'筆箱の開口');
+    tin.set(0);
+    check(world.contactSolid(-23,-12+31*.0232,-3)<0,'蓋と当たり判定');
+    results.push('筆箱・留め金');
+    const d=part('drawers'),[r,l]=d.hands;
+    d.set(0);grip(r,.1);HOLD_CTX.arm=3;
+    pull(r,0,0,.1);tick(5);
+    check(d.value===0,'片腕の上限');
+    grip(l,-.1);pull(l,0,0,.1);tick(25);
+    check(d.value>0,'左右合力');
+    r.onRelease();l.onRelease();HOLD_CTX.arm=8;
+    const def=FIELD_PROP_DEFS.find(s=>s.id===id('drawers'));
+    const clone=def.shape(k=>k==='handleDrag'?1:0).articulate({t:[5,0,0],r:[0,90,0],s:[1,1,1]},[0,0,0]);
+    const h=clone.hands[0],x=h.center[0],was=d.value;
+    grip(h);pull(h,.1,0,0);clone.step(t,[],props,()=>{});
+    check(h.center[0]>x&&was===d.value,'回転した別個体');
+    check(FIELD_REG.get(id('drawers')).attrs.some(a=>a.key==='handleDrag'),'抵抗の登録');
+    results.push('両腕・回転・独立性');
+    const bin=part('pedalBin'),p=bin.press.center;
+    props.place(ring,[p[0],p[1]+.19,p[2]],ring.homeQ);tick(180);
+    check(bin.value===1,'踏み板のろ材');
+    props.place(ring,ring.home,ring.homeQ);tick(340);
+    check(bin.value===0,'戻りばね');
+    tick(40,[{x:p[0],y:p[1]+.1,z:p[2],r:.1}]);
+    check(bin.value>0,'仲間サイズの接地');
+    results.push('踏み板・ろ材・復帰');
+    const door=part('serviceBox'),rope=flex.bodies.get('flex:rope~1'),pin=rope.pins[0];
+    const g=rope.grips[0],end=rope.pos.at(-1);
+    g.aim(end);g.onGrab();g.stepHeld(t,end,[end[0],end[1],end[2]+4]);g.limitReach(t);tick();g.onRelease();
+    pin.update(pin.at);
+    check(door.value>0&&pin.at.every((v,i)=>v===door.center[i]),'ひもの張力・追従');
+    results.push('ひもと扉');
+    const light=e.plugs.find(p=>p.device==='light'),plug=light.hands[0];
+    grip(plug);pull(plug,0,.1,0);tick();
+    check(!e.lightOn&&light.slot===-1&&plug.held,'抜いたまま保持');
+    pull(plug,0,-.1,0);tick(4);check(light.slot===-1,'抜いた反動で再接続');
+    pull(plug,.1,0,0);tick(32);pull(plug,0,-.1,0);tick();
+    check(light.slot===3&&!e.lightOn,'消灯中の空き口');
+    plug.onRelease();e.switches.set(3,true);e.switches.set(2,false);
+    check(e.lightOn&&e.switches.rockers[2].device==='none','切替先');
+    const wire=flex.bodies.get(light.cordId).pins.at(-1);
+    wire.update(wire.at);check(Math.abs(wire.at[0]-light.center[0])<.01,'コード追従');
+    results.push('プラグ・給電・コード');
+    const snap=a.save.gather(),read=()=>validateSave(snap,a.save.ctx).data.equip;
+    e.restore(read());check(light.slot===3&&door.value>0,'復元');
+    snap.equip.plugs[0].slot=3;check(!read().plugs,'二重挿し');
+    delete snap.equip.plugs;delete snap.equip.openings;e.restore(read());
+    check(light.slot===2&&d.value===d.initial,'旧形式');
+    e.restore(saved);results.push('保存・破損・旧形式');
+    const update=()=>flex.step(t,crab,[]);
+    update();check(jet().speed>0&&anchorOf('pipe:ret','outlet').every((v,i)=>v===hose.pos[0][i]),'給水口');
+    const pinch=b=>{
+      const h=b.grips[0],p=b.pos[Math.floor(b.pos.length/2)];
+      h.aim(p);h.onGrab();h.stepHeld(t,p,p);update();return h;
+    };
+    const hp=pinch(hose);check(!jet().speed,'ホースの止水');hp.onRelease();update();
+    check(jet().speed>0,'通水再開');
+    const tp=pinch(tube);check(!air.tubeFlow,'エアを絞る');tp.onRelease();update();check(air.tubeFlow===1,'エア復帰');
+    e.setPower('pump',false);e.updatePower(100);update();check(!jet().speed,'ポンプ連動');
+    results.push('給水・止水・エア');
+    return results;
+  }finally{
+    Object.assign(HOLD_CTX,old);
+    for(const b of [tube,hose,flex.bodies.get('flex:rope~1')])b.grips[0].onRelease();
+    for(const j of [...e.joints.values(),...e.plugs])for(const h of j.hands)h.onRelease();
+    props.place(ring,home,ring.homeQ);
+    e.restore(saved);e.drain();
+  }
+}

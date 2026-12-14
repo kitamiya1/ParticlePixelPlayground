@@ -476,7 +476,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   recordRange(S.opaque.find((q) => q.name === 'powerStrip')?.fid, 'stand', ps0, mb.indexCount);
   // 自作の置き物（AquaFieldProps）：当たり判定と同じ距離関数から三角形を作る
   for (const p of S.props) {
-    if (p.physics || p.model) continue; // 材質を切り替える模型は個別の描画範囲へ
+    if (p.physics || p.model || p.joint) continue; // 材質を切り替える模型は個別の描画範囲へ
     const a0 = mb.indexCount, c = p.color, m = 0.08;
     if (p.draw) {
       p.draw(mb);
@@ -627,17 +627,7 @@ function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxP
     flatBox(mb, { min: [cx + 0.14, top + 0.04, zc - 0.13], max: [cx + 0.2, top + 0.046, zc + 0.13] }, () => HOLE, 0.5, (f) => f === 'top');
     // （スイッチ（シーソー）は手前の側面の動く部品：AquaEquip の見た目）
   }
-  // 差したプラグ（灰色の箱・刃は口の中）とそのコード：プラグの奥から床へ下り、濾過槽の右の壁を上ってポンプ室のポンプへ
-  const pl = parts.find((q) => q.name === 'plug');
-  // 照明のプラグ（白。コードは AquaEquip の見た目：照明の位置で引き直す）
-  const pl2 = parts.find((q) => q.name === 'plug2');
-  if (pl2) flatBox(mb, pl2, (f) => (f === 'top' ? hex('#f4f2ec') : hex('#d8d4ca')), 0.75, (f) => f !== 'bottom', 0.05);
-  // エアポンプのプラグ（白。コードは AquaAirView：エアポンプの位置で引き直す）
-  const pl3 = parts.find((q) => q.name === 'plug3');
-  if (pl3) flatBox(mb, pl3, (f) => (f === 'top' ? hex('#f2f0ea') : hex('#d4d0c6')), 0.75, (f) => f !== 'bottom', 0.05);
-  if (pl) {
-    flatBox(mb, pl, (f) => (f === 'top' ? hex('#5a5d62') : hex('#46494e')), 0.75, (f) => f !== 'bottom', 0.05);
-  }
+  // 可動プラグは EquipView、両端の追従は AquaFlexSystem。
 }
 
 /** 管が砂を貫く所の穴の半径の、管の外径からの余白（砂の網の丸い穴と砂の断面の円筒が同じ円になるように共有する） */

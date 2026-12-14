@@ -1,6 +1,17 @@
 /* 豌ｴ讒ｽ謗｢讀懊ご繝ｼ繝縺ｮ逕ｻ髱｢・域里蟄倥・ style.css 縺ｮ荳翫↓驥阪・繧九りｨｭ螳壹ヱ繝阪Ν縺ｯ辟｡縺・・縺ｧ逕ｻ髱｢蜈ｨ菴薙ｒ菴ｿ縺・ｼ・*/
 body.aqua #app { inset: 0; }
 body.aqua #loading { color: #9fc7c0; }
+.workshop-menu {
+  position:fixed; z-index:12; left:max(12px,env(safe-area-inset-left)); top:calc(56px + env(safe-area-inset-top));
+  max-width:220px; max-height:calc(100dvh - 90px); overflow:auto; color:#e3f8ec;
+  font:600 13px/1.5 system-ui,sans-serif; background:#0d2524eb; border:1px solid #9bcab269; border-radius:12px;
+}
+.workshop-menu p { margin:0; padding:4px 13px 12px; color:#ffdca4; font-weight:400; }
+.workshop-menu summary,.workshop-menu a,.workshop-menu small { padding:8px 13px; cursor:pointer; }
+.workshop-menu a,.workshop-menu small { display:block; color:inherit; text-decoration:none; }
+.workshop-menu a:hover,.workshop-menu a[aria-current] { background:#306c63; color:#fff4bc; }
+.workshop-menu small { font-weight:400; color:#aacbc4; cursor:default; }
+.aq-field .workshop-menu,.claw-focus .workshop-menu { display:none; }
 /* 調整中はカニをパネルの外へ。編集用の画面座標と操作ボタンの位置は動かさない。 */
 @media (max-width: 600px) and (orientation: portrait) {
   body.aqua:not(.aq-field):has(#dev-board.show section[data-t="tune"].on) #view { translate: 0 -24dvh; }

@@ -355,6 +355,7 @@ export class AirSystem {
   private readonly tmpU: V3 = [0, 0, 0];
   /** チューブの形の版（吸盤・ポンプ・置き場所が変わった：AquaFlexSystem が経路を作り直す） */
   tubeRev = 0;
+  tubeFlow = 1;
   /** 水流の強さ（0..1。電源を切ると fade 秒かけて弱まる）・エアストーンが水中か・水深による風量の割合 */
   curK = 0;
   submerged = true;
@@ -449,7 +450,7 @@ export class AirSystem {
     this.submerged = s.p[1] < level - STONE.r * 0.5 && level < 500;
     const depth = this.submerged ? Math.max(0, level - s.p[1]) / (1000 * MM) : 0;
     this.depthK = clamp(1 - T.depthLoss * depth, 0.3, 1);
-    const target = P.on ? P.setFlow * this.depthK : 0;
+    const target = P.on ? P.setFlow * this.depthK * this.tubeFlow : 0;
     // （ダイヤフラム式：入れればすぐ、切ればすぐ止まる。少しだけならす）
     P.air += (target - P.air) * (1 - Math.exp(-dt / 0.15));
     if (P.air < 1e-3) P.air = 0;

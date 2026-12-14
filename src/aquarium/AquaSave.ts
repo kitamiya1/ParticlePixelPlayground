@@ -440,6 +440,15 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     /^(equip|flex):[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id) && Array.isArray(p) && p.length<=1536 &&
     p.length%3===0 && p.every(x=>typeof x==='number' && Number.isFinite(x) && Math.abs(x)<1000)
   )) as Record<string,number[]> : undefined;
+  const openings=isObj(v.openings)?Object.fromEntries(Object.entries(v.openings).filter(([id,k])=>
+    /^prop:trial-[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id)&&fin(k)&&k>=0&&k<=1)) as Record<string,number>:undefined;
+  const used=new Set<number>();
+  const plugs=Array.isArray(v.plugs)&&v.plugs.length===3&&v.plugs.every(p=>{
+    if(!isObj(p)||!fin(p.slot)||!Number.isInteger(p.slot)||p.slot< -1||p.slot>3||used.has(p.slot)||
+      !Array.isArray(p.offset)||p.offset.length!==3||!p.offset.every(fin)||Math.hypot(...p.offset)>6.06)return false;
+    if(p.slot>=0)used.add(p.slot);
+    return true;
+  })?v.plugs as EquipSave['plugs']:undefined;
   const rooms = isObj(v.rooms) ? Object.fromEntries(
     Object.entries(v.rooms).slice(0, 32).filter(([id, value]) => value === true && /^[a-z][a-z0-9-]{0,23}$/.test(id))
   ) as NonNullable<EquipSave['rooms']> : undefined;
@@ -447,7 +456,7 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     Object.entries(v.lights).filter(([id, value]) => typeof value === 'boolean' && /^equip:[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id))
   ) as NonNullable<EquipSave['lights']> : undefined;
   return {
-    sw,
+    sw,openings,plugs,
     ...(lights ? { lights } : {}),
     ...(flex ? { flex } : {}),
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },

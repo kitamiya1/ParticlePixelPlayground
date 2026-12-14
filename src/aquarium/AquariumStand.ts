@@ -437,6 +437,7 @@ export class AquaStand {
   /** 砂・底板・天板を縦に貫く管の柱（x, z, 外径, 内径, 上端の高さ）：排水管・給水管の縦の部分 */
   readonly columns: { x: number; z: number; r: number; inner: number; top: number }[];
   /** 給水管の吐き出し口と向き */
+  readonly hoseJets=new Map<string,import('./AquaCurrent').CurrentSource>();
   readonly outlet: Vec3;
   readonly outletDir: Vec3;
   readonly apartment = new ApartmentField();
@@ -680,7 +681,8 @@ export class AquaStand {
     const r = pipeOf(name, pts, inner);
     // （配管は折れ線の拡張で編集する：形・外接箱はエディターが下書きの折れ線から作る）
     const min = [0, 1, 2].map((k) => Math.min(...r.pts.map((p) => p[k])) - 0.6) as Vec3, max = [0, 1, 2].map((k) => Math.max(...r.pts.map((p) => p[k])) + 0.6) as Vec3;
-    registerField({ id: `pipe:${name}`, label, kind: 'pipe', cat: '配管', adapter: 'pipe', box: { min, max }, ops: { move: [true, true, true], dup: false, del: false } });
+    registerField({ id: `pipe:${name}`, label, kind: 'pipe', cat: '配管', adapter: 'pipe', box: { min, max },
+      anchors:name==='ret'?{outlet:r.pts[r.pts.length-1]}:undefined, ops: { move: [true, true, true], dup: false, del: false } });
     return r;
   }
 
@@ -832,10 +834,10 @@ export class AquaStand {
   }
 
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
-  opaqueSolid(x: number, y: number, z: number, includeApartment = true, limit = Infinity): number {
+  opaqueSolid(x: number, y: number, z: number, includeApartment = true, limit = Infinity, skip?: BoxPart): number {
     let d = Math.min(limit,previewDistance(x,y,z,'stand'));
     for (const b of this.opaque) {
-      if (replaced(b.fid)) continue;
+      if (b===skip || replaced(b.fid)) continue;
       // 各軸の距離は箱の符号付き距離の下限。配管の穴を抜いても距離は小さくならない。
       if (y-b.max[1] >= d || b.min[1]-y >= d || x-b.max[0] >= d || b.min[0]-x >= d ||
           z-b.max[2] >= d || b.min[2]-z >= d) continue;
@@ -993,7 +995,7 @@ export class AquaStand {
     const o = this.outlet;
     const ox = x - o[0], oy = y - o[1], oz = z - o[2];
     const od = Math.hypot(ox, oy, oz);
-    if (pk > 0.02 && od < 2.6 && oz > -0.3) {
+    if (!this.hoseJets.size && pk > 0.02 && od < 2.6 && oz > -0.3) {
       const f = (1 - od / 2.6) * pk;
       out.vz = 3.6 * f;
       out.vy = 0.3 * f;

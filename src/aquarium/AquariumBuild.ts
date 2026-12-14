@@ -721,7 +721,7 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const woods = buildWoods(world, light, woodG);
   const fieldBodies = new Map<string, TriMesh>();
   for (const p of world.stand.props) {
-    if ((!p.physics && !p.model) || !p.draw) continue;
+    if ((!p.physics && !p.model && !p.joint) || !p.draw) continue;
     const mb = new MeshBuilder();
     p.draw(mb);
     recordRange(p.fid, `body:${p.fid}`, 0, mb.indexCount);

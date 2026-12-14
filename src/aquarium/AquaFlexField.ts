@@ -49,7 +49,7 @@ function attrs(kind:Fabric):FieldAttr[]{
   );
   if(line) {
     for(const [key,label] of [['from','始点'],['to','終点']]){
-      props.push({key,label:label+'の接続先',kind:'text',def:'',desc:'任意の可動物の ID または 設備ID#接続名（例 equip:airPump#outlet）。空欄で座標を使用。'});
+      props.push({key,label:label+'の接続先',kind:'text',def:'',desc:'任意の可動物の ID または 設備ID#接続名（例 prop:trial-drawers#grip、軟質ホースの給水は pipe:ret#outlet）。空欄で座標を使用。'});
     }
     props.push(point('start','始点の移動'),point('end','終点の移動'),point('middle','中央の移動'));
     for(const i of [1,2]) props.push(number('pin'+i,'途中固定 '+i+'（長さの比、0で無効）',0,0,.99),point('offset'+i,'固定点 '+i+' の移動'));

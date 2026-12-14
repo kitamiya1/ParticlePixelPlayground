@@ -1,8 +1,9 @@
 // 標本の部品・ボーンをフィールドの接触形状と彩色メッシュに共用する。
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
-import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldAttr, type FieldXf, type V3 } from './AquaField';
+import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldAttr, type V3 } from './AquaField';
 import { defineFieldProp, FIELD_PROP_DEFS } from './AquaFieldProps';
 import { goods, studyById, placeableStudies } from './StudyCatalog';
+import { FieldJoint, pose } from './AquaJoint';
 import { Assembly, householdAssembly, modernIds, type StudyJoint } from './StudyHousehold';
 import { habitatObject, habitatStudies, plantAssembly } from './StudyHabitats';
 import { kitSource } from './StudyKits';
@@ -32,17 +33,6 @@ function assembly(id:string) {
   return b;
 }
 
-function pose(j:StudyJoint|undefined, open:number):FieldXf {
-  const t:V3=[0,0,0], r:V3=[0,0,0];
-  if(j) {
-    const v=j.amount*open;
-    if(j.axis==='slide') t[2]=v;
-    else if(j.axis==='lift') t[1]=v;
-    else r['xyz'.indexOf(j.axis)]=v;
-  }
-  return {t,r,s:[1,1,1]};
-}
-
 const worktop=-12+805*mm;
 const placement: [string,V3][]=[
   ['shrimpTubes',[-42.6,3.3,-5.65]],
@@ -61,6 +51,7 @@ const placement: [string,V3][]=[
 
 // 可動にできる軽い小物のみ。初期値は演出用の概算 kg。登録だけでは動かさない。
 const portable:Record<string,number>={
+  ruler:.012,book:.22,glue:.02,thread:.018,capsule:.012,food:.085,
   smartphone:.175,charger:.065,tvRemote:.11,acRemote:.09,wirelessPad:.085,handheld:.32,pocketGame:.2,
   forceps:.035,thermometer:.015,drinkCan:.35,twig:.01,mug:.28,gameDock:.12,
 };
@@ -79,53 +70,69 @@ export function registerHousehold() {
       : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
     const mass=portable[id];
     const attrs:FieldAttr[]=joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[];
+    if(joint)attrs.push(
+      {key:'handleDrag',kind:'num',label:'取っ手の抵抗',min:0,max:24,step:.1,def:joint.axis==='slide'?4:id==='fridgeFine'?6:1.2},
+      {key:'handleSpring',kind:'bool',label:'手を離すと閉じる',def:id==='pedalBin'||joint.axis==='lift'},
+    );
     if(mass)attrs.push(
       {key:'fixed',label:'固定する',kind:'bool',def:true},
       {key:'mass',label:'質量',kind:'num',def:mass,min:.005,max:10,step:.005,unit:'kg'},
       {key:'friction',label:'摩擦係数',kind:'num',def:.55,min:0,max:2,step:.01},
-      {key:'buoyancy',label:'全没時の浮力 / 自重',kind:'num',def:id==='twig'?1.2:.6,min:0,max:3,step:.01},
+      {key:'buoyancy',label:'全没時の浮力 / 自重',kind:'num',def:['twig','ruler','capsule'].includes(id)?1.2:.6,min:0,max:3,step:.01},
     );
     defineFieldProp({
       id:key, label, cat:group, catalogOnly,
       pivot:id==='cupboard'||id.endsWith('Fine')||(joint && modernIds.has(id))?origin:undefined,
       note:[
         mass?'標準は固定。「固定する」を外して反映すると物性と把持が有効。':
-          id==='spareRing'?'鋏でつかめる素焼きのろ材。':'プレイ中は固定。',
+          id==='spareRing'?'鋏でつかめる素焼きのろ材。':joint?'本体は固定。':'プレイ中は固定。',
         equipment.includes(id)||['飼育設備','家電','PC・電子機器'].includes(group)?'模型のため通電・通水なし。':'',
-        joint?'可動部の姿勢は「反映してプレイ」で更新。':'',
+        joint?'開き具合は初期値。固定時は鋏で取っ手を動かせます。':'',
+        id==='pencilTin'?'留め金を片方で押さえ、もう片方でふたを上げます。':id==='pedalBin'?'踏み板に物を置いても開きます。':'',
       ].join(''),
       attrs,
       ops:{rot:[true,true,true],scale:[true,true,true],create:true,del:true,dup:true},
       shape(a) {
         const b=assembly(id), pivot:V3=joint?.pivot??[0,0,0];
-        const xf=pose(joint,Math.min(100,Math.max(0,Number(a('opening'))||0))/100);
+        const initial=Math.min(100,Math.max(0,Number(a('opening'))||0))/100;
+        const xf=pose(joint,initial);
         const forward=xfMatrix(xf,pivot), inverse=xfInverse(xf,pivot);
         const parts=[...b.parts,...b.panels];
         const boxes=parts.map(p=>p.bone?xfBox(p.box,forward):p.box);
         const bound=(side:'min'|'max')=>origin.map((v,i)=>v+mm*Math[side](...boxes.map(box=>box[side][i]))) as V3;
-        const box={min:bound('min'),max:bound('max')};
+        const bounds=()=>({min:bound('min'),max:bound('max')});
+        const box=bounds();
         const toWorld=(x:number,y:number,z:number):V3=>[origin[0]+mm*x,origin[1]+mm*y,origin[2]+mm*z];
         let mesh:ReturnType<Assembly['finish']>|undefined;
         const movable=mass && a('fixed')===false;
+        const distance=(x:number,y:number,z:number,moving=false)=>{
+          const u=(x-origin[0])/mm, v=(y-origin[1])/mm, w=(z-origin[2])/mm;
+          const local=joint?mapPoint(inverse,u,v,w):undefined;
+          let d=Infinity;
+          for(let i=0;i<parts.length;i++) {
+            const p=parts[i], {min,max}=boxes[i];
+            if(moving&&!p.bone)continue;
+            if(u<min[0]-d||u>max[0]+d||v<min[1]-d||v>max[1]+d||w<min[2]-d||w>max[2]+d)continue;
+            d=Math.min(d,local&&p.bone?p.sdf(...local):p.sdf(u,v,w));
+          }
+          return d*mm;
+        };
         return {
           box,color:0xffffff,
+          articulate:joint&&!movable?(edit,center)=>new FieldJoint(id,joint,initial,Number(a('handleDrag')),!!a('handleSpring'),
+            origin,edit,center,forward,bounds,open=>{
+              const next=pose(joint,open);
+              forward.set(xfMatrix(next,pivot));
+              inverse.set(xfInverse(next,pivot));
+              for(let i=0;i<parts.length;i++)if(parts[i].bone)boxes[i]=xfBox(parts[i].box,forward);
+            },(x,y,z)=>distance(x,y,z,true),()=>mesh??=b.finish()):undefined,
           model:kitSource('home:'+id)?{id:'home:'+id,origin,joint:forward,mm:length}:undefined,
           anchors:joint?{grip:toWorld(...mapPoint(forward,...joint.grip))}:undefined,
           highFriction:id==='roundRug'||id==='carpet'||id==='siphon'||id==='mainMat'||id==='rinseMat',
           gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:label,
-          physics:movable?{material:id==='twig'?'wood':'rock',mass:Number(a('mass')),friction:Number(a('friction')),
+          physics:movable?{material:id==='twig'||id==='ruler'||id==='book'?'wood':'rock',mass:Number(a('mass')),friction:Number(a('friction')),
             buoyancy:Number(a('buoyancy')),soaked:0,absorption:0}:id==='spareRing'?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
-          sd(x,y,z) {
-            const u=(x-origin[0])/mm, v=(y-origin[1])/mm, w=(z-origin[2])/mm;
-            const local=joint?mapPoint(inverse,u,v,w):undefined;
-            let d=Infinity;
-            for(let i=0;i<parts.length;i++) {
-              const p=parts[i], {min,max}=boxes[i];
-              if(u<min[0]-d||u>max[0]+d||v<min[1]-d||v>max[1]+d||w<min[2]-d||w>max[2]+d)continue;
-              d=Math.min(d,local&&p.bone?p.sdf(...local):p.sdf(u,v,w));
-            }
-            return d*mm;
-          },
+          sd:distance,
           draw(mb,edit,center) {
             const tri=mesh??=b.finish(), base=mb.vertexCount;
             const m=xfMatrix(edit,center), n=xfInverse(edit,center);

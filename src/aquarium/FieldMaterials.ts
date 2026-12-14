@@ -21,14 +21,18 @@ export class FieldMaterials {
   private readonly items:Instance[]=[];
   private readonly worldBox=new THREE.Box3();
   private loading=0;
+  private readonly joints:{joint:NonNullable<FieldPropInst['joint']>; mesh:THREE.Mesh; rev:number; box?:THREE.Box3}[]=[];
 
   constructor(props:FieldPropInst[],meshes:Map<string,THREE.Mesh>,private scene:THREE.Scene,
     private shared:Record<string,THREE.IUniform>) {
-    for(const {model,fid,box,physics} of props){
+    for(const {model,fid,box,physics,joint} of props){
+      const bounds=()=>new THREE.Box3(new THREE.Vector3(...box.min),new THREE.Vector3(...box.max));
+      const region=model?bounds():undefined;
+      if(joint)this.joints.push({joint,mesh:meshes.get(fid)!,rev:0,box:region});
       if(!model)continue;
       const local=matrix(model.placement).multiply(new THREE.Matrix4().makeTranslation(...model.origin)).scale(new THREE.Vector3().setScalar(WORLD_PER_MM));
       this.items.push({model,mesh:meshes.get(fid)!,local,fixed:!physics,level:1,
-        box:new THREE.Box3(new THREE.Vector3(...box.min),new THREE.Vector3(...box.max)),
+        box:region!,
         detail:[0,model.mm*local.getMaxScaleOnAxis()/96]});
     }
     if(this.items.length){
@@ -73,6 +77,20 @@ export class FieldMaterials {
     }finally{this.loading--;}
   }
 
+  updateJoints(){
+    for(const item of this.joints){
+      const {joint,mesh,box}=item;
+      if(item.rev===joint.revision)continue;
+      item.rev=joint.revision;
+      const g=mesh.geometry,p=g.getAttribute('position'),n=g.getAttribute('normal');
+      joint.write(p.array,n.array);
+      p.needsUpdate=n.needsUpdate=true;
+      g.boundingSphere=null;
+      g.boundingBox=null;
+      if(box){box.min.set(...joint.box.min);box.max.set(...joint.box.max)}
+    }
+  }
+
   draw(view:ScaleView,editing:boolean,hidden:THREE.Mesh[],stand:boolean){
     if(!this.items.length)return;
     const now=performance.now();
@@ -100,9 +118,11 @@ export class FieldMaterials {
         group.matrixAutoUpdate=false;
         const joint=group.children[1];
         joint.matrixAutoUpdate=false;
-        joint.matrix.copy(matrix(model.joint));
         this.scene.add(group);
       }
+      const joint=item.copy.children[1];
+      joint.matrix.copy(matrix(model.joint));
+      joint.matrixWorldNeedsUpdate=true;
       item.copy.matrix.multiplyMatrices(mesh.matrix,local);
       item.copy.matrixWorldNeedsUpdate=true;
       item.copy.visible=true;

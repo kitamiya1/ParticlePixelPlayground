@@ -141,11 +141,13 @@ defineFieldProp({
 
 [住戸の素材台帳](../model-ledger.md#現代の住戸の追加素材)を確認する。`StudyHousehold` の行に登録した模型は `StudyCatalog.placeableStudies` → `HouseholdTrial.registerHousehold` → `defineFieldProp` を通る。板は底面基準、曲面は中心基準で単位は mm。既存のワールド単位の造形を流用するときは、格子を切る前にワールド単位に変換し、出力頂点だけ mm に戻す。関節は `opening` を反映して描画・当たり・接続点 `grip` に同じ変換を適用する。実際の把持は共通の接触面判定に従う。
 
-小物のうち質量を設定したものだけ「固定する」を解除できる。反映後は既存の剛体・把持を利用する。動く状態では静止時と登攀・支持の条件が異なる。備品は静止模型で、照明・流れ・水域は既存の機能付き設備を使う。
+小物のうち質量を設定したものだけ「固定する」を解除できる。反映後は既存の剛体・把持を利用する。動く状態では静止時と登攀・支持の条件が異なる。関節のある固定模型では「取っ手の抵抗」「手を離すと閉じる」も設定できる。プレイ中の可動部は把持・描画・接触・登攀範囲が連動する。照明・流れ・水域は既存の機能付き設備を使う。
+
+[道具の試し場と接続例](../workshop.md)は `aquarium.html?trial=workshop`。ひもの接続先を `prop:trial-serviceBox#grip` にすると、取っ手に追従し、ひもを張ると扉を引ける。軟質ホースの片端を `pipe:ret#outlet` にすると給水管の流れをホースの先に移す。
 
 ## 比較用の配置
 
-ブラウザの `aquarium.html?trial=household` は [水換え中の二槽](../household/report.md) を開く。標本の細い部品・複数色を使う場合は `FieldPropShape.draw` で同じ部品から描画する。可動物は `draw` に加えて `physics` を渡すと静的な描画と衝突から外れ、`addFieldBodies` で登録される。扉と上段の `opening` は 0～100 % で「反映してプレイ」により組み直す。
+ブラウザの `aquarium.html?trial=household` は [水換え中の二槽](../household/report.md) を開く。標本の細い部品・複数色を使う場合は `FieldPropShape.draw` で同じ部品から描画する。可動物は `draw` に加えて `physics` を渡すと静的な描画と衝突から外れ、`addFieldBodies` で登録される。扉と上段の `opening` は 0～100 % の初期値。「反映してプレイ」後は鋏で動かせる。
 
 ブラウザの `aquarium.html?trial=desk` では [AquaFieldTrial](../../../src/aquarium/AquaFieldTrial.ts) が家具の登録に続いて `prop:trial-*` を追加する。机上では小物の SDF を一色の静的な接触形状にまとめる。標本室の塗り分けと実寸形状は [StudyObjects](../../../src/aquarium/StudyObjects.ts) を参照。比較槽の `trial=tide` と `trial=reef` は既存の `tank:comparison` の属性だけを変える。すべて DEV のフィールドから編集、JSON 書き出しが可能。下書きはコース別にそのタブの sessionStorage に保持。「標準へ戻す」はコースの初期値に戻る。通常セーブに取り込む機能はない。
 

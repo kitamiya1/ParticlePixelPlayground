@@ -10,9 +10,12 @@ import type { Sdf } from '../visual/sdf/sdf';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import type { FieldBodyPhysics } from './AquariumWorld';
 import { hiddenField, boxCenter, type FieldLayout, clonesOf, editOf, effXf, IDENT, pivotOf, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldEntry, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
+import type { FieldJoint } from './AquaJoint';
 
 interface MaterialModel { id:string; origin:V3; joint:Float64Array; mm:number }
+
 export interface FieldPropShape {
+  articulate?:(xf:FieldXf,pivot:V3)=>FieldJoint;
   model?:MaterialModel;
   /** 標準の外接箱 */
   box: BoxLike;
@@ -56,6 +59,7 @@ export interface FieldPropDef {
 
 /** 組み立て済みの置き物（配置データをかけた後） */
 export interface FieldPropInst {
+  joint?:FieldJoint;
   model?:MaterialModel & { placement:Float64Array };
   fid: string;
   box: { min: V3; max: V3 };
@@ -118,7 +122,12 @@ export function buildFieldProps(): FieldPropInst[] {
       if (catalogOnly || editOf(id)?.deleted || hiddenField(id)) continue;
       const pivot = pivotOf(entry), x = effXf(id);
       if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
-      out.push({ fid: id, model:s.model && {...s.model,placement:xfMatrix(x,pivot)}, box: xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
+      const joint=s.articulate?.(x,pivot);
+      if(joint){
+        entry.liveBox=()=>joint.box;
+        entry.jointBounds=()=>joint.localBox;
+      }
+      out.push({ fid: id, joint, model:s.model && {...s.model,placement:xfMatrix(x,pivot)}, box: joint?.box ?? xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
         solid: s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
     }
   }

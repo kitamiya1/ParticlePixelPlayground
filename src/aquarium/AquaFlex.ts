@@ -1,7 +1,7 @@
 // 柔軟物の共通制約。長さは世界座標、質量は初期のカニを1とする。
 // 1/120 秒の Verlet 積分。隣接辺・せん断・曲げを分け、描画の分割数は参照しない。
 import { clamp } from '../core/math';
-import { clawSpring, HOLD_CTX, PROP_TUNE, type GrabCreature, type Prop, type PropSystem, type V3 } from './AquaGrab';
+import { clawSpring, SPRING_K, HOLD_CTX, PROP_TUNE, type GrabCreature, type Prop, type PropSystem, type V3 } from './AquaGrab';
 import type { SoftTop } from './AquaIndent';
 import { clawGrip } from './AquaEquip';
 import { SimClock, simTier } from './AquaScale';
@@ -45,7 +45,7 @@ const copy = (a:V3,b:readonly number[]) => { a[0]=b[0]; a[1]=b[1]; a[2]=b[2]; };
 export function boxGap(b:Box,x:number,y:number,z:number) {
   return Math.max(0,b.min[0]-x,x-b.max[0],b.min[1]-y,y-b.max[1],b.min[2]-z,z-b.max[2]);
 }
-type Pin = { i:number; at:V3; load:V3; update?:(v:V3)=>void; body?:Prop };
+type Pin = { i:number; at:V3; load:V3; pull?:V3; update?:(v:V3)=>void; body?:Prop };
 type Edge = { a:number; b:number; rest:number; bend:boolean; cross:boolean; fold:number; restChord:number };
 type Sample = { a:number; b:number; c:number; t:number; w:number; p:V3; d:number };
 function sample():Sample { return {a:0,b:0,c:0,t:0,w:0,p:vec(),d:Infinity}; }
@@ -704,9 +704,12 @@ export class FlexGrip implements GrabCreature {
     return this.p;
   }
   onGrab(){ this.held=true; this.body.wake(); }
-  onRelease(){ this.held=this.anchored=false; this.body.wake(); }
+  compression=0;
+  onRelease(){ this.compression=0;this.held=this.anchored=false; this.body.wake(); }
   stepHeld(dt:number,a0:readonly number[],a1:readonly number[]){
     const b=this.body,p=this.gripPoint(),m=b.mat;
+    // 軟質チューブの内腔。弱く握れば流れを残して持ち替えられる。
+    this.compression=clamp(HOLD_CTX.friction/12,0,1);
     const limit=this.limit=Math.min(HOLD_CTX.arm,HOLD_CTX.friction*(.5+m.friction));
     const raw=clawSpring(a1[0]-p[0],a1[1]-p[1],a1[2]-p[2],0,0,0,m.mass,limit,this.force);
     copy(this.target,a1);
@@ -732,6 +735,11 @@ export class FlexGrip implements GrabCreature {
     if(d<=l) return;
     const fraction=(d-l)/d;
     const x=(p[0]-at[0])*fraction,y=(p[1]-at[1])*fraction,z=(p[2]-at[2])*fraction;
+    // 取っ手周りの接触補正だけで扉を開けない。鋏から次の固定点まで張った分だけ渡す。
+    if(pin.pull){
+      const k=Math.min(this.limit,Math.hypot(...this.force),SPRING_K*(d-l))/(d-l);
+      pin.pull[0]+=x*k;pin.pull[1]+=y*k;pin.pull[2]+=z*k;
+    }
     if(pr && !pr.fixed){
       // 手に残る反力から同じ区間の局所制約で伝えた分を引き、二重に加速しない。
       const pull=Math.max(0,Math.min(this.limit,Math.hypot(...this.force))-Math.hypot(...pin.load));

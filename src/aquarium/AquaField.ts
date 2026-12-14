@@ -63,7 +63,7 @@ export interface FieldLayout {
 const query = new URLSearchParams(globalThis.location?.search);
 const trial = query.get('trial');
 // 生き物とカニの検証場は同じ平地・同じ実寸を使う。
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'lab' ? trial : null;
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
@@ -90,6 +90,31 @@ export function baseLayout(): FieldLayout {
   if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
+  if(FIELD_TRIAL==='workshop'){
+    // 床に広げた手入れ道具。配置は試走タブにだけ保持する。
+    layout.objects['tank:comparison']={deleted:true};
+    layout.objects['home:sofa']={deleted:true};
+    layout.objects['tilt:ramp']={deleted:true};
+    const put=(id:string,t:V3,a:Record<string,number|boolean>={})=>{
+      layout.objects['prop:trial-'+id]={t,a:{climbMode:1,climbAngle:100,...a}};
+    };
+    put('pencilTin',[-23,-12,-3]);
+    put('pedalBin',[-31,-12,-5]);
+    put('serviceBox',[0,0,1]);
+    put('drawers',[-5,0,16],{opening:35});
+    put('nurseryBox',[-23,-12,3]);
+    put('spareRing',[-1.8,-18.65,.85]);
+    put('phone',[-26,-11.75,1],{opening:20});
+    put('ruler',[-27.3,-11.98,-1],{fixed:false});
+    put('thread',[-28,-11.98,1],{fixed:false});
+    put('capsule',[-28,-11.38,2.65],{fixed:false});
+    put('book',[-26.5,-11.98,7],{fixed:false,mass:.36});
+    layout.clones.push({src:'flex:hose',id:'flex:hose~1',t:[1.5,3.66,-6.8],r:[0,-90,0],
+      a:{length:2.8,from:'pipe:ret#outlet',thickness:.18}});
+    layout.clones.push({src:'flex:rope',id:'flex:rope~1',t:[-36.47,-10.49,-1.96],
+      a:{shape:2,length:4.02,end:[0,.72,1.62],from:'prop:trial-serviceBox#grip',thickness:.1,mass:.09}});
+    return layout;
+  }
   if (FIELD_TRIAL === 'household') {
     // LDK の左壁側。二つの架台の間に幅550 mmの道具収納を置く。
     layout.objects['tank:comparison'] = { t: [-8, 4.8, 12.5], a: {
@@ -461,6 +486,7 @@ export interface FieldEntry {
   place?(x: FieldXf): void;
   /** live：今の外接箱 */
   liveBox?(): BoxLike;
+  jointBounds?(): BoxLike;
   /** エディターに出す補足（操作の意味など） */
   note?: string;
 }
@@ -598,7 +624,8 @@ function configureSurface(e:FieldEntry, layout:FieldLayout) {
     }
     const local = home(...p);
     const point = !live ? mapPoint(inv,...local) : e.surfaceXf ? mapPoint(xfInverse(e.surfaceXf(),pivot),...local) : local;
-    const bounds = live && !e.surfaceXf ? climbBox(e.id,b,layout) : range;
+    const bounds = live && !e.surfaceXf ? climbBox(e.id,b,layout)
+      : !live && e.jointBounds ? climbBox(e.id,e.jointBounds(),layout) : range;
     for(let i=0;i<3;i++) if(point[i]<bounds.min[i]-.0001 || point[i]>bounds.max[i]+.0001) return Infinity;
     return d;
   });
