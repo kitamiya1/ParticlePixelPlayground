@@ -154,13 +154,21 @@ export function checkTravelReview(a=window.__aqua) {
       const q=report[name]=measure(90);
       assert(q.steps===0 && q.probes===0 && q.tip<.01,name);
     }
-    place(-17+c.radius+.06,-7);
-    i.touchMove={x:1,y:0}; i.touchRun=true;
-    for(let k=0;k<260 && !(c.climbing && c.y>2.1);k++) a.step(1);
-    i.touchMove={x:0,y:0}; i.touchRun=false;
-    a.step(100);
-    report.wall=measure(120);
-    assert(c.climbing && report.wall.steps===0 && report.wall.probes===0 && report.wall.tip<.01,'登攀静止');
+    // 登攀壁の面・高さは検証場の岩（検証壁）から読む。壁が甲幅の 2 倍より低い種（タスマニアキングクラブ）は登る場面ではなく
+    // 段差として乗り越える場面なので、登攀の静止は測らず理由を残す（open-issues の大型種の課題。crab_regress_test.js と同じ扱い）。
+    // 足先の動きの上限は、以前の 0.01 wu と体の半径に比例した値（サワガニ 0.24 で 0.01）の小さい方（小型種では厳しく、緩めない）
+    const wall=w.rocks.find(q=>q.name==='検証壁'), face=wall.box.max[0]-.3, top=wall.box.max[1]-.3, ground=w.groundAt(face+1,-7);
+    if(top-ground<4*c.radius) report.wall={skip:'壁が甲幅の2倍より低い'};
+    else {
+      place(face+c.radius+.06,-7);
+      i.touchMove={x:1,y:0}; i.touchRun=true;
+      const goal=Math.min(2.1,top-2*c.radius);
+      for(let k=0;k<400 && !(c.climbing && c.y>goal);k++) a.step(1);
+      i.touchMove={x:0,y:0}; i.touchRun=false;
+      a.step(100);
+      report.wall=measure(120);
+      assert(c.climbing && report.wall.steps===0 && report.wall.probes===0 && report.wall.tip<Math.min(.01,.01*c.radius/.24),'登攀静止');
+    }
     place(12);
     i.touchMove={x:1,y:0}; i.touchRun=true;
     report.slope=measure(100);
