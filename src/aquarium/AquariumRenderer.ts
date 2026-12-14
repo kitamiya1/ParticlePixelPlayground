@@ -1745,7 +1745,7 @@ export class AquariumRenderer {
     if (this.newtRig) {
       // 可動版：位置・向き・くねり・四肢を骨へ（遠い個体は姿勢を作る回を間引く：共通の更新の細かさ simTier）
       this.newtRig.update(this.newts.animals, (f) => this.newts.active(f),
-        (f) => [1, 2, 4][simTier(Math.hypot(f.x - crab.x, f.z - crab.z), f.held)], gripRoll);
+        (f) => [1, 2, 4][simTier(Math.hypot(f.x - crab.x, f.z - crab.z), f.held)], gripRoll, dt);
       this.newtMesh.count = 0;
     } else this.updateAmphibians(this.newts,this.newtMesh);
     this.updateFrogs(dt,time);

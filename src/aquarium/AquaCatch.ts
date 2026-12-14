@@ -711,6 +711,8 @@ export const PREY_TUNE = { resist: 1, tire: 0.06, recover: 0.02, weak: 0.25, bri
 const SECOND_GAP = 0.15;
 
 export class LifeGrab implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
   get rb(): number { const c = this.held ?? this.cand?.c; return 0.07 * (c ? this.sizeOf(c) : CREATURE_SIZE.shrimp); }

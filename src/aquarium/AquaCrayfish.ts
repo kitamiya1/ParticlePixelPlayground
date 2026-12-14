@@ -1421,6 +1421,8 @@ export class Crayfish {
 
 /** ザリガニの体の一部を、プレイヤーのハサミで挟む窓口（GrabCreature）。左右の鋏に 1 つずつ */
 export class CrayGrip implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   name = 'ザリガニ';
   readonly p: V3 = [0, 0, 0];
   get rb(): number {

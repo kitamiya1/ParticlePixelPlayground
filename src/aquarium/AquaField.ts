@@ -62,7 +62,8 @@ export interface FieldLayout {
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const query = new URLSearchParams(globalThis.location?.search);
 const trial = query.get('trial');
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' ? trial : null;
+// lab = 生き物検証場（AquaCreatureLab。本編の主水槽・標準の配置のまま、保存・生活記録・配置の下書きだけを分ける）
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
@@ -82,7 +83,7 @@ export const FIELD_STANDARD: FieldLayout = emptyLayout();
 export const SERVICE_TANK = { width:13.92, depth:8.12, height:7.2, water:4.25, substrate:1, glass:.15 };
 
 export function baseLayout(): FieldLayout {
-  if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
+  if (!FIELD_TRIAL || FIELD_TRIAL === 'lab') return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
   if (FIELD_TRIAL === 'household') {

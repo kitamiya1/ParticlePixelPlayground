@@ -1,7 +1,9 @@
 // 実機レビュー（2026-12-14）の把持の見た目・接触の検証。開発用ページ（aquarium.html?dev&nosave）で
 //   await (await import('/docs/aquarium/tools/grip_review_test.js')).gripReview()
 // を実行する（grab_helpers.js を読み込む）。終わったらページを読み直す。
-// - climb_*：石を挟んで岩の柱へ向かって歩く。持ち上がる石は持ったまま登り、持ち上がらない石は張り付かない。描いた鋏の先とつかみ点の離れ
+// - climb_*：石を挟んで岩の柱へ向かって歩く。持ち上がる石は持ったまま登り、持ち上がらない石は腕が届く所まで登って止まる（2026-12-14 第 2 版。
+//   重さだけで一律に張り付かせない）。描いた鋏の先とつかみ点の離れ・登った高さ（rise）・体とつかみ点の離れ（reach）・体の高さの
+//   1 フレームの加速の最大（jerk。振動）
 // - rockPress：岩の柱の面を挟んで押し込む。カニの体の岩へのめり込み（負 = めり込み）
 // - dragIk：重い石を引きずって前後左右へ歩く。鋏の IK の折り（fold）の 1 フレームの跳びの最大
 // - shrimpHeld：エビを挟んで持ち上げる。つかみ点と描いたエビの胴（キットの B）の離れ
@@ -22,21 +24,28 @@ export async function gripReview(a = window.__aqua) {
   const out = {};
   a.freeze = true;
 
-  // 1. 石を挟んで岩の柱を登る：持ち上がる石（stone5）は持ったまま登り、持ち上がらない石（fresh-stone3）は張り付かない
+  // 1. 石を挟んで岩の柱を登る：持ち上がる石（stone5）は持ったまま登り、持ち上がらない石（fresh-stone3）は腕が届く所まで登って止まる
   for (const id of ['stone5', 'fresh-stone3']) {
     g.reset();
     const pr = place(id, -3.1, -3.0);
     g.approach(id, Math.PI, 0);
     g.hold(true, 40);
-    const gaps = [];
-    let climbT = 0;
+    const gaps = [], ys = [];
+    let climbT = 0, reach = 0;
+    const y0 = c.y;
     for (let i = 0; i < 6 * 60; i++) {
       g.walk(0, -1, 1 / 60);
       if (c.climbing) climbT += 1 / 60;
       gaps.push(gp());
+      ys.push(c.y);
+      const q = G.gripAt();
+      if (q) reach = Math.max(reach, Math.hypot(q[0] - c.x, q[1] - c.y, q[2] - c.z));
     }
     gaps.sort((x, y) => x - y);
-    out[`climb_${id}`] = { held: G.holding?.id, anchored: pr.anchored, climbT: r3(climbT), p90: r3(gaps[Math.floor(gaps.length * 0.9)]), maxGap: r3(gaps[gaps.length - 1]), crabY: r3(c.y), stoneY: r3(pr.p[1]) };
+    let jerk = 0;
+    for (let i = 2; i < ys.length; i++) jerk = Math.max(jerk, Math.abs(ys[i] - 2 * ys[i - 1] + ys[i - 2]));
+    out[`climb_${id}`] = { held: G.holding?.id, anchored: pr.anchored, climbT: r3(climbT), p90: r3(gaps[Math.floor(gaps.length * 0.9)]), maxGap: r3(gaps[gaps.length - 1]),
+      rise: r3(Math.max(...ys) - y0), reach: r3(reach), jerk: +jerk.toFixed(4), crabY: r3(c.y), stoneY: r3(pr.p[1]) };
   }
 
   // 2. 岩の柱を挟んで押し込む

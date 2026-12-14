@@ -183,6 +183,7 @@ export const CLAW_TUNE = {
   mouthBonus: 0.06,
   pebbleNear: 0.15,
   touchPebbleAim: 0.5,
+  holdLive: 1,
   snap: 1,
 };
 /**
@@ -197,6 +198,8 @@ export const CLAW_TUNE = {
  * - touchPebbleAim：閉じたまま歩いて届いた物を挟み直すとき、小石はこの狙いの度合い（0..1）以上でないと挟まない（周りの小石に
  *   吸い付かない。0 = 従来どおりどの小石も）
  * - snap：吸着の強さ。狙いの補助で腕・体を物へ向ける強さ（1 = 従来・0 = 向けない）
+ * - holdLive（2026-12-14）：1 = 押した瞬間は物・生き物・小石を挟めるが、空振りのまま長押ししている間は生き物（GrabCreature.alive）だけを
+ *   自動で挟む・案内を出す・腕と体を向ける（生き物を追いかける途中で小石・物に吸い付かない）。0 = 従来（touchPebbleAim の小石の狙いだけ）
  */
 /**
  * 物（小石・貝殻・重い石・積み木…）の物理の全体の調整値（開発用設定ボード「物の物理」。ここの値が標準 = これまでの挙動）。
@@ -2243,6 +2246,11 @@ export interface GrabCreature {
    * 獲物（エビ・小魚・ゴカイ）：挟む候補を選ぶときに優先し（CLAW_TUNE.preyPriority）、少し遠くから挟める（preyReach）
    */
   readonly prey?: boolean;
+  /**
+   * 生き物（魚・エビ・ゴカイ・イモリ・ザリガニ・巣穴の触角…）。空振りのまま挟むボタンを長押ししている間は、これだけを自動で挟む
+   * （CLAW_TUNE.holdLive。設備・水草・岩は押した瞬間だけ挟める）
+   */
+  readonly alive?: boolean;
   /** 柔らかさ（0 = 硬い … 1 = 柔らかい。挟んだ指が食い込む・揺れる。省略 = 0.5） */
   readonly soft?: number;
   /** 接触の音の種類（省略 = 'soft'） */
@@ -2377,10 +2385,12 @@ export interface Tow {
   /** 速さの上限に掛ける割合（重い物ほど小さい） */
   slow: number;
   /**
-   * 持ち上げられない物（岩・流木を除く：床に置いた重い石・柱）を引きずっている。壁に張り付かない（石を下に残して体だけ登り、
-   * 腕の届かない体の後ろへ石が回って鋏から離れて見えた。2026-12-14 実機レビュー）
+   * 持ち上げられない物を挟んでいる間の、腕のつなぎ（2026-12-14 第 2 版）：p = つかみ点（世界）、lim = 腕が伸びきった・関節の範囲で
+   * 届かなくなった度合い（0..1。物の重さの比を掛けた値）。壁・天井に張り付いている間、体の中心からつかみ点を離す向きの速さを lim の
+   * 割合だけ消す（腕が届く範囲までは登れ、伸びきった所で止まる。位置を後から戻す leash だけでは登る速さと引き戻しが行き来して震えた）。
+   * 以前（PR #136）は持ち上げられない物を挟んでいると張り付きそのものを始めなかった
    */
-  anchor?: boolean;
+  tethers?: { p: V3; lim: number }[];
 }
 
 /**
@@ -2479,6 +2489,11 @@ export class GrabSystem {
   carry = false;
   /** 部位欠損（AquaLimbs）：このハサミが無い。挟めない・挟んでいた物は離す・案内を出さない */
   disabled = false;
+
+  /** 空振りのまま長押ししている間は生き物だけを挟む（CLAW_TUNE.holdLive。集中モードは直接狙った物を挟むので使わない） */
+  private get holdLive(): boolean {
+    return !this.focus && CLAW_TUNE.holdLive >= 0.5;
+  }
 
   /** 離して 0.5 秒以内の物（開いた鋏の先で押さない：離した瞬間に鋏の先が物の中にあり、弾き飛ばしていた） */
   get justReleased(): Prop | null {
@@ -2700,7 +2715,7 @@ export class GrabSystem {
    * 距離に、鋏の向き（付け根 → 構え）から外れた量・前のフレームの案内の物（切り替えにくくする）・すぐ挟み直す物（離して 1.2 秒）・
    * 狙いの補助で腕を向けていた物を足し引きした点数でいちばん良い物を選ぶ（案内の輪と挟む物が食い違わない・横の物を誤ってつかまない）
    */
-  private pick(claw: ClawView, from: readonly number[], reach: number, touch = false): Picked | null {
+  private pick(claw: ClawView, from: readonly number[], reach: number, touch = false, live = false): Picked | null {
     let best: Picked | null = null;
     let bestS = Infinity;
     const sh = claw.shoulder, mouth = claw.pinch, T = CLAW_TUNE;
@@ -2764,13 +2779,16 @@ export class GrabSystem {
         bestS = s;
       }
     };
-    for (const pr of this.props.props) test(pr);
-    for (const pr of this.ghosts()) test(pr);
+    // 長押し中（live）：物・小石は候補にしない
+    if (!live) {
+      for (const pr of this.props.props) test(pr);
+      for (const pr of this.ghosts()) test(pr);
+    }
     // 巣穴の生き物：見えている部分（挟める所の球）。初心者でも狙えるよう、物より少し遠くから挟める（CREATURE_BONUS）。
     // 比べるときは足した分を引く（同じ距離なら物より生き物を選ぶ）。集中モードは足さない（鋏の口の前の物だけ）
     for (const cr of this.creatures) {
       // もう 1 本の鋏が挟んでいる生き物は挟まない（ゴカイの 2 か所目は、ゴカイの側が別の窓口 grip2 を出す）
-      if (!cr.grabbable() || this.other?.creature === cr) continue;
+      if (!cr.grabbable() || this.other?.creature === cr || (live && !cr.alive)) continue;
       // 構えた鋏の先にいちばん近い点。腕の付け根から届かなければ、付け根にいちばん近い点も試す（腕を伸ばして挟む）
       for (const o of this.focus ? [from] : [from, claw.shoulder]) {
         const n = cr.nearest(o, this.clawGap);
@@ -2804,7 +2822,7 @@ export class GrabSystem {
   /**
    * 狙いの補助：体の中心から ASSIST_R 以内で、体の前の半分の側にある、いちばん近い挟める物（届く物は除く。hint が出す）
    */
-  private findNear(crab: CrabController): { target: Grabbable; at: V3; d: number } | null {
+  private findNear(crab: CrabController, live = false): { target: Grabbable; at: V3; d: number } | null {
     const cx = crab.x, cy = crab.y + crab.radius, cz = crab.z;
     const fx = Math.sin(crab.heading), fz = Math.cos(crab.heading);
     let best: { target: Grabbable; at: V3; d: number } | null = null;
@@ -2827,10 +2845,12 @@ export class GrabSystem {
       if (pr.held || pr.fixed || Math.hypot(pr.p[0] - cx, pr.p[2] - cz) > CLAW_TUNE.assistR + pr.rb) return;
       consider(pr, pr.p);
     };
-    for (const pr of this.props.props) scan(pr);
-    for (const pr of this.ghosts()) scan(pr);
+    if (!live) {
+      for (const pr of this.props.props) scan(pr);
+      for (const pr of this.ghosts()) scan(pr);
+    }
     for (const cr of this.creatures) {
-      if (!cr.grabbable()) continue;
+      if (!cr.grabbable() || (live && !cr.alive)) continue;
       const n = cr.nearest([cx, cy, cz], this.clawGap);
       if (n) consider(cr, n.p);
     }
@@ -2999,7 +3019,7 @@ export class GrabSystem {
     } else if (this.state === 'empty' && (this.retryT -= dt) <= 0) {
       // 空のまま閉じている：押したまま歩いて物が届く所へ来たら、鋏を開き直して挟む（押し直さなくてよい）。
       // 挟みそこねた直後（retryT）は待つ（届かない物へ鋏を開閉し続けない）
-      const c = this.pick(claw, anchor, CLAW_TUNE.grabReach, true);
+      const c = this.pick(claw, anchor, CLAW_TUNE.grabReach, true, this.holdLive);
       if (c) {
         this.beginClose(c, anchor, claw, false);
         this.stats.touchGrabs++;
@@ -3168,7 +3188,7 @@ export class GrabSystem {
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.4));
       // （第 5 段階：重さによる歩きの遅れを弱めた。以前は 1 − 0.45 × strain²）
       const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3 * (crab.bodyGrowth?.bulk ?? 1);
-      this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain, anchor: pr.anchored && !pr.field };
+      this.tow = { ax: -F[0] / mass, ay: -F[1] / mass, az: -F[2] / mass, slow: 1 - 0.28 * strain * strain };
       // 把持を保つ（2026-12-14）：伸びすぎ・鋏が届かない状態は、離さずに警告（鋏の震え・きしみ）だけにする。
       // 届かない分は leash（腕が伸びきった所のつなぎ）でカニの体が引かれる。以前はこの状態が slipT 秒続くと滑り落ちた
       const over = !this.feeding && (r.stretch > CLAW_TUNE.slipStretch || claw.reachErr > SLIP_REACH);
@@ -3244,10 +3264,12 @@ export class GrabSystem {
     // 案内：押していない・閉じたまま空のとき、届く物（つかみ点に輪を出す）。届かないが近い物（狙いの補助）。
     // 集中モードは鋏の口のすぐ前の物（いま閉じると挟む物）だけ
     const free = (this.state === 'idle' || this.state === 'empty') && !blocked;
-    const h = free ? (this.focus ? this.pick(claw, claw.pinch, CLAW_TUNE.focusReach) : this.pick(claw, anchor, CLAW_TUNE.grabReach)) : null;
+    // （空振りのまま長押ししている間：生き物だけ。holdLive）
+    const live = this.state === 'empty' && this.holdLive;
+    const h = free ? (this.focus ? this.pick(claw, claw.pinch, CLAW_TUNE.focusReach) : this.pick(claw, anchor, CLAW_TUNE.grabReach, false, live)) : null;
     this.hint = h ? h.prop ?? h.creature : null;
     this.hintAt = h ? [h.at[0], h.at[1], h.at[2]] : null;
-    this.near = free && !h && !this.focus ? this.findNear(crab) : null;
+    this.near = free && !h && !this.focus ? this.findNear(crab, live) : null;
     this.hintPrev = this.hint ?? (this.state === 'closing' || this.state === 'holding' ? this.target ?? this.creature : null);
   }
 
@@ -3313,6 +3335,11 @@ export class GrabSystem {
     let ex = g[0] - sh[0], ey = g[1] - sh[1], ez = g[2] - sh[2], d = Math.hypot(ex, ey, ez);
     const lim = this.armReach + CLAW_TUNE.reachSlack + (this.focus ? 0.02 : 0);
     let over = d - lim;
+    // 持ち上げられない物：伸びきり（腕の長さ・関節の範囲の届かない残り）の度合いを、登る速さの制限として渡す（Tow.tethers）。
+    // 壁・天井で把持点から離れる向きへ進むのは物を持ち上げることなので、持ち上がらない物では伸びきった所でその向きを止めきる
+    // （重さの割合で緩めると、鋏が届かないまま登り続けて鋏と物が離れて見え、leash の引き戻しで体が揺れた）
+    const tether = pr && pr.anchored && this.tow ? Math.max(smoothstep(-0.03, 0, over), smoothstep(-0.01, 0.01, claw.reachErr - REACH_TOL)) : 0;
+    if (tether > 0 && this.tow) this.tow.tethers = [{ p: [g[0], g[1], g[2]], lim: tether }];
     if (over <= 0) {
       // 腕の長さの内でも、関節の範囲・体の向きで鋏が届かない（壁を登る体の後ろ下に残した石・体の真横の物）：描いた鋏の先から
       // つかみ点までの残り（IK の解の残り reachErr）を同じ重さの比で寄せる（物 = 重いほどカニが寄る・獲物 = 軽いので体の側はほとんど
@@ -3325,18 +3352,19 @@ export class GrabSystem {
       over = gap * REACH_PULL;
     }
     let w = 1;
-    if (pr) {
-      if (pr.fixed) w = 1;
-      else {
-        // 物の重さ：腕が力を出しきっている（strain → 1）ほど動かない物として重くみる
-        const stuck = smoothstep(0.55, 1, this.strainNow);
-        const m = pr.mass / Math.max(0.04, 1 - stuck);
-        w = m / (m + this.crabMass(crab));
-      }
-    } else if (cr && cr.mass !== undefined) w = cr.mass / (cr.mass + this.crabMass(crab));
+    if (pr) w = this.propWeight(pr, crab);
+    else if (cr && cr.mass !== undefined) w = cr.mass / (cr.mass + this.crabMass(crab));
     this.moveCrab(crab, (ex / d) * over * w, (ey / d) * over * w, (ez / d) * over * w);
     // ぶら下がっている：足が着かず、つかんだ所がカニの体を上へ支えている（体の傾きは CrabRig が支点の下へ振る）
     this.hangNow = !crab.grounded && !crab.climbing && ey > 0 && w > 0.5;
+  }
+
+  /** 物の重さの比（0..1。1 = 動かない物：カニの側が全部動く）。腕が力を出しきっている（strain → 1）ほど動かない物として重くみる */
+  private propWeight(pr: Prop, crab: CrabController): number {
+    if (pr.fixed) return 1;
+    const stuck = smoothstep(0.55, 1, this.strainNow);
+    const m = pr.mass / Math.max(0.04, 1 - stuck);
+    return m / (m + this.crabMass(crab));
   }
 
   /** このフレーム、つかんだ所にぶら下がっている（leash が体を上へ支えた。CrabRig の体の傾き） */

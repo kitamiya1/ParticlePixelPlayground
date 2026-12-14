@@ -169,7 +169,7 @@ export interface CrabInput {
    * 横の力は歩いていても効き（重い物を引きずると遅くなり、勢いのついた物に引き戻される）、縦の力は接地していない
    * ときだけ効く（重い物を挟んで泳ぐと沈みやすい。立っているカニは持ち上げない）。壁・天井に張り付いている間は使わない
    */
-  tow?: { ax: number; ay: number; az: number; slow: number; anchor?: boolean } | null;
+  tow?: { ax: number; ay: number; az: number; slow: number; tethers?: { p: readonly number[]; lim: number }[] } | null;
   /**
    * 外敵に挟まれている間の、自分の脚で出せる加速度の上限（m/秒²。AquaCrayfish：カニの引く力 ÷ 体の重さ）。歩く・止まる・踏ん張るの
    * 速さの変わり方をこれで頭打ちにする（相手の把持力より弱ければ引きずられ、強ければ振りほどける）。null = 制限なし
@@ -409,8 +409,6 @@ export class CrabController {
   climbing = false;
   clinging = false;
   climbAngle = 0;
-  /** 持ち上げられない物を鋏で引きずっている（このフレームの入力 tow.anchor。壁に張り付かない） */
-  private towAnchor = false;
   ceilingPermitted = false;
   private clingSpent = 0;
   get clingLeft(): number { return Math.max(0, CLING_TUNE.duration - this.clingSpent); }
@@ -642,7 +640,6 @@ export class CrabController {
 
   update(dt: number, inp: CrabInput) {
     if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
-    this.towAnchor = !!inp.tow?.anchor;
     // 引っ張っている間：穴へ向く（移動の入力はふだんどおり）。空いた鋏は砂作業に使える
     this.pulling = !!inp.pull;
     if (inp.pull) {
@@ -2178,8 +2175,6 @@ export class CrabController {
     this.climbAge = 0;
     // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
     if (!this.limbGrowth.canClimb) return;
-    // 持ち上げられない物を鋏で引きずっている：張り付かない（物を置くか、両方の鋏で持ち上げれば登れる。AquaGrab の Tow.anchor）
-    if (this.towAnchor) return;
     if (CLING_TUNE.on && this.clingLeft <= 1e-6 && n[1] < Math.cos(CLING_TUNE.angle * Math.PI / 180) &&
         !this.world.ceilingAllowed(this.x - n[0]*this.radius, this.y + this.radius - n[1]*this.radius, this.z - n[2]*this.radius)) return;
     this.stuckT = 0;
@@ -2582,6 +2577,26 @@ export class CrabController {
    *   次の面へ早めに体を向ける（角で押し合って止まらない）。
    * - 押しても進めないまま CLIMB_STUCK_T 経ったら、縁を回り込む道（findMantle）を探す（継ぎ目の棚の段など）。
    */
+  /**
+   * 腕のつなぎ（張り付いている間）：体の中心 → つかみ点 p を面に沿わせた向きに対して、離れる向きの速さを lim（0..1）の割合だけ消す。
+   * 近づく・横へ回り込む動きはそのまま（腕が届く範囲では自由に登れ、伸びきった所で止まる。把持は解かない）
+   */
+  private holdTether(p: readonly number[], lim: number, n: readonly number[], cy: number) {
+    if (!(lim > 0)) return;
+    let ux = p[0] - this.x, uy = p[1] - cy, uz = p[2] - this.z;
+    const un = ux * n[0] + uy * n[1] + uz * n[2];
+    ux -= n[0] * un; uy -= n[1] * un; uz -= n[2] * un;
+    const ul = Math.hypot(ux, uy, uz);
+    if (ul < 1e-4) return;
+    ux /= ul; uy /= ul; uz /= ul;
+    const toward = this.vx * ux + this.vy * uy + this.vz * uz;
+    if (toward >= 0) return;
+    const k = Math.min(1, lim) * toward;
+    this.vx -= ux * k;
+    this.vy -= uy * k;
+    this.vz -= uz * k;
+  }
+
   private climbMove(dt: number, inp: CrabInput, hasInput: boolean, s: number, cy: number): [number, number, number] {
     this.climbAge += dt;
     const w = this.world;
@@ -2667,6 +2682,10 @@ export class CrabController {
     this.vx -= n[0] * vn;
     this.vy -= n[1] * vn;
     this.vz -= n[2] * vn;
+    // 持ち上げられない物を挟んでいる：腕が伸びきった分だけ、つかみ点から離れる向きへは進まない（AquaGrab の Tow.tethers）
+    if (inp.tow?.tethers) for (const t of inp.tow.tethers) this.holdTether(t.p, t.lim, n, cy);
+    // 挟んだ物に止められて進めないのは、地形に詰まったのではない（縁を回り込む道を探して、物を残したまま乗り越えない）
+    const tethered = !!inp.tow?.tethers?.some((t) => t.lim > 0.3);
     let px = this.x + this.vx * dt, py = cy + this.vy * dt, pz = this.z + this.vz * dt;
     // 登れる面へ吸着
     for (let i = 0; i < 3; i++) {
@@ -2774,7 +2793,7 @@ export class CrabController {
       this.vy += Math.min(0, n[1]) * 0.4;
       this.vz += n[2] * 0.4;
       this.releaseClimb('lost');
-    } else if (!this.clinging && this.stuckT > CLIMB_STUCK_T && n[1] > CEIL_GRAB_NY) {
+    } else if (!this.clinging && !tethered && this.stuckT > CLIMB_STUCK_T && n[1] > CEIL_GRAB_NY) {
       this.stuckT = 0;
       this.climbStats.blocked++;
       const path = this.findMantle(px, py, pz, n);

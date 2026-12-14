@@ -142,6 +142,8 @@ export function scaleTug(spec: TugSpec, size: number, physicsSize = size): TugSp
 }
 
 export class BurrowTug implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   readonly name: string;
   readonly grip: number;
   /** 挟める所の半径 */
