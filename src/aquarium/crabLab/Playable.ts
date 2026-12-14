@@ -214,6 +214,6 @@ export async function playable(params: URLSearchParams) {
     });
   }
 
-  return { id, scale, mm, color: blue ? '青色版' : id==='mosaic' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
+  return { id, scale, mm, color: blue ? '青色版' : id==='mosaic' || id==='giant' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
     mesh: () => tri, prepare, finish, start };
 }

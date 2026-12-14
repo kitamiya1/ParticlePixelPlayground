@@ -193,9 +193,9 @@ class Giant:
         u = np.arange(28)*TAU/28
         # Palm swollen (crusher) or flattened (cutter), merging into the pollex.
         tt = [-.08, -.02, .06, .18, .32, .46, .54, .60, .65, .72, .80, .88, .95, 1]
-        hp = [.50, .84, .97, 1.0, 1.0, .98, .90, .62, .40, .35, .31, .25, .16, .045]
-        wp = [.52, .88, 1.0, 1.06, 1.05, 1.0, .92, .66, .50, .44, .38, .30, .20, .06] if major else \
-             [.50, .86, .98, 1.0, .98, .93, .84, .60, .46, .40, .34, .27, .18, .05]
+        hp = [.50, .84, .97, 1.0, 1.0, .98, .90, .62, .40, .35, .31, .22, .12, .045]
+        wp = [.52, .88, 1.0, 1.06, 1.05, 1.0, .92, .66, .50, .44, .38, .27, .15, .06] if major else \
+             [.50, .86, .98, 1.0, .98, .93, .84, .60, .46, .40, .34, .24, .14, .05]
         rings = []
         for t, h, w in zip(tt, hp, wp):
             drop = .27*depth*smooth(.50, .66, t)
@@ -211,7 +211,7 @@ class Giant:
         dup = normalize(np.cross(normalize(span), cross))
         if np.dot(dup, up) < 0:
             dup = -dup
-        dprof = [(-.10, .55), (-.03, .92), (.08, 1), (.25, .96), (.45, .82), (.65, .64), (.82, .44), (.94, .24), (1, .06)]
+        dprof = [(-.10, .55), (-.03, .92), (.08, 1), (.25, .96), (.45, .82), (.65, .64), (.82, .40), (.94, .17), (1, .06)]
         for t, r in dprof:
             mid = hinge+span*t+dup*(.11*depth*np.sin(np.pi*t))
             section = np.cos(u)[:, None]*dup*depth*(.20 if major else .16)*r+np.sin(u)[:, None]*cross*width*(.36 if major else .30)*r
@@ -219,19 +219,29 @@ class Giant:
         self.loft(key+1, 8, np.array(rings))
         # Teeth on the occlusal margins: rounded molars on the crusher,
         # small cutting teeth on the cutter.
-        fixed_teeth = [(.66, 1.0), (.75, .85), (.85, .6)] if major else [(.64, .55), (.71, .55), (.78, .5), (.85, .45), (.91, .4)]
+        fixed_teeth = [(.66, 1.0), (.75, .85), (.84, .5)] if major else [(.64, .55), (.71, .55), (.78, .5), (.85, .45), (.91, .4)]
         for t, s in fixed_teeth:
             base = wrist+forward*length*t-up*.27*depth*smooth(.50, .66, t)
             top = base+up*depth*.5*np.interp(t, tt, hp)*.9
             r = depth*(.085 if major else .045)*s
             self.blob(key, 9, top, [r*1.25, r, r*1.0], 10, 6, axes=np.stack([forward, up, cross]))
-        dactyl_teeth = [(.22, .9), (.40, .7)] if major else [(.2, .5), (.33, .5), (.46, .45), (.6, .4)]
+        dactyl_teeth = [(.32, .85), (.48, .65)] if major else [(.2, .5), (.33, .5), (.46, .45), (.6, .4)]
         for t, s in dactyl_teeth:
             mid = hinge+span*t+dup*(.11*depth*np.sin(np.pi*t))
             r = depth*(.075 if major else .040)*s
             low = mid-dup*depth*(.20 if major else .16)*np.interp(t, [d[0] for d in dprof], [d[1] for d in dprof])*.85
             self.blob(key+1, 9, low, [r*1.2, r, r], 10, 6, axes=np.stack([normalize(span), dup, cross]))
-        return hinge, fixed, moving
+        # Both fingertips end on the same centre line, so closing the dactylus
+        # tip onto `fixed` sinks the tips into each other. The rig closes the
+        # moving tip onto the chain's fixed point: use the point where the
+        # dactylus first touches the pollex instead (vertex-in-mesh test,
+        # 88% of the full turn on the crusher, 90% on the cutter).
+        turn = np.cross(normalize(moving-hinge), normalize(fixed-hinge))
+        angle = (.88 if major else .90)*np.arcsin(np.clip(np.linalg.norm(turn), 0, 1))
+        k = normalize(turn)
+        arm = moving-hinge
+        contact = hinge+arm*np.cos(angle)+np.cross(k, arm)*np.sin(angle)+k*np.dot(k, arm)*(1-np.cos(angle))
+        return hinge, contact, moving
 
     def arms(self):
         lines = []

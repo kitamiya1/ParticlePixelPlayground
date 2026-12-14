@@ -16,6 +16,7 @@
 | シオマネキ雄・ガザミ雌 | 実機承認済み |
 | [カイカムリ雄](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&rig&action=special) | 今回実機承認 |
 | スベスベマンジュウガニ | クラシック系として承認済み |
+| [タスマニアキングクラブ雄](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=giant&rig&action=special) | クラシック系の新種。独自造形。実機評価待ち |
 | [イソガニ雌](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore&rig&action=special) | 基節改訂後のモデルと動作を実機承認。25,644面 |
 | モクズガニ・アカテガニ | 腹面・抱卵の旧3案は不合格。再制作保留。モクズガニの4層シェルを維持 |
 | トラフカラッパ | 修正後の歩行モーションは実機OK。造形全体と防御姿勢は未承認 |
