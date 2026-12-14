@@ -1,6 +1,8 @@
 # カニ比較室の実機レビュー反映
 
-[後続の移動改訂](crab-motion.md)でカイカムリの前後歩行とガザミの全身遊泳を追加。造形・骨格・鋏の開閉の承認を維持し、新しい移動の判定は別に行う。
+2026-12-14 追記　[移動改訂](crab-motion.md)のカイカムリの前後歩行・背負い脚とガザミの全身遊泳は実機で暫定OK。承認済みの造形・質感・骨格・鋏の開閉と合わせて保護する。原本は `approved.py`、歩行・遊泳は `check-travel.mjs` の既定180コマ（遊泳660コマ）、背負い脚の動作は `check-tubuca.mjs` の代表姿勢で検査。暫定判定を正式承認へ繰り上げない。
+
+[ガザミ青色版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&rig&color=blue&action=reverse)と[ミナミコメツキガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=soldier&action=walk)は新規審査対象。ガザミの潜砂は未承認。アサヒガニは雌雄の原本比較、アロークラブは素材待ち。以下は各制作時点の記録。
 
 ## 実機判定と保護
 

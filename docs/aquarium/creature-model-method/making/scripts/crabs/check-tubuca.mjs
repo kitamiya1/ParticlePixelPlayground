@@ -26,7 +26,7 @@ export async function checkTubuca(id='fiddler', render=false) {
   let worst;
   const surfaces=[];
   const {tri}=sample;
-  const views=[],shorePoses=[],steps=Array.from({length:8},()=>[]);
+  const views=[],protectedPoses=[],steps=Array.from({length:8},()=>[]);
   const tips=steps.map(()=>[]);
   if(id==='box'){
     for(let v=0;v<tri.vertexCount;v++){
@@ -92,6 +92,7 @@ export async function checkTubuca(id='fiddler', render=false) {
       const phase=time-3;
       motion.wave=special&&id==='fiddler'?tubucaWave(phase):undefined;
       motion.amount=motion.wave?.body??(special?(id==='swimmer'?1:.5-.5*Math.cos(phase*2.8)):0);
+      if(special&&id==='soldier')motion.amount=1;
       if(special&&id==='redhand')motion.amount=redhandThreat(phase);
       m.rig.displayTarget=motion.wave?.body*.67||(special&&id==='redhand'?1.12*motion.amount:0);
       if(id==='rock')shape.bodyHeight=.177-.039*motion.amount;
@@ -112,7 +113,7 @@ export async function checkTubuca(id='fiddler', render=false) {
       if(frame===899)surfaces.push(tooth(8),tooth(9));
       const label=({72:'walk',153:'run',212:'special',[id==='fiddler'?298:247]:'peak',846:'open',899:'closed'})[frame];
       if(label){
-        if(id==='shore')shorePoses.push(...pose.slice(25).flatMap(m=>m.elements.map(v=>Math.round(v*1e5))));
+        if(id==='shore'||id==='sponge')protectedPoses.push(...pose.slice(25).flatMap(m=>m.elements.map(v=>Math.round(v*1e5))));
         capture(label);
         if(frame>=810)capture(label+'-left',true);
       }
@@ -156,10 +157,12 @@ export async function checkTubuca(id='fiddler', render=false) {
         }
       }
     }
-    if(id==='shore'){
-      const bytes=await crypto.subtle.digest('SHA-256',new Int32Array(shorePoses));
+    if(protectedPoses.length){
+      const bytes=await crypto.subtle.digest('SHA-256',new Int32Array(protectedPoses));
       const digest=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
-      if(digest!=='349a720e6fb094b313c5c1795315b843d101c9b10f9a8d8f0c8dc3c0229a7f17')throw Error('Shore pose change '+digest);
+      const expected=id==='shore'?'349a720e6fb094b313c5c1795315b843d101c9b10f9a8d8f0c8dc3c0229a7f17':
+        '1ce97633bd8974c9b3902bdffc61643530138f419e24360b1ab12b386dc5cb2a';
+      if(digest!==expected)throw Error(id+' pose change '+digest);
     }
     if(id==='box'){
       for(const feet of steps){
@@ -170,6 +173,9 @@ export async function checkTubuca(id='fiddler', render=false) {
         if(span<.105||span>.13||Math.max(...height)<.02||rises<1||rises>2||planted<26||planted>47)
           throw Error('Calappa gait '+JSON.stringify({span,rises,planted}));
       }
+    }
+    if(id==='soldier'&&!surfaces.every(({width,overlap})=>width>.004&&Math.abs(overlap)<.001)){
+      throw Error('Mictyris biting edges outside measured tolerance '+JSON.stringify(surfaces));
     }
     const left=surfaces[1];
     if((id==='fiddler'||id==='swimmer')&&!(left.width>.004&&Math.abs(left.overlap)<.001)){

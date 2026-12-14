@@ -9,7 +9,7 @@ export function travelControls(move:Travel,choose:(dir:Direction)=>void){
   const panel=document.createElement('section');
   panel.className='travel';
   const p=move.profile;
-  panel.innerHTML='<div><b>'+(p.preferred==='forward'?'前後移動':'横移動')+'が得意</b> · 歩脚 '+p.support+'対 <output></output></div>'+
+  panel.innerHTML='<div><b>'+(p.preferred==='forward'?(p.backward<p.forward*.5?'前進':'前後移動'):'横移動')+'が得意</b> · 歩脚 '+p.support+'対 <output></output></div>'+
     '<nav aria-label="カニから見た移動方向"></nav>';
   const buttons=panel.querySelector('nav')!,status=panel.querySelector('output')!;
   const initial=new URLSearchParams(location.search).get('dir');

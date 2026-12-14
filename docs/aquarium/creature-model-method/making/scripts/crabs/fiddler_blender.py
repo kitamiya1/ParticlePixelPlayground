@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path.home() / 'Documents/Codex/MCP-Tools'))
 from blender_bg_helpers import render_still
 
 out = Path(sys.argv[-2]) if sys.argv[-2]!='--' else Path(os.environ['BLENDER_AGENT_OUT'])
-tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic','box','sponge','shore','frogM','frogF')
+tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic','box','sponge','shore','frogM','frogF','soldier')
 origin = np.array([247,228,47] if tubuca else [250,250,0])
 sign = np.array([-1 if tubuca else 1,-1,1])
 order = slice(None,None,-1 if tubuca else 1)
@@ -72,11 +72,19 @@ def lighten():
     render('source')
     if sys.argv[-1]=='source':
         return
+    if out.name=='soldier':
+        # The tilted sand bed is part of the same mesh. Clip just above
+        # the bed before decimating, so it cannot consume the face budget.
+        bpy.data.objects.remove(ob,do_unlink=True)
+        above = p[:,1]+.02*p[:,0]>-50
+        t = t[above[t].all(1)]
+        used,idx = np.unique(welded.reshape(-1)[t],return_inverse=True)
+        ob = surface('Soldier', coords[used], idx.reshape(-1,3), p[t,6:], out/'source.png')
     mesh = ob.data
     mesh.uv_layers.remove(mesh.uv_layers.active)
     dec = ob.modifiers.new('Preserve silhouette', 'DECIMATE')
     dec.use_collapse_triangulate = True
-    dec.ratio = 31000 / len(t)
+    dec.ratio = (26400 if out.name=='soldier' else 31000) / len(t)
     bpy.ops.object.modifier_apply(modifier=dec.name)
     pos = np.empty(len(mesh.vertices)*3, 'f')
     mesh.vertices.foreach_get('co',pos)

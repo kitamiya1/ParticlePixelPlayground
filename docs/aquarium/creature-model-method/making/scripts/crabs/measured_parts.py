@@ -7,7 +7,7 @@ import sys
 import numpy as np
 from fiddler_parts import adjacency, components, close_plates, normalize, pack
 from landmarks import specimens
-from fit_chela import fit_left
+from fit_chela import fit_left, relieve_edges
 from specimen import distances
 
 # S3 female. The asymmetric angle of each raised cheliped is present in the scan.
@@ -24,6 +24,24 @@ redhand = ([248,22,255,98,64,73],[
 ],[
     [[174,1,295,14],[150,17,303,15],[135,72,321,17],[124,89,352,15],[162,105,405,3],[149,113,342,10],[165,112,406,3]],
     [[330,0,295,14],[345,14,304,15],[367,65,318,17],[385,65,359,14],[384,64,410,3],[361,88,348,10],[382,68,412,3]]
+],[])
+
+
+# Mictyris, measured on the oblique sand-bed scan. Positions are XYZ
+# (Y up), final column is the local radius for the cut, not bone length.
+specimens['soldier'] = ([253,16,197,58,63,64],[
+    [[199,-18,222,10],[171,41,263,9],[160,25,282,7],[156,-10,311,6],[172,-51,321,2]],
+    [[200,-19,203,10],[148,32,234,8],[128,12,259,7],[104,-26,278,6],[118,-49,262,2]],
+    [[202,-16,183,8],[149,18,191,8],[121,2,219,7],[87,-33,225,5],[98,-51,214,2]],
+    [[209,-15,164,9],[165,6,153,7],[136,-2,181,7],[104,-41,171,5],[114,-51,158,2]]
+],[
+    [[303,-23,211,10],[354,35,242,9],[372,17,269,7],[389,-23,287,6],[381,-55,273,2]],
+    [[305,-20,195,10],[356,30,233,8],[376,11,237,7],[395,-27,258,6],[386,-55,245,2]],
+    [[304,-21,178,9],[351,25,167,8],[383,16,195,7],[425,-36,195,6],[411,-56,190,2]],
+    [[295,-19,161,9],[343,22,149,8],[374,17,153,7],[405,-23,134,6],[389,-56,116,2]]
+],[
+    [[208,-12,229,11],[184,48,277,11],[205,25,310,14],[205,0,322,15],[207,-52,312,2],[217,-8,332,7],[230,-52,331,2]],
+    [[298,-22,230,11],[329,36,293,11],[334,19,333,13],[337,-4,348,14],[335,-55,365,2],[329,-11,358,8],[322,-55,373,2]]
 ],[])
 
 
@@ -151,6 +169,8 @@ def separate(name,p,t,center,radius,lines):
                     jaw = (z>338)&(y+.60*x>np.interp(z,[340,360,380,397,407],[189,192,199,204,203]))
                 else:
                     jaw = (z>344)&(y-.52*x>np.interp(z,[345,365,385,405,417],[-107,-114,-123,-132,-141]))
+            elif name=='soldier':
+                jaw = ((y<-6)&(x>208-.20*y+.1*(z-325))) if i==8 else ((y<-10)&(x<338+.16*y))
             elif name=='box':
                 jaw = (abs(x-250)<65)&(z>343)&(y<22)&(y>-.95*(z-350)-45)
             elif name=='sponge':
@@ -165,6 +185,14 @@ def separate(name,p,t,center,radius,lines):
             d[2,jaw] = 1e3
         costs.extend(d-6)
     cost = np.array(costs)
+    if name=='soldier':
+        cost[0,(abs(x-253)>61)|(z>266)] += 70
+        cost[1:,(abs(x-253)<42)&(z<251)] += 85
+        # Follow the gap behind each raised merus in the front projection.
+        cost[5:13,(x<190)&(z>226+.46*y)&(x>164)] += 85
+        cost[9:13,(x<190)&(z>202+.36*y)&(x>139)] += 55
+        cost[33:37,x>250] += 150
+        cost[37:,x<250] += 150
     if name=='swimmer':
         # Preserve the two lateral spines over the merus. The scan joins the
         # dorsal edge of the claw and the shell in several places.
@@ -246,6 +274,14 @@ def separate(name,p,t,center,radius,lines):
         votes = (lab[adj][None,:,:]==np.arange(len(cost))[:,None,None]).sum(2)
         lab = (cost-5*votes).argmin(0)
     lab += 25
+    if name=='soldier':
+        # In the projection the cheliped overlaps P2. Restore ownership
+        # by tracing each distal segment to its actual connected base.
+        prior = lab.copy()
+        lab[prior==26] = 58
+        lab[prior==30] = 26
+        lab[prior==34] = 30
+        lab[(prior==38)&(z>166+.32*y)] = 34
     for _ in range(10):
         found = set()
         changes = 0
@@ -313,6 +349,11 @@ def export(name,out):
             fit_left(name,points,joints,row,center,np.ones(3),.29/radius[0])
         else:
             contacts(row,points[joints==28+i*4],points[joints==29+i*4])
+            if name=='soldier':
+                # The distal 14% of the facing edges overlap when closed.
+                # Keep the outer shell and hinge intact, taper at 23%.
+                span = np.linalg.norm(row[4,:3]-row[2,:3])
+                relieve_edges(points,joints,28+i*4,row[2,:3],*row[4:7,:3],.23*span,.08*span,.985)
     if name in ('shore','sponge'):
         from reference_plates import Plates
         plates = Plates(False)

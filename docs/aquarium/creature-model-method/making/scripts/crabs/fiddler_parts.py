@@ -228,7 +228,7 @@ def close_plates(out,p,t,lab,adj,lines, *, measured=False, species=None):
                     arm = lines[(key-26)//4]
                     if np.linalg.norm(mid-arm[6,:3]) < .45*np.linalg.norm(arm[6,:3]-arm[5,:3]):
                         dome = False
-            if species in ('box','shore','sponge') or (species=='redhand' and key in (25,58,59,62,63)):
+            if species in ('box','shore','sponge','soldier') or (species=='redhand' and key in (25,58,59,62,63)):
                 # Do not extrude a long, fused boundary into a spike.
                 depth = min(depth, 6 if key==25 else row[start,3]*.65)
                 if np.ptp(rim,axis=0).max()>65:

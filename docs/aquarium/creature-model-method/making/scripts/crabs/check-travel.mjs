@@ -9,6 +9,8 @@ export async function checkTravel(id,frames=180){
   const sample=await loadSpecimen(id,true),profile=travelProfiles[id];
   const result={gap:0,slide:0,ground:0,clearance:Infinity,swing:0,change:0,reach:[],steps:{}};
   const motion={phase:0,control:0,amount:0};
+  const protect=frames===180&&(id==='sponge'||id==='swimmer');
+  const signature=[];
   const directions=['forward','backward','left','right','frontLeft','turnRight'];
   for(const dir of [...directions,...(profile.swim?['water']:[])]){
     const move=new Travel(profile),water=dir==='water';
@@ -25,6 +27,9 @@ export async function checkTravel(id,frames=180){
         move.update(1/60,action,action==='land'?(f-520)/60:t);
         m.step(1/60,t,action==='walk',.4,.4,false,false,false,undefined,move);
         swimPose(pose,sample.chains,move);
+        // Protect all 41 plates, including the raised carrying legs.
+        if(protect&&(water||id==='sponge')&&f%6===0)
+          for(const matrix of pose.slice(25))for(const v of matrix.elements)signature.push(Math.round(v*1e5));
         for(let i=0;i<10;i++){
           for(let j=0;j<4;j++){
             const k=i>=8&&j===3?5:j;
@@ -63,6 +68,15 @@ export async function checkTravel(id,frames=180){
   if(profile.swim){
     const [[r1,l1],[r2,l2]]=result.reach;
     if(!(r1>l1+.1&&l2>r2+.1))throw Error(id+' missing arm reversal');
+  }
+  if(protect){
+    const approved={
+      sponge:'6b0306f8dea8f7fabe5c92d109c9eb57031f6d4a0b9d161ee020829addb28758',
+      swimmer:'c1468d83b5394e2bd074445f5fa3eefa4511999339da2765310fd2cc9f280693',
+    };
+    const bytes=await crypto.subtle.digest('SHA-256',new Int32Array(signature));
+    result.digest=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+    if(result.digest!==approved[id])throw Error(id+' provisional motion changed');
   }
   return result;
 }
