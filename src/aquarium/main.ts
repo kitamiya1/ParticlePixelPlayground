@@ -90,6 +90,7 @@ import { DevBoard, secretGesture } from '../dev/DevBoard';
 import { PerfMonitor } from '../dev/PerfMonitor';
 import { LOOK_CATS, migrateLightingParams, registerLookTunables } from './AquaLook';
 import { DebugOverlay, DebugTools, registerDebugViews, type DebugCtx } from './AquaDebug';
+import { CreatureLab } from './AquaCreatureLab';
 import { CRAB_MODEL_CATEGORIES, QUALITY_PROFILE, registerAquaTunables, registerCrabModelTunables, RUNTIME } from './AquaTune';
 import { AquaLighting, LIGHT_TUNE } from './AquaLighting';
 import { AquaLightingView } from './AquaLightingView';
@@ -210,7 +211,9 @@ async function boot() {
   // ?nosave：保存せず、保存データも読まない（自動検証が同じブラウザの中で前のページの穴を持ち込まないように）
   const params = new URLSearchParams(location.search);
   const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
-  const trial = FIELD_TRIAL && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
+  // 生き物検証場（?trial=lab。AquaCreatureLab）：本編の主水槽と標準の配置のまま、保存・生活記録・配置の下書き・調整値を通常のプレイと分ける
+  const labTrial = FIELD_TRIAL === 'lab' && !meshUi && !IS_APP;
+  const trial = FIELD_TRIAL && FIELD_TRIAL !== 'lab' && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
   const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial');
   const noSave = !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
@@ -220,7 +223,7 @@ async function boot() {
   const diagMode = params.has('diag');
   const uiPrefs = new UiPrefStore(diagMode ? { guides: true } : {}, !noSave);
   const skins = new SawaganiSkins();
-  const selectable = !meshUi && !FIELD_TRIAL;
+  const selectable = !meshUi && (!FIELD_TRIAL || labTrial);
   if (crabTrial) uiPrefs.prefs.crabSkin = 'legacy';
   let selected: CrabSkin = selectable ? uiPrefs.prefs.crabSkin : 'legacy';
   const skinFailed = selected !== 'legacy' && !await skins.load();
@@ -229,14 +232,14 @@ async function boot() {
     uiPrefs.set({ crabSkin: selected });
   }
 
-  const devOn = !meshUi && !crabTrial && (!!trial || devModeFromUrl());
+  const devOn = !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
   if (devOn || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
       Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
     (await import('./HouseholdTrial')).registerHousehold();
   }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
-  let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : null;
-  const dev = new DevParams(trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
+  let lifeRecordingStop: string | null = trial ? '配置と体型の比較' : labTrial ? '生き物検証場' : null;
+  const dev = new DevParams(trial || labTrial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, migrate: migrateLightingParams });
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
   let modelDirty = false;
@@ -2567,7 +2570,7 @@ async function boot() {
     return h && h.w.anchored ? h : null;
   };
   /** 2 本の鋏の手応えを合わせる（力は足し、速さの上限は小さい方） */
-  const mergeTow = (a: Tow | null, b: Tow | null): Tow | null => (!a ? b : !b ? a : { ax: a.ax + b.ax, ay: a.ay + b.ay, az: a.az + b.az, slow: Math.min(a.slow, b.slow), anchor: a.anchor || b.anchor });
+  const mergeTow = (a: Tow | null, b: Tow | null): Tow | null => (!a ? b : !b ? a : { ax: a.ax + b.ax, ay: a.ay + b.ay, az: a.az + b.az, slow: Math.min(a.slow, b.slow), tethers: a.tethers || b.tethers ? [...(a.tethers ?? []), ...(b.tethers ?? [])] : undefined });
   // 抜けた瞬間の「スポン！」の文字と衝撃の輪（穴の上。カニ・生き物を隠さないよう、穴より上にずらして短く出す）
   const popWord = document.createElement('div');
   popWord.id = 'pop-word';
@@ -3752,6 +3755,62 @@ async function boot() {
   const dbgTools = devOn ? new DebugTools(dbgCtx) : null;
   const dbgOverlay = devOn ? new DebugOverlay(dbgCtx) : null;
   if (dbgTools) dbgTools.time = () => time;
+  // 生き物検証場（AquaCreatureLab）：実装済みの生き物を一覧から選んで、そのいる所・開けた所へ移る。開発用設定ボードの「生き物検証場」
+  const creatureLab = dbgTools ? new CreatureLab({
+    tools: dbgTools, world, plants: plantField, population, crab, labMode: labTrial, toast,
+    where: (id) => {
+      const out: (readonly number[])[] = [];
+      if (id === 'fish' || id in FISH_KINDS) {
+        for (const f of life.fish) if (life.fishActive(f) && !f.eat?.gone && (id === 'fish' ? life.fishKind(f) === life.fishSpecies : life.fishKind(f) === id)) out.push([f.x, f.y, f.z]);
+      } else if (id === 'shrimp') {
+        for (const s of life.shrimp) if ((life.shrimpOn || s.debug) && !s.eat?.gone) out.push([s.x, s.y, s.z]);
+      } else if (id === 'loach' || id === 'catfish') {
+        for (const f of bottomLife.fish) if (f.kind === id && bottomLife.active(f)) out.push([f.x, f.y, f.z]);
+      } else if (id === 'newt') {
+        for (const f of newts.animals) if (newts.active(f)) out.push([f.x, f.y, f.z]);
+      } else if (id === 'frog') {
+        for (const f of frogs.animals) if (frogs.active(f)) out.push([f.x, f.y, f.z]);
+      } else if (id === 'gokai') {
+        // （砂に潜っている個体も数える。出てくるのを待って観察・掘って挟む）
+        for (const w of worms.worms) if (!w.absent) out.push([w.x[0], w.x[1], w.x[2]]);
+      } else if (id === 'sunamogri') {
+        if (!buddy.absent) out.push([buddy.burrow[0], buddy.burrow[1], buddy.burrow[2]]);
+      } else if (id === 'crayfish') {
+        if (enemy.cf.present) out.push([enemy.cf.x, enemy.cf.y, enemy.cf.z]);
+      } else {
+        const list = id === 'caddis' ? fresh.larvae : id === 'mayfly' ? fresh.mayflies : id === 'snail' ? fresh.snails : id === 'planaria' ? fresh.planaria : [];
+        for (const c of list) if (fresh.active(c) && !c.eat?.gone) out.push([c.x, c.y, c.z]);
+      }
+      return out;
+    },
+    moveCrab: (x, z, heading) => {
+      if (death.t >= 0 || molt.t >= 0 || creative?.mode) return false;
+      const y = world.contactSurfaceBelow(x, TANK.topY, z) + .02;
+      if (![x, y, z].every(Number.isFinite) || !(world.contactSolid(x, y + crab.radius, z) >= crab.radius * .82)) return false;
+      setFocus(false);
+      input.releaseAll();
+      pad.clear();
+      eat.reset();
+      grab.release();
+      grabL.release();
+      crab.teleport(x, z, y);
+      crab.heading = heading;
+      camera.region = crab.region = world.regionAt(crab.x, crab.y + crab.radius, crab.z);
+      camera.adventure.zoom = 1.7;
+      camera.adventure.pitch = .5;
+      camera.placeBehind(crab);
+      return true;
+    },
+    setHabitat: (h) => {
+      population.environment.env = HABITATS.indexOf(h);
+      applyEnv();
+    },
+  }) : null;
+  if (creatureLab && enemy) creatureLab.summon = (id) => {
+    if (id !== 'crayfish') return false;
+    enemy.testOn = true;
+    return true;
+  };
   // 引っ掛かりの診断（CrabController.STUCK_DIAG）：開発者モードだけ、進めない状態が続いたら記録する。記録に足すゲームの情報
   // （歩き方・鋏の把持・集中モード・描画の上限・自動の画質・区画と詳細度（AquaScale）・水槽の外の場所）
   STUCK_DIAG.on = devOn;
@@ -3878,6 +3937,7 @@ async function boot() {
     : null;
   // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
   if (fieldEd) (window as unknown as { __fieldEd?: FieldEditor }).__fieldEd = fieldEd;
+  if (creatureLab) (window as unknown as { __creatureLab?: CreatureLab }).__creatureLab = creatureLab;
   if (trial && !FIELD.start?.pos) {
     const pos = trial.start(world,tanks);
     if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
@@ -4022,11 +4082,18 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [{ id: 'creative', label: 'クリエイティブ', mount: el => creativeBoard!.mount(el), tick: () => creativeBoard!.tick() }, { id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
+        extraTabs: [{ id: 'creative', label: 'クリエイティブ', mount: el => creativeBoard!.mount(el), tick: () => creativeBoard!.tick() }, { id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'creatures', label: '生き物検証場', mount: (el) => creatureLab!.mount(el), tick: () => creatureLab!.tick() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
     : null;
+  if (labTrial && board) {
+    board.setState('open');
+    board.openTab('creatures');
+    lighting.set('fish', true);
+    LIGHT_TUNE.ambient = Math.max(.6, LIGHT_TUNE.ambient);
+    setTimeout(() => toast('生き物検証場・保存なし：「生き物検証場」の一覧から選んで移動します'), 1500);
+  }
   if (params.has('editor') && board && fieldEd) {
     board.openTab('field');
     fieldEd.openCatalog(params.get('editor') === '1' ? '' : params.get('editor')!);

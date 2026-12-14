@@ -138,8 +138,8 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     id: 'newt', ja: 'アカハライモリ', sci: 'Cynops pyrrhogaster', mm: CREATURE_SCALE.newt.mm, measure: '全長',
     source: { kind: 'rigged', label: 'ffish 可動モデル（雌。骨 97・動き 1）', url: 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab', license: 'CC0 1.0', credit: 'ffish.asia / floraZia.com「CC0 Japanese Fire-bellied Newt」（https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab）。利用者が Sketchfab から取得した glb（23,030 面・テクスチャ 2048² × 2・メダカと組の動き）を変えずに同梱' },
     existing: '本編のイモリ（AquaNewt・newtModel。泳ぎ・歩き・捕食つき）', habitat: { water: 'fresh', slot: 'newt', zone: '主水槽の浅瀬と陸' }, status: 'approved', provisional: true, lab: 'newt',
-    body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。2026-12-14 から本編でも可動版を描く（NewtRig：背骨・尾のくねりと四肢の歩幅・泳ぎの畳みを配布の骨へ渡す。動き・接地・捕食・当たり判定は AquaNewt（PR #74）のまま。?newt=old で従来の形）',
-    todo: '2026-12-14 実機レビューで可動版の造形・質感を暫定承認。本編の動きのつなぎは実機で未評価（色・骨の向き・挟まれた暴れ方）',
+    body: '可動版は配布の骨・動き・材質のまま比較ページで再生（2026-12-13 取得）。本編でも可動版を描く（NewtRig）。2026-12-14 第 2 版：骨を名前で探すと同じ glb の隠したメダカの骨に当たり、イモリの骨が動いていなかったのを直した。配布の動きの待機（口を閉じた構え）と突き（口を開く）の姿勢、上腕 → 前腕 → 手首の鎖への 2 関節の IK（着いた足は地面に止め、浮かせて踏み替える）、歩きの C 字の胴のくねり、食いつき・息継ぎの顎、挟まれた時のばたつき。動き・接地・捕食・当たり判定は AquaNewt（PR #74）のまま。?newt=old で従来の形',
+    todo: '2026-12-14 実機レビューで可動版の造形・質感を暫定承認、動きは不合格 → 第 2 版で修正（ブラウザの数値・画面で確認）。実機の再評価待ち（歩きの踏み替え・顎の開き・泳ぎのたたみ・挟まれた暴れ方）',
   },
   {
     id: 'kawanina', ja: 'カワニナ', sci: 'Semisulcospira libertina', mm: CREATURE_SCALE.snail.mm, specimenMm: 36, measure: '殻高（本編の枠 snail の基準個体。標本は 36 mm。どちらも資料の 20〜50 mm の範囲）',

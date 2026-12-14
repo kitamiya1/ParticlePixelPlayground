@@ -5,6 +5,8 @@ interface GrippedAmphibian extends AmphibiousBody { held: boolean; phase: number
 
 /** Each claw shares the same per-animal target, so the other claw sees the actual hold. */
 export class AmphibianGrip<T extends GrippedAmphibian> implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   readonly grip = GRIP_FORCE * .55;
   readonly bonus = 0;
   readonly prey = true;

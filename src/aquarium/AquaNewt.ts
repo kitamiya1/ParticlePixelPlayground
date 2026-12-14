@@ -22,12 +22,26 @@ const newtSpheres: readonly BodySphere[] = [
   [0,0,-.039,.035], [0,.006,-.103,.029], [0,.008,-.158,.026],
   [0,.008,-.205,.024], [0,.006,-.249,.020], [0,.005,-.288,.016], [0,.004,-.32,.010],
 ];
-export const NEWT_GAIT = { tailStart: .76, tailSpan: 1.76, wave: 4, walk: .018, swim: .018, tailSwim: .093, stride: .055 };
+/**
+ * 体のくねりと歩様。walk / swim / tailSwim / wave / stride は従来の形（?newt=old の頂点シェーダー）も使う。
+ * 歩く（2026-12-14 実機レビュー：体と脚が固まったまま進んで見えた）：
+ * - strideLen：1 周期（四肢が 1 回ずつ踏み替える）で進む距離（体の大きさ 1 あたり）。歩いている間の位相は進んだ距離から進める
+ *   （NewtRig の足が地面に止まって見える）
+ * - walkAmp / walkMid / walkSpan：肩と腰が胴の中ほどと逆の側へ振れる定在波（C 字に左右交互に曲がる。サンショウウオ類の歩き）の大きさ・
+ *   中ほどの位置（体の軸の座標 z / half）・中ほどから肩・腰までの距離。walkTail：尾が遅れて続く波
+ */
+export const NEWT_GAIT = { tailStart: .76, tailSpan: 1.76, wave: 4, walk: .018, swim: .018, tailSwim: .093, stride: .055,
+  strideLen: .13, walkAmp: .011, walkMid: .22, walkSpan: .4, walkTail: .022 };
 function bend(f: AmphibiousBody, z: number) {
   const axis = z / NEWT_BODY.half, g = NEWT_GAIT;
   const weight = clamp((g.tailStart - axis) / g.tailSpan, 0, 1);
-  const amp = weight * (g.walk * Math.max(-f.activity,0) + (g.swim + g.tailSwim * weight) * Math.max(f.activity,0));
-  return amp * Math.sin(f.phase + axis * g.wave);
+  const walk = Math.max(-f.activity, 0), swim = Math.max(f.activity, 0);
+  // 泳ぐ：頭から尾へ進む波（尾ほど大きい）
+  const wave = weight * (g.swim + g.tailSwim * weight) * swim * Math.sin(f.phase + axis * g.wave);
+  // 歩く：sin(phase) = 1（右前・左後ろの肢が前へ出きる。stride）で胴の中ほどが右（+x）、肩・腰が左。尾は遅れて続く
+  const q = Math.min(((axis - g.walkMid) / g.walkSpan) ** 2, 2.2);
+  const stand = walk * (g.walkAmp * (1 - 2 * q) * Math.sin(f.phase) + g.walkTail * weight * weight * Math.sin(f.phase - 1.4 + axis * g.wave));
+  return wave + stand;
 }
 function stride(f: AmphibiousBody, side: number, fore: boolean) {
   const phase = f.phase + (side * (fore ? 1 : -1) > 0 ? 0 : Math.PI);
@@ -199,8 +213,14 @@ export class NewtLife {
       const speed = state === 'rest' || state === 'breathe' ? 0 : state === 'bite' || state === 'flee' ? 1.25
         : state === 'rise' || state === 'dive' ? .27 : state === 'swim' || state === 'hunt' ? NEWT_TUNE.swimSpeed : NEWT_TUNE.walkSpeed * (1.55 - .55*bright);
       f.activity = state === 'rest' || state === 'breathe' ? .035 : swimY !== undefined && (!grounded || state !== 'hunt') ? .95 : -.76;
-      f.phase = (f.phase + t * (speed ? 3.2 + speed*7 : .9)) % angle;
+      // 歩く間の位相は、進んだ距離（と向きを変えた分）から進める（1 周期 = strideLen。足が地面に止まって見える）。泳ぐ・休む間は時間で
+      const walking = f.activity < 0, px = f.x, pz = f.z, ph = f.heading;
+      if (!walking) f.phase = (f.phase + t * (speed ? 3.2 + speed*7 : .9)) % angle;
       this.motion.move(f,t,f.tx,f.tz,speed,swimY,state === 'breathe' ? .32 : undefined);
+      if (walking) {
+        const turn = Math.abs(Math.atan2(Math.sin(f.heading - ph), Math.cos(f.heading - ph)));
+        f.phase = (f.phase + angle * (Math.hypot(f.x - px, f.z - pz) + .06 * turn * f.size) / (NEWT_GAIT.strideLen * f.size)) % angle;
+      }
       if (state === 'bite' && (pellet || prey)) {
         const jaw = NEWT_BODY.half * f.size * .84;
         const mx = f.x + Math.sin(f.heading)*jaw*Math.cos(f.pitch), mz = f.z + Math.cos(f.heading)*jaw*Math.cos(f.pitch);

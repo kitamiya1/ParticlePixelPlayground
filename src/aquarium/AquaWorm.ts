@@ -279,6 +279,8 @@ const tmpA: V3 = [0, 0, 0];
 const tmpB: V3 = [0, 0, 0];
 
 export class Worm implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   // ---- GrabCreature ----
   name = WORM_UNKNOWN;
   readonly p: V3 = [0, 0, 0];
@@ -2157,6 +2159,8 @@ export class Worm implements GrabCreature {
  * ゴカイの体の制約の中で 1 本目と一緒に解く（Worm.solveClaw2）。1 本目が離すと、こちらが 1 本目になる（primary）
  */
 export class WormGrip2 implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   primary = false;
   readonly bonus = 0;
   readonly prey = true;

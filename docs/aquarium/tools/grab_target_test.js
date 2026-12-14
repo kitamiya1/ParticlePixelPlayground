@@ -3,6 +3,7 @@
 // 鋏が選ぶ物（GrabSystem.pick：押した瞬間に挟む物・案内の輪の物と同じ）と、実際に押して挟んだ物を調べる。
 //   run(preset)  … 場面ごとの選んだ物（preset = 'pick-std' / 'pick-old'。開発用設定ボードの組み込みプリセット）
 //   press(name)  … 場面 name に置いて右の鋏を 0.4 秒押し、挟んだ物（挟む処理・物理の時間を進める）
+//   holdChase(side) … 空振りして押したまま、小石 → エビを鋏の先へ寄せる（小石は挟まず、エビは自動で挟むのが正しい）
 (() => {
   const a = window.__aqua;
   const r3 = (v) => +(+v).toFixed(3);
@@ -182,5 +183,44 @@
     used.clear();
     return res;
   };
-  window.__gt = { run, one, press, scenes };
+  /**
+   * 長押しの追いかけ（2026-12-14 第 2 版。CLAW_TUNE.holdLive）：何も無い所で押して空振りし、押したまま
+   * ① 鋏の先へ小石を寄せる → ② 貝殻を寄せる（どちらも挟まないのが正しい）→ ③ エビを寄せる（自動で挟むのが正しい）。左右の鋏で同じ。
+   * 返す値の pebble・shell = その時に挟んでいた物の種類（null = 何も挟んでいない）
+   */
+  const holdChase = (side = 'R') => {
+    place();
+    const claw = side === 'R' ? a.rig : a.rig.left, G = side === 'R' ? a.grab : a.grabL;
+    a.freeze = false;
+    if (side === 'R') a.hold = true; else a.holdL = true;
+    a.step(20);
+    const miss = G.state;
+    const got = () => (G.state === 'holding' || G.state === 'closing' ? (G.target?.kind ?? G.creature?.name ?? '?') : null);
+    const P = pebble();
+    put(P, spot(claw, 1.0, 0));
+    a.step(20);
+    const pebbleGot = got();
+    P.p[1] -= 50;
+    const S = shell();
+    const s0 = [...S.p];
+    put(S, spot(claw, 1.0, 0));
+    a.step(20);
+    const shellGot = got();
+    S.p.splice(0, 3, ...s0);
+    const E = a.life.shrimp.find((s) => !s.eat) ?? a.life.shrimp[0];
+    const e = spot(claw, 1.0, 0.02, 0.02);
+    let creature = false;
+    for (let i = 0; i < 40 && !creature; i++) {
+      E.x = e[0]; E.y = e[1]; E.z = e[2];
+      a.step(1);
+      creature = G.state === 'holding' && !!G.creature;
+    }
+    const res = { miss, pebble: pebbleGot, shell: shellGot, creature };
+    a.hold = a.holdL = false;
+    a.step(10);
+    unclear();
+    used.clear();
+    return res;
+  };
+  window.__gt = { run, one, press, holdChase, scenes };
 })();

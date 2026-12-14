@@ -1235,6 +1235,8 @@ const HELD: Record<FreshKind, { name: string; width: number; mass: number; grip:
 const kickOf = (k: FreshKind) => (k === 'caddis' ? FRESH_TUNE.caddisKick : k === 'mayfly' ? FRESH_TUNE.mayflyKick : k === 'planaria' ? FRESH_TUNE.planKick : 0);
 
 export class FreshGrab implements GrabCreature {
+  /** 生き物（長押し中の自動の把持の候補。GrabCreature.alive） */
+  readonly alive = true;
   name = '生き物';
   readonly p: V3 = [0, 0, 0];
   get rb(): number {
