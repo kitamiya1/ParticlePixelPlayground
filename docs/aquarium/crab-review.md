@@ -4,7 +4,7 @@
 
 [ガザミ青色版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&rig&color=blue&action=reverse)と[ミナミコメツキガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=soldier&action=walk)は実機暫定OK。青がやや強い点、ミナミコメツキガニの腹面と前方の一部メッシュに違和感がある点を記録。後者の動作は良好。造形・色は再調整せず保護。ガザミの潜砂は未承認。アサヒガニは雌雄の原本比較、アロークラブは素材待ち。以下は各制作時点の記録。
 
-[7種の本編接続](playable-crabs.md)はすべて実機評価待ち。トラフカラッパは以前の実機レビューで修正後の歩行モーションがOK。造形全体と防御姿勢は未承認。
+[追加8種の本編接続](playable-crabs.md)はすべて実機評価待ち（タスマニアキングクラブを含む）。トラフカラッパは以前の実機レビューで修正後の歩行モーションがOK。造形全体と防御姿勢は未承認。
 
 ## 実機判定と保護
 
