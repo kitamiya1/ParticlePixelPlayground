@@ -2,6 +2,8 @@
 
 2026-12-14　[実機判定](crab-review.md) ／ [素材台帳](model-ledger.md) ／ [形態・歩行の根拠](crab-motion.md)
 
+**7種の本編接続はすべて実機評価待ち。** 以下の比較室での判定と、本編での操作・把持・接地の評価を分ける。
+
 ## 遊び方
 
 上の種名を選び、操作種や体格を変更する。切り替えると検証場を再起動し、持っていた物や途中の脱皮を引き継がない。「向き固定」は通常移動の自動旋回を止める。側面・背面へ動かして速さを比べられる。壁・物への向き合わせと集中モードは本編に従う。
@@ -14,7 +16,7 @@
 | ガザミ [原本色](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=swimmer)・[青色](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=swimmer&color=blue) | 150 mm | 3対 | 遊泳ボタンまたは水中ジャンプ長押しで遊泳。左右の方向で鋏の構えが反転。潜砂も可 |
 | [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=sponge) | 100 mm | 2対 | 前後主体。後方2対を背負う姿勢にする |
 | [イソガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=shore) | 28 mm | 4対 | 脚を張って踏ん張る |
-| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=box) | 120 mm | 4対 | 盾状の鋏を寄せ、短い歩脚を甲の下に畳む。改訂後の造形・歩行は再審査待ち |
+| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=box) | 120 mm | 4対 | 盾状の鋏を寄せ、短い歩脚を甲の下に畳む。修正後の歩行モーションは実機OK。造形全体と防御姿勢は未承認 |
 | [ミナミコメツキガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=soldier) | 10 mm | 4対 | 前歩き、左右交互の採餌姿勢、回転しながらの潜砂 |
 | [スベスベマンジュウガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=mosaic) | 45 mm | 4対 | クラシック系の太い鋏を体の前に収納 |
 

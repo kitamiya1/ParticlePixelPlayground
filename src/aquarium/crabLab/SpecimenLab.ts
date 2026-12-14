@@ -33,7 +33,7 @@ const review={
   soldier:'実機暫定OK · 腹面と前方のメッシュに課題',
   fiddler:'リアル · 実機承認済み', swimmer:'造形承認済み · 全身遊泳と青色は暫定OK · 青みはやや強め',
   mitten:'シェル採用 · 腹面と抱卵は不合格', redhand:'腹面と抱卵は不合格',
-  box:'再審査待ち · 歩脚の写真と歩行を改訂', sponge:'造形承認済み · 前後歩行と背負い脚は暫定OK', shore:'リアル · 実機承認済み',
+  box:'修正後の歩行は実機OK · 造形全体と防御は未承認', sponge:'造形承認済み · 前後歩行と背負い脚は暫定OK', shore:'リアル · 実機承認済み',
   rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
 };
 el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
