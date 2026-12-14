@@ -104,7 +104,7 @@ export interface LabCtx {
   /** ?trial=lab（保存なしの検証場）。true の時だけ水槽の環境を切り替える */
   labMode: boolean;
   /** いる個体の位置（自然・生成。いなければ空） */
-  where: (id: string) => readonly (readonly number[])[];
+  where: (id: string, arrival?: boolean) => readonly (readonly number[])[];
   /** カニを (x, z) へ移して heading へ向け、近いカメラにする（挟んでいる物は離す）。移せなければ false */
   moveCrab: (x: number, z: number, heading: number, zoom: number, pitch: number) => boolean;
   ready: () => boolean;
@@ -222,7 +222,7 @@ export class CreatureLab {
     const dist = (p: readonly number[]) => Math.hypot(p[0]-C.crab.x, p[2]-C.crab.z);
 
     if (!respawn) {
-      for (const p of [...C.where(sp.id)].sort((a,b) => dist(a)-dist(b))) {
+      for (const p of [...C.where(sp.id, true)].sort((a,b) => dist(a)-dist(b))) {
         if (this.approach(p, land, radius)) return this.render();
       }
     }

@@ -3780,14 +3780,19 @@ async function boot() {
       }
       return false;
     },
-    where: (id) => {
+    where: (id, arrival) => {
       const out: (readonly number[])[] = [];
       if (id === 'fish' || id in FISH_KINDS) {
         for (const f of life.fish) if (life.fishActive(f) && !f.eat?.gone && (id === 'fish' ? life.fishKind(f) === life.fishSpecies : life.fishKind(f) === id)) out.push([f.x, f.y, f.z]);
       } else if (id === 'shrimp') {
         for (const s of life.shrimp) if ((life.shrimpOn || s.debug) && !s.eat?.gone) out.push([s.x, s.y, s.z]);
       } else if (id === 'loach' || id === 'catfish') {
-        for (const f of bottomLife.fish) if (f.kind === id && bottomLife.active(f) && f.state !== 'burrow') out.push([f.x, f.y, f.z]);
+        for (const f of bottomLife.fish) {
+          if (f.kind !== id || !bottomLife.active(f) || f.state === 'burrow') continue;
+          // 採食・逃避の終了時に潜砂へ移ることがある。着く直前に隠れる候補だけ避け、行動や個体数は変えない。
+          if (arrival && f.kind === 'loach' && (f.state === 'flee' || (f.state === 'forage' && f.timer < 1.5))) continue;
+          out.push([f.x, f.y, f.z]);
+        }
       } else if (id === 'newt') {
         for (const f of newts.animals) if (newts.active(f)) out.push([f.x, f.y, f.z]);
       } else if (id === 'frog') {
