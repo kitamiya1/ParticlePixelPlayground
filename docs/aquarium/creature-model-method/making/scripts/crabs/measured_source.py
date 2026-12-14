@@ -10,6 +10,7 @@ from specimen import read, align, pitch
 from fiddler_source import bake
 
 hashes = {
+    'soldier1': '399cb27b00754fd7b8438c6fcafcfb1fb4b1b0b905010d8d928448a768e3fdc8',
     'box': '42146bc1d29264b80d473598c6bf2ab010d36bd6eb65fcc223f826dcb0049ffd',
     'sponge': '5c3901a7aee76f9df68b4f7f1e7918595075a09465eb3b052d54274571d7fab7',
     'shore': 'bb8bcc4c48e166da571d2494d6854403d4fd1243edf9e13c15f5ed1bb02547b1',
@@ -25,6 +26,7 @@ def source(out, path):
         raise ValueError(f'Wrong source for {name}')
     groups = read(path)
     pitch['redhand'] = 0
+    pitch['soldier1'] = 0
     align(groups,name)
     atlas = Image.new('RGB',(2048,2048 if len(groups)>2 else 1024))
     vertices, faces, offset = [], [], 0

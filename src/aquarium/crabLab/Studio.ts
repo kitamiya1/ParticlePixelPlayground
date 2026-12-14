@@ -11,6 +11,7 @@ import { CRAB_BONE_COUNT } from '../crabModel';
 import type { CrabShape } from '../crabModel';
 
 import { displayColor } from '../AquaPixel';
+import { swimmerColor } from './SwimmerColor';
 export { displayColor } from '../AquaPixel';
 
 const post={palette:'aquarium55',dither:.4,ditherMatrix:4,colorLevels:6,outline:.75,outlineThresh:.35,outlineDarken:.55};
@@ -18,17 +19,19 @@ const world=new AquariumWorld();
 export const limbs=new Limbs();
 
 // 比較用の可変長の骨格の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
-function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograph=false){
+function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograph=false, blue?:{value:boolean}){
   const material=new THREE.MeshStandardMaterial({metalness:.6,roughness:1,side:THREE.DoubleSide});
   displayColor(material);
   const output=material.onBeforeCompile;
   const real=pose.length>CRAB_BONE_COUNT;
-  material.customProgramCacheKey=()=>(photograph?'specimen':atlas?'lab-atlas':'lab-color')+pose.length;
+  material.customProgramCacheKey=()=>(photograph?'specimen':atlas?'lab-atlas':'lab-color')+pose.length+(blue?'-swimmer':'');
   material.onBeforeCompile=(shader,renderer)=>{
     output(shader,renderer);
+    if(blue)shader.uniforms.vividBlue=blue;
     shader.uniforms.uBones={value:pose};
     shader.vertexShader=`attribute float aBone;
       attribute vec3 aColor;
+      ${blue?'varying float plate;':''}
       varying vec3 baseRGB;
       varying vec2 patchUV;
       uniform mat4 uBones[${pose.length}];
@@ -38,27 +41,29 @@ function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograp
         mat4 part=uBones[int(aBone+.5)];
         ${real?'part=blendedPose(part);':''}
         vec3 objectNormal=mat3(part)*normal;
+        ${blue?'plate=aJoint.x;':''}
         baseRGB=aColor;
         patchUV=uv;`)
       .replace('#include <begin_vertex>','vec3 transformed=(part*vec4(position,1.)).xyz;');
     shader.uniforms.atlas={value:atlas??null};
-    shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas; ${real?crabPigment:''}\n`+
+    shader.fragmentShader=`varying vec3 baseRGB; varying vec2 patchUV; uniform sampler2D atlas; ${blue?swimmerColor:''} ${real?crabPigment:''}\n`+
       shader.fragmentShader.replace('#include <color_fragment>',`
         vec3 pigment=baseRGB;
         ${photograph?'pigment=texture2D(atlas,patchUV).rgb;':real?'pigment=crabPigment(texture2D(atlas,patchUV).rgb,baseRGB);':atlas?'if(patchUV.x>=0.)pigment=texture2D(atlas,patchUV).rgb;':''}
+        ${blue?'if(vividBlue)pigment=blueSwimmer(pigment);':''}
         diffuseColor.rgb=sRGBTransferEOTF(vec4(pigment,1.)).rgb;`);
   };
   return material;
 }
 
-export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,blue?:{value:boolean},pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};
   crab.heading=0;
   crab.limbGrowth=parts.mul;
   const pose=rig.bones.map(()=>new THREE.Matrix4());
-  const material=comparisonMaterial(pose,atlas,data.photograph);
+  const material=comparisonMaterial(pose,atlas,data.photograph,data.blue);
   const mesh=new THREE.Mesh(triGeometry(tri),material);
   if(data.uv) mesh.geometry.setAttribute('uv',new THREE.BufferAttribute(data.uv,2));
   mesh.frustumCulled=false;

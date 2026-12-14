@@ -23,6 +23,13 @@ def fit_left(name, points, joints, row, center, signs, scale):
     n = unit(f-m)
     h += n*(n@((f+m)*.5-h))
     wrist = (row[2,:3]-center)*factor
+    relieve_edges(p, joints, 64, wrist, f, h, m, 70, 25, .96)
+    for key in (64,65):
+        points[joints==key] = p[joints==key]/factor+center
+    row[4:7,:3] = np.array([f,h,m])/factor+center
+
+
+def relieve_edges(p, joints, hand, wrist, f, h, m, start, falloff, relief):
     z = unit(f-wrist)
     x = unit(np.cross(h-wrist,z))
     y = np.cross(z,x)
@@ -31,16 +38,15 @@ def fit_left(name, points, joints, row, center, signs, scale):
     closed = np.eye(3)+r+r@r/(1+a@b)
     # The scan fused the tooth edges. Compress only the facing edges towards
     # the occlusal plane, in closed space. Preserve thickness and UV order.
-    for key,sign in [(64,-1),(65,1)]:
-        mat = closed if key==65 else np.eye(3)
+    for key,sign in [(hand,-1),(hand+1,1)]:
+        mat = closed if key==hand+1 else np.eye(3)
         q = (p[joints==key]-h)@mat.T+h
         depth = (q-f)@z
         height = sign*((q-f)@y)
-        weight = np.clip((depth+70)/25,0,1)
+        weight = np.clip((depth+start)/falloff,0,1)
         excess = np.minimum(height,0)*weight
-        q -= sign*excess[:,None]*y*.96
-        points[joints==key] = ((q-h)@mat+h)/factor+center
-    row[4:7,:3] = np.array([f,h,m])/factor+center
+        q -= sign*excess[:,None]*y*relief
+        p[joints==key] = (q-h)@mat+h
 
 
 def erect_eyes(points,joints,lines):

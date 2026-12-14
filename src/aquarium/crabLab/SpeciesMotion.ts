@@ -20,6 +20,7 @@ export const travelProfiles:Record<Specimen|'sawagani'|'boxer',TravelProfile>={
   sawagani:ground(.39,.33,.72,.55,1.65,4),
   fiddler:ground(.28,.32,.72,.51,1.85,4),
   shore:ground(.38,.4,.72,.62,2,4),
+  soldier:ground(.57,.24,.18,.38,1.61,1.48,4,'forward'),
   sponge:ground(.43,.34,.17,.29,1.08,1.05,2,'forward'),
   box:ground(.15,.19,.26,.22,.86,.86),
   redhand:ground(.48,.37,.72,.65,1.74,3.1),

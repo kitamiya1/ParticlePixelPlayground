@@ -8,7 +8,7 @@ import { signalTargets, type Wave } from './TubucaWave';
 import { slot, type Specimen } from './Specimen';
 
 type Point=[number,number,number];
-const height={fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,redhand:.21,rock:.177,mosaic:.16};
+const height={soldier:.386,fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,redhand:.21,rock:.177,mosaic:.16};
 const inverseOrigin=(p:V)=>new Matrix4().makeTranslation(-p.x,-p.y,-p.z);
 const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
 
@@ -29,6 +29,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
   const walking={
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
     shore:{yaw:[.67,.19,-.38,-1.03],span:.58,stride:.51,arm:.18,fold:.16},
+    soldier:{yaw:[1.04,.52,-.03,-.59],span:.68,stride:.72,arm:.09,fold:.12},
     sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:carrier?.61:.74,arm:.32,fold:.20},
     box:{yaw:[.087,.018,-.12,-.31],span:.76,stride:.42,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.63,stride:.86,arm:.40,fold:.08},
@@ -113,8 +114,8 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
       }
       return {
         gait:new SawaganiGait(profile?.stride??(id==='box'?.48:id==='shore'?.68:1),
-          revised&&!motion.previousGait?{rows:support,forward:carrier?.08:.44,swing:carrier?.36:.39,
-            lift:carrier?.092:.079,turnRadius,lean:carrier?.046:0}:undefined),
+          revised&&!motion.previousGait?{rows:support,forward:carrier?.08:id==='soldier'?.19:.44,swing:carrier?.36:.39,
+            lift:carrier?.092:.079,turnRadius,lean:carrier?.046:id==='soldier'?.03:0}:undefined),
         leg(side,row,target){
           const i=(side<0?0:4)+row, chain=chains[i], hip=chain[0];
           const {phase,amount}=motion;
@@ -234,7 +235,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           }
           local.copy(body).invert().multiply(pose[arm]);
           const threat=id==='redhand'&&revised?motion.amount:0;
-          const reach=Math.max(Math.abs(a-b)+.001,spec.armLength*(1-.30*threat));
+          let reach=Math.max(Math.abs(a-b)+.001,spec.armLength*(1-.30*threat));
           const wrist=point.set(0,0,reach).applyMatrix4(local);
           if(threat>0){
             // Use the same wrist for the IK chain and both digits. The
@@ -255,6 +256,29 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           }
           axis.set(side,0,0).transformDirection(local);
           if(threat>0)axis.lerp(new V(side,.21,-.30),threat);
+          if(id==='soldier'&&motion.control<.99999){
+            // The photographed fingertips point down. Alternate scoop and
+            // transfer, solving the elbow from the measured merus and carpus.
+            const mix=1-motion.control,feed=motion.amount;
+            const phase=motion.phase*5.4+(side<0?Math.PI:0);
+            const carry=(.5-.5*Math.cos(phase))*feed;
+            const down=new V(-side*(.15+.45*carry),-1+.47*carry,.24-.97*carry).normalize();
+            const tip=new V(side*(.29-.24*carry),-.305-.076*feed+.353*carry,
+              .68-.33*carry+.065*feed*Math.sin(phase));
+            const aim=tip.addScaledVector(down,-spec.pinchZ).sub(root);
+            const span=clamp(aim.length(),Math.abs(a-b)+.005,a+b-.005);
+            wrist.lerp(aim.setLength(span).add(root),mix);
+            reach=wrist.distanceTo(root);
+            axis.lerp(new V(side*.34,1,-.12),mix);
+            const hand=pose[arm+1],finger=pose[arm+2];
+            const grip=hand.clone().invert().multiply(finger);
+            const radial=new V(-side,.08,.43);
+            const normal=radial.cross(down).normalize();
+            frame.makeBasis(normal,new V().crossVectors(down,normal),down).premultiply(body);
+            rotation.setFromRotationMatrix(hand).slerp(restQ.setFromRotationMatrix(frame),mix);
+            hand.makeRotationFromQuaternion(rotation).setPosition(next.copy(wrist).applyMatrix4(body));
+            finger.copy(hand).multiply(grip);
+          }
           const line=next.subVectors(wrist,root).normalize();
           const h=(a*a-b*b+reach**2)/(2*reach);
           axis.addScaledVector(line,-axis.dot(line)).normalize();
