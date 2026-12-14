@@ -95,13 +95,8 @@ const ikMax = (j: number) => Math.max(ikMin(j) + 0.05, j === 0 ? ARM_TUNE.yawMax
  * 宙・水中・沈む・転ぶ間は（脚を大きく漕ぐので）制限を緩める
  */
 const ESCAPE_ANGLES = [1.5,1.64,1.83,2.08];
-/** 脚の回避の候補へ寄せる速さ（1 秒に脚の届く長さの何倍） */
+/** 脚の回避の候補へ寄せる速さ（1 秒に脚の届く長さの何倍・畳みは 1 秒に何） */
 const ESCAPE_RATE = 10;
-/**
- * 脚の畳み（evade）を変える速さ（1 秒に）。畳みは付け根の振りの上限を 1.6 rad まで広げるので、畳みの少しの変化で脚全体が大きく
- * 回る（段・壁へ登り始めて回避を解く 1 フレームに足先が 0.8R 動いていた：K2・K3）。振りの変化を 1 フレームに約 0.08 rad までにする
- */
-const EVADE_RATE = 3;
 /** 従来の足運びの支持脚が届く範囲を越えた時の踏み替えの長さ（秒） */
 const PIN_RESTEP = 0.15;
 const ESCAPE_SPANS = [.77,.46,.86,.86,.45,.45,.73,.73,.73,.73,.46,.46,.46,.46,.15,.15,.15];
@@ -1466,17 +1461,17 @@ export class CrabRig {
     const goal = this.escapeGoal[index];
     const settle = () => {
       offset.multiplyScalar(relax);
-      this.evade[index] -= Math.min(this.evade[index]*(1-relax), dt*EVADE_RATE);
+      this.evade[index] *= relax;
       if (this.evade[index]<.001) this.evade[index]=0;
       if (offset.lengthSq()<1e-8) offset.setScalar(0);
       goal.copy(offset);
       this.evadeGoal[index]=this.evade[index];
     };
-    // 選んだ候補へ寄せる（1 秒に脚の届く長さの ESCAPE_RATE 倍・畳みは 1 秒に EVADE_RATE）
+    // 選んだ候補へ寄せる（1 秒に脚の届く長さの ESCAPE_RATE 倍・畳みは 1 秒に ESCAPE_RATE）
     const approach = () => {
       const d=offset.distanceTo(goal), max=reach*dt*ESCAPE_RATE;
       if (d>max) offset.lerp(goal,max/d); else offset.copy(goal);
-      this.evade[index]+=clamp(this.evadeGoal[index]-this.evade[index],-dt*EVADE_RATE,dt*EVADE_RATE);
+      this.evade[index]+=clamp(this.evadeGoal[index]-this.evade[index],-dt*ESCAPE_RATE,dt*ESCAPE_RATE);
     };
     const moving = () => offset.distanceToSquared(goal)>1e-10 || this.evade[index]!==this.evadeGoal[index];
     if (clear > reach*1.12) {
@@ -1530,7 +1525,7 @@ export class CrabRig {
       this.escapeCost[index]=Infinity;
       if (!active || (!moved && !this.feet?.feet[index].swing)) return;
       // 離れた時も、次の一歩分の復帰が可能なときだけ戻す。
-      if (check(offset.x*relax,offset.y*relax,offset.z*relax,this.evade[index]-Math.min(this.evade[index]*(1-relax),dt*EVADE_RATE))<=0) {
+      if (check(offset.x*relax,offset.y*relax,offset.z*relax,this.evade[index]*relax)<=0) {
         settle();
         return;
       }
