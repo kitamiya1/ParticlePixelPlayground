@@ -70,7 +70,7 @@ export class AquaCompareBoard {
     const stats = this.view.compareStats;
     this.badge.hidden = !COMPARE.split;
     if (COMPARE.split) this.badge.textContent = `左 ${methodName(COMPARE.method)} / ${SILT_METHODS[STIR_TUNE.method]}　│　右 ${methodName(COMPARE.right)} / ${SILT_METHODS[COMPARE.siltRight]}`;
-    if (!this.root) return;
+    if (!this.root?.getClientRects().length) return;
     const values: Record<string,number> = { 'compare.method':COMPARE.method,'compare.split':COMPARE.split,'compare.right':COMPARE.right,'compare.siltRight':COMPARE.siltRight,'stir.method':STIR_TUNE.method };
     for (const select of this.root.querySelectorAll<HTMLSelectElement>('select')) { select.value = String(values[select.dataset.param!]); select.disabled = this.running; }
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('button')) b.disabled = b.dataset.ac === 'cancel' ? !this.running : this.running || b.dataset.ac === 'export' && !this.results.length;

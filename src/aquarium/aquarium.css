@@ -1,6 +1,13 @@
 /* 豌ｴ讒ｽ謗｢讀懊ご繝ｼ繝縺ｮ逕ｻ髱｢・域里蟄倥・ style.css 縺ｮ荳翫↓驥阪・繧九りｨｭ螳壹ヱ繝阪Ν縺ｯ辟｡縺・・縺ｧ逕ｻ髱｢蜈ｨ菴薙ｒ菴ｿ縺・ｼ・*/
 body.aqua #app { inset: 0; }
 body.aqua #loading { color: #9fc7c0; }
+/* 調整中はカニをパネルの外へ。編集用の画面座標と操作ボタンの位置は動かさない。 */
+@media (max-width: 600px) and (orientation: portrait) {
+  body.aqua:not(.aq-field):has(#dev-board.show section[data-t="tune"].on) #view { translate: 0 -24dvh; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  body.aqua:not(.aq-field):has(#dev-board.show section[data-t="tune"].on) #view { translate: -19vw 0; }
+}
 body.aqua .aqua-computer { width: min(1140px, 97vw); height: min(850px, 96dvh); padding: 0; background: #091e26; color: #ddfff5; border: 2px solid #528a82; }
 body.aqua .aqua-computer::backdrop { background: #06161edb; }
 body.aqua .aqua-computer iframe { display: block; width: 100%; height: calc(100% - 44px); border: 0; }

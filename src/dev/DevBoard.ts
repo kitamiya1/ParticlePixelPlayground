@@ -24,6 +24,8 @@ interface TuneAction {
 export interface DevBoardOpts {
   /** 一時的な配置比較では端末のボード位置を引き継がず、小さく始める。 */
   temporary?: boolean;
+  initialCategory?: string;
+  playerSettings?: () => void;
   /** 不具合報告に入れるゲームの状態 */
   state: () => Record<string, unknown>;
   /** 性能の欄に出す行（描画の解像度・描画の数・物理の数など。名前 → 値） */
@@ -49,6 +51,16 @@ export interface DevBoardOpts {
 
 type Tab = string;
 
+// 登録済みの分類を束ねるだけ。値と適用先は DevParams が管理する。
+function sectionOf(cat: string) {
+  if (/視点|カメラ|パッド|スティック|集中モード/.test(cat)) return '基本・操作';
+  if (/描画|景色|照明|見た目/.test(cat)) return '描画・性能';
+  if (/生き物|外敵|繁殖/.test(cat)) return '生き物';
+  if (/カニ|モデル|ハサミ|つかむ|捕まえる|成長|能力|栄養|欠損|歩行/.test(cat)) return 'カニ';
+  if (/水流|設備|エア|物理|砂|掘/.test(cat)) return '環境・物理';
+  return '開発・診断';
+}
+const synonyms = [['歩脚','足','脚','歩行','歩幅','ik'],['ハサミ','鋏','つかむ','把持'],['カメラ','視点','ズーム'],['fps','電力','性能','画質','負荷'],['明るさ','光源','照明']];
 const POS_KEY = 'ppp-dev:board';
 
 export class DevBoard {
@@ -57,6 +69,14 @@ export class DevBoard {
   private tab: Tab = 'tune';
   private cat = '';
   private filter = '';
+  private readonly scroll = new Map<string, number>();
+  private get pageKey() { return this.tab === 'tune' ? this.filter ? 'search' : 'tune:' + this.cat : this.tab; }
+  private remember() {
+    if (this.isOpen) this.scroll.set(this.pageKey, this.root.querySelector('.db-body')!.scrollTop);
+  }
+  private resumeScroll() {
+    this.root.querySelector('.db-body')!.scrollTop = this.scroll.get(this.pageKey) ?? 0;
+  }
   private state: 'open' | 'min' | 'hidden' = 'open';
   private readonly rows = new Map<string, { el: HTMLElement; range: HTMLInputElement | null; num: HTMLInputElement | null; chk: HTMLInputElement | null; seg: HTMLElement | null; color: HTMLInputElement | null }>();
   private readonly openGroups = new Set<string>();
@@ -67,17 +87,25 @@ export class DevBoard {
     this.root = document.createElement('div');
     this.root.id = 'dev-board';
     this.root.innerHTML = `
-      <div class="db-head"><b class="db-grip">DEV</b><span class="db-title">開発用設定</span>
+      <div class="db-head"><b class="db-grip">DEV</b><span class="db-title">開発用設定<small>${o.temporary ? '検証場のみ・調整は一時的' : '調整はこの端末・進行と別'}</small></span>
         <button type="button" class="db-ab" title="A / B の組を切り替える">A</button>
         <button type="button" class="db-min" title="縮める">－</button>
         <button type="button" class="db-x" title="隠す（PC：\` キー・スマホ：左上を 5 回たたく）">×</button></div>
       <div class="db-tabs">
-        <button type="button" data-t="tune" class="on">調整</button><button type="button" data-t="perf">性能</button><button type="button" data-t="rec">記録</button><button type="button" data-t="hist">履歴</button><button type="button" data-t="io">入出力</button>${(o.extraTabs ?? []).map((t) => `<button type="button" data-t="${t.id}">${t.label}</button>`).join('')}
+        <button type="button" data-t="tune">調整</button>
+        ${(o.extraTabs ?? []).filter(t => ['creatures','field'].includes(t.id)).map(t => `<button type="button" data-t="${t.id}">${t.id === 'creatures' ? '検証場' : 'フィールド'}</button>`).join('')}
+        <select class="db-tools" aria-label="開発ツール">
+          <option value="" disabled>ツール</option>
+          ${o.playerSettings ? '<optgroup label="プレイヤー"><option value="player">音とプレイ設定</option></optgroup>' : ''}
+          <optgroup label="開発・診断"><option value="perf">性能</option><option value="rec">記録</option><option value="hist">履歴</option><option value="io">入出力</option></optgroup>
+          ${(o.extraTabs ?? []).filter(t => !['creatures','field'].includes(t.id)).map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
+        </select>
       </div>
       <div class="db-body">
         <section data-t="tune">
-          <div class="db-cats"></div>
-          <input type="search" class="db-search" placeholder="名前で探す（全分類）">
+          <input type="search" class="db-search" placeholder="すべての設定を検索　例　歩脚、画質" aria-label="設定を検索">
+          <div class="db-cats"><select aria-label="目的"></select><select aria-label="分類"></select></div>
+          <div class="db-count" role="status"></div>
           <div class="db-builtins"></div>
           <div class="db-tune-note db-meta" role="status"></div>
           <div class="db-bar db-tune-actions"></div>
@@ -86,11 +114,12 @@ export class DevBoard {
             <button type="button" data-a="undo">取り消し</button><button type="button" data-a="redo">やり直し</button>
             <button type="button" data-a="resetCat">この分類を標準へ</button><button type="button" data-a="resetAll">すべて標準へ</button>
           </div>
+          <details class="db-presets-more"><summary>プリセット・A / B 比較</summary>
           <div class="db-bar db-presets">
             <select class="db-psel"></select><button type="button" data-a="pload">読込</button><button type="button" data-a="pdel">削除</button>
             <input type="text" class="db-pname" placeholder="プリセットの名前" maxlength="40"><button type="button" data-a="psave">保存</button>
           </div>
-          <div class="db-bar db-abbar"><button type="button" data-a="abA">いまの組を A へ</button><button type="button" data-a="abB">いまの組を B へ</button><span class="db-abdiff"></span></div>
+          <div class="db-bar db-abbar"><button type="button" data-a="abA">いまの組を A へ</button><button type="button" data-a="abB">いまの組を B へ</button><span class="db-abdiff"></span></div></details>
         </section>
         <section data-t="perf"><pre class="db-perf"></pre></section>
         <section data-t="rec">
@@ -127,11 +156,23 @@ export class DevBoard {
       el.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && this.o.onHover?.(true));
       el.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.o.onHover?.(false));
     }
-    this.cat = this.P.categories()[0] ?? '';
+    this.cat = o.initialCategory ?? this.P.categories()[0] ?? '';
     this.bind();
     if (!o.temporary) this.restorePos();
-    this.renderTune();
-    this.renderAB();
+    const [purpose, category] = this.root.querySelectorAll<HTMLSelectElement>('.db-cats select');
+    purpose.onchange = () => this.choose(this.P.categories().find(c => sectionOf(c) === purpose.value)!);
+    category.onchange = () => this.choose(category.value);
+    this.root.querySelector<HTMLSelectElement>('.db-tools')!.onchange = e => {
+      const value = (e.target as HTMLSelectElement).value;
+      if (value === 'player') { this.setState('min'); o.playerSettings?.(); }
+      else this.openTab(value);
+    };
+    this.root.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); this.setState('min'); }
+    });
+    window.addEventListener('resize', () => {
+      if (this.isOpen && this.root.style.left) this.place(parseFloat(this.root.style.left),parseFloat(this.root.style.top));
+    });
     P.onChange((ids) => this.refresh(ids));
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Backquote' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) this.setState(this.state === 'hidden' ? 'open' : 'hidden');
@@ -150,16 +191,18 @@ export class DevBoard {
   // ---------------- 画面の状態 ----------------
 
   openTab(tab: Tab) {
+    this.remember();
     this.tab = tab;
     this.setState('open');
   }
 
   setState(s: 'open' | 'min' | 'hidden') {
+    if (s !== 'open') this.remember();
     this.state = s;
     this.root.classList.toggle('show', s === 'open');
     this.pill.classList.toggle('show', s === 'min');
     this.savePos();
-    if (s === 'open') this.renderTab();
+    if (s === 'open') { this.renderAB(); this.renderTab(); }
     if (s !== 'open') this.o.onHover?.(false);
   }
 
@@ -174,12 +217,14 @@ export class DevBoard {
 
   /** 毎フレーム（ループの最後）。開いている欄の表示を間引いて書き直す */
   update(dt: number) {
+    if (this.state === 'hidden') return;
     this.perfT += dt;
     if (this.perfT < 0.25) return;
     this.perfT = 0;
-    const s = this.perf.summary(2);
-    this.pill.textContent = `DEV ${s.fps.toFixed(0)}fps`;
-    if (this.state !== 'open') return;
+    if (this.state === 'min') {
+      this.pill.textContent = `DEV ${this.perf.summary(2).fps.toFixed(0)}fps`;
+      return;
+    }
     if (this.tab === 'tune') this.updateTuneActions();
     if (this.tab === 'perf') this.renderPerf();
     if (this.tab === 'rec') this.renderRecProgress();
@@ -199,18 +244,19 @@ export class DevBoard {
       this.o.toast(`${s} の組にしました`);
     });
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('.db-tabs button')) b.addEventListener('click', () => {
-      this.tab = b.dataset.t as Tab;
-      this.renderTab();
+      this.openTab(b.dataset.t as Tab);
     });
     q<HTMLInputElement>('.db-search').addEventListener('input', (e) => {
+      this.remember();
+      this.scroll.delete('search');
       this.filter = (e.target as HTMLInputElement).value.trim();
       this.renderTune();
     });
     const act: Record<string, () => void | Promise<void>> = {
       undo: () => void this.P.undo(),
       redo: () => void this.P.redo(),
-      resetCat: () => this.P.resetAll(this.cat),
-      resetAll: () => this.P.resetAll(),
+      resetCat: () => { if (confirm('「' + this.cat + '」をすべて標準に戻しますか？')) this.P.resetAll(this.cat); },
+      resetAll: () => { if (confirm('全分類の調整値を標準に戻しますか？')) this.P.resetAll(); },
       psave: () => {
         const n = q<HTMLInputElement>('.db-pname').value;
         if (this.P.savePreset(n)) this.o.toast(`プリセット「${n.trim()}」を保存`);
@@ -299,7 +345,7 @@ export class DevBoard {
     const r = this.root.getBoundingClientRect();
     const W = window.innerWidth, H = window.innerHeight;
     x = Math.max(0, Math.min(W - Math.min(r.width, W), x));
-    y = Math.max(0, Math.min(H - 40, y));
+    y = Math.max(0, Math.min(H - Math.min(r.height || 240, H), y));
     this.root.style.left = `${x}px`;
     this.root.style.top = `${y}px`;
     this.root.style.right = 'auto';
@@ -308,8 +354,8 @@ export class DevBoard {
   private savePos() {
     if (this.o.temporary) return;
     try {
-      const r = this.root.getBoundingClientRect();
-      localStorage.setItem(POS_KEY, JSON.stringify({ state: this.state, x: this.root.style.left ? r.left : null, y: this.root.style.top ? r.top : null }));
+      const {left, top} = this.root.style;
+      localStorage.setItem(POS_KEY, JSON.stringify({ state: this.state, x: parseFloat(left), y: parseFloat(top), cat: this.cat, tab: this.tab, scroll: [...this.scroll], groups: [...this.openGroups] }));
     } catch {
       /* 覚えなくてよい */
     }
@@ -317,7 +363,12 @@ export class DevBoard {
 
   private restorePos() {
     try {
-      const s = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null') as { x: number | null; y: number | null } | null;
+      const s = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null') as { x: number | null; y: number | null; cat?: string; tab?: string; scroll?: [string,number][]; groups?: string[] } | null;
+      if (s?.cat && this.P.categories().includes(s.cat)) this.cat = s.cat;
+      if (s?.tab && [...this.root.querySelectorAll<HTMLElement>('.db-body > section')].some(el => el.dataset.t === s.tab)) this.tab = s.tab;
+      for (const [key,y] of s?.scroll ?? []) this.scroll.set(key,y);
+      for (const key of s?.groups ?? []) this.openGroups.add(key);
+      window.addEventListener('pagehide', () => { this.remember(); this.savePos(); });
       if (s && typeof s.x === 'number' && typeof s.y === 'number') requestAnimationFrame(() => this.place(s.x!, s.y!));
     } catch {
       /* 既定の位置 */
@@ -326,9 +377,19 @@ export class DevBoard {
 
   // ---------------- 描く ----------------
 
+  private choose(cat: string) {
+    this.remember();
+    this.cat = cat;
+    this.filter = this.root.querySelector<HTMLInputElement>('.db-search')!.value = '';
+    this.renderTune();
+  }
+
   private renderTab() {
+    const tools = this.root.querySelector<HTMLSelectElement>('.db-tools')!;
+    tools.value = [...tools.options].some(o => o.value === this.tab) ? this.tab : '';
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('.db-tabs button')) b.classList.toggle('on', b.dataset.t === this.tab);
-    for (const s of this.root.querySelectorAll<HTMLElement>('.db-body section')) s.classList.toggle('on', s.dataset.t === this.tab);
+    for (const s of this.root.querySelectorAll<HTMLElement>('.db-body > section')) s.classList.toggle('on', s.dataset.t === this.tab);
+    if (this.tab === 'tune') this.renderTune();
     if (this.tab === 'perf') this.renderPerf();
     if (this.tab === 'hist') this.renderHist();
     if (this.tab === 'rec') this.renderRecTable();
@@ -341,13 +402,15 @@ export class DevBoard {
       }
       ex.show?.();
     }
+    this.resumeScroll();
     if (this.tab === 'io') {
       const w = this.P.warnings;
-      this.root.querySelector('.db-note')!.textContent = `調整値は localStorage（ppp-dev:${this.P.app}）に覚える。進捗の保存とは別。標準と違う値：${Object.keys(this.P.overrides()).length} 個。${w.length ? `注意：${w.slice(-3).join(' / ')}` : ''}`;
+      this.root.querySelector('.db-note')!.textContent = `${this.o.temporary ? '検証中の調整です。' : '調整値はこのブラウザに保存します。'}進捗の保存とは別。標準と違う値：${Object.keys(this.P.overrides()).length} 個。${w.length ? `注意：${w.slice(-3).join(' / ')}` : ''}`;
     }
   }
 
   refreshTuneNote() {
+    if (!this.isOpen || this.tab !== 'tune') return;
     const note = this.root.querySelector('.db-tune-note')!;
     const value = this.filter ? '' : this.o.tuneNote?.(this.cat) ?? '';
     if (note.textContent !== value) note.textContent = value;
@@ -384,24 +447,13 @@ export class DevBoard {
       controls.appendChild(button);
     }
     this.updateTuneActions();
-    const cw = this.root.querySelector('.db-cats')!;
-    cw.innerHTML = '';
-    for (const c of cats) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = c;
-      b.classList.toggle('on', c === this.cat && !this.filter);
-      const changed = [...this.P.defs.values()].some((d) => d.cat === c && Math.abs(d.get() - d.def) > 1e-9);
-      b.classList.toggle('changed', changed);
-      b.addEventListener('click', () => {
-        this.cat = c;
-        this.filter = '';
-        (this.root.querySelector('.db-search') as HTMLInputElement).value = '';
-        this.renderTune();
-        this.tuneActions[0]?.button.scrollIntoView({ block: 'nearest' });
-      });
-      cw.appendChild(b);
-    }
+    const [purpose, category] = this.root.querySelectorAll<HTMLSelectElement>('.db-cats select');
+    const group = sectionOf(this.cat);
+    purpose.replaceChildren(...[...new Set(cats.map(sectionOf))].map(c => new Option(c,c)));
+    purpose.value = group;
+    category.replaceChildren(...cats.filter(c => sectionOf(c) === group).map(c => new Option(c,c)));
+    category.value = this.cat;
+    this.root.querySelector<HTMLButtonElement>('[data-a="resetCat"]')!.disabled = !!this.filter;
     // 組み込みのプリセット（この分類）
     const bw = this.root.querySelector('.db-builtins')!;
     bw.innerHTML = '';
@@ -421,10 +473,15 @@ export class DevBoard {
     list.innerHTML = '';
     this.rows.clear();
     const f = this.filter.toLowerCase();
+    const terms = f.normalize('NFKC').split(/\s+/).map(word => synonyms.find(set => set.includes(word)) ?? [word]);
     const groups = new Map<string, HTMLDetailsElement>();
+    const grouped = new Map<HTMLDetailsElement, ParamDef[]>();
+    let count = 0;
     for (const d of this.P.defs.values()) {
       if (d.hidden) continue;
-      if (f ? ![d.label, d.id, d.desc, d.cat, d.group ?? ''].some((s) => s.toLowerCase().includes(f)) : d.cat !== this.cat) continue;
+      const words = f && [d.label,d.id,d.desc,d.cat,d.group,sectionOf(d.cat),d.unit,...(d.options ?? []).map(o => o[1])].join(' ').normalize('NFKC').toLowerCase();
+      if (f ? !terms.every(set => set.some(word => words.includes(word))) : d.cat !== this.cat) continue;
+      count++;
       if (!d.group) {
         list.appendChild(this.row(d));
         continue;
@@ -437,18 +494,29 @@ export class DevBoard {
         const summary = document.createElement('summary');
         summary.textContent = d.group;
         group.appendChild(summary);
+        grouped.set(group,[]);
         group.open = !!f || this.openGroups.has(key);
         group.addEventListener('toggle', () => {
-          if (f) return;
-          if (group!.open) this.openGroups.add(key);
+          if (f || !group!.isConnected) return;
+          if (group!.open && group!.childElementCount===1) {
+            for (const def of grouped.get(group!)!) group!.appendChild(this.row(def));
+          }
+          if (group!.open) {
+            for (const def of grouped.get(group!)!) this.sync(def.id);
+            this.openGroups.add(key);
+          }
           else this.openGroups.delete(key);
         });
         groups.set(key, group);
         list.appendChild(group);
       }
-      group.appendChild(this.row(d));
+      grouped.get(group)!.push(d);
+      if (group.open) group.appendChild(this.row(d));
     }
+    this.root.querySelector('.db-cats')!.classList.toggle('searching', !!f);
+    this.root.querySelector('.db-count')!.textContent = f ? count ? '全分類で ' + count + ' 件' : '見つかりません。別の言葉で検索してください。' : '';
     this.renderPresets();
+    this.resumeScroll();
   }
 
   private row(d: ParamDef): HTMLElement {
@@ -461,7 +529,7 @@ export class DevBoard {
     const defTxt = d.options ? d.options.find((o) => o[0] === d.def)?.[1] ?? fmt(d.def) : d.kind === 'bool' ? (d.def ? '入' : '切') : isColor ? colorHex(d.def) : fmt(d.def);
     el.innerHTML = `<div class="db-top"><span class="db-label">${esc(d.label)}</span><span class="db-ctl"></span><button type="button" class="db-reset" title="標準へ">↺</button></div>
       <div class="db-in"></div>
-      <div class="db-meta">標準 ${esc(defTxt)}${d.unit ? ` ${esc(d.unit)}` : ''}${isColor ? '' : ` ・ 範囲 ${esc(range)}${d.unit && !d.options ? ` ${esc(d.unit)}` : ''}`}${filterCat(this.filter, d)}${d.desc ? `<br>${esc(d.desc)}` : ''}</div>`;
+      <details class="db-meta"><summary>標準 ${esc(defTxt)}${d.unit ? ' ' + esc(d.unit) : ''}　·　詳細</summary>標準 ${esc(defTxt)}${d.unit ? ` ${esc(d.unit)}` : ''}${isColor ? '' : ` ・ 範囲 ${esc(range)}${d.unit && !d.options ? ` ${esc(d.unit)}` : ''}`}${filterCat(this.filter, d)}${d.desc ? `<br>${esc(d.desc)}` : ''}</details>`;
     const ctl = el.querySelector('.db-ctl')!, inw = el.querySelector('.db-in')!;
     let rangeEl: HTMLInputElement | null = null, num: HTMLInputElement | null = null, chk: HTMLInputElement | null = null, seg: HTMLElement | null = null;
     let color: HTMLInputElement | null = null;
@@ -522,6 +590,7 @@ export class DevBoard {
           setTimeout(() => num!.classList.remove('bad'), 700);
         }
         this.sync(d.id);
+        num!.value = fmt(d.get());
       };
       num.addEventListener('change', commit);
       num.addEventListener('keydown', (e) => e.key === 'Enter' && commit());
@@ -541,6 +610,8 @@ export class DevBoard {
       preview(slider, () => slider.value);
       inw.appendChild(rangeEl);
     }
+    (num ?? chk)?.setAttribute('aria-label',d.label);
+    el.querySelector('.db-reset')!.setAttribute('aria-label',d.label + 'を標準へ');
     el.querySelector('.db-reset')!.addEventListener('click', () => this.P.reset(d.id));
     this.rows.set(d.id, { el, range: rangeEl, num, chk, seg, color });
     this.sync(d.id);
@@ -560,15 +631,9 @@ export class DevBoard {
   }
 
   private refresh(ids: readonly string[]) {
-    for (const id of ids) this.sync(id);
-    // 分類の「変えた」印
-    if (this.state === 'open' && this.tab === 'tune') {
-      for (const b of this.root.querySelectorAll<HTMLButtonElement>('.db-cats button')) {
-        const c = b.textContent;
-        b.classList.toggle('changed', [...this.P.defs.values()].some((d) => d.cat === c && Math.abs(d.get() - d.def) > 1e-9));
-      }
-    }
-    if (this.tab === 'hist' && this.state === 'open') this.renderHist();
+    if (!this.isOpen) return;
+    if (this.tab === 'tune') for (const id of ids) if (!this.rows.get(id)?.el.closest('details:not([open])')) this.sync(id);
+    if (this.tab === 'hist') this.renderHist();
     this.renderAB();
   }
 

@@ -1,11 +1,11 @@
+import published from './fieldStandard.json';
+
 // フィールドの配置データ（2026-12-04。ゲームロジック側。Three.js に依存しない）。
 // 設計の考え方は docs/aquarium/field-design.md、エディターの使い方は docs/aquarium/field-editor/report.md。
 // - 配置データ（FieldLayout）は「標準の配置からの差分」：物ごとの変換（移動 t・回転 r（度）・拡大 s。基準点 = 標準の外接箱の中心）・
 //   削除・複製・配管の折れ線と内径・設備の調整値（照明・エサの袋）。標準の配置は FIELD_STANDARD（いまは差分なし = 現状のフィールド）。
-// - 適用は組み立ての時だけ（AquariumWorld の岩・流木、AquaStand の箱・円柱・扉・板・配管）。見た目と当たり判定は同じ定義から作るので一致する。
-// - 開発用設定ボードの「フィールド」で編集した下書きは localStorage（FIELD_KEY。ゲームのセーブとは別）に置き、
-//   「反映してプレイ」でこのタブの間だけ（sessionStorage の FIELD_TEST_KEY）適用して読み込み直す。その間は自動保存を止める。
-//   通常のプレイ（フラグなし）はいつも FIELD_STANDARD で組み立てる（通常のセーブデータは変えない）。
+// - 組み立て済みの配置を保持し、編集時は変更した ID の表示・距離関数・登攀面を差し替える。
+// - 通常は正式配置、個人配置はブラウザ保存、下書きの試行はタブ内。通常の進行は後二者から分離する。
 
 export type V3 = [number, number, number];
 
@@ -62,7 +62,7 @@ export interface FieldLayout {
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const query = new URLSearchParams(globalThis.location?.search);
 const trial = query.get('trial');
-// lab = 生き物検証場（AquaCreatureLab。本編の主水槽・標準の配置のまま、保存・生活記録・配置の下書きだけを分ける）
+// 生き物とカニの検証場は同じ平地・同じ実寸を使う。
 export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
@@ -75,15 +75,19 @@ export function emptyLayout(): FieldLayout {
   return { format: 'aqua-field', version: 2, objects: {}, clones: [], pipes: {}, equip: {} };
 }
 
-/**
- * 標準のフィールド（正式な配置）。編集して書き出した JSON をここへ貼れば、それが通常のプレイの配置になる
- * （差分なし = コードに書いた現状の配置）
- */
-export const FIELD_STANDARD: FieldLayout = emptyLayout();
+// GitHub のレビューを経て main に入った配置だけが全員の標準になる。
+export const FIELD_STANDARD = parseLayout(JSON.stringify(published));
 export const SERVICE_TANK = { width:13.92, depth:8.12, height:7.2, water:4.25, substrate:1, glass:.15 };
 
 export function baseLayout(): FieldLayout {
-  if (!FIELD_TRIAL || FIELD_TRIAL === 'lab') return parseLayout(JSON.stringify(FIELD_STANDARD));
+  if (FIELD_TRIAL === 'lab') {
+    const lab = emptyLayout();
+    lab.objects['tank:home'] = { a: { width:48, depth:28 } };
+    lab.objects['tank:comparison'] = { deleted:true };
+    lab.objects['equip:light'] = { t:[-6.3,0,0], s:[2.8,1,1], a:{ power:1.25, range:44, angle:144, decay:1 } };
+    return lab;
+  }
+  if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
   if (FIELD_TRIAL === 'household') {
@@ -117,7 +121,13 @@ export function baseLayout(): FieldLayout {
 export function parseLayout(text: string): FieldLayout {
   const j = JSON.parse(text) as Partial<FieldLayout>;
   if (!j || j.format !== 'aqua-field') throw new Error('フィールドの配置データ（format: aqua-field）ではありません');
+  if (j.version !== 1 && j.version !== 2 && j.version !== undefined) throw new Error('未対応の配置バージョンです');
   const v3 = (v: unknown): V3 | undefined => (Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) ? [v[0], v[1], v[2]] : undefined);
+  const scale = (v:unknown) => {
+    const s = v3(v);
+    if (s && s.some(n => n <= 0)) throw new Error('倍率は正の値を指定してください');
+    return s;
+  };
   const attrs = (a: unknown): Record<string, FieldAttrValue> | undefined => {
     if (!a || typeof a !== 'object') return undefined;
     const o: Record<string, FieldAttrValue> = {};
@@ -132,9 +142,9 @@ export function parseLayout(text: string): FieldLayout {
   out.note = typeof j.note === 'string' ? j.note : undefined;
   for (const [id, e] of Object.entries(j.objects ?? {})) {
     if (!e || typeof e !== 'object') continue;
-    out.objects[id] = { t: v3(e.t), r: v3(e.r), s: v3(e.s), deleted: e.deleted === true || undefined, a: attrs(e.a) };
+    out.objects[id] = { t: v3(e.t), r: v3(e.r), s: scale(e.s), deleted: e.deleted === true || undefined, a: attrs(e.a) };
   }
-  for (const c of j.clones ?? []) if (c && typeof c.id === 'string' && typeof c.src === 'string') out.clones.push({ id: c.id, src: c.src, t: v3(c.t), r: v3(c.r), s: v3(c.s), a: attrs(c.a) });
+  for (const c of j.clones ?? []) if (c && typeof c.id === 'string' && typeof c.src === 'string') out.clones.push({ id: c.id, src: c.src, t: v3(c.t), r: v3(c.r), s: scale(c.s), a: attrs(c.a) });
   for (const [k, p] of Object.entries(j.pipes ?? {})) {
     if (!p) continue;
     const pts = Array.isArray(p.pts) ? p.pts.map(v3).filter((q): q is V3 => !!q) : undefined;
@@ -166,9 +176,39 @@ export function loadDraft(): FieldLayout {
 export function saveDraft(l: FieldLayout) {
   try {
     (FIELD_TRIAL ? sessionStorage : localStorage).setItem(FIELD_KEY, JSON.stringify(l));
+    return true;
   } catch {
-    /* 容量・プライベートモード：保存しない */
+    return false;
   }
+}
+
+// 下書き・確定版・直前の確定版を別々に保持。切り替えは最後の書き込みで行う。
+const SAVED = FIELD_KEY + '.saved';
+const BACKUP = FIELD_KEY + '.previous';
+const ACTIVE = FIELD_KEY + '.active';
+function layoutStorage() { return FIELD_TRIAL ? sessionStorage : localStorage; }
+export function savedLayout(previous = false) {
+  const value = layoutStorage().getItem(previous ? BACKUP : SAVED);
+  return value ? parseLayout(value) : baseLayout();
+}
+export function commitLayout(layout: FieldLayout) {
+  const storage = layoutStorage(), value = JSON.stringify(layout);
+  parseLayout(value);
+  const old = storage.getItem(SAVED);
+  if (old !== value) {
+    storage.setItem(BACKUP,old ?? JSON.stringify(baseLayout()));
+    storage.setItem(SAVED,value);
+  }
+}
+export function activateLayout(active:boolean) {
+  if (active) {
+    if (!layoutStorage().getItem(SAVED)) throw new Error('先に配置を保存してください');
+    savedLayout();
+  }
+  sessionStorage.removeItem(FIELD_TEST_KEY);
+  sessionStorage.removeItem(FIELD_START_KEY);
+  if (active) layoutStorage().setItem(ACTIVE,'1');
+  else layoutStorage().removeItem(ACTIVE);
 }
 
 /** テストの開始条件（「反映してプレイ」で決める。読み込み直した後に 1 回だけ使う） */
@@ -178,12 +218,14 @@ export interface FieldStart {
   soft?: number;
 }
 
-/**
- * このページで組み立てに使う配置：フィールドの編集テスト中（このタブで「反映してプレイ」をした）なら下書き、それ以外は標準。
- * ?nosave（自動検証）では常に標準
- */
+/** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
-  const test = readSession(FIELD_TEST_KEY) === '1' && !query.has('nosave') && !query.has('crabtrial');
+  const eligible = (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && query.get('field') !== 'standard';
+  const test = eligible && readSession(FIELD_TEST_KEY) === '1';
+  let local: FieldLayout | null = null;
+  try {
+    if (eligible && !test && layoutStorage().getItem(ACTIVE) === '1' && layoutStorage().getItem(SAVED)) local = savedLayout();
+  } catch { /* 保存領域が使えないときも標準で起動する */ }
   let start: FieldStart | null = null;
   if (test) {
     try {
@@ -192,7 +234,7 @@ export const FIELD = (() => {
       start = null;
     }
   }
-  return { test, layout: test ? loadDraft() : baseLayout(), start };
+  return { test, local: !!local, layout: test ? loadDraft() : local ?? baseLayout(), start };
 })();
 
 // ---------------- 変換 ----------------
@@ -280,6 +322,11 @@ export function xfSdf(sdf: (x: number, y: number, z: number) => number, x: Field
 }
 
 // ---------------- 組み立てで使う：配置データの適用 ----------------
+
+/** 非表示の配置も登録と変換は保持し、描画・接触の両方から外す。 */
+export function hiddenField(id:string, layout=FIELD.layout) {
+  return attrOf<boolean>(id,'fieldVisible',true,layout) === false;
+}
 
 /** 物の編集（無ければ標準のまま）。複製は cloneOf で列挙する */
 export function editOf(id: string, layout: FieldLayout = FIELD.layout): FieldObjEdit | undefined {
@@ -378,6 +425,9 @@ export interface FieldEntry {
   catalogOnly?: boolean;
   preview?: () => import('../render/pixelmesh/MeshBuild').TriMesh;
   noContact?: boolean;
+  /** 属性で外形の変わる登録は、編集中も組み立てと同じ形状定義を使う。 */
+  variant?: (id:string,layout:FieldLayout) => Pick<FieldEntry,'box'|'sd'|'noContact'|'preview'>;
+  nativeClimb?: boolean;
   /** live の設備がローカル範囲に使う変換。 */
   surfaceXf?: () => FieldXf;
   layoutBox?: (id: string, layout: FieldLayout) => BoxLike;
@@ -456,24 +506,73 @@ export function climbBox(id: string, box: BoxLike, layout = FIELD.layout): BoxLi
 
 export function registerField(e: FieldEntry): FieldEntry {
   fieldBodyHome.delete(e.id);
+  FIELD_REG.set(e.id, e);
+  return configureSurface(e, FIELD.layout);
+}
+
+/** 組み立て時の形は保持し、変更された ID だけ編集座標の形で置き換える。 */
+type PreviewShape = { box:BoxLike; sd:Distance; kind:'rock'|'wood'|'home'|'other'; climb:boolean };
+const previews = new Map<string,PreviewShape|null>();
+const surfaceEdits = new Set<string>();
+
+export function replaced(id?:string) { return previews.size !== 0 && !!id && previews.has(id); }
+
+export function previewDistance(x:number,y:number,z:number, group:'rock'|'wood'|'hard'|'stand'|'home',climb=false) {
+  if (!previews.size) return Infinity;
+  let d=Infinity;
+  for (const p of previews.values()) {
+    if (!p || (climb && !p.climb)) continue;
+    if (group==='hard' ? p.kind!=='rock' && p.kind!=='wood' : group==='stand' ? p.kind!=='other' : p.kind!==group) continue;
+    const b=p.box;
+    if (Math.max(b.min[0]-x,x-b.max[0],b.min[1]-y,y-b.max[1],b.min[2]-z,z-b.max[2]) >= d) continue;
+    d=Math.min(d,p.sd(x,y,z));
+  }
+  return d;
+}
+
+export function clearPreview(id:string) {
+  previews.delete(id);
+  if (!surfaceEdits.delete(id)) return;
+  const e=FIELD_REG.get(id);
+  if (e) configureSurface(e,FIELD.layout);
+  else { surfaces.delete(id); overrides.delete(id); }
+}
+
+export function previewField(e:FieldEntry, layout:FieldLayout, removed:boolean) {
+  if (!e.sd || (e.adapter!=='static' && e.adapter!=='live')) return;
+  surfaceEdits.add(e.id);
+  if (removed || e.noContact) {
+    surfaces.delete(e.id);
+    overrides.delete(e.id);
+    if (e.adapter==='static') previews.set(e.id,null);
+    return;
+  }
+  configureSurface(e,layout);
+  if (e.adapter==='live' || e.kind==='terrain') return;
+  const xf=effXf(e.id,layout), pivot=pivotOf(e);
+  const kind=e.kind==='rock' || e.kind==='wood' || e.kind==='home' ? e.kind : 'other';
+  const climb=!customClimb(e.id) && (kind==='rock'||kind==='wood'||!!e.nativeClimb);
+  previews.set(e.id,{box:xfBox(e.box,xfMatrix(xf,pivot)),sd:xfSdf(e.sd,xf,pivot),kind,climb});
+}
+
+function configureSurface(e:FieldEntry, layout:FieldLayout) {
   surfaces.delete(e.id);
   overrides.delete(e.id);
-  FIELD_REG.set(e.id, e);
   if (!e.sd || e.noContact || (e.adapter !== 'static' && e.adapter !== 'live')) return e;
   if (!e.attrs?.some(attr => attr.key === 'climbMode')) e.attrs = [...(e.attrs ?? []), ...climbAttrs];
-  if (e.catalogOnly || editOf(e.id)?.deleted) return e;
-  const mode = attrOf<number>(e.id,'climbMode',0), ceiling = attrOf(e.id,'ceilingWalk',false);
+  if (e.catalogOnly || editOf(e.id,layout)?.deleted || hiddenField(e.id,layout)) return e;
+  const mode = attrOf<number>(e.id,'climbMode',0,layout), ceiling = attrOf(e.id,'ceilingWalk',false,layout);
   const custom = mode === 1 || mode === 2;
   if (custom) overrides.add(e.id);
   if (mode === 2 || (!custom && !ceiling)) return e;
   const native = ['rock','wood','terrain'].includes(e.kind);
-  const angle = Math.min(ceiling ? 180 : 90, Math.max(0,attrOf<number>(e.id,'climbAngle',180)));
+  const angle = Math.min(ceiling ? 180 : 90, Math.max(0,attrOf<number>(e.id,'climbAngle',180,layout)));
   const minY = Math.cos(angle*Math.PI/180);
-  const xf = effXf(e.id), pivot = pivotOf(e), live = e.adapter === 'live';
-  const inv = xfInverse(xf, pivot), range = climbBox(e.id,e.box);
+  const xf = effXf(e.id,layout), pivot = pivotOf(e), live = e.adapter === 'live';
+  const inv = xfInverse(xf, pivot), range = climbBox(e.id,e.box,layout);
   const sd = live ? e.sd : xfSdf(e.sd, xf, pivot);
   const box = live ? e.box : xfBox(e.box, xfMatrix(xf, pivot));
-  const home = (x:number,y:number,z:number): V3 => fieldBodyHome.get(e.id)?.([x,y,z]) ?? [x,y,z];
+  const home = (x:number,y:number,z:number): V3 => layout !== FIELD.layout ? [x,y,z] : fieldBodyHome.get(e.id)?.([x,y,z]) ?? [x,y,z];
   const distance: Distance = (x,y,z) => sd(...home(x,y,z));
   surfaces.set(e.id, (x,y,z,limited,contact) => {
     if (limited ? !ceiling : !custom && native) return Infinity;
@@ -499,7 +598,7 @@ export function registerField(e: FieldEntry): FieldEntry {
     }
     const local = home(...p);
     const point = !live ? mapPoint(inv,...local) : e.surfaceXf ? mapPoint(xfInverse(e.surfaceXf(),pivot),...local) : local;
-    const bounds = live && !e.surfaceXf ? climbBox(e.id,b) : range;
+    const bounds = live && !e.surfaceXf ? climbBox(e.id,b,layout) : range;
     for(let i=0;i<3;i++) if(point[i]<bounds.min[i]-.0001 || point[i]>bounds.max[i]+.0001) return Infinity;
     return d;
   });
@@ -584,8 +683,8 @@ export function applyLayoutTo<T extends { fid?: string }>(list: T[], idOf: (p: T
   const out: T[] = [];
   list.forEach((p, i) => {
     const id = ids[i];
-    if (!editOf(id, layout)?.deleted) out.push({ ...place(p, effXf(id, layout), id), fid: id });
-    for (const c of clonesOf(id, layout)) out.push({ ...place(p, effXf(c.id, layout), c.id), fid: c.id });
+    if (!editOf(id, layout)?.deleted && !hiddenField(id,layout)) out.push({ ...place(p, effXf(id, layout), id), fid: id });
+    for (const c of clonesOf(id, layout)) if (!hiddenField(c.id,layout)) out.push({ ...place(p, effXf(c.id, layout), c.id), fid: c.id });
   });
   list.length = 0;
   list.push(...out);

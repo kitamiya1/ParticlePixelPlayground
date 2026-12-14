@@ -51,6 +51,11 @@ export async function playable(params: URLSearchParams) {
       if (swimming) return paddle * speed / s.side;
       // The controller's walk/run ratio is smaller than the room's. A
       // literal conversion would slow down the two forward walkers.
+      // 比較室の速度はモデル原寸/秒。通常歩速の二重掛けを除き、水中を基準にする。
+      if (id === 'soldier') {
+        const rate = run ? profile.run / profile.forward : 1;
+        return unit * speed * rate / ((run ? 4.4 : 2.3) * .72);
+      }
       const gain = run ? Math.max(1, profile.run / (4 * Math.max(s.side, s.forward))) : 1 / .72;
       return speed * gain * Math.min(1, unit);
     },

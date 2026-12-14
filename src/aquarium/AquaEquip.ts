@@ -690,6 +690,7 @@ export class Equip {
       this.burstLeft = Math.round(EQUIP_TUNE.burst);
       this.events.push({ kind: 'rip', at: this.bag.mouth([0, 0, 0]) });
     });
+    if (stand.lab) return;
     stand.movers.push(this.bag);
     this.registerField();
   }

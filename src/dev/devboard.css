@@ -21,8 +21,7 @@
 #dev-board section { display: none; }
 #dev-board section.on { display: block; }
 #dev-board .db-cats { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 5px; }
-#dev-board .db-cats button { padding: 2px 6px; min-height: 24px; font-size: 11px; }
-#dev-board .db-cats button.changed::after, #dev-board .db-row.changed .db-label::after { content: '●'; color: #f0a95a; margin-left: 3px; font-size: 9px; }
+#dev-board .db-row.changed .db-label::after { content: ' ●'; color: #ffb376; }
 #dev-board .db-search { width: 100%; box-sizing: border-box; padding: 4px 6px; margin-bottom: 5px; }
 #dev-board .db-builtins { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 #dev-board .db-builtins:not(:empty)::before { content: '組み込み：'; align-self: center; color: #9bb; }
@@ -95,4 +94,55 @@
   #dev-board .cl-table button[data-cl] { min-height: 40px; min-width: 44px; margin: 2px 0; }
   .cl-table td:last-child { min-width: 64px; }
   .cl-table td { overflow-wrap: anywhere; }
+}
+
+/* 左右の余白・タップ領域を保ち、ゲームへすぐ戻れる調整パネル */
+#dev-board {
+  box-sizing: border-box; width: min(410px, calc(100vw - 16px)); max-height: min(78dvh, calc(100dvh - 72px - env(safe-area-inset-top)));
+  font-size: 13px; border-radius: 14px; overflow: hidden; background: #0c1b21f5; border-color: #52777b;
+  box-shadow: 0 12px 38px #0006; touch-action: auto;
+}
+#dev-board .db-head { padding: 8px 12px; touch-action: none; gap: 8px; background: #142b31; }
+#dev-board .db-title { font-size: 14px; }
+#dev-board .db-title small { display: block; color: #a7c6c9; font-weight: 400; font-size: 11px; }
+#dev-board .db-grip { background: #f8b879; color: #39220c; font-weight: 800; letter-spacing: .06em; }
+#dev-board .db-body { padding: 10px 12px 24px; min-height: 0; overscroll-behavior: contain; overflow-anchor: none; scrollbar-width: thin; }
+#dev-board button, #dev-board select, #dev-board .db-seg button, #dev-board .db-reset, #dev-board .db-ctl input, #dev-board .db-search {
+  min-height: 36px; border-radius: 7px; box-sizing: border-box;
+}
+#dev-board .db-head button, #dev-board .db-reset { min-width: 36px; font-size: 16px; }
+#dev-board .db-tabs { display: grid; grid-template-columns: .8fr 1fr 1.35fr minmax(0,1.5fr); padding: 7px 10px; gap: 4px; border-bottom: 1px solid #345057; }
+#dev-board .db-tabs button[data-t] { min-width: 0; padding: 4px 1px; }
+#dev-board .db-tabs button.on, #dev-board button.on { background: #9ce8d8; color: #092f30; border-color: #9ce8d8; font-weight: 700; }
+#dev-board .db-tools, #dev-board .db-cats select { min-width: 0; padding: 0 5px; text-overflow: ellipsis; }
+#dev-board .db-cats { display: grid; grid-template-columns: 38% minmax(0,1fr); gap: 6px; margin-bottom: 8px; }
+#dev-board .db-cats.searching { display: none; }
+#dev-board .db-presets-more { margin-top: 10px; color: #bcd6d9; }
+#dev-board .db-extra a { color: #95e8dd; }
+#dev-board .db-count, #dev-board .db-meta { color: #a8c6c9; font-size: 12px; }
+#dev-board .db-row { padding: 9px 2px; }
+#dev-board .db-ctl input[type='number'] { color: #a2f1df; font-variant-numeric: tabular-nums; }
+#dev-board summary { padding: 4px 0; cursor: pointer; }
+#dev-board .db-in input[type='range'] { height: 30px; margin: 0; accent-color: #82dccc; touch-action: pan-y; }
+#dev-board .db-search { padding: 7px 10px; background: #081419; margin-bottom: 7px; }
+#dev-board .db-search::placeholder { color: #99b5bc; }
+#dev-board :focus-visible { outline: 2px solid #a7ecdd; outline-offset: 1px; }
+#dev-board button:disabled { opacity: .45; }
+#dev-pill { min-height: 40px; background: #183941; border: 1px solid #91c9be; }
+@media (pointer: coarse), (max-width: 600px) {
+  #dev-board button, #dev-board select, #dev-board .db-seg button, #dev-board .db-reset, #dev-board input, #dev-board .db-ctl input, #dev-board .db-search { min-height: 42px; }
+  #dev-board .db-head button, #dev-board .db-reset, #dev-board .db-ctl input[type='checkbox'] { min-width: 42px; }
+  #dev-board input, #dev-board select { font-size: 16px; }
+  #dev-board .db-tabs { font-size: 12px; }
+  #dev-board .db-in input[type='range'] { height: 40px; }
+  #dev-board .db-label { overflow-wrap: anywhere; min-width: 0; }
+  #dev-board .cl-table { table-layout: fixed; }
+  #dev-board .db-body { padding: 8px 10px max(18px,env(safe-area-inset-bottom)); }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  #dev-board { top: auto !important; left: 6px !important; bottom: 6px; max-height: 58dvh; width: calc(100vw - 12px); }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #dev-board { top: 5px !important; right: max(6px, env(safe-area-inset-right)) !important; left: auto !important; width: min(380px, 49vw); max-height: calc(100dvh - 10px); }
+  #dev-board .db-head, #dev-board .db-tabs { padding: 4px 7px; }
 }

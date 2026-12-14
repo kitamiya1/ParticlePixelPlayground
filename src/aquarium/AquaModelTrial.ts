@@ -58,13 +58,14 @@ export async function loadCreatureModels(params: URLSearchParams, diag: (message
     const m = kitFishModel(f, { length, capacity, maxTex });
     return { define: 'KIT_FISH', glsl: m.glsl, geo: m.geo, lo: m.lo, uniforms: m.uniforms, doubleSide: true, geoScale: m.uniforms.kuXf.value.x, school: m.school, length: m.length };
   }).catch(e => { diag(`fish model ${sp} failed, using legacy mesh: ${e}`); return undefined; });
-  const fish = kit(id, FISH_CAP);
+  const target = params.get('trial') === 'lab' ? params.get('species') ?? '' : null;
+  const fish = target === null || target === 'fish' ? kit(id, FISH_CAP) : undefined;
   const extra = [...new Set(groups)].filter(sp => sp !== id);
   const extraModels = Promise.all(extra.map(sp => kit(sp, GROUP_CAP)));
   // ドジョウは底魚の枠（AquaBottomFish：潜砂・底を這う・ひげで探る）の体の長さ 0.60 にそろえる（大きさは種の倍率 × 個体差のまま）
   const loachModel = loach && params.get('loach') !== 'old' ? kit('dojou', GROUP_CAP, CREATURE_SCALE.loach.model) : undefined;
   const mode = redBeeMode(params);
-  const shrimp = mode !== 'off' ? import('./KitShrimp').then(async ({ loadKitShrimpHerd }) => {
+  const shrimp = (target === null || target === 'shrimp') && mode !== 'off' ? import('./KitShrimp').then(async ({ loadKitShrimpHerd }) => {
     const herd = await loadKitShrimpHerd(base, CREATURE_SCALE.shrimp.model * CREATURE_SIZE.shrimp, 4, mode === 'adopted');
     return { define: 'KIT_SHRIMP', glsl: '', herd };
   }).catch(e => { diag(`redbee model failed, using legacy mesh: ${e}`); return undefined; }) : undefined;

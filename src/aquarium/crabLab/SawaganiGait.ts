@@ -26,7 +26,7 @@ export class SawaganiGait {
   private readonly point = new Vector3();
 
   constructor(private readonly scale:number, private readonly tuning?:{
-    rows:number; forward:number; swing:number; lift:number; turnRadius:number; lean:number;
+    rows:number; forward:number; swing:number; lift:number; turnRadius:number; lean:number; pace?: readonly [number,number];
   }) {}
 
   advance(dt:number, c:CrabController) {
@@ -42,7 +42,8 @@ export class SawaganiGait {
     if(this.speed>=.045*this.scale)this.settle=0;
     else this.settle=Math.min(1,this.settle+dt*5);
     this.pitch=(this.tuning?.lean??0)*clamp(c.localVZ/.43,-1,1);
-    const run=runBlend(c.speed);
+    const pace=this.tuning?.pace;
+    const run=pace ? smoothstep(pace[0],pace[1],c.speed) : runBlend(c.speed);
     const forward=Math.abs(c.localVZ)/Math.max(.01,this.speed);
     // 前後進や旋回では足同士が交差しないよう、一歩を短くして拍数を増やす。
     this.stride=this.scale*lerp(.218,.306,run)*(1-(this.tuning?.forward??.44)*forward-.28*Math.abs(this.yaw)*reach/Math.max(.01,this.speed));

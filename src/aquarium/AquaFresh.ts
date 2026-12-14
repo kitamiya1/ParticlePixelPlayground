@@ -274,6 +274,7 @@ export class FreshLife {
   private frame = 0;
 
   constructor(readonly world: AquariumWorld, private readonly props: PropSystem, private readonly population: TankPopulation, opts: { near: { x: number; z: number }; avoid: FreshAvoid[] }) {
+    if (world.stand.lab) return;
     const avoid = opts.avoid;
     const far = (x: number, z: number, extra = 0) => !avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r + extra);
     this.findSites(opts.near, far);

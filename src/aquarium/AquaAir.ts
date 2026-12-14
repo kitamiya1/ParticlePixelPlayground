@@ -376,6 +376,7 @@ export class AirSystem {
     private readonly hooks: { power: () => boolean; waterLevel: (x: number, y: number, z: number) => number; sandWake: (min: V3, max: V3) => void },
   ) {
     this.dial = new AirDial(this.pump);
+    if (stand.lab) return;
     stand.movers.push(this.pump);
     this.applyStoneTune();
     this.registerField();
