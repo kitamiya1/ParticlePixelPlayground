@@ -169,7 +169,7 @@ export interface CrabInput {
    * 横の力は歩いていても効き（重い物を引きずると遅くなり、勢いのついた物に引き戻される）、縦の力は接地していない
    * ときだけ効く（重い物を挟んで泳ぐと沈みやすい。立っているカニは持ち上げない）。壁・天井に張り付いている間は使わない
    */
-  tow?: { ax: number; ay: number; az: number; slow: number } | null;
+  tow?: { ax: number; ay: number; az: number; slow: number; anchor?: boolean } | null;
   /**
    * 外敵に挟まれている間の、自分の脚で出せる加速度の上限（m/秒²。AquaCrayfish：カニの引く力 ÷ 体の重さ）。歩く・止まる・踏ん張るの
    * 速さの変わり方をこれで頭打ちにする（相手の把持力より弱ければ引きずられ、強ければ振りほどける）。null = 制限なし
@@ -409,6 +409,8 @@ export class CrabController {
   climbing = false;
   clinging = false;
   climbAngle = 0;
+  /** 持ち上げられない物を鋏で引きずっている（このフレームの入力 tow.anchor。壁に張り付かない） */
+  private towAnchor = false;
   ceilingPermitted = false;
   private clingSpent = 0;
   get clingLeft(): number { return Math.max(0, CLING_TUNE.duration - this.clingSpent); }
@@ -640,6 +642,7 @@ export class CrabController {
 
   update(dt: number, inp: CrabInput) {
     if (this.dashT > 0) this.dashT = Math.max(0, this.dashT - dt);
+    this.towAnchor = !!inp.tow?.anchor;
     // 引っ張っている間：穴へ向く（移動の入力はふだんどおり）。空いた鋏は砂作業に使える
     this.pulling = !!inp.pull;
     if (inp.pull) {
@@ -2175,6 +2178,8 @@ export class CrabController {
     this.climbAge = 0;
     // 部位欠損：片側の脚が少ないと張り付けない（AquaLimbs）
     if (!this.limbGrowth.canClimb) return;
+    // 持ち上げられない物を鋏で引きずっている：張り付かない（物を置くか、両方の鋏で持ち上げれば登れる。AquaGrab の Tow.anchor）
+    if (this.towAnchor) return;
     if (CLING_TUNE.on && this.clingLeft <= 1e-6 && n[1] < Math.cos(CLING_TUNE.angle * Math.PI / 180) &&
         !this.world.ceilingAllowed(this.x - n[0]*this.radius, this.y + this.radius - n[1]*this.radius, this.z - n[2]*this.radius)) return;
     this.stuckT = 0;
@@ -2650,7 +2655,9 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1);
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1)
+      // 挟んでいる物が重いほど遅く登る（地面の歩きと同じ。2026-12-14：以前は壁の上では効かなかった）
+      * (inp.tow ? inp.tow.slow : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);
     this.vx += (Dx * sp - this.vx) * k;
     this.vy += (Dy * sp - this.vy) * k;

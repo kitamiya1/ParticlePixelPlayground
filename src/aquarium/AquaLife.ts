@@ -132,7 +132,23 @@ export interface Shrimp {
   slot?: number;
   /** レッドビー（主水槽の標準）：行動と体の動きへ渡す値（AquaRedBee）。保存しない */
   rb?: RedBeeMind;
+  /**
+   * 陸（水の外）にいる：横倒しで跳ねる（AquaLife.updateStranded）。t = 陸に出てからの秒・roll = 横倒しの傾き・vigor = 跳ねる強さ・
+   * hopT = 次に跳ねるまで・side = 倒れている側。水に戻ると消える。保存しない
+   */
+  land?: { t: number; roll: number; vigor: number; hopT: number; side: number };
 }
+
+/** エビのつかみ点（体の中心）の、足元からの高さ（体の大きさ CREATURE_SIZE.shrimp に掛ける。AquaCatch・描画で共通） */
+export const SHRIMP_GRIP_Y = 0.04;
+
+/**
+ * 陸に放されたエビ（2026-12-14 実機レビュー）：消さずに横倒しで跳ねる。配布のレッドビーのキットには陸の動きが無いので、配布の魚のキット
+ * （fish-kit の「床で跳ねる」landed：はじめ強く、だんだん弱く、2.4 秒ごとに繰り返す）の考えを使う。
+ * - cycle：強弱の周期（秒）・weaken：全体が弱りきるまで（秒）・minVigor：弱りきった後も残る強さ（ときどき身を跳ねる）
+ * - hop：跳ねる初速（体の大きさあたり。弱るほど小さく）・gravity：空気中の重力（物の gAir と同じ）・gap：跳ねる間（強い時 → 弱った時）
+ */
+export const STRAND_TUNE = { cycle: 2.4, weaken: 25, minVigor: 0.12, hop: 4.2, gravity: 24, gap: [0.3, 2.8] as [number, number] };
 
 /** カニの位置（体の中心） */
 export interface Threat {
@@ -345,6 +361,63 @@ export class AquaLife {
       }
     }
     return changed;
+  }
+
+  /**
+   * 水の外のエビ（STRAND_TUNE）：横倒しになり、間をおいて跳ねる。着地は足元の面（陸・台・床）。水に入ったら普段の暮らしへ戻り、
+   * 住みかをその場所にする（遠くの住みかへ瞬間移動しない）。水の中なら false（普段の更新を続ける）
+   */
+  private updateStranded(dt: number, s: Shrimp, size: number, lift: number): boolean {
+    const w = this.world;
+    const wet = w.insideTank(s.x, s.z) && s.y + lift < w.waterLevelAt(s.x, s.y + lift, s.z);
+    if (wet) {
+      if (s.land) {
+        s.land = undefined;
+        s.home[0] = s.x;
+        s.home[1] = s.z;
+        s.state = 'idle';
+        s.timer = 1;
+        s.vx = s.vz = 0;
+        s.vy = Math.min(0, s.vy);
+      }
+      return false;
+    }
+    const T = STRAND_TUNE, rng = this.rng;
+    const L = s.land ??= { t: 0, roll: 0, vigor: 1, hopT: 0.15, side: rng() < 0.5 ? 1 : -1 };
+    L.t += dt;
+    const tire = Math.max(T.minVigor, 1 - L.t / T.weaken);
+    L.vigor = tire * (1 - 0.6 * ((L.t % T.cycle) / T.cycle));
+    // 横倒し（跳ねている間は少しずつ起き、着地でまた倒れる）
+    L.roll += ((s.airborne ? 0.6 : 1.45) * L.side - L.roll) * (1 - Math.exp(-dt * 8));
+    s.state = 'dart';
+    s.phase += dt * 18 * L.vigor;
+    if (!s.airborne && (L.hopT -= dt) <= 0) {
+      const a = rng() * Math.PI * 2, v = T.hop * size * (0.35 + 0.65 * L.vigor);
+      s.vx = Math.cos(a) * v * 0.35;
+      s.vz = Math.sin(a) * v * 0.35;
+      s.vy = v;
+      s.airborne = true;
+      s.heading += (rng() - 0.5) * 2;
+      if (rng() < 0.4) L.side = -L.side;
+      L.hopT = T.gap[0] + (T.gap[1] - T.gap[0]) * (1 - L.vigor) + rng() * 0.3;
+    }
+    if (s.airborne) {
+      const nx = s.x + s.vx * dt, nz = s.z + s.vz * dt;
+      if (w.contactSolid(nx, s.y + lift, nz) > 0.03 * size) {
+        s.x = nx;
+        s.z = nz;
+      } else s.vx = s.vz = 0;
+      s.vy -= T.gravity * size * dt;
+      s.y += s.vy * dt;
+      const floor = w.surfaceBelow(s.x, s.y + 0.3 * size, s.z);
+      if (s.y <= floor) {
+        s.y = floor;
+        s.vy = 0;
+        s.vx = s.vz = 0;
+        s.airborne = false;
+      }
+    } else s.y = w.surfaceBelow(s.x, s.y + 0.3 * size, s.z);
+    return true;
   }
 
   /**
@@ -772,6 +845,8 @@ export class AquaLife {
         this.sinkEaten(dt, s, 0);
         continue;
       }
+      // 水の外（陸・水槽の外）：住みかへ戻したり水の中へ押し込んだりせず、その場で跳ねる
+      if (this.updateStranded(dt, s, size, lift)) continue;
       s.phase += dt * (s.state === 'walk' ? 9 : s.state === 'dart' ? 18 : 2.5);
       const flowOn = this.world.currents.anyCurrent();
       const flow = flowOn ? this.world.currents.currentAt(s.x, s.y + lift, s.z, curTmp) : ZERO3;

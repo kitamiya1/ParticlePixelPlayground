@@ -54,6 +54,8 @@ const GRIP_SX = -1;
  * 体の球（半径 0.24）の中心から 0.36 離れていて、挟んだ物が甲羅に食い込まない
  */
 const HOLD = { yaw: 0.3, pitch: -0.45, fold: 1.4 };
+/** 鋏の IK：解き直した解へ乗り換えるのに要る、届かない距離の差（m） */
+const IK_SWITCH = 0.01;
 /**
  * 腕の向きで構え（anchor）をずらす量（体の座標。右・上・下・下へ向けたときに前へ・横へ向けたときに手前へ）。
  * 付け根から 0.33 以内に収まる大きさ（伸ばしきれない所は IK が届く所まで）
@@ -98,6 +100,8 @@ const offKey = () => Object.values(LEG_OFFSET).join(',');
  * - body：胴体の高さ・傾きを足先の面へ寄せる割合（0 = 従来のまま）・tiltMax：その傾きの上限（度）・
  *   lower / raise：胴体を下げる / 上げる上限（m）
  */
+/** ぶら下がりの体の傾き（実機レビュー 2026-12-14）：k = 支点の下へ振れる割合・max = 上限（rad）・in / out = 寄る・戻る速さ（/秒） */
+export const HANG = { k: 0.85, max: 1.2, in: 5, out: 3 };
 export const CYCLE_FIT = { on: true, up: 0.09, down: 0.2, inMin: 0.55, droop: 0.05, body: 0.5, tiltMax: 14, lower: 0.04, raise: 0.05 };
 
 /** 挟む鋏の状態（AquaGrab.rigGrip が毎フレーム書く） */
@@ -125,6 +129,8 @@ export interface RigGrip {
   /** 壁のノック（AquaKnock）：手首の返し（掌の傾きに足す rad。− = 鋏の先を上へ）・体の乗り出し（rad。+ = 前へ） */
   tilt?: number;
   lean?: number;
+  /** つかんだ所にぶら下がっている（足が着かず、把持が体を支えている。AquaGrab.leash）：体を支点の下へ振る */
+  hang?: boolean;
 }
 
 /** 鋏の目標（ハサミ集中モード。AquaClawFocus が毎フレーム書く）：w = 寄せる重み（0..1）・p = 鋏の先を置く所（世界）・roll = 手首のひねり（rad） */
@@ -172,6 +178,10 @@ export class CrabRig {
   /** 体の座標軸から作った向き（平滑化）と、前のフレームでそれを使ったか */
   private readonly qFrame = new THREE.Quaternion();
   private wasFrame = false;
+  /** ぶら下がりの重み（0..1。なめらかに）・支点（つかみ点。世界）・傾けた回転 */
+  private hangW = 0;
+  private readonly hangAt = new THREE.Vector3();
+  private readonly qHang = new THREE.Quaternion();
   private readonly m1 = new THREE.Matrix4();
   private readonly m2 = new THREE.Matrix4();
   private readonly body = new THREE.Matrix4();
@@ -468,6 +478,21 @@ export class CrabRig {
       this.wasFrame = false;
       this.vTmp.set(c.groundN[0], c.groundN[1], c.groundN[2]).normalize();
       this.qTmp.setFromUnitVectors(UP, this.vTmp);
+      // ぶら下がり（実機レビュー 2026-12-14）：水草など細い物につかまって足が浮いている間は、体の中心から支点（つかみ点）への向きが
+      // 真上に近づくよう体を傾ける（重さの中心が支点の下へ振れる）。HANG.k = 振れる割合・max = 上限（rad）
+      const hg = this.grip.hold && this.grip.hang && this.grip.target ? this.grip.target : this.gripL.hold && this.gripL.hang && this.gripL.target ? this.gripL.target : null;
+      if (hg) this.hangAt.set(hg[0], hg[1], hg[2]);
+      this.hangW += ((hg ? 1 : 0) - this.hangW) * (1 - Math.exp(-dt * (hg ? HANG.in : HANG.out)));
+      if (this.hangW > 0.002) {
+        const d = this.vL.set(this.hangAt.x - c.x, this.hangAt.y - (c.y + R), this.hangAt.z - c.z);
+        if (d.lengthSq() > 1e-6 && d.y > 0) {
+          this.qHang.setFromUnitVectors(d.normalize(), UP);
+          const ang = 2 * Math.acos(clamp(this.qHang.w, -1, 1));
+          const k = ang > 1e-4 ? Math.min(ang * HANG.k, HANG.max) / ang : 0;
+          this.qHang.slerp(this.qTmp.set(0, 0, 0, 1), 1 - k * this.hangW);
+          this.qTmp.setFromUnitVectors(UP, this.vTmp).premultiply(this.qHang);
+        }
+      }
       // 張り付いた直後・離れた直後は傾きが大きく変わるので、壁登りの間は少し速く追う
       this.tilt.slerp(this.qTmp, 1 - Math.exp(-dt * (8 + 4 * W.climb)));
       this.vTmp.set(0, 1, 0).applyQuaternion(this.tilt);
@@ -1235,7 +1260,9 @@ export class CrabRig {
     const prev = ik.slice();
     ik.splice(0, 3, HOLD.yaw, HOLD.pitch, HOLD.fold);
     const err2 = this.solveFrom(sx, k, ik, t, c);
-    if (err2 <= err) return err2;
+    // 構えから解き直した方が、はっきり近いときだけ乗り換える（届かない物を引きずっている間、2 つの解の間を毎フレーム行き来して
+    // 鋏が裏返る・急に向きを変えるのを防ぐ。2026-12-14 実機レビュー）
+    if (err2 < err - IK_SWITCH) return err2;
     ik.splice(0, 3, ...prev);
     return err;
   }

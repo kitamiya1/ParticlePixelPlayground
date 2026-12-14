@@ -127,6 +127,13 @@ export interface HerdShrimp {
   scale: number;
   /** 改善版：レッドビーの行動（AquaRedBee。無ければ state から） */
   rb?: RedBeeMind;
+  /**
+   * 鋏に挟まれている：つかみ点（体の中心）の世界の高さ。胴をこの高さへ直に置く（底へ下ろさない：以前は底の高さに描き、持ち上げた
+   * 鋏から離れて見えた）。尾の一打ちを間をおいて繰り返し、身をよじる（2026-12-14 実機レビュー）
+   */
+  held?: number;
+  /** 陸（水の外）で跳ねている：横倒しの傾き（rad）と跳ねる強さ 0..1（弱るほど一打ちの間が空く） */
+  land?: { roll: number; vigor: number };
 }
 
 interface Drive {
@@ -140,6 +147,8 @@ interface Drive {
   memo?: BodyMemo;
   /** 改善版：今の位置（本編の座標。視野の判定用） */
   nx?: number; nz?: number;
+  /** 挟まれている・陸で跳ねている間の、次の尾の一打ちまで（キットの actTime と比べる） */
+  kickGap?: number;
 }
 
 const ACT: Record<HerdShrimp['state'], string> = { idle: 'graze', walk: 'walk', dart: 'flip' };
@@ -383,7 +392,8 @@ export class KitShrimpHerd {
       skin.visible = true;
       const kx = s.x / S, kz = s.z / S, kh = s.heading - Math.PI / 2;
       d.nx = s.x; d.nz = s.z;
-      const step = d.seen && dt > 0 ? d.clock!.step(dt, s.airborne || s.rb?.act === 'flee' ? 0 : d.tier!, i, this.frame) : 0;
+      const struggling = s.held !== undefined || !!s.land;
+      const step = d.seen && dt > 0 ? d.clock!.step(dt, s.airborne || struggling || s.rb?.act === 'flee' ? 0 : d.tier!, i, this.frame) : 0;
       if (d.seen && step <= 0) {
         // 姿勢は作らない：最後の姿勢の皮を、今の位置・向きへ動かす（キットの座標で 姿勢の時 → 今）
         const m = skin.matrix, gy = this.groundOf(d, s, a.length)(s.x, s.z) / S;
@@ -421,6 +431,11 @@ export class KitShrimpHerd {
       else {
         const act = ACT[s.state];
         if (b.act !== act) b.startAct(act);
+        // 挟まれている・陸で跳ねている：尾の一打ち（キットの flip）を間をおいて繰り返す（1 回で止まって平然としない）
+        if (struggling && b.act === 'flip' && b.actTime > (d.kickGap ??= 0.3)) {
+          b.startAct('flip');
+          d.kickGap = (s.land ? 0.45 + 2.2 * (1 - s.land.vigor) : 0.22) + Math.random() * 0.35;
+        }
         b.actLen = 1e9;
         if (s.airborne) b.lift = liftMm;
       }
@@ -428,8 +443,23 @@ export class KitShrimpHerd {
       let left = Math.max(step, 1e-4);
       while (left > 1e-6) { const h = Math.min(0.05, left); a.update(h); left -= h; }
       o.position.set(kx, o.position.y, kz);
-      o.rotation.y = b.heading = kh;
+      b.heading = kh;
       o.scale.setScalar(d.base * s.scale);
+      // 挟まれている：胴（B）をつかみ点の高さへ。身をよじる（体を左右に転がし、頭を上下に振る）。陸：横倒し
+      let roll = 0, pitch = 0;
+      if (s.held !== undefined) {
+        roll = 0.45 * Math.sin(b.time * 13.7) + 0.2 * Math.sin(b.time * 31);
+        pitch = 0.3 * Math.sin(b.time * 9.1 + 1);
+      } else if (s.land) {
+        roll = s.land.roll;
+        pitch = 0.12 * s.land.vigor * Math.sin(b.time * 17);
+      }
+      o.rotation.set(roll, kh, pitch, 'YXZ');
+      if (s.held !== undefined) {
+        // 胴（B）を支点に回し、胴をつかみ点（世界の x・z と高さ held）へ直に置く：鋏の口から離れて見えない
+        _p.copy(b.B.position).multiplyScalar(o.scale.x).applyQuaternion(o.quaternion);
+        o.position.set(kx - _p.x, s.held / S - _p.y, kz - _p.z);
+      }
       o.updateMatrix();
       if (rb) {
         // 上乗せ：触角の向け（物の座標 mm）・水に対する速さ・底の高さ

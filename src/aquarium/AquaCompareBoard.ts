@@ -74,7 +74,7 @@ export class AquaCompareBoard {
     const values: Record<string,number> = { 'compare.method':COMPARE.method,'compare.split':COMPARE.split,'compare.right':COMPARE.right,'compare.siltRight':COMPARE.siltRight,'stir.method':STIR_TUNE.method };
     for (const select of this.root.querySelectorAll<HTMLSelectElement>('select')) { select.value = String(values[select.dataset.param!]); select.disabled = this.running; }
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('button')) b.disabled = b.dataset.ac === 'cancel' ? !this.running : this.running || b.dataset.ac === 'export' && !this.results.length;
-    this.root.querySelector('.ac-status')!.textContent = this.status || (this.view.comparison.stats.error ? `方式Bを準備できません：${this.view.comparison.stats.error}` : '標準 F＋ディザ。候補を選んで比較してください。');
+    this.root.querySelector('.ac-status')!.textContent = this.status || (this.view.comparison.stats.error ? `方式Bを準備できません：${this.view.comparison.stats.error}` : '標準 F＋柔らかい半透明。候補を選んで比較してください。');
     this.root.querySelector('.ac-metrics')!.textContent = stats.map((s,i)=>`${i ? '右' : COMPARE.split ? '左' : '単独'} ${methodName(s.method)} / ${SILT_METHODS[s.silt]}\nCPU描画 ${s.cpu.toFixed(2)}ms・${s.calls} draw\n${s.tris.toLocaleString()} tris・${s.points} points\n地形 ${s.converted}区画 / ${s.samples.toLocaleString()} samples${s.ready ? '' : '（準備中・共通描画を表示）'}`).join('\n\n') +
       (this.results.length ? '\n\n静止計測（準備時間を除外）\n' + this.results.map(r=>`${r.meta.label}: ${r.summary.fps.toFixed(1)} FPS\nCPU ${r.summary.cpuAvg.toFixed(2)}ms / GPU ${r.summary.gpuAvg === null ? '計測非対応' : r.summary.gpuAvg.toFixed(2) + 'ms'}`).join('\n') : '');
   }

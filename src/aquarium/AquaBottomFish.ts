@@ -1,4 +1,4 @@
-import { clamp, mulberry32 } from '../core/math';
+import { clamp, mulberry32, smoothstep } from '../core/math';
 import { brightResponse } from './AquaLighting';
 import { currentAt } from './AquaCurrent';
 import { CREATURE_SIZE } from './AquaCreatureSize';
@@ -20,6 +20,17 @@ export const BOTTOM_STATES = { forage: '底を探餌', glide: '遊泳', seek: '�
  * いる間の倍率（酸素が少ない：早く上がる）・gulp = 水面にいる時間・rise = 浮上・潜る速さ（m/秒）
  */
 export const LOACH_AIR = { airTime: 70, lowAir: 0.45, gulp: 0.45, rise: 0.9, giveUp: 8 };
+/**
+ * ドジョウの潜砂（実機レビュー 2026-12-14）：真下へ沈むのではなく、頭を下げて砂へ突っ込み、体を強くくねらせながら前へ押し進み、
+ * 頭から尾へ順に砂へ入る。time = 潜り終えるまで（秒）・pitch = 頭を下げる最大の角度（rad）・push = 潜りながら前へ進む速さ
+ * （遊泳の速さに対する割合）・wave / hz = 体のくねりの大きさの倍率と足す拍（Hz。描画の配布キット FishActor へ）
+ */
+export const LOACH_DIG = { time: 1.4, pitch: 0.6, push: 0.55, wave: 3.4, hz: 3.6 };
+/**
+ * ドジョウのふだんのくねり（実機レビュー 2026-12-14）：配布キットの dojou は一般の魚と同じ尾の振りで、ゆっくり這う間の振れが小さい。
+ * 体の細長いドジョウらしく、体全体の横の波を大きくする（wave = 振れの倍率・hz = 足す拍）
+ */
+export const LOACH_WAVE = { wave: 2.4, hz: 0.9 };
 type Mode = keyof typeof BOTTOM_STATES;
 export const BOTTOM_BODY = {
   loach: { half: 0.30, width: 0.042, height: 0.045, speed: 0.17, alert: 0.85 },
@@ -34,6 +45,8 @@ export interface BottomFish extends BottomSave {
   recovery: MovementRecovery; foodRetry: number;
   /** 次に空気を吸いに上がるまで（秒。ドジョウだけ。保存しない：読み直すと間を選び直す） */
   air: number;
+  /** 潜砂の進み（0 = 砂に頭を入れ始め … 1 = 潜り終えた・潜っていない。保存しない） */
+  dig: number;
 }
 interface Home { fid: string; kind: BottomKind; x: number; z: number; heading: number; state: Mode; size?: number }
 
@@ -170,7 +183,7 @@ export class BottomFishLife {
     const f: BottomFish = {
       id, kind, get size() { return size * CREATURE_SIZE[kind]; }, debug, heading, state, x, y: 0, z, tx: x, tz: z, timer: 0,
       phase: this.rng() * 6.28, pitch: 0, activity: 0, clock: new SimClock(),
-      recovery: new MovementRecovery(), foodRetry: 0, air: this.nextAir(),
+      recovery: new MovementRecovery(), foodRetry: 0, air: this.nextAir(), dig: 1,
     };
     if (!(debug ? this.place(f, x, z) : this.recover(f, x, z))) return null;
     this.fish.push(f);
@@ -194,7 +207,7 @@ export class BottomFishLife {
       if (saved && saved.kind === f.kind && this.inside(saved.x, saved.z, 0) &&
           saved.y >= TANK.floorY && saved.y < TANK.waterY &&
           this.clearance(f,saved.x,saved.y,saved.z,saved.heading,saved.state==='burrow',0,true) > -.035*f.size) {
-        Object.assign(f, saved, { pitch: 0, activity: 0, recovery: new MovementRecovery(), foodRetry: 0, air: this.nextAir() });
+        Object.assign(f, saved, { pitch: 0, activity: 0, recovery: new MovementRecovery(), foodRetry: 0, air: this.nextAir(), dig: 1 });
         // 呼吸の途中で保存された個体は、底へ戻るところから
         if (f.state === 'rise' || f.state === 'gulp') { f.state = 'dive'; f.timer = 3; }
       } else {
@@ -246,7 +259,13 @@ export class BottomFishLife {
     else if (cat && (previous === 'flee' || (previous !== 'rest' && bright > 0 && this.rng() < .8*bright))) f.state = 'seek';
     else if (!cat && previous === 'forage' && this.soft(f, floor) && this.rng() < .15+.45*bright) f.state = 'burrow';
     else f.state = this.rng() < (cat ? .7-.5*bright : .2) ? 'glide' : 'forage';
-    if (f.state === 'burrow') stir('loachBurrow', f.x, floor, f.z, 0.5);
+    if (f.state === 'burrow' && previous !== 'burrow') {
+      // 頭から砂へ：少し前（体長の半分ほど先）へ押し進みながら潜る
+      stir('loachBurrow', f.x + Math.sin(f.heading) * BOTTOM_BODY[f.kind].half * f.size, floor, f.z + Math.cos(f.heading) * BOTTOM_BODY[f.kind].half * f.size, 0.5);
+      f.dig = 0;
+      f.tx = f.x + Math.sin(f.heading) * BOTTOM_BODY[f.kind].half * f.size * 0.6;
+      f.tz = f.z + Math.cos(f.heading) * BOTTOM_BODY[f.kind].half * f.size * 0.6;
+    }
     if (f.state === 'rest') f.timer *= cat ? .65+1.35*bright : .65;
     if (f.state === 'burrow') f.timer *= .55+1.3*bright;
     if (f.state === 'seek') f.timer *= 2;
@@ -256,6 +275,9 @@ export class BottomFishLife {
   private swim(f: BottomFish, dt: number, floor: number, speed: number, aimY?: number) {
     const b = BOTTOM_BODY[f.kind], r = b.height * f.size, pace = Math.sqrt(f.size);
     const cat = f.kind === 'catfish', buried = f.state === 'burrow', recovery = f.recovery;
+    // 潜砂の途中：中心は頭から少し遅れて沈み、頭を下げた姿勢で（潜り終えると水平）
+    const dig = buried ? f.dig : 1;
+    const digPitch = dig < 1 ? -LOACH_DIG.pitch * smoothstep(0, .22, dig) * (1 - smoothstep(.7, 1, dig)) : 0;
     const emerging = !buried && f.y < floor + r * .55;
     const dx = f.tx - f.x, dz = f.tz - f.z, distance = Math.hypot(dx, dz);
     const steer = speed > 0 && distance > .04 && !emerging;
@@ -275,7 +297,7 @@ export class BottomFishLife {
       : this.world.surfaceBelow(nx,Math.max(f.y+r+.16,floor+.22),nz);
     // 空気を吸いに上がる・戻る（aimY）：底からの高さではなく、決めた高さへ。頭を上へ向けて垂直に近い姿勢で（ドジョウの浮上）
     const nextY = aimY !== undefined ? Math.min(TANK.waterY - r * .35, Math.max(nextFloor + r + .065, aimY))
-      : Math.min(TANK.waterY-r-.006, nextFloor + (buried ? -r*.65 : r+.065) + swim + clamp(flow[1]*drift,-swim,.12));
+      : Math.min(TANK.waterY-r-.006, nextFloor + (buried ? r+.065 - (r*1.65+.065)*smoothstep(.12,1,dig) : r+.065) + swim + clamp(flow[1]*drift,-swim,.12));
     const vmax = aimY !== undefined ? LOACH_AIR.rise * pace : 1.4;
     const y = f.y + clamp((nextY-f.y)*Math.min(1,dt*8),-dt*vmax,dt*vmax);
     const tilt = aimY !== undefined ? 1.15 : .28;
@@ -284,8 +306,8 @@ export class BottomFishLife {
     const phase = f.phase;
     f.phase = (phase + dt * (speed === 0 ? 1.6 : cat ? 4+speed*5 : 7+speed*8)) % (Math.PI*2);
     const ignoreSand = buried || emerging;
-    if (this.fits(f,nx,y,nz,heading,ignoreSand,emerging || buried ? 0 : pitch)) {
-      f.x=nx; f.y=y; f.z=nz; f.heading=heading; f.pitch=emerging || buried ? 0 : pitch;
+    if (this.fits(f,nx,y,nz,heading,ignoreSand,emerging || buried ? digPitch : pitch)) {
+      f.x=nx; f.y=y; f.z=nz; f.heading=heading; f.pitch=emerging || buried ? digPitch : pitch;
       recovery.separating=false;
       return;
     }
@@ -365,9 +387,17 @@ export class BottomFishLife {
         const bright = lamp === undefined ? brightResponse(this.sunlight(f.x, f.y, f.z)) : Number(lamp);
         this.choose(f, floor, bright, pellets);
       }
-      const still = f.state === 'rest' || f.state === 'burrow' || f.state === 'gulp';
-      const speed = still ? 0 : b.speed * pace * (f.state === 'flee' ? 5 : f.state === 'glide' ? 1.7 : f.state === 'rise' || f.state === 'dive' ? .6 : 1);
-      f.activity = f.state === 'gulp' ? .4 : still ? 0.10 : f.state === 'flee' || f.state === 'rise' ? 1 : 0.52;
+      if (f.state !== 'burrow') f.dig = 1;
+      else if (f.dig < 1) {
+        const d0 = f.dig;
+        f.dig = Math.min(1, f.dig + t / LOACH_DIG.time);
+        // 尾が砂へ入るところで、もう一度砂を巻き上げる
+        if (d0 < .6 && f.dig >= .6) stir('loachBurrow', f.x, floor, f.z, 0.3);
+      }
+      const digging = f.state === 'burrow' && f.dig < 1;
+      const still = !digging && (f.state === 'rest' || f.state === 'burrow' || f.state === 'gulp');
+      const speed = still ? 0 : b.speed * pace * (digging ? LOACH_DIG.push : f.state === 'flee' ? 5 : f.state === 'glide' ? 1.7 : f.state === 'rise' || f.state === 'dive' ? .6 : 1);
+      f.activity = f.state === 'gulp' ? .4 : digging ? 1 : still ? 0.10 : f.state === 'flee' || f.state === 'rise' ? 1 : 0.52;
       // 浮上：吻端が水面に届く体の中心の高さへ（頭を上げた姿勢の分だけ下）
       const aimY = f.state === 'rise' || f.state === 'gulp' ? TANK.waterY + r * .2 - b.half * f.size * .92 * Math.sin(Math.max(.6, f.pitch))
         : f.state === 'dive' ? floor + r + .065 : undefined;
@@ -381,8 +411,8 @@ export class BottomFishLife {
       }
       const distance = Math.hypot(f.tx-f.x, f.tz-f.z);
       if (f.state === 'seek' && previousDistance > 0 && distance < .16 && recovery.detourFor === 0) f.timer = 0;
-      else if (!still && previousDistance >= .08 && distance < .08 && recovery.detourFor === 0) this.target(f, f.state === 'seek');
-      if (recovery.watch(f,t,!still,.035*f.size)) {
+      else if (!still && !digging && previousDistance >= .08 && distance < .08 && recovery.detourFor === 0) this.target(f, f.state === 'seek');
+      if (recovery.watch(f,t,!still && !digging,.035*f.size)) {
         f.foodRetry = 4;
         this.target(f, f.state === 'seek', Math.atan2(f.tx-f.x,f.tz-f.z));
         if (f.state === 'forage' && recovery.blockedFor > 2.5) f.state = 'glide';

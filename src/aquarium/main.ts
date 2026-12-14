@@ -26,7 +26,7 @@ import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
 import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
-import { AquaLife } from './AquaLife';
+import { AquaLife, SHRIMP_GRIP_Y } from './AquaLife';
 import { loadCreatureModels } from './AquaModelTrial';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
 import { buildFrog } from './frogModel';
@@ -858,7 +858,7 @@ async function boot() {
         b.eat.gone = true;
         for (const arm of [lifeGrabR, lifeGrabL]) if (arm.held?.c === b) clawHolding(arm)?.consume();
       },
-      at: () => [b.x, b.y + (kind === 'shrimp' ? 0.04 * CREATURE_SIZE.shrimp : 0), b.z],
+      at: () => [b.x, b.y + (kind === 'shrimp' ? SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp : 0), b.z],
     }));
   /** 引き抜いたゴカイ（1 口目から動かなくなり、残りに合わせて体が短くなる。食べ終えると消える） */
   const wormFood = (w: Worm): Food =>
@@ -2518,6 +2518,8 @@ async function boot() {
     eat.eating && eat.feedW > 0.5 && camera.mode === 'adventure' ? rig.mouthPoint([0, 0, 0], 0.02) : null;
   /** 水草を抜いた・ちぎった食事ボタンの押し下げは、離すまで食べるに使わない（引き抜いた草をすぐ食べ始めない） */
   let twistLatch = false;
+  /** 引きが足りずに「抜く」を押した水草（押したままなら、張りが届いた所で抜き始める） */
+  let twistWeak: PlantGrab | null = null;
   const onGrabEvents = () => {
     for (const G of [grab, grabL]) {
       const pan = clawPan(G);
@@ -2569,7 +2571,7 @@ async function boot() {
     return h && h.w.anchored ? h : null;
   };
   /** 2 本の鋏の手応えを合わせる（力は足し、速さの上限は小さい方） */
-  const mergeTow = (a: Tow | null, b: Tow | null): Tow | null => (!a ? b : !b ? a : { ax: a.ax + b.ax, ay: a.ay + b.ay, az: a.az + b.az, slow: Math.min(a.slow, b.slow) });
+  const mergeTow = (a: Tow | null, b: Tow | null): Tow | null => (!a ? b : !b ? a : { ax: a.ax + b.ax, ay: a.ay + b.ay, az: a.az + b.az, slow: Math.min(a.slow, b.slow), anchor: a.anchor || b.anchor });
   // 抜けた瞬間の「スポン！」の文字と衝撃の輪（穴の上。カニ・生き物を隠さないよう、穴より上にずらして短く出す）
   const popWord = document.createElement('div');
   popWord.id = 'pop-word';
@@ -3001,7 +3003,7 @@ async function boot() {
     applyRender();
   };
   const autoQuality = (dtRaw: number) => {
-    if (!RUNTIME.autoQuality || debug.freeze || (COMPARE.lockQuality && (COMPARE.split || COMPARE.method !== 5 || AquaStirMod.STIR_TUNE.method !== 0 || view.siltFx.replaying))) {
+    if (!RUNTIME.autoQuality || debug.freeze || (COMPARE.lockQuality && (COMPARE.split || COMPARE.method !== 5 || AquaStirMod.STIR_TUNE.method !== 1 || view.siltFx.replaying))) {
       if (autoQ.level) {
         autoQ.level = 0;
         applyRender();
@@ -4194,9 +4196,16 @@ async function boot() {
       const freshPress = eatNow && !eatWas;
       const hasMeal = freshPress && eatClaws().some(claw => claw.target?.kind === 'food');
       if (freshPress && pg && !hasMeal) {
-        onTwist(pg.twist(), pg);
+        const r = pg.twist();
+        onTwist(r, pg);
         twistLatch = true;
+        twistWeak = r === 'weak' ? pg : null;
+      } else if (eatNow && twistWeak && twistWeak === pg && pg.tension >= pg.uprootNeed) {
+        // 引きが足りずに押した後も、押したまま引き続ければ、張りが届いた所で抜き始める（押し直さなくてよい。実機レビュー 2026-12-14）
+        onTwist(pg.twist(), pg);
+        twistWeak = null;
       }
+      if (!eatNow || !pg) twistWeak = null;
       // プラナリアを挟んでいる間の食事ボタン：大きい個体は切る（小さい切れ端は食べる）。押した瞬間だけ
       const fg = grab.holdingCreature === freshGrabR ? freshGrabR : grabL.holdingCreature === freshGrabL ? freshGrabL : null;
       if (freshPress && !pg && fg?.held?.kind === 'planaria' && eat.phase === 'idle' && fg.cut()) twistLatch = true;

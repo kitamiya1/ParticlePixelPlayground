@@ -139,6 +139,8 @@ export class KitFishSchool {
   private readonly actors: FishActor[] = [];
   /** 本編の泳ぐ体（AquaSwim）が決めた推進の強さ（undefined = キットに任せる：比較ページの固定の動き） */
   private readonly thrusts: (number | undefined)[] = [];
+  /** 体のくねりの大きさの倍率・足す拍（Hz）。本編の体の細長い魚（ドジョウ）が、キットの尾の振りより大きく体全体をくねらせる */
+  private readonly waves: (readonly [number, number] | undefined)[] = [];
   private used = 0;
 
   constructor(private readonly f: KitFishLoaded, readonly capacity: number) {
@@ -167,12 +169,13 @@ export class KitFishSchool {
    * i 番の個体の今の動き：bl = 体長あたりの（水に対する）速さ（/s）、turn = 向きの変わる速さ（rad/s。+y 軸まわり）、
    * thrust = 推進の強さ（0..1。本編の泳ぐ体が決めた値。渡すと、キットの速さと尾の強さがこの値にそろう = 進み方と尾の打ち方が一致する）
    */
-  drive(i: number, bl: number, turn: number, thrust?: number) {
+  drive(i: number, bl: number, turn: number, thrust?: number, wave?: readonly [gain: number, hz: number]) {
     const a = this.actor(i);
     // FishActor が拍数・ひれの計算で使う体長は最小 5 cm。旧比較は当時の換算を維持。
     a.drive!.speed = Math.max(0, bl) * (thrust === undefined ? a.length : Math.max(a.length, 0.05));
     a.drive!.turnRate = turn;
     this.thrusts[i] = thrust;
+    this.waves[i] = wave;
     this.used = Math.max(this.used, i + 1);
   }
 
@@ -190,10 +193,14 @@ export class KitFishSchool {
         const g = Math.min(0.95, dt * 4);
         a.thrust = (th - g) / (1 - g);
       }
+      const wv = this.waves[i];
+      // 拍を足す（キットの update が自分の拍を足す前に、位相 phase を進める。FishActor の内部の値）
+      if (wv && wv[1] > 0) (a as unknown as { phase: number }).phase += dt * Math.PI * 2 * wv[1];
       a.update(dt);
       a.p.glide = glide;
       const u = a.mesh.uniforms;
       let o = i * KIT_ROW * 4;
+      const o0 = o;
       for (const n of PER4) {
         const v = u[n].value as THREE.Vector4;
         d[o] = v.x; d[o + 1] = v.y; d[o + 2] = v.z; d[o + 3] = v.w;
@@ -203,6 +210,8 @@ export class KitFishSchool {
       d[o] = u.uHead.value; d[o + 1] = u.uPower.value; d[o + 2] = u.uGill.value; d[o + 3] = u.uMouth.value;
       d[o + 4] = br.x; d[o + 5] = br.y; d[o + 6] = u.uLookAt.value; d[o + 7] = u.uTime.value;
       d[o + 8] = u.uFloor.value; d[o + 9] = d[o + 10] = d[o + 11] = 0;
+      // くねりの大きさ（uSwim.y = 振れの大きさ）
+      if (wv) d[o0 + 1] *= wv[0];
       const q = a.body.quaternion;
       d[o + 12] = q.x; d[o + 13] = q.y; d[o + 14] = q.z; d[o + 15] = q.w;
     }

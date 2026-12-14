@@ -32,7 +32,7 @@ import type { SplatPointSet } from '../render/shared/PointSet';
 import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import type { RenderSettings } from '../settings';
 import type { AquaCamera } from './AquaCamera';
-import { BOTTOM_BODY, BOTTOM_KINDS, type BottomFishLife, type BottomKind } from './AquaBottomFish';
+import { BOTTOM_BODY, BOTTOM_KINDS, LOACH_DIG, LOACH_WAVE, type BottomFishLife, type BottomKind } from './AquaBottomFish';
 import { STROKE_TUNE } from './FrogStroke';
 import { SWIM_WAVE_SLOTS, type SwimmerSurfaceEvent } from './SwimmerSurface';
 import { frogSkin } from './frogModel';
@@ -42,7 +42,7 @@ import type { Newt } from './AquaNewt';
 import { newtSkin } from './newtModel';
 import { NEWT_BODY, NEWT_GAIT, type NewtLife } from './AquaNewt';
 import { bottomSkin } from './bottomFishModel';
-import type { AquaLife } from './AquaLife';
+import { SHRIMP_GRIP_Y, type AquaLife } from './AquaLife';
 import type { BuddySystem } from './AquaBuddy';
 import type { WormSystem } from './AquaWorm';
 import { WormView } from './AquaWormView';
@@ -142,7 +142,7 @@ export interface CreatureModel {
   /** 形の座標から模型の座標への倍率（キットの魚は形をキットの m のまま持ち、シェーダーで直す。詳細度と半径の見積もりに使う） */
   geoScale?: number;
   /** 1 匹ごとの動きを配布の FishActor で作る（KitFish.KitFishSchool）。iAnim.x はテクスチャの行（個体の番号）になる */
-  school?: { drive(i: number, bl: number, turn: number, thrust?: number): void; step(dt: number, count?: number): void };
+  school?: { drive(i: number, bl: number, turn: number, thrust?: number, wave?: readonly [number, number]): void; step(dt: number, count?: number): void };
   /** 模型の長さ（尾の先〜口先。体長あたりの速さに使う） */
   length?: number;
   /** 骨つきの配布モデルを個体ごとに置く（KitShrimp。インスタンスの束は描かない） */
@@ -1761,7 +1761,10 @@ export class AquariumRenderer {
           const prev = this.bottomPrev.get(f) ?? [f.x, f.z, f.heading];
           const len = (kit.length ?? CREATURE_SCALE.loach.model) * f.size, k = dt > 0 ? 1 / dt : 0;
           const turn = Math.atan2(Math.sin(f.heading - prev[2]), Math.cos(f.heading - prev[2])) * k;
-          school.drive(count, Math.hypot(f.x - prev[0], f.z - prev[1]) * k / len, clamp(turn, -6, 6), f.activity);
+          // ドジョウ：ふだんも体全体を大きくくねらせ、潜砂の間は強く速く（AquaBottomFish.LOACH_WAVE / LOACH_DIG）。潜り終えたら静か
+          const wave: readonly [number, number] | undefined = kind !== 'loach' ? undefined
+            : f.state === 'burrow' ? (f.dig < 1 ? [LOACH_DIG.wave, LOACH_DIG.hz] : [1, 0]) : [LOACH_WAVE.wave, LOACH_WAVE.hz];
+          school.drive(count, Math.hypot(f.x - prev[0], f.z - prev[1]) * k / len, clamp(turn, -6, 6), f.activity, wave);
           prev[0] = f.x; prev[1] = f.z; prev[2] = f.heading;
           this.bottomPrev.set(f, prev);
           anim.setXY(count, count, 0);
@@ -1813,8 +1816,13 @@ export class AquariumRenderer {
         const h = (hl[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 0 });
         // ハサミに挟まれている間は習性を止め、尾を打って暴れる形（キットの flip）にする
         const held = !s.eat && L.caught.has(s);
-        h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : held ? 'dart' : s.state; h.airborne = s.airborne;
-        h.rb = s.eat || held ? undefined : s.rb;
+        // 陸（水の外）に放された：横倒しで跳ねる（AquaLife.updateStranded）
+        const land = !s.eat && !held && s.land ? s.land : undefined;
+        h.x = s.x; h.y = s.y; h.z = s.z; h.heading = s.heading; h.state = s.eat ? 'idle' : held || land ? 'dart' : s.state; h.airborne = s.airborne;
+        h.rb = s.eat || held || land ? undefined : s.rb;
+        // 挟まれている：体の中心（つかみ点の高さ。AquaCatch.LifeGrab.gripPoint と同じ）へ胴を置く
+        h.held = held ? s.y + SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp : undefined;
+        h.land = land ? { roll: land.roll, vigor: land.vigor } : undefined;
         h.scale = L.shrimpOn || s.debug ? eatScale(s.eat) : 0;
       });
       herd.update(dt, hl);

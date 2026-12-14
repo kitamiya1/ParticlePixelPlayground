@@ -3,7 +3,7 @@
 //   増えて（張力が距離の 3 乗で硬くなる）カニが引き戻される（ばねの力がカニへ返る：GrabSystem の tow）。離すと曲がっていた分だけ
 //   ビヨーンと跳ね返って何度か揺れ戻る（AquaPlants.fling）。上へ引くほど・強く引くほど葉が震える。
 //   第 6 段階（iPhone の確認から）：引くだけでは抜けない・ちぎれない。強く引きすぎる（握る力を越える）と先にハサミが滑る。
-//   抜く・ちぎるは、挟んだまま「掘る」ボタン（F・X / □）で意図して行う（twist）：高い所を挟んでいて、ちぎれる種類なら切る。
+//   抜く・ちぎるは、挟んだまま食事ボタン（「抜く」「ちぎる」。J・タッチの食事ボタン）で意図して行う（twist）：高い所を挟んでいて、ちぎれる種類なら切る。
 //   そうでなければ種類ごとの強さ以上に引いている間だけ、根をゆすって抜ける（足りなければ草が震えるだけ）。
 //   抜けた・ちぎれた部分は「かけら」（WeedPieces：円盤の集まり + 軽い物理の物 PropKind 'weed'）になり、つかんだ所の近くは
 //   そのまま挟んで運べ、その先（長い葉の先）は離れたかけらとして漂う（消さない）。離すと水中を漂ってゆっくり沈む。
@@ -18,7 +18,7 @@
 
 import * as THREE from 'three';
 import { CLAW_TUNE, clawSpring, GRIP_FORCE, HOLD_CTX, holdLimit, Prop, stepPreySpring, type GrabCreature, type GrabSystem, type PropSystem, type V3 } from './AquaGrab';
-import type { AquaLife, Fish, Shrimp } from './AquaLife';
+import { SHRIMP_GRIP_Y, type AquaLife, type Fish, type Shrimp } from './AquaLife';
 import { newSwimBody } from './AquaSwim';
 import { redBeeStartle } from './AquaRedBee';
 import { FISH_KINDS } from './AquaPopulation';
@@ -33,7 +33,7 @@ import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
  * soft = これを越えて引くと急に硬くなる距離（引くほど抵抗が増える）、boing = 離したときの跳ね返り、quiver = 張ったときの震え、
  * uproot = 抜くのに要る張りの割合（握る力に対して。「抜く」を押したときにこれだけ引いていれば根元から抜ける）、
  * cut = ちぎれる種類か・cutAbove = ちぎれる高さ（根元からの距離）の下限、mass = かけらの重さ
- * （第 6 段階：引くだけでは抜けない・ちぎれない。強く引きすぎるとハサミが先に滑る。抜く・ちぎるは「掘る」ボタンで意図して行う）
+ * （第 6 段階：引くだけでは抜けない・ちぎれない。2026-12-14 からハサミは滑らない。抜く・ちぎるは食事ボタンで意図して行い、押したまま引けば張りが届いた所で抜ける）
  */
 const PLANT_PULL = [
   { name: 'テープ状の葉', cap: 1.05, k: 2.6, soft: 0.85, boing: 2.2, quiver: 0.9, uproot: 0.3, cut: true, cutAbove: 0.16, mass: 0.03 },
@@ -57,7 +57,7 @@ export interface Detach {
   at: V3;
 }
 
-/** 「掘る」ボタンを押したときの結果：ちぎり始めた・抜き始めた・引きが足りない（抜けない）・水草を挟んでいない */
+/** 食事ボタンを押したときの結果：ちぎり始めた・抜き始めた・引きが足りない（抜けない）・水草を挟んでいない */
 export type TwistResult = 'cut' | 'uproot' | 'weak' | null;
 
 export class PlantGrab implements GrabCreature {
@@ -284,7 +284,7 @@ export class PlantGrab implements GrabCreature {
   }
 
   /**
-   * 「掘る」ボタン（挟んでいる間）：意図して抜く・ちぎる。高い所を挟んでいて、ちぎれる種類ならハサミで切る（CUT_T 後）。
+   * 食事ボタン（挟んでいる間）：意図して抜く・ちぎる。高い所を挟んでいて、ちぎれる種類ならハサミで切る（CUT_T 後）。
    * そうでなければ、種類ごとの強さ（uproot）以上に引いていれば根をゆすって抜く（UPROOT_T の間引き続ける）。
    * 引きが足りなければ抜けない（草が震えるだけ：'weak'）
    */
@@ -309,7 +309,7 @@ export class PlantGrab implements GrabCreature {
     return this.i >= 0 ? PLANT_PULL[this.field.table.kind[this.i]].uproot : 1;
   }
 
-  /** いま挟んでいる所で「掘る」を押すと ちぎる か（そうでなければ抜く） */
+  /** いま挟んでいる所で食事ボタンを押すと ちぎる か（そうでなければ抜く） */
   get cutsHere(): boolean {
     if (this.i < 0) return false;
     const T = this.field.table, S = PLANT_PULL[T.kind[this.i]], h = this.fg * T.height[this.i];
@@ -806,7 +806,7 @@ export class LifeGrab implements GrabCreature {
       if ((L.caught.has(b) && !shared) || b.eat?.gone) return;
       if (c.kind === 'shrimp') {
         const r = CRITTER.shrimp.r * this.sizeOf(c) * this.eatScale(c);
-        const y = b.y + 0.04 * CREATURE_SIZE.shrimp;
+        const y = b.y + SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp;
         const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
         if (d > 0.35 || (best && d >= best.d)) return;
         best = { p: [b.x, y, b.z], d: Math.max(0, d), c, s: 0.5 };
@@ -841,7 +841,7 @@ export class LifeGrab implements GrabCreature {
       if (c.kind === 'fish') this.bodyPoint(c, s, this.p);
       else {
         this.p[0] = c.c.x;
-        this.p[1] = c.c.y + 0.04 * CREATURE_SIZE.shrimp;
+        this.p[1] = c.c.y + SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp;
         this.p[2] = c.c.z;
       }
     }
@@ -902,6 +902,9 @@ export class LifeGrab implements GrabCreature {
     // 離れた：勢いのまま逃げる（エビは後ろへ跳ねる・小魚は怖がって速く泳ぐ）
     if (c.kind === 'shrimp') {
       const s = b as Shrimp;
+      // 放した所を住みかにする（遠くへ運んで放したエビが、住みかの範囲の外として元の所へ瞬間移動して消えて見えた）
+      s.home[0] = s.x;
+      s.home[1] = s.z;
       s.vx = this.v[0] * 0.5 + this.kd[0] * 2.5;
       s.vz = this.v[2] * 0.5 + this.kd[2] * 2.5;
       s.vy = 1.1;
