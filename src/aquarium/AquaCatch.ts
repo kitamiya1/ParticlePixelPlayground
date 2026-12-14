@@ -810,20 +810,20 @@ export class LifeGrab implements GrabCreature {
         const r = CRITTER.shrimp.r * this.sizeOf(c) * this.eatScale(c);
         const y = b.y + SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp;
         const d = Math.hypot(b.x - from[0], y - from[1], b.z - from[2]) - r;
-        if (d > 0.35 || (best && d >= best.d)) return;
+        if (d > 0.35 * HOLD_CTX.reach || (best && d >= best.d)) return;
         best = { p: [b.x, y, b.z], d: Math.max(0, d), c, s: 0.5 };
         return;
       }
       // 小魚：体の軸（吻端〜尾びれの先）の上で、鋏の指が開いて挟める太さの所のうち、いちばん近い所
       const Lw = this.lengthOf(c);
-      if (Math.hypot(b.x - from[0], b.y - from[1], b.z - from[2]) > Lw * 0.5 + 0.4) return;
+      if (Math.hypot(b.x - from[0], b.y - from[1], b.z - from[2]) > Lw * 0.5 + 0.4 * HOLD_CTX.reach) return;
       for (let i = 0; i <= FISH_SAMPLES; i++) {
         const s = i / FISH_SAMPLES, hw = fishHalfWidth(s) * Lw;
         if (2 * hw > allow) continue;
         if (shared && Math.abs(s - P!.s) < SECOND_GAP) continue;
         this.bodyPoint(c, s, pt);
         const d = Math.hypot(pt[0] - from[0], pt[1] - from[1], pt[2] - from[2]) - hw;
-        if (d > 0.35 || (best && d >= best.d)) continue;
+        if (d > 0.35 * HOLD_CTX.reach || (best && d >= best.d)) continue;
         best = { p: [pt[0], pt[1], pt[2]], d: Math.max(0, d), c, s };
       }
     };

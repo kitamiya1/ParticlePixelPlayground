@@ -140,8 +140,8 @@ export async function crabRegress(a = window.__aqua, o = {}) {
   // frames：進めるフレーム、drive(i)：毎フレームの入力。返り値は R に対する割合と度
   const measure = (frames, drive = () => {}) => {
     const m = { frames, tipMax: 0, tipOsc: 0, jointMax: 0, jointOsc: 0, slipMax: 0, slipMean: 0, stretch: 0, pen: 0, bodyRot: 0, bodyAcc: 0, nonFinite: 0, air: 0, steps: 0, climb: 0, path: 0 };
-    // 最悪のフレーム（再現用）：足先の飛び・関節の変化・体の回転
-    const worst = { tip: null, joint: null, body: null, pen: null };
+    // 最悪のフレーム（再現用）：足先の飛び・関節の変化・体の回転・めり込み・接地中の滑り・体のカクつき
+    const worst = { tip: null, joint: null, body: null, pen: null, slip: null, acc: null };
     let prev = null, prevD = [], prevA = [], prevDA = [], revA = [], revT = [], prevRoot = rig.root.elements.slice(), p1 = null, p2 = null, on = [];
     let slipSum = 0, slipN = 0;
     const st0 = rig.feet.stats.steps;
@@ -199,7 +199,7 @@ export async function crabRegress(a = window.__aqua, o = {}) {
             revT[k] = i;
           }
           prevD[k] = dp;
-          if (touch && on[k]) { m.slipMax = Math.max(m.slipMax, mv); slipSum += mv; slipN++; }
+          if (touch && on[k]) { if (mv > m.slipMax) { m.slipMax = mv; worst.slip = snap(i, k, mv); } slipSum += mv; slipN++; }
         }
         on[k] = touch;
       });
@@ -209,7 +209,10 @@ export async function crabRegress(a = window.__aqua, o = {}) {
       if (rot > m.bodyRot) { m.bodyRot = rot; worst.body = snap(i, -1, rot); }
       prevRoot = e.slice();
       const p = [e[12], e[13], e[14]];
-      if (p1 && p2 && (c.grounded || c.climbing)) m.bodyAcc = Math.max(m.bodyAcc, dist([p[0] - p1[0], p[1] - p1[1], p[2] - p1[2]], [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]]) / R);
+      if (p1 && p2 && (c.grounded || c.climbing)) {
+        const acc = dist([p[0] - p1[0], p[1] - p1[1], p[2] - p1[2]], [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]]) / R;
+        if (acc > m.bodyAcc) { m.bodyAcc = acc; worst.acc = snap(i, -1, acc); }
+      }
       p2 = p1; p1 = p;
     }
     m.slipMean = slipN ? slipSum / slipN : 0;

@@ -37,6 +37,8 @@ export class SawaganiGait {
   private heading?: number;
   private settle = 0;
   private cycle = 0;
+  /** 動き出しで足の位相をずらした分（周。体の揺れの位相だけ少しずつ戻す） */
+  private phaseLag = 0;
 
   resume(previous:SawaganiGait) {
     this.cycle=previous.cycle;
@@ -62,7 +64,18 @@ export class SawaganiGait {
     }
     const reach=this.tuning?.turnRadius??.64*this.scale;
     this.speed=Math.hypot(c.speed,reach*this.yaw);
-    if(this.speed>=.045*this.scale)this.settle=0;
+    if(this.speed>=.045*this.scale){
+      // 止まって脚をそろえた後の動き出し：足は休みの位置に立っている。止まった時の位相から続けると、支持の残り（最大で 1 周の 6 割）の間に
+      // 体が進み切り、支持脚が届く範囲を越えて下の「引きずらない」で瞬間移動する（K5 小型種の走り出し・回り始め）。片方の組をすぐ振り出し、
+      // もう片方は支持の中ほど（残り半周 = 1 歩幅）から始める
+      // 体の上下・左右の揺れ（CrabRig が phase で描く）は跳ばないよう、ずらした分を少しずつ戻す（phaseLag）
+      if(this.settle>=1){
+        const d=this.cycle-.03;
+        this.phaseLag=d-Math.round(d);
+        this.cycle=.03;
+      }
+      this.settle=0;
+    }
     else this.settle=Math.min(1,this.settle+dt*5);
     this.pitch=(this.tuning?.lean??0)*clamp(c.localVZ/.43,-1,1);
     const pace=this.tuning?.pace;
@@ -73,7 +86,8 @@ export class SawaganiGait {
     this.swing=lerp(this.tuning?.swing??.39,.485,run);
     this.lift=this.scale*lerp(this.tuning?.lift??.079,.114,run)*smoothstep(0,.5*this.scale,this.speed);
     this.cycle=(this.cycle+.5*this.speed*dt/this.stride)%1;
-    this.phase=(this.cycle-.25)*2*Math.PI;
+    this.phaseLag*=Math.exp(-dt*6);
+    this.phase=(this.cycle+this.phaseLag-.25)*2*Math.PI;
   }
 
   target(c:CrabController, root:Matrix4, inverse:Matrix4, side:number, row:number, x:number, z:number) {
