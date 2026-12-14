@@ -100,6 +100,8 @@ export class AquaRenderCompare {
   get busy() { return this.sparkWanted && !!this.spark && (this.spark.sorting || this.spark.sortDirty); }
 
   begin(methods: number[]) {
+    // 通常描画に戻る最初のフレームでは既存の変換資源を解放する。
+    if (methods.length===1 && methods[0]>=4 && !this.entries.size && !this.spark && !this.sparkWanted) return;
     this.frame++;
     this.sparkWanted = methods.includes(1);
     if (!this.sparkWanted && this.spark) {
@@ -118,12 +120,14 @@ export class AquaRenderCompare {
     e.spark?.dispose(); e.attr?.dispose();
   }
 
+  private readonly noChange = () => {};
+
   /** AquaScale適用後の可視地形だけ。元のシーンは戻り値で必ず復元する。 */
   prepare(method: number, source: THREE.Scene, renderer: THREE.WebGLRenderer, camera: THREE.Camera): () => void {
-    this.scene.clear();
+    if (this.scene.children.length) this.scene.clear();
     this.stats.converted = this.stats.samples = 0;
     this.stats.ready = true;
-    if (method >= 4) return () => {};
+    if (method >= 4) return this.noChange;
     if (method === 1 && !this.sparkModule) {
       this.stats.ready = false;
       if (!this.loading && !this.stats.error) {

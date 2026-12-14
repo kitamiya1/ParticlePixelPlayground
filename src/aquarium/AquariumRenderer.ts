@@ -2507,7 +2507,20 @@ export class AquariumRenderer {
 
   // ---------------- 描画 ----------------
 
-  render(s: RenderSettings, cam: AquaCamera, crab: CrabController, time: number, dt: number) {
+  // 描画専用の前コマ。物理の座標、接地点、カメラの入力基準には書き戻さない。
+  private readonly previousEye = new THREE.Vector3();
+  private readonly previousAim = new THREE.Vector3();
+  private readonly previousRoot = new THREE.Vector3();
+  private readonly drawAim = new THREE.Vector3();
+  private previousRevision = -1;
+  beforeStep(cam:AquaCamera, crab:CrabController) {
+    this.previousEye.set(...cam.pose.pos);
+    this.previousAim.set(...cam.pose.target);
+    this.previousRoot.setFromMatrixPosition(this.rig.root);
+    this.previousRevision = crab.positionRevision;
+  }
+
+  render(s: RenderSettings, cam: AquaCamera, crab: CrabController, time: number, dt: number, alpha = 1) {
     const canvas = this.renderer.domElement;
     const cw = canvas.width, ch = canvas.height;
     // （画面の解像度の上限 dprCap をかけた倍率。ドットの大きさ = pixelScale 画面の px のまま）
@@ -2584,7 +2597,14 @@ export class AquariumRenderer {
     c.far = 320;
     c.updateProjectionMatrix();
     c.position.set(...pose.pos);
-    c.lookAt(...pose.target);
+    this.drawAim.set(...pose.target);
+    const blend = pose===cam.pose && this.previousRevision===crab.positionRevision &&
+      c.position.distanceToSquared(this.previousEye)<1 && this.drawAim.distanceToSquared(this.previousAim)<1 ? 1-alpha : 0;
+    if (blend) {
+      c.position.lerp(this.previousEye,blend);
+      this.drawAim.lerp(this.previousAim,blend);
+    }
+    c.lookAt(this.drawAim);
     c.updateMatrixWorld();
     u.uPxPerUnit.value = c.projectionMatrix.elements[5] * p.lowH * 0.5;
     u.uIsOrtho.value = 0;
@@ -2595,7 +2615,11 @@ export class AquariumRenderer {
     }
 
     this.crabMesh.matrix.copy(this.rig.root);
-    this.crabMesh.matrixWorld.copy(this.rig.root);
+    if (blend) {
+      const root=this.crabMesh.matrix;
+      root.setPosition(this.drawAim.setFromMatrixPosition(root).lerp(this.previousRoot,blend));
+    }
+    this.crabMesh.matrixWorld.copy(this.crabMesh.matrix);
     const sd = { ...s, density: clamp(this.surfelDensity, 0.05, 1) };
     // 規模に依存しにくい描画（AquaScale）：区画・視野外・詳細度を、描くカメラ（編集中は編集のカメラ）で決める
     const restore = this.applyScale(rc, p.lowH, sd.density, !!fv);
@@ -2619,7 +2643,7 @@ export class AquariumRenderer {
     try {
       for (let side = 0; side < methods.length; side++) {
         const method = methods[side], silt = side ? COMPARE.siltRight : STIR_TUNE.method;
-        const t0 = performance.now(), before = { ...r.info.render };
+        const t0 = performance.now(), {calls,triangles,points} = r.info.render;
         this.siltFx.setMethod(silt);
         const undo = this.comparison.prepare(method, this.meshScene, r, rc);
         // Eは植物も三角形の面で描く。変形・LOD・色は既存SurfelRendererと共通。
@@ -2643,11 +2667,11 @@ export class AquariumRenderer {
           p.composite(r, ps, rc, this.zero, null, false, false, sceneColor,
             methods.length === 2 ? { x: side ? split : 0, width: side ? width - split : split, height } : undefined);
           this.compareStats.push({ method, silt, cpu: performance.now() - t0,
-            calls: r.info.render.calls - before.calls, tris: r.info.render.triangles - before.triangles, points: r.info.render.points - before.points,
+            calls: r.info.render.calls - calls, tris: r.info.render.triangles - triangles, points: r.info.render.points - points,
             samples: this.comparison.stats.samples, converted: this.comparison.stats.converted, ready: this.comparison.stats.ready });
         } finally { undo(); this.surfel.setTriangleFaces(false); }
       }
-    } finally { restore(); this.siltFx.setMethod(STIR_TUNE.method); r.setScissorTest(false); }
+    } finally { restore(); if (COMPARE.split) this.siltFx.setMethod(STIR_TUNE.method); r.setScissorTest(false); }
     // フィールドの編集：ギズモ・枠線・格子を画面の解像度で重ねる（深度は重ね描きの物どうしだけ）
     if (fv && this.overlay.children.length) {
       const ac = r.autoClear;
