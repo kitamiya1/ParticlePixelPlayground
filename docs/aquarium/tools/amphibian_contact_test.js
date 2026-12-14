@@ -1,4 +1,4 @@
-// aquarium.html?nosave&dev=1 で await (await import('/docs/aquarium/tools/amphibian_contact_test.js')).testAmphibianContact()
+// aquarium.html?trial=lab&nosave&dev=1 で await (await import('/docs/aquarium/tools/amphibian_contact_test.js')).testAmphibianContact()
 export async function testAmphibianContact(a = window.__aqua) {
   const { AmphibiousContact, AmphibiousMotion } = await import('/src/aquarium/AmphibiousMotion.ts');
   const { CREATURE_SIZE } = await import('/src/aquarium/AquaCreatureSize.ts');
@@ -80,12 +80,17 @@ export async function testAmphibianContact(a = window.__aqua) {
     check(fits(moving), `${species} が移動してきた物から押し出される`, moving);
     runs[species] = { scale: size, slopePitch: onSlope.pitch, detourZ: detour.z, fallDistance: start - drop.y };
   }
-  const frozen = a.freeze;
+  const frozen = a.freeze, temporary = [];
   a.freeze = true;
   try {
     for (const [life, Grip] of [[a.frogs,FrogGrip],[a.newts,NewtGrip]]) {
-      const f = life.animals.find(f => life.active(f));
-      check(f, '標準個体がいる');
+      let f = life.animals.find(f => life.active(f));
+      // 標準配置にこの種がいない場合は保存なしの検証場で標準倍率の実個体を使う。
+      if(!f && a.world.stand.lab && a.save.saver.suspended){
+        for(let x=-5;x<=7 && !f;x+=2) f=life.spawn(x,0,1,'lab-check',.1);
+        if(f) temporary.push(()=>life.remove(f));
+      }
+      check(f, '標準倍率の個体がいる');
       const sample = { ...f, contact: new AmphibiousContact() }, grip = new Grip(life,sample);
       grip.onGrab();
       const p = grip.p, target = [p[0]+.12,p[1]+.13,p[2]];
@@ -94,6 +99,6 @@ export async function testAmphibianContact(a = window.__aqua) {
       grip.onRelease();
       check(!sample.held && sample.state === 'flee', '解放後に逃走');
     }
-  } finally { a.freeze = frozen; }
+  } finally { for(const remove of temporary) remove(); a.freeze = frozen; }
   return runs;
 }

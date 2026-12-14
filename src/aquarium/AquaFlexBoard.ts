@@ -104,6 +104,7 @@ export class FlexBoard {
     this.defaults.set(b,defaults);
     for(const [key,label,min,max] of quantities) {
       if(key==='recovery' && b.layers===1) continue;
+      if((key==='radiusLimit'||key==='memory') && b.rows!==1) continue;
       const r=bar(),input=document.createElement('input'),out=document.createElement('output');
       input.type='range'; input.min=String(min); input.max=String(max); input.step='.01';
       input.value=String(b.mat[key]); out.value=input.value;

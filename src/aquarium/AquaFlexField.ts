@@ -9,6 +9,7 @@ export const fabrics=Object.keys(MATERIALS) as Fabric[];
 export const quantities=[
   ['mass','質量（カニ比）',.01,5],['bend','曲げ剛性',0,1],['stretch','伸びやすさ',0,.6],
   ['friction','摩擦',0,1.5],['damping','減衰',.1,14],['buoyancy','浮力 / 自重',0,1.4],
+  ['radiusLimit','最小曲げ半径',0,1.5],['memory','元の形への復元',0,1],
   ['hardness','硬さ',.08,1],['rebound','弾性',0,1],['recovery','復元速度',1,32],
 ] as const;
 
@@ -21,7 +22,7 @@ function value(id:string,key:string,def:number,min:number,max:number,l:FieldLayo
 }
 export function materialAttrs(m:Material):FieldAttr[]{
   return [number('thickness',m.form==='line'?'太さ':'厚み',m.thickness,.008,m.form==='pad'?1:.3,.001),
-    ...quantities.filter(([k])=>m.form==='pad' || k!=='recovery').map(([k,label,min,max])=>number(k,label,m[k],min,max))];
+    ...quantities.filter(([k])=>k==='radiusLimit'||k==='memory'?m.form==='line':m.form==='pad'||k!=='recovery').map(([k,label,min,max])=>number(k,label,m[k],min,max))];
 }
 export function fabricOf(id:string,base:Material,l=FIELD.layout) {
   const m={...base};

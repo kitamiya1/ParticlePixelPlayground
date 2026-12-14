@@ -49,7 +49,7 @@ const LAB_MODEL: Partial<Record<string, string>> = {
   sunamogri: 'スナモグリ：本編の手続きの形（巣穴の触角）',
   caddis: 'トビケラの幼虫と筒巣：本編の手続きの形',
   mayfly: 'カゲロウの幼虫：本編の手続きの形',
-  snail: 'カワニナ：近くは ffish 標本の殻＋簡易版の体（KawaninaSpecimen）',
+  snail: 'カワニナ：近くは ffish 標本の殻＋殻口へ続く軟体部（KawaninaSpecimen）',
   planaria: 'プラナリア：本編の手続きの形',
   crayfish: 'アメリカザリガニ：本編の関節つきの形（crayfishModel）',
   takahaya: 'タカハヤ：制作キットの手順で作った形（Fish Kit の泳ぎ）',

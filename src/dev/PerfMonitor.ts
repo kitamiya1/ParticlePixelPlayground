@@ -195,7 +195,7 @@ function summarize(dts: number[], cpus: number[], gpus: number[], gpuSupported: 
 export class GpuTimer {
   private readonly pending: WebGLQuery[] = [];
   private active: WebGLQuery | null = null;
-  enabled = true;
+  enabled = false;
 
   private constructor(private readonly gl: WebGL2RenderingContext, private readonly ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }) {}
 

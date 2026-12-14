@@ -36,13 +36,14 @@ export class FlexView {
 
   constructor(private host:AirHost,readonly body:FlexBody){
     const g=this.geo,b=body,line=b.rows===1,clear=b.id==='equip:airTube';
-    const n=line?((b.cols-1)*3+1)*sides:b.pos.length;
+    const cols=b.selfContact?2*b.cols-1:b.cols,rows=b.selfContact?2*b.rows-1:b.rows;
+    const n=line?((b.cols-1)*3+1)*sides:cols*rows*b.layers;
     const dynamic=()=>new THREE.BufferAttribute(new Float32Array(n*3),3).setUsage(THREE.DynamicDrawUsage);
     this.position=dynamic(); this.normal=dynamic();
     g.setAttribute('position',this.position); g.setAttribute('normal',this.normal);
     const col=new Uint8Array(n*3),misc=new Uint8Array(n*2),rgb=b.mat.color;
     for(let i=0;i<n;i++){
-      const seam=!line && (i%b.cols===0 || i%b.cols===b.cols-1 || Math.floor(i/b.cols)%b.rows===0 || Math.floor(i/b.cols)%b.rows===b.rows-1);
+      const seam=!line && (i%cols===0 || i%cols===cols-1 || Math.floor(i/cols)%rows===0 || Math.floor(i/cols)%rows===rows-1);
       const tint=seam?.78:.96+.04*Math.sin(i*13.31);
       for(let k=0;k<3;k++) col[3*i+k]=((rgb>>(16-8*k))&255)*tint;
       misc[2*i]=210;
@@ -64,6 +65,13 @@ export class FlexView {
         g.setAttribute('aLayer',new THREE.BufferAttribute(new Float32Array(n),1));
         g.setAttribute('aAlong',new THREE.BufferAttribute(new Float32Array(n),1));
       }
+    } else if(b.selfContact){
+      const indices:number[]=[];
+      for(let y=1;y<rows;y++) for(let x=1;x<cols;x++){
+        const i=y*cols+x;
+        indices.push(i,i-1,i-1-cols,i,i-1-cols,i-cols);
+      }
+      g.setIndex(indices);
     } else g.setIndex(b.facets);
     const mat=clear?clearTube(host):line?host.solid:host.solid.clone();
     if(!line) mat.side=THREE.DoubleSide;
@@ -98,13 +106,34 @@ export class FlexView {
     }
     if(b.rows===1) this.tube(detail,src);
     else {
-      for(let i=0;i<src.length;i++) this.position.setXYZ(i,...src[i]);
+      if(b.selfContact) this.sheet(src);
+      else for(let i=0;i<src.length;i++) this.position.setXYZ(i,...src[i]);
       this.geo.computeVertexNormals();
     }
     this.position.needsUpdate=true; this.normal.needsUpdate=true;
     const sphere=this.geo.boundingSphere??=new THREE.Sphere();
     sphere.center.copy(this.eye);
     sphere.radius=.5*Math.hypot(max[0]-min[0],max[1]-min[1],max[2]-min[2])+.12;
+  }
+  // 物理格子の中点を描画だけに追加。局所の圧縮でしわが深くなり、引っ張ると伸びる。
+  // 位相は布に固定し、節点と把持点を時間で揺らさない。
+  private sheet(src:V3[]) {
+    const b=this.body,cols=2*b.cols-1;
+    for(let y=0;y<2*b.rows-1;y++) for(let x=0;x<cols;x++){
+      const i=(y>>1)*b.cols+(x>>1),idx=y*cols+x,p=src[i];
+      if(!(x&1) && !(y&1)){this.position.setXYZ(idx,...p);continue;}
+      const j=Math.min(x>>1,b.cols-2)+Math.min(y>>1,b.rows-2)*b.cols;
+      const a=src[j],c=src[j+1],d=src[j+b.cols],e=src[j+b.cols+1];
+      const ux=c[0]-a[0],uy=c[1]-a[1],uz=c[2]-a[2],vx=d[0]-a[0],vy=d[1]-a[1],vz=d[2]-a[2];
+      const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+      const area=Math.sqrt(nx*nx+ny*ny+nz*nz);
+      const slack=Math.max(0,Math.min(1,6*(1-area/(b.cellArea||1))+.18));
+      const k=b.mat.wrinkle*slack*Math.sin(x*2.2+Math.sin(y*.9)*1.6+y*.42)/(area||1);
+      const q=src[i+(x&1)+(y&1)*b.cols],mid=(x&y&1)!==0;
+      this.position.setXYZ(idx,(p[0]+q[0])*.5+(mid?(c[0]+d[0]-a[0]-e[0])*.25:0)+nx*k,
+        (p[1]+q[1])*.5+(mid?(c[1]+d[1]-a[1]-e[1])*.25:0)+ny*k,
+        (p[2]+q[2])*.5+(mid?(c[2]+d[2]-a[2]-e[2])*.25:0)+nz*k);
+    }
   }
   private tube(sub:number,src:V3[]) {
     const b=this.body,pts=this.points,n=(src.length-1)*sub+1;

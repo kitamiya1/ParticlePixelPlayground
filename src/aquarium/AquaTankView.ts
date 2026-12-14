@@ -217,6 +217,23 @@ export class AquaTankView {
     FIELD_LIVE_LAYOUT.add((layout, preview) => this.showDraft(layout, preview));
   }
 
+  // 視界に入るまでシーンに加えない水槽も、共有する材質の代表だけ起動時に準備する。
+  // 魚がいない最初の槽や、水のない槽だけを見て終わらない。
+  warmup(visit: (object: THREE.Object3D, scene: THREE.Scene) => void) {
+    let shell=false, surface=false, life=false, special=false;
+    for (const d of this.drawings.values()) {
+      const wet=d.tank.placement.bounds.waterY>d.tank.placement.substrate;
+      const school=d.tank.previewFish || d.tank.divider!==undefined;
+      const inhabited=d.tank.life.fishOn || d.tank.life.shrimpOn;
+      if (!shell || (inhabited && !life) || (school && !special)) visit(d.solid,this.solid);
+      if (!shell || (wet && !surface)) visit(d.alpha,this.alpha);
+      shell=true;
+      surface ||= wet;
+      life ||= inhabited;
+      special ||= !!school;
+    }
+  }
+
   draw(view: ScaleView) {
     const next = this.visibleNext;
     next.clear();

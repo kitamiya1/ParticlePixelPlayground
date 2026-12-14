@@ -686,7 +686,11 @@ void main() {
 #elif defined(SNAIL)
   // カワニナ：柔らかい体（aMisc.x = 1）を殻の口へ引っ込める（iAnim.y = 出ている量）。触角はゆっくり揺れる
   float inn = aMisc.x * (1.0 - iAnim.y);
-  p = mix(p, vec3(0.0, 0.035, 0.02), inn * 0.95);
+  // 頭と触角から殻口へ。最後に足を畳み、面の法線に沿って殻も下ろす。
+  float retract = 1.0 - iAnim.y;
+  float lead = smoothstep(0.035, 0.09, p.z);
+  p = mix(p, vec3(0.004, 0.043, 0.013), inn * (0.96 + 0.48 * lead * iAnim.y));
+  p.y -= 0.011 * retract;
   p.x += sin(iAnim.x + p.z * 30.0) * 0.004 * aMisc.x * iAnim.y * step(0.1, p.z);
 #elif defined(SOFTBODY)
   // トビケラ・カゲロウの幼虫・プラナリア：頭から尾へ伝わる横のくねり（尾ほど大きい）。STRETCH は伸び縮み（iAnim.y：−1 … 1）
@@ -1076,6 +1080,7 @@ export class AquariumRenderer {
   /** 砂煙り・濁り（AquaStir の攪拌を描く。2026-12-04） */
   readonly siltFx: AquaSiltFx;
   readonly comparison = new AquaRenderCompare(this.uniforms);
+  measureComparison=false;
   readonly compareStats: { method: number; silt: number; cpu: number; calls: number; tris: number; points: number; samples: number; converted: number; ready: boolean }[] = [];
   /** 景色の小石・発見物の貝殻のメッシュ（AquaDecor が挟んだ物の頂点を書き換える） */
   readonly decorGeo: { pebbles: THREE.BufferGeometry; finds: THREE.BufferGeometry };
@@ -2294,8 +2299,8 @@ export class AquariumRenderer {
     // 低解像度のターゲットへ描く物はターゲットを付けたまま作る（画面へ描く物と出力の色空間が違い、別のシェーダーになるので）
     const jobs: { obj: THREE.Object3D; scene: THREE.Object3D; cam: THREE.Camera; target: THREE.WebGLRenderTarget | null; label: string }[] = [];
     const seen = new Set<THREE.Material>();
-    const add = (scene: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRenderTarget | null, tag: string) => {
-      scene.traverse((o) => {
+    const add = (scene: THREE.Object3D, cam: THREE.Camera, target: THREE.WebGLRenderTarget | null, tag: string, root = scene) => {
+      root.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
         if (!m) return;
         const list = Array.isArray(m) ? m : [m];
@@ -2307,6 +2312,7 @@ export class AquariumRenderer {
       });
     };
     add(this.meshScene, this.camera, p.rt, 'mesh');
+    this.tanks?.warmup((root, scene) => add(scene, this.camera, p.rt, 'tank', root));
     add(this.surfel.scene, this.camera, p.rt, 'surfel');
     add(this.fxScene, this.camera, p.rt, 'fx');
     add(this.alphaScene, this.camera, p.rt, 'alpha');
@@ -2660,13 +2666,15 @@ export class AquariumRenderer {
     ps.colorLevels = s.colorLevels;
     const methods = COMPARE.split ? [COMPARE.method, COMPARE.right] : [COMPARE.method];
     this.comparison.begin(methods);
-    this.compareStats.length = 0;
+    // 単独表示の枚数は観察窓でも使う。通常のFでは計時せず、前の行を再利用。
+    const measure=this.measureComparison || !!COMPARE.split || COMPARE.method!==5 || this.siltFx.replaying;
+    if(this.compareStats.length>methods.length) this.compareStats.length=methods.length;
     this.stats.passes = 0;
     const off = this.passOff;
     try {
       for (let side = 0; side < methods.length; side++) {
         const method = methods[side], silt = side ? COMPARE.siltRight : STIR_TUNE.method;
-        const t0 = performance.now(), {calls,triangles,points} = r.info.render;
+        const t0 = measure ? performance.now() : 0, {calls,triangles,points} = r.info.render;
         this.siltFx.setMethod(silt);
         const undo = this.comparison.prepare(method, this.meshScene, r, rc);
         // Eは植物も三角形の面で描く。変形・LOD・色は既存SurfelRendererと共通。
@@ -2689,9 +2697,15 @@ export class AquariumRenderer {
           r.setViewport(0, 0, width, height);
           p.composite(r, ps, rc, this.zero, null, false, false, sceneColor,
             methods.length === 2 ? { x: side ? split : 0, width: side ? width - split : split, height } : undefined);
-          this.compareStats.push({ method, silt, cpu: performance.now() - t0,
-            calls: r.info.render.calls - calls, tris: r.info.render.triangles - triangles, points: r.info.render.points - points,
-            samples: this.comparison.stats.samples, converted: this.comparison.stats.converted, ready: this.comparison.stats.ready });
+          const row=this.compareStats[side]??={method,silt,cpu:0,calls:0,tris:0,points:0,samples:0,converted:0,ready:false};
+          row.method=method; row.silt=silt;
+          row.cpu=measure?performance.now()-t0:0;
+          row.calls=r.info.render.calls-calls;
+          row.tris=r.info.render.triangles-triangles;
+          row.points=r.info.render.points-points;
+          row.samples=this.comparison.stats.samples;
+          row.converted=this.comparison.stats.converted;
+          row.ready=this.comparison.stats.ready;
         } finally { undo(); this.surfel.setTriangleFaces(false); }
       }
     } finally { restore(); if (COMPARE.split) this.siltFx.setMethod(STIR_TUNE.method); r.setScissorTest(false); }

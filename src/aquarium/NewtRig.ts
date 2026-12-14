@@ -31,7 +31,7 @@ import type { KitMaterialMaker } from './KitShrimp';
 /** 当たりの球の吻端・尾の先（本編の体の座標 z）と、足の裏の高さ（体の中心から） */
 const SNOUT_Z = 0.31, TAIL_Z = -0.33, FOOT_Y = -0.066;
 /** 配布の動きの時刻：待機（口を閉じ、四肢を着いた構え）・突き（頭が前へ出て口が開ききる） */
-const IDLE_T = 1.0, OPEN_T = 2.79;
+const IDLE_T = 1.0, OPEN_T = 2.79, SWIM_T = 11;
 /** 背骨・尾の鎖（首 → 尾の先） */
 const SPINE = ['Bone', 'Bone.001', 'Bone.018', 'Bone.002', 'Bone.003', 'Bone.016', 'Bone.004', 'Bone.005', 'Bone.006', 'Bone.007', 'Bone.008', 'Bone.009',
   'Bone.010', 'Bone.011', 'Bone.012', 'Bone.013', 'Bone.014', 'Bone.015', 'Bone.017'];
@@ -44,10 +44,10 @@ const LIMBS: readonly (readonly [string, string, string, boolean])[] = [
 ];
 /**
  * 歩様・姿勢の調整値（体の大きさ 1 あたり）：duty = 着いている割合・lift = 振り出す足の高さ・reach = 足先が前後へ動く量の上限
- * （肢の長さの倍率）・fold = 泳ぐ間に足先を後ろへ寄せる量（肢の長さの倍率）・tuck = そのとき体へ寄せる割合・flail = 挟まれている間に
+ * （肢の長さの倍率）・遊泳は配布の SWIM_T の姿勢・flail = 挟まれている間に
  * ばたつかせる量（肢の長さの倍率）・bite = 食いつきの時間（秒）・gulp = 水面の息継ぎで口を開く量（0..1）
  */
-export const NEWT_RIG = { duty: 0.65, lift: 0.018, reach: 0.95, fold: 0.85, tuck: 0.45, flail: 0.55, bite: 0.42, gulp: 0.55 };
+export const NEWT_RIG = { duty: 0.60, lift: 0.011, reach: 0.94, flail: 0.32, bite: 0.42, gulp: 0.55 };
 
 interface Joint {
   bone: THREE.Bone;
@@ -68,6 +68,9 @@ interface Limb {
   /** 待機の姿勢の手首の位置（体の座標 = root の座標）・肘・膝の位置（曲がる向き）・手首の体に対する向き */
   home: THREE.Vector3;
   knee: THREE.Vector3;
+  rotations: { bone: THREE.Bone; idle: THREE.Quaternion; swim: THREE.Quaternion }[];
+  swinging: boolean;
+  ground: number;
   cRel: THREE.Quaternion;
   /** 上腕・前腕の長さ（体の座標） */
   len: number;
@@ -94,6 +97,8 @@ interface Actor {
   biteT: number;
   gulpT: number;
   last: string;
+  swim: number;
+  walk: number;
 }
 /** 待機・突きの骨の局所の向きと位置（名前 → 値。読み込んだ時に配布の動きから取り出す） */
 type Pose = Map<string, { q: THREE.Quaternion; p: THREE.Vector3 }>;
@@ -127,7 +132,7 @@ export class NewtRig {
   readonly stats = { actors: 0, tris: 0, tex: '', limb: 0 };
 
   private constructor(private readonly scene: THREE.Group, private readonly body: THREE.SkinnedMesh, bb: THREE.Box3,
-    private readonly idle: Pose, private readonly open: Pose, private readonly boneNames: ReadonlyMap<string, string>) {
+    private readonly idle: Pose, private readonly open: Pose, private readonly swimming: Pose, private readonly boneNames: ReadonlyMap<string, string>) {
     this.k = (SNOUT_Z - TAIL_Z) / (bb.max.x - bb.min.x);
     this.minX = bb.min.x;
     this.minY = bb.min.y;
@@ -165,7 +170,7 @@ export class NewtRig {
       mixer.uncacheRoot(g.scene);
       return pose;
     };
-    const open = sample(OPEN_T);
+    const open = sample(OPEN_T), swimming = sample(SWIM_T);
     const idle = sample(IDLE_T);
     // 待機の姿勢で変形した体の箱（足の裏・吻端・尾の先を合わせる）
     for (const b of body.skeleton.bones) {
@@ -178,7 +183,7 @@ export class NewtRig {
     const bb = body.boundingBox!.clone().applyMatrix4(body.matrixWorld);
     // 同じ glb のメダカ（Result.001。配布の場面の相手）は使わない
     g.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== body) o.visible = false; });
-    return new NewtRig(g.scene, body, bb, idle, open, boneNames);
+    return new NewtRig(g.scene, body, bb, idle, open, swimming, boneNames);
   }
 
   /** 本編の光の材質で描く（AquariumRenderer が作る） */
@@ -246,18 +251,22 @@ export class NewtRig {
       const side = Math.sign(pc.x - pa.x) || 1;
       // 待機の構えの後肢は伸びきりに近い（付け根から足先まで肢の長さの 0.95 前後）。歩く・くねるとすぐ届かなくなるので、
       // 足先の基準を水平に付け根の方へ寄せ、肢の長さの 0.8 にする（高さ = 足の裏の高さと、水平の向きは待機の構えのまま）
-      const len = pa.distanceTo(pb) + pb.distanceTo(pc), d0 = pa.distanceTo(pc);
-      if (d0 > len * 0.8) {
-        const dy = pc.y - pa.y, hx = pc.x - pa.x, hz = pc.z - pa.z, h = Math.hypot(hx, hz);
-        const h2 = Math.sqrt(Math.max(0, (len * 0.8) ** 2 - dy * dy));
-        if (h > 1e-6 && h2 < h) pc.set(pa.x + (hx * h2) / h, pc.y, pa.z + (hz * h2) / h);
-      }
+      const len = pa.distanceTo(pb) + pb.distanceTo(pc);
+      const rotations:Limb['rotations']=[];
+      a.traverse(o=>{
+        const idle=this.idle.get(o.name), swim=this.swimming.get(o.name);
+        if(idle && swim && (o as THREE.Bone).isBone) rotations.push({bone:o as THREE.Bone,idle:idle.q,swim:swim.q});
+      });
+      // 骨盤からの向きを保存。目標が肘の上を通っても曲がる側が反転しない。
+      pb.sub(pa);
+      pb.z=fore?-.034:.022;
+      pb.y=.009;
       limbs.push({ a, b, c: cc, fore, side, home: pc, knee: pb, cRel: cc.getWorldQuaternion(new THREE.Quaternion()), len,
-        plant: null, lift: new THREE.Vector3() });
+        rotations, swinging:false, ground:0, plant: null, lift: new THREE.Vector3() });
     }
     this.stats.limb = limbs.length ? limbs.reduce((s, l) => s + l.len, 0) / limbs.length : 0;
     this.group.add(root);
-    return { root, shift, spine, head, headPos: head ? head.bone.position.clone() : new THREE.Vector3(), jaw, headOpen: ho ? { q: ho.q.clone(), p: ho.p.clone() } : null, limbs, skip: 0, biteT: -1, gulpT: -1, last: '' };
+    return { root, shift, spine, head, headPos: head ? head.bone.position.clone() : new THREE.Vector3(), jaw, headOpen: ho ? { q: ho.q.clone(), p: ho.p.clone() } : null, limbs, skip: 0, biteT: -1, gulpT: -1, last: '', swim:0, walk:0 };
   }
 
   /**
@@ -282,6 +291,10 @@ export class NewtRig {
       _e.set(-f.pitch, f.heading, roll(f), 'YXZ');
       a.root.quaternion.setFromEuler(_e);
       a.root.scale.setScalar(f.size);
+      const blend=a.last ? 1-Math.exp(-14*dt) : 1;
+      const afloat=!f.held && !f.contact.planted && f.activity>0;
+      a.swim+=((afloat?clamp01((f.activity-.05)/.7):0)-a.swim)*blend;
+      a.walk+=((f.contact.planted && !f.held?clamp01(-f.activity/.76):0)-a.walk)*blend;
       this.mouth(f, a, dt);
       // 遠い個体は姿勢を 2・4 回に 1 回（位置・向きは毎回）
       const every = far(f);
@@ -333,6 +346,9 @@ export class NewtRig {
       a.head.bone.position.copy(a.headPos);
       if (ho) a.head.bone.position.lerp(ho.p, lunge);
     }
+    // 毎回配布の局所回転から解き直す。前フレームの IK のねじれを累積させない。
+    for(const l of a.limbs) for(const j of l.rotations) j.bone.quaternion.copy(j.idle);
+    a.shift.position.y=-.005*a.walk;
     a.root.updateMatrixWorld(true);
     this.limbs(f, a);
   }
@@ -340,7 +356,7 @@ export class NewtRig {
   /** 四肢：足先の目標（体の座標）へ 2 関節の IK で手首を届ける */
   private limbs(f: Newt, a: Actor) {
     const R = NEWT_RIG, g = NEWT_GAIT;
-    const swim = clamp01((f.activity - 0.2) / 0.5), walk = clamp01(-f.activity / 0.76), held = f.held ? 1 : 0;
+    const {swim,walk}=a, held=f.held;
     a.root.getWorldQuaternion(_q2);
     const rootQ = _q2.clone();
     for (const L of a.limbs) {
@@ -351,7 +367,7 @@ export class NewtRig {
       const S = Math.min(g.strideLen * R.duty, L.len * R.reach);
       // 着いている間は前（+S/2）から後ろ（−S/2）へ。浮いている間は前へ振り出す（踏み替える歩きでは、目標は次に着く所（前）で、
       // 浮かせた所からの振り出しは下で混ぜる）
-      const stepping = walk > 0.5 && !held && swim < 0.3;
+      const stepping = walk > 0.35 && !held && swim < 0.3;
       const v = u < R.duty ? 0 : (u - R.duty) / (1 - R.duty);
       const fa = u < R.duty ? S / 2 - S * (u / R.duty) : stepping ? S / 2 : -S / 2 + S * smooth(v);
       _t.copy(L.home);
@@ -360,11 +376,11 @@ export class NewtRig {
       _t.z += fa * walk;
       if (!stepping && u >= R.duty) _t.y += R.lift * walk * Math.sin(Math.PI * v);
       // 泳ぐ：足先を後ろへ寄せ、体へたたむ（尾で進む）
-      if (swim > 0) {
-        _t.z -= L.len * R.fold * swim * (L.fore ? 1 : 1.15);
-        _t.x -= L.home.x * R.tuck * swim;
-        _t.y += L.len * 0.25 * swim;
-      }
+      // AmphibiousMotion が記録した面までの差から検査の余裕 .005 を除く。
+      const index=(L.fore?0:2)+(L.side>0?1:0);
+      const height=f.contact.planted&&!held?f.contact.feet[index]-.005:0;
+      L.ground+=.55*(Math.max(-.015,Math.min(.019,height))-L.ground);
+      _t.y+=L.ground+(L.fore?0:-.002);
       // 挟まれている：前後・上下にばたつかせる
       if (held) {
         const w = f.phase * 1.3 + (L.fore ? 0 : 1.7) + L.side;
@@ -375,6 +391,7 @@ export class NewtRig {
       a.root.localToWorld(_t);
       // 歩く間：着いている足は地面（世界）に止め、浮いている間に浮かせた所から次の着く所へ振り出す
       if (stepping && u < R.duty) {
+        L.swinging=false;
         if (!L.plant) L.plant = _t.clone();
         // 体から離れすぎた（向きを大きく変えた・押された）ら、足を置き直す
         else if (L.plant.distanceTo(_t) > L.len * f.size * 0.55) L.plant.lerp(_t, 0.35);
@@ -386,18 +403,35 @@ export class NewtRig {
         }
         _t.copy(L.plant);
       } else if (stepping) {
-        if (L.plant) { L.lift.copy(L.plant); L.plant = null; }
+        // 初回や遠景からの復帰で遊脚から始まっても、世界原点から足が飛んでこないようにする。
+        if (!L.swinging || L.lift.distanceTo(_t)>2*L.len*f.size) {
+          L.lift.copy(L.plant && L.plant.distanceTo(_t)<2*L.len*f.size?L.plant:_t);
+          L.plant=null;
+          L.swinging=true;
+        }
         _t.lerp(L.lift, 1 - smooth(v));
         a.root.localToWorld(_d.set(0, 0, 0));
         a.root.localToWorld(_u.set(0, R.lift * walk * Math.sin(Math.PI * v), 0)).sub(_d);
         _t.add(_u);
       } else {
         L.plant = null;
+        L.swinging=false;
         L.lift.copy(_t);
       }
       // 肘・膝の曲がる向き：待機の姿勢の肘・膝の位置（体の座標 → 世界）
-      a.root.localToWorld(_p.copy(L.knee));
-      this.solve(L, _t, _p, rootQ);
+      if(swim<.999 && (walk>.001 || held || Math.abs(L.ground)>.0005)) {
+        L.a.getWorldPosition(_a);
+        _p.copy(L.knee).applyQuaternion(rootQ).multiplyScalar(f.size).add(_a);
+        this.solve(L, _t, _p, rootQ);
+        // 指先の向きは配布のまま。特異姿勢でも元の皮を裏返すほど回さない。
+        for(const j of L.rotations) {
+          if(j.bone!==L.a && j.bone!==L.b && j.bone!==L.c) continue;
+          const angle=j.idle.angleTo(j.bone.quaternion);
+          const limit=j.bone===L.a?1.05:1.28;
+          if(angle>limit) j.bone.quaternion.slerp(j.idle,1-limit/angle);
+        }
+      }
+      if(swim>0) for(const j of L.rotations) j.bone.quaternion.slerp(j.swim,swim);
     }
   }
 

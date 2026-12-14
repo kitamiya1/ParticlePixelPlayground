@@ -30,8 +30,8 @@ const newtSpheres: readonly BodySphere[] = [
  * - walkAmp / walkMid / walkSpan：肩と腰が胴の中ほどと逆の側へ振れる定在波（C 字に左右交互に曲がる。サンショウウオ類の歩き）の大きさ・
  *   中ほどの位置（体の軸の座標 z / half）・中ほどから肩・腰までの距離。walkTail：尾が遅れて続く波
  */
-export const NEWT_GAIT = { tailStart: .76, tailSpan: 1.76, wave: 4, walk: .018, swim: .018, tailSwim: .093, stride: .055,
-  strideLen: .13, walkAmp: .011, walkMid: .22, walkSpan: .4, walkTail: .022 };
+export const NEWT_GAIT = { tailStart: .76, tailSpan: 1.76, wave: 4, walk: .018, swim: .018, tailSwim: .093, stride: .036,
+  strideLen: .094, walkAmp: .009, walkMid: .34, walkSpan: .30, walkTail: .022 };
 function bend(f: AmphibiousBody, z: number) {
   const axis = z / NEWT_BODY.half, g = NEWT_GAIT;
   const weight = clamp((g.tailStart - axis) / g.tailSpan, 0, 1);
@@ -50,7 +50,8 @@ function stride(f: AmphibiousBody, side: number, fore: boolean) {
 export const NEWT_CONTACT = {
   clearance: NEWT_BODY.clearance, spheres: newtSpheres, bend, stride,
   bendReach: NEWT_GAIT.swim + NEWT_GAIT.tailSwim,
-  feet: [[.117,-.064,.206],[.136,-.064,-.060]],
+  // 実際のスキンの足裏中心。後肢は骨盤の少し前で支持する。
+  feet: [[.068,-.066,.221],[.074,-.066,.044]],
 } as const;
 export const NEWT_STATES = { walk: '四足歩行', swim: '遊泳', rise: '呼吸へ浮上', breathe: '水面で呼吸', dive: '潜水', shore: '上陸', enter: '入水', hide: '物陰へ移動', rest: '休息', hunt: '探餌', bite: '食いつき', flee: '逃走' };
 type Mode = keyof typeof NEWT_STATES;

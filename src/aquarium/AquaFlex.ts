@@ -13,21 +13,23 @@ export interface Material {
   name: string; form: Form; color: number; thickness: number; mass: number;
   bend: number; stretch: number; friction: number; damping: number; buoyancy: number;
   hardness: number; rebound: number; recovery: number;
+  radiusLimit: number; memory: number; shear: number; crease: number; wrinkle: number;
 }
 function material(name:string, form: Form, color:number, thickness:number, mass:number, bend:number,
   stretch:number, friction:number, damping:number, buoyancy:number, hardness = .5, rebound = .25, recovery = 12): Material {
-  return { name, form, color, thickness, mass, bend, stretch, friction, damping, buoyancy, hardness, rebound, recovery };
+  return { name, form, color, thickness, mass, bend, stretch, friction, damping, buoyancy, hardness, rebound, recovery,
+    radiusLimit:0, memory:0, shear:.35, crease:0, wrinkle:0 };
 }
 export const MATERIALS = {
-  tube: material('エアチューブ','line',0xb0dfdd,.1062,.08,.14,.08,.62,3,.94),
-  hose: material('軟質ホース','line',0x468681,.15,.23,.38,.035,.7,4,.85),
-  cord: material('電源コード','line',0xe5e1d8,.10,.16,.24,.02,.49,3,.51),
-  rope: material('ひも','line',0xc89a56,.065,.055,.025,.11,.8,2,.75),
-  cloth: material('布','sheet',0x5085bd,.04,.085,.044,.085,.64,3,.79),
-  towel: material('タオル','sheet',0x62b8ad,.085,.19,.09,.115,.88,4,.72),
-  curtain: material('カーテン','sheet',0xc69778,.033,.13,.07,.05,.6,3,.77),
-  paper: material('紙','sheet',0xf6ebcc,.019,.04,.68,.012,.43,5,.66),
-  film: material('ビニール袋','sheet',0xe2b76e,.024,.028,.016,.15,.32,6,1.05),
+  tube: {...material('シリコンチューブ','line',0xb0dfdd,.1062,.095,.29,.035,.73,6,.94),radiusLimit:.28,memory:.26,rebound:.12},
+  hose: {...material('軟質ホース','line',0x468681,.15,.28,.53,.014,.74,7,.85),radiusLimit:.52,memory:.52,rebound:.07},
+  cord: {...material('電源コード','line',0xe5e1d8,.10,.21,.41,.008,.56,8,.51),radiusLimit:.36,memory:.32,rebound:.045},
+  rope: {...material('ひも','line',0xc89a56,.065,.065,.045,.025,.82,4.5,.75),radiusLimit:.08,memory:.015,rebound:.025},
+  cloth: {...material('布','sheet',0x5085bd,.034,.085,.012,.065,.66,4,.79),shear:.09,wrinkle:.009,rebound:.04},
+  towel: {...material('タオル','sheet',0x62b8ad,.085,.23,.036,.08,.91,5,.72),shear:.15,wrinkle:.007,rebound:.035},
+  curtain: {...material('カーテン','sheet',0xc69778,.033,.14,.019,.04,.6,4,.77),shear:.11,wrinkle:.012,rebound:.04},
+  paper: {...material('紙','sheet',0xf6ebcc,.019,.04,.32,.012,.48,6,.66),shear:.26,crease:.82,wrinkle:.003,rebound:.05},
+  film: {...material('ビニール袋','sheet',0xe2b76e,.016,.021,.004,.055,.39,7,1.05),shear:.045,crease:.54,wrinkle:.019,rebound:.02},
   pouch: material('エサ袋のフィルム','sheet',0xd86e42,.033,.06,.25,.055,.47,4,.85),
   sponge: material('スポンジ','pad',0xdfb156,.46,.14,.13,.3,.85,6,.88,.33,.18,8),
   rubber: material('ゴム','pad',0x52746a,.32,.27,.38,.18,.96,3,.59,.79,.78,23),
@@ -44,7 +46,7 @@ export function boxGap(b:Box,x:number,y:number,z:number) {
   return Math.max(0,b.min[0]-x,x-b.max[0],b.min[1]-y,y-b.max[1],b.min[2]-z,z-b.max[2]);
 }
 type Pin = { i:number; at:V3; load:V3; update?:(v:V3)=>void; body?:Prop };
-type Edge = { a:number; b:number; rest:number; bend:boolean; cross:boolean };
+type Edge = { a:number; b:number; rest:number; bend:boolean; cross:boolean; fold:number; restChord:number };
 type Sample = { a:number; b:number; c:number; t:number; w:number; p:V3; d:number };
 function sample():Sample { return {a:0,b:0,c:0,t:0,w:0,p:vec(),d:Infinity}; }
 interface Tip { p:readonly number[]; r:number }
@@ -147,7 +149,9 @@ export class FlexPairs {
       if(!cell) this.cells.set(key,cell=this.lists.pop()??[]);
       else for(const other of cell){
         const a=other.body,j=other.i;
-        if(a===b || (a.sleeping && b.sleeping) || other.checked===this.count) continue;
+        if((a.sleeping && b.sleeping) || other.checked===this.count) continue;
+        // 面の一つ先までは辺とせん断で結ばれている。離れた折り返しだけを押し分ける。
+        if(a===b && (!b.selfContact || (Math.abs(i%b.cols-j%b.cols)<=1 && Math.abs(Math.floor(i/b.cols)-Math.floor(j/b.cols))<=1))) continue;
         other.checked=this.count;
         const q=a.pos[j],dx=p[0]-q[0],dy=p[1]-q[1],dz=p[2]-q[2],rr=r+a.radius;
         const dd=dx*dx+dy*dy+dz*dz;
@@ -159,8 +163,8 @@ export class FlexPairs {
         const op=b.prev[i],oq=a.prev[j];
         const vx=(p[0]-op[0])-(q[0]-oq[0]),vy=(p[1]-op[1])-(q[1]-oq[1]),vz=(p[2]-op[2])-(q[2]-oq[2]);
         const vn=vx*nx+vy*ny+vz*nz;
-        if(ny>.5) b.supportedBy(i,a,j);
-        if(ny<-.5) a.supportedBy(j,b,i);
+        if(a!==b && ny>.5) b.supportedBy(i,a,j);
+        if(a!==b && ny<-.5) a.supportedBy(j,b,i);
         const impact=pen>.004 || vn<-.002;
         const u=b.blocked(i,nx,ny,nz) || (b.sleeping&&!impact)?0:b.pos.length/b.mat.mass;
         const v=a.blocked(j,-nx,-ny,-nz) || (a.sleeping&&!impact)?0:a.pos.length/a.mat.mass;
@@ -181,15 +185,16 @@ export class FlexPairs {
     }
   }
   solve(bodies:Map<string,FlexBody>){
-    if(bodies.size<2 && !this.count) return;
+    if(!bodies.size && !this.count) return;
     let active=false;
     for(const b of bodies.values()) if(!b.sleeping) {active=true;break;}
     if(!active && !this.count) return;
     for(const cell of this.cells.values()){cell.length=0;this.lists.push(cell);}
     this.cells.clear();this.count=0;
-    if(!active || bodies.size<2){ this.points.length=0;return; }
+    if(!active){ this.points.length=0;return; }
     // 長い配線のうち、他の物の外接箱に届く節点だけを登録。
     for(const b of bodies.values()) for(let i=0;i<b.pos.length;i++){
+      if(b.selfContact && !b.sleeping){this.insert(b,i);continue;}
       const p=b.pos[i];
       for(const a of bodies.values()) if(a!==b && !(a.sleeping && b.sleeping) &&
         boxGap(a.box,p[0],p[1],p[2])<=b.radius) {
@@ -234,6 +239,7 @@ export class FlexBody {
   readonly grips=[new FlexGrip(this),new FlexGrip(this)];
   readonly clock = new SimClock();
   readonly mat:Material;
+  readonly cellArea:number=0;
   readonly cols:number;
   readonly rows:number;
   readonly layers:number;
@@ -264,7 +270,8 @@ export class FlexBody {
       if(pin) this.pins.push({i,at:[...p],load:vec()});
     };
     const edge=(a:number,b:number,bend=false,cross=false,rest=length(this.pos[a],this.pos[b]))=>{
-      this.edges.push({a,b,rest:Math.max(.001,rest),bend,cross});
+      this.edges.push({a,b,rest:Math.max(.001,rest),bend,cross,fold:0,
+        restChord:bend&&!width?length(this.pos[a],this.pos[b]):rest});
     };
     if(!width) {
       const count=path.length;
@@ -301,11 +308,20 @@ export class FlexBody {
       const nx=this.cols=clamp(Math.ceil(length(last,first)/(pattern.spacing ?? .24))+1,3,17);
       const ny=this.rows=clamp(Math.ceil(Math.hypot(...width)/(pattern.spacing ?? .24))+1,3,13);
       this.layers=depth?2:1;
+      this.cellArea=length(last,first)*Math.hypot(...width)/((nx-1)*(ny-1));
       const size=nx*ny;
       const quad=(a:number,b:number,c:number,d:number)=>this.facets.push(a,b,c,a,c,d);
       for(let z=0;z<this.layers;z++) for(let y=0;y<ny;y++) for(let x=0;x<nx;x++){
         const i=this.pos.length,p=vec(),u=x/(nx-1),v=y/(ny-1);
         for(let k=0;k<3;k++) p[k]=first[k]+(last[k]-first[k])*u+width[k]*v+(depth?.[k]??0)*z;
+        // 薄膜の余長を局所的な凹凸に配り、平らな格子が一枚板のまま落ちる対称性を崩す。
+        if(mat.wrinkle>.015 && !depth) {
+          const h=mat.wrinkle*Math.sin(x*4.1+y*1.7)*Math.cos(y*2.4-x*.8);
+          const dx=last[0]-first[0],dy=last[1]-first[1],dz=last[2]-first[2];
+          const nx=dy*width[2]-dz*width[1],ny=dz*width[0]-dx*width[2],nz=dx*width[1]-dy*width[0];
+          const k=h/(Math.hypot(nx,ny,nz)||1);
+          p[0]+=nx*k;p[1]+=ny*k;p[2]+=nz*k;
+        }
         if(slack>1) p[2]+=Math.sin(u*5*Math.PI)*(slack-1)*.65;
         add(p,(!y && (pattern.fixedEdge || (x===0 && fixed.includes(0)) || (x===nx-1 && fixed.includes(1)))) || !!depth && fixed.includes(-1) && !z);
         if(x) edge(i-1,i);
@@ -329,6 +345,7 @@ export class FlexBody {
     }
     this.bounds();
   }
+  get selfContact(){ return this.mat.form==='sheet' && this.mat.wrinkle>0; }
   get radius(){ return this.layers>1 ? .035 : this.mat.thickness*.5; }
   get held(){ return this.grips[0].held || this.grips[1].held; }
   wake() { this.sleeping=false; this.rest=0; }
@@ -388,12 +405,25 @@ export class FlexBody {
     if(!ma&&!mb) return;
     const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],d=Math.sqrt(x*x+y*y+z*z);
     if(d<1e-7) return;
-    const m=this.mat, strain=d/e.rest-1;
-    // 曲げは2辺で作る弦。線は折れ止め、面は紙ほど元の平面へ強く戻す。
-    const k=e.bend ? (strain<0 ? Math.max(m.bend,this.rows===1 && strain<-.26?.82:0):0)
+    const m=this.mat;
+    let rest=e.rest, stiffness=m.bend;
+    if(e.bend && this.rows===1){
+      // 2辺の長さから円弧に沿える最短の弦を求める。固定具またぎは生成時に除外済み。
+      const l=this.arc[e.a+1]-this.arc[e.a],r=rest-l;
+      const sin=m.radiusLimit>0?Math.min(.82,rest/(4*m.radiusLimit)):1;
+      const limit=Math.sqrt(Math.max(0,rest*rest-4*l*r*sin*sin));
+      rest=Math.max(limit,e.restChord);
+      if(d<limit) stiffness=Math.max(.9,stiffness);
+    } else if(e.bend && m.crease){
+      // 降伏を越えた折れだけを残す。元の長さを変えず、折り返した弦の目標を縮める。
+      e.fold=Math.max(e.fold,Math.min(.38,Math.max(0,1-d/rest-.045)*m.crease));
+      rest*=1-e.fold;
+    }
+    const strain=d/rest-1;
+    const k=e.bend ? (strain<0 ? stiffness : e.fold ? stiffness*.32 : 0)
       : this.layers>1 ? (e.cross?.25:.52)*m.hardness*(1-Math.exp(-m.recovery*.08))
-      : e.cross ? .35*(1-m.stretch) : strain>m.stretch ? .98 : 1-m.stretch;
-    const q=(1-e.rest/d)*k/(ma+mb);
+      : e.cross ? m.shear*(1-m.stretch) : strain>m.stretch ? .98 : 1-m.stretch;
+    const q=(1-rest/d)*k/(ma+mb);
     if(ma){ a[0]+=x*q; a[1]+=y*q; a[2]+=z*q; }
     if(mb){ b[0]-=x*q; b[1]-=y*q; b[2]-=z*q; }
     if(!e.bend && strain>0 && (!ma || !mb)){
@@ -458,6 +488,22 @@ export class FlexBody {
       const n=plane.normal,pen=Math.min(.05,r-d);
       if(!this.fixed[i]) this.project(a,this.prev[i],n[0],n[1],n[2],pen);
       if(!this.fixed[i+1]) this.project(b,this.prev[i+1],n[0],n[1],n[2],pen);
+    }
+  }
+  // 弦だけでは小角度の曲げにほとんど抵抗がない。両隣の間の偏りを、
+  // 初期の曲率まで戻す。補正を履歴にも反映し、復元から振動を作らない。
+  private relaxLine() {
+    const m=this.mat;
+    for(const e of this.edges) if(e.bend){
+      const i=e.a+1,a=this.pos[e.a],p=this.pos[i],b=this.pos[e.b];
+      const t=(this.arc[i]-this.arc[e.a])/e.rest;
+      const dx=a[0]+(b[0]-a[0])*t-p[0],dy=a[1]+(b[1]-a[1])*t-p[1],dz=a[2]+(b[2]-a[2])*t-p[2];
+      const dist=Math.sqrt(dx*dx+dy*dy+dz*dz);
+      const home=Math.sqrt(Math.max(0,t*(1-t)*(e.rest*e.rest-e.restChord*e.restChord)));
+      if(dist<=home+1e-6) continue;
+      const k=.055*m.memory*(1-home/dist),o=this.prev[i];
+      p[0]+=dx*k;p[1]+=dy*k;p[2]+=dz*k;
+      o[0]+=dx*k;o[1]+=dy*k;o[2]+=dz*k;
     }
   }
   private predict(w:AquariumWorld,h:number) {
@@ -525,6 +571,7 @@ export class FlexBody {
       this.elapsed-=H;
       for(const pin of this.pins) { copy(this.pos[pin.i],pin.at); copy(this.prev[pin.i],pin.at); pin.load.fill(0); }
       this.predict(w,H);
+      if(this.rows===1 && this.mat.memory) this.relaxLine();
       const passes=this.held?8:tier===2 && !this.visible?3:4;
       for(let it=0;it<passes;it++){
         for(const g of this.grips) if(g.held) g.constrain(passes);
@@ -539,7 +586,7 @@ export class FlexBody {
             const e=this.edges[pass%2?this.edges.length-1-j:j];
             if(e.bend) continue;
             const a=this.pos[e.a],b=this.pos[e.b],x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2];
-            if(x*x+y*y+z*z<=e.rest*e.rest*(1.05+this.mat.stretch)**2) continue;
+            if(x*x+y*y+z*z<=e.rest*e.rest*(1.012+this.mat.stretch)**2) continue;
             this.solve(e);
             changed=true;
           }
@@ -557,6 +604,13 @@ export class FlexBody {
         this.tension=Math.max(this.tension,force);
         const pr=pin.body;
         if(!pr || pr.fixed || force<.15 || !props.props.includes(pr)) continue;
+        // 接地した接続先が静止摩擦で支えられる弱い残留張力では、休止時計を毎刻み戻さない。
+        // 把持・固定具の移動・浮上時は従来通り力を伝える。水中重量を保守的な下限とする。
+        if(!this.held && !moved && !pr.held && !pr.field && pr.contact &&
+           Math.hypot(...pr.v)<PROP_TUNE.restSpeed){
+          const load=pr.mass*Math.min(PROP_TUNE.gAir,pr.spec.sinkG*PROP_TUNE.sink)-Math.max(0,pin.load[1]);
+          if(Math.hypot(pin.load[0],pin.load[2])<.8*pr.spec.mu*PROP_TUNE.mu*load) continue;
+        }
         const k=Math.min(1,12/force)*H/pr.mass;
         for(let c=0;c<3;c++) pr.v[c]+=pin.load[c]*k;
         pr.wake();
@@ -565,7 +619,30 @@ export class FlexBody {
     this.bounds();
   }
   finish(w:AquariumWorld,grid:FlexContacts,props:PropSystem) {
-    if(this.paired) { this.bounds(); this.paired=false; }
+    if(this.paired) {
+      // 接触の押し分けは長さ制約の後。短い辺の片端だけが動いた場合は、速度を足さずに張りを配る。
+      if(this.rows===1 && this.held) for(let pass=0;pass<3;pass++){
+        let changed=false;
+        for(let j=0;j<this.edges.length;j++){
+          const e=this.edges[pass%2?this.edges.length-1-j:j];
+          if(e.bend) continue;
+          const a=this.pos[e.a],b=this.pos[e.b],d=length(a,b),limit=e.rest*(1.02+this.mat.stretch);
+          if(d<=limit) continue;
+          const x=(b[0]-a[0])/d,y=(b[1]-a[1])/d,z=(b[2]-a[2])/d;
+          const u=+!this.blocked(e.a,x,y,z),v=+!this.blocked(e.b,-x,-y,-z);
+          if(!u && !v) continue;
+          const t=(d-limit)/(d*(u+v));
+          for(let k=0;k<3;k++){
+            const step=(b[k]-a[k])*t;
+            a[k]+=u*step;this.prev[e.a][k]+=u*step;
+            b[k]-=v*step;this.prev[e.b][k]-=v*step;
+          }
+          changed=true;
+        }
+        if(!changed) break;
+      }
+      this.bounds();this.paired=false;
+    }
     if(!this.advanced) return;
     this.since+=this.advanced;
     this.advanced=0;

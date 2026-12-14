@@ -1545,20 +1545,25 @@ export const SNAIL_APERTURE: [number, number, number] = [0, 0.035, 0.02];
  * カワニナ（細長い塔のような殻：巻きの境の溝・すり減った淡い殻頂。殻の口から灰色の足と頭・2 本の触角）。原点 = 足の裏。
  * aMisc.x = 1 が柔らかい体（creatureVertex の SNAIL が殻の口へ引っ込める）
  */
-export function buildSnailMesh(): TriMesh {
+export function buildSnailMesh(softOnly=false): TriMesh {
   const mb = new MeshBuilder();
   const base: [number, number, number] = [0, 0.04, 0.005], apex: [number, number, number] = [0, 0.085, -0.17];
   const shell = snailShellSdf(base, apex);
   const body: Sdf = (x, y, z) => {
     let d = sdEllipsoid(x, y, z, 0, 0.012, 0.035, 0.028, 0.011, 0.06); // 足
+    if(softOnly){
+      // 標本の下向きの殻口から腹足・頭へ続く頸部。背側を殻内部に差し込む。
+      d=smin(d,sdEllipsoid(x,y,z,.004,.033,.019,.023,.027,.033),.009);
+      d=smin(d,sdCapsule(x,y,z,.004,.035,.024,0,.019,.074,.019,.013),.008);
+    }
     d = smin(d, sdEllipsoid(x, y, z, 0, 0.02, 0.085, 0.016, 0.014, 0.018), 0.01); // 頭
     for (const sx of [-1, 1]) d = Math.min(d, sdCapsule(x, y, z, sx * 0.01, 0.026, 0.09, sx * 0.03, 0.036, 0.135, 0.0055, 0.004)); // 触角
     return d;
   };
-  const sdf: Sdf = (x, y, z) => Math.min(shell(x, y, z), body(x, y, z));
+  const sdf: Sdf = softOnly ? body : (x, y, z) => Math.min(shell(x, y, z), body(x, y, z));
   const grey = hex('#5c5852'), spot = hex('#8a8478');
   surfaceNets(sdf, { min: [-0.06, -0.005, -0.2], max: [0.06, 0.13, 0.15] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
-    const soft = body(x, y, z) < shell(x, y, z) ? 1 : 0;
+    const soft = softOnly || body(x, y, z) < shell(x, y, z) ? 1 : 0;
     let c: RGB;
     if (soft) c = noise3(x * 120, y * 120, z * 120, 4) > 0.6 ? spot : grey;
     else c = snailShellColor(base, apex, x, y, z);

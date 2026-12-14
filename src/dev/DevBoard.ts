@@ -211,6 +211,14 @@ export class DevBoard {
     return this.state;
   }
 
+  get showsComparison() {
+    return this.isOpen && this.tab === 'compare';
+  }
+
+  get showsPerformance() {
+    return this.isOpen && (this.tab === 'perf' || this.tab === 'rec');
+  }
+
   get isOpen(): boolean {
     return this.state === 'open';
   }

@@ -431,9 +431,9 @@ async function boot() {
   const freshMeshes = { case: withLod(buildCaddisCaseMesh), caddis: withLod(buildCaddisLarvaMesh), mayfly: withLod(buildMayflyMesh), snail: withLod(buildSnailMesh), planaria: withLod(buildPlanariaMesh) };
   // カワニナ：近くは造形承認済みの標本の殻（KawaninaSpecimen）、遠くは簡易版とその粗い段（共通の詳細度 InstLod が画面上の細かさで選ぶ）。
   // ?kawanina=old で簡易版だけ。読めなければ簡易版のまま
-  if (params.get('kawanina') !== 'old' && population.count('snail') > 0) {
+  if (params.get('kawanina') !== 'old' && (population.count('snail') > 0 || (labTrial && params.get('species') === 'snail'))) {
     const simple = freshMeshes.snail;
-    const near = await buildKawaninaNear(`${import.meta.env.BASE_URL}creature-kit/specimen/kawanina.glb`, simple)
+    const near = await buildKawaninaNear(`${import.meta.env.BASE_URL}creature-kit/specimen/kawanina.glb`, buildSnailMesh(true))
       .catch((e) => { diag(`カワニナの標本を読めない：${e}`); return undefined; });
     if (near) {
       freshMeshes.snail = near;
@@ -452,7 +452,7 @@ async function boot() {
   // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
   const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && params.get('species') === 'takahaya' ? ['takahaya'] : population.fishGroups.map(g => g.species), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
   // アカハライモリの承認済み可動モデル（NewtRig。?newt=old で従来の形）。この水槽にイモリが居るときだけ読む
-  const newtRig = params.get('newt') === 'old' || population.count('newt') <= 0 ? undefined
+  const newtRig = params.get('newt') === 'old' || (population.count('newt') <= 0 && !(labTrial && params.get('species') === 'newt')) ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
   let newtRigLoading = !!newtRig;
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
@@ -4216,9 +4216,10 @@ async function boot() {
   });
   /** フレームの最後：自動の画質・ボード・画面の性能 */
   const afterFrame = (dtRaw: number, cpu: number) => {
-    // GPU の時間は、見ている（ボードを開いている・画面に性能を出している・記録中・負荷の比較中）ときだけ測る
-    if (perf.gpuTimer) perf.gpuTimer.enabled = !!board?.isOpen || RUNTIME.perfHud || loadStop.running || perf.recording !== null;
+    // GPU の時間は、見ている（性能・記録タブを開いている・画面に性能を出している・記録中・負荷の比較中）ときだけ測る
+    if (perf.gpuTimer) perf.gpuTimer.enabled = !!board?.showsPerformance || RUNTIME.perfHud || loadStop.running || perf.recording !== null;
     autoQuality(dtRaw);
+    view.measureComparison=!!board?.showsComparison || perf.recording!==null;
     board?.update(dtRaw);
     // 開いている比較タブは DevBoard.update が更新する。
     compareBoard?.updateBadge();
@@ -4804,6 +4805,9 @@ async function boot() {
     if (draw) present(dtRaw, frameDt, alpha, dt);
   };
   // 物理の間の画面更新では入力・音・イベントを二度進めない。
+  // 明るい検証場の直接リンクだけ。通常カメラの操作量を使い、対象の全長で距離を決める。
+  const closeup = labTrial && params.has('closeup') ? params.get('species') : null;
+  let followLab: (() => void) | undefined;
   const present = (dtRaw:number, frameDt:number, alpha:number, dt:number, between=false) => {
     if (!between) nursery?.(time, !!fieldEd?.active);
     // 一人称：自分の胴体・脚を描かない・近い切り取り面を小さく
@@ -4829,6 +4833,7 @@ async function boot() {
       soundscape.hand(grabL, 1, dt);
       soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw);
     }
+    followLab?.();
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);
     if (album?.open) album.frame(canvas);
     observation?.draw();
@@ -5082,6 +5087,40 @@ async function boot() {
     if (sample) flexBoard.spawn(sample);
     if (params.get('flex') === 'plant') visitPlants();
     if (params.has('species')) board?.setState('min');
+    if(closeup==='newt' || closeup==='snail'){
+      const animal=closeup==='newt'?newts.animals.at(-1):fresh.snails.at(-1);
+      if(animal){
+        const orbit=camera.adventure;
+        const heading='heading' in animal?animal.heading:Math.atan2(animal.f[0],animal.f[2]);
+        view.lowLightFloor=1.06;
+        settings.dither*=.35;
+        settings.colorLevels=Math.max(12,settings.colorLevels);
+        orbit.yaw=heading-1.32;
+        orbit.pitch=.46;
+        orbit.zoom=3;
+        const pose={pos:[0,0,0] as [number,number,number],target:[0,0,0] as [number,number,number]};
+        followLab=()=>{
+          if(('heading' in animal?!newts.animals.includes(animal):!fresh.active(animal)) || camera.mode!=='adventure'){
+            if(view.debugPose===pose) view.debugPose=null;
+            followLab=undefined;
+            return;
+          }
+          if(view.debugPose && view.debugPose!==pose) return;
+          const snail='n' in animal;
+          const span=snail?.32*CREATURE_SIZE.snail:.65*animal.size;
+          const d=(snail?1.16:.99)*span*(orbit.zoom/3)*Math.max(1,.92*innerHeight/innerWidth);
+          const pitch=clamp(orbit.pitch,.08,1.45);
+          pose.target[0]=animal.x;pose.target[1]=animal.y;pose.target[2]=animal.z;
+          // 垂直面でも殻頂と触角の中間を画面中央にする。
+          if(snail) for(let k=0;k<3;k++) pose.target[k]+=(.043*animal.n[k]-.021*animal.f[k])*CREATURE_SIZE.snail;
+          pose.pos[0]=pose.target[0]+d*Math.sin(orbit.yaw)*Math.cos(pitch);
+          pose.pos[1]=pose.target[1]+d*Math.sin(pitch);
+          pose.pos[2]=pose.target[2]+d*Math.cos(orbit.yaw)*Math.cos(pitch);
+          view.debugPose=pose;
+          view.hideBody=true;
+        };
+      }
+    }
   }
   if (play) {
     creatureLab!.start(new URLSearchParams({ water: play.id==='soldier'?'brackish':'marine' }));

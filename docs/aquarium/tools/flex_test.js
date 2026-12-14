@@ -59,10 +59,10 @@ function equipment(a){
 
 function layout(a){
   const src='flex:hose',id=src+'~1';
-  const data={format:'aqua-field',version:2,objects:{},clones:[{src,id,t:[2,4,0],a:{length:3,pin1:.45,fix:1,thickness:.13,mass:.2}}]};
+  const data={format:'aqua-field',version:2,objects:{},clones:[{src,id,t:[2,4,0],a:{length:3,pin1:.45,fix:1,thickness:.13,mass:.2,radiusLimit:.61,memory:.28}}]};
   const l=parseLayout(JSON.stringify(parseLayout(JSON.stringify(data))));
   const b=makeFlex('hose',id,{...IDENT,t:l.clones[0].t},l);
-  check(FIELD_REG.get(src).catalogOnly && b.pins.length===2 && b.mat.thickness===.13,'共通配置の復元');
+  check(FIELD_REG.get(src).catalogOnly && b.pins.length===2 && b.mat.thickness===.13 && b.mat.radiusLimit===.61 && b.mat.memory===.28,'共通配置の復元');
   check(distance(b.pins[1].at,[1.85,4,0])<1e-5,'途中固定点');
   check(parseLayout(JSON.stringify({...data,version:1})).clones.length===1,'旧配置');
   const s=a.save.gather(),v=validateSave(s,a.save.ctx);
@@ -154,6 +154,42 @@ function stacks(a){
   return out;
 }
 
+// 端を持ち上げて内側へたたみ、横へ引いてから放す。単独と接触する組を同じ軌道で試す。
+function folds(a){
+  const f=a.flex,step=()=>f.step(dt,a.crab,[]),report=[];
+  const samples=['hose','cord','tube','rope','cloth','paper','film','towel','curtain'];
+  for(const keys of [...samples.map(k=>[k]),['hose','cord'],['cloth','paper','film']]){
+    const list=keys.map((k,i)=>f.add(makeFlex(k,'lab:fold'+i,{...IDENT,t:[-4,1.85+i*.18,1]})));
+    for(let i=0;i<90;i++) step();
+    const hands=list.map(b=>{
+      const p=[...b.pos[b.rows===1?0:(b.rows-1)*b.cols]],g=b.grips[0];
+      g.aim(p);g.onGrab();
+      return {p,g,b};
+    });
+    let stretch=0;
+    for(let i=0;i<125;i++){
+      const t=Math.min(1,i/60),dx=.94*t-.6*Math.max(0,(i-85)/40);
+      for(const {p,g} of hands) check(!g.stepHeld(dt,p,[p[0]+dx,p[1]+.52*Math.sin(t*Math.PI)+.12*t,p[2]]).done,'保持 '+keys);
+      step();
+      for(const {b} of hands) if(b.rows===1) for(const e of b.edges) if(!e.bend)
+        stretch=Math.max(stretch,distance(b.pos[e.a],b.pos[e.b])/e.rest-1);
+    }
+    for(const {p,g} of hands){
+      check(distance(p,g.gripPoint())>.08,'把持点が移動 '+keys);
+      g.onRelease();
+    }
+    check(stretch<.15,'局所的な伸長 '+keys+' '+stretch);
+    for(let i=0;i<300;i++) step();
+    const drift=Math.max(...list.map(b=>Math.max(...b.pos.map((p,i)=>distance(p,b.prev[i])))));
+    check(drift<.004,'解放後の振動 '+keys+' '+drift);
+    const folds=list.map(b=>b.edges.filter(e=>e.fold>.01).length);
+    if(keys[0]==='paper') check(folds[0]>0,'紙の折れ目');
+    report.push({keys,stretch:+stretch.toFixed(3),folds,drift});
+    for(const b of list) f.remove(b);
+  }
+  return report;
+}
+
 function benchmark(a){
   const f=a.flex,c=a.crab,list=[],results=[];
   for(const n of [0,1,6,12]){
@@ -189,7 +225,7 @@ export function run(){
   check(a && new URLSearchParams(location.search).has('nosave'),'開発版の保存なしで実行してください');
   if(a.world.stand.lab){
     check(a.plantField.n && !a.flex.bodies.size,'?trial=lab&flex=plant を使用してください');
-    return {plants:a.plantField.n,materials:materials(a),compression:loads(a),stacks:stacks(a),timing:benchmark(a)};
+    return {plants:a.plantField.n,materials:materials(a),compression:loads(a),stacks:stacks(a),folds:folds(a),timing:benchmark(a)};
   }
   for(let i=0;i<90;i++) a.flex.step(dt,a.crab,[]);
   layout(a);

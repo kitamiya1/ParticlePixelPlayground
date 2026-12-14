@@ -462,7 +462,7 @@ async function oldStatic(which: 'newt' | 'crayfish', len: number): Promise<Built
   const b = g.boundingBox!, L = Math.max(b.max.z - b.min.z, b.max.x - b.min.x);
   g.translate(-(b.max.x + b.min.x) / 2, -b.min.y, -(b.max.z + b.min.z) / 2);
   g.scale(len / L, len / L, len / L);
-  return { geo: g, length: len, stats: { ...triStats(m), file: `本編の ${which === 'newt' ? 'newtModel.buildNewt（泳ぎ・歩き・捕食は AquaNewt）' : 'crayfishModel.buildCrayfishMesh（20 骨。把持・欠損・再生は AquaCrayfish）'}を静止で` } };
+  return { geo: g, length: len, stats: { ...triStats(m), file: `${which === 'newt' ? '旧版' : '本編'}の ${which === 'newt' ? 'newtModel.buildNewt（泳ぎ・歩き・捕食は AquaNewt）' : 'crayfishModel.buildCrayfishMesh（20 骨。把持・欠損・再生は AquaCrayfish）'}を静止で` } };
 }
 
 const oldFish = async (): Promise<Built> => { const m = buildFishMesh(); return { geo: triGeometry(m), length: FISH_LEN, stats: triStats(m) }; };
@@ -555,7 +555,7 @@ const SUBJECTS: Subject[] = [
     real: { src: '', caption: `可動版：${rosterById('newt')!.source.credit}。glb の骨・動き・材質・テクスチャはそのまま（動きはメダカと組になった 12.5 秒の 1 本）。3 枠とも吻端〜尾端の長さをそろえる。動き「止まる」で動きを止めて形を見る`, link: ['配布元（Sketchfab・CC0）', 'https://sketchfab.com/3d-models/cc0-japanese-fire-bellied-newt-162a62976ebd4b7180db6723564b72ab'] },
     view: { yaw: 0.9, pitch: 0.45, zoom: 1.2 },
     panels: [
-      { label: '本編', note: '今のイモリの形（頂点色。泳ぎ・歩き・捕食は AquaNewt。ここでは静止）', kind: 'oldStatic', make: () => oldStatic('newt', FISH_LEN * 1.4) },
+      { label: '旧版', note: '従来のイモリの形（頂点色。泳ぎ・歩き・捕食は AquaNewt。ここでは静止）', kind: 'oldStatic', make: () => oldStatic('newt', FISH_LEN * 1.4) },
       { label: '可動版', note: 'ffish の glb をそのまま（骨 97・動き・テクスチャ 2048²）。メダカは隠す', kind: 'rigged', make: () => rigged('newt', FISH_LEN * 1.4, false) },
       { label: '可動版（配布の場面）', note: '同じ glb のメダカも出す（配布の動きの全体）', kind: 'rigged', make: () => rigged('newt', FISH_LEN * 1.4, true) },
     ],

@@ -23,7 +23,7 @@ export const KAWANINA_SIMPLE_DETAIL = 0.02;
 /** 簡易版の殻の外形（AquariumBuild.buildSnailMesh：口の中心 base [0, .04, .005] 半径 .041・殻頂 [0, .085, −.17]） */
 const FIT = { front: 0.046, back: -0.178, lift: 0.012 };
 
-export async function buildKawaninaNear(url: string, simple: TriMesh): Promise<TriMesh> {
+export async function buildKawaninaNear(url: string, soft: TriMesh): Promise<TriMesh> {
   const gltf = await new GLTFLoader().loadAsync(url);
   let mesh: THREE.Mesh | undefined;
   gltf.scene.updateMatrixWorld(true);
@@ -49,16 +49,9 @@ export async function buildKawaninaNear(url: string, simple: TriMesh): Promise<T
   const k = (FIT.front - FIT.back) / (bb.max.z - bb.min.z);
   const zc = (bb.max.z + bb.min.z) / 2, mid = (FIT.front + FIT.back) / 2;
   const nS = P.count;
-  // 簡易版の柔らかい体（aMisc.x = 255）の三角形だけ写す（殻の三角形は標本に置き換える）
-  const soft = (v: number) => simple.misc[v * 2] > 127;
-  const keepTri: number[] = [];
-  for (let t = 0; t < simple.triCount; t++) {
-    const a = simple.index[t * 3], b = simple.index[t * 3 + 1], c = simple.index[t * 3 + 2];
-    if (soft(a) && soft(b) && soft(c)) keepTri.push(t);
-  }
-  const remap = new Map<number, number>();
-  for (const t of keepTri) for (let j = 0; j < 3; j++) { const v = simple.index[t * 3 + j]; if (!remap.has(v)) remap.set(v, nS + remap.size); }
-  const n = nS + remap.size;
+  // 殻と一体で生成した簡易版を切り抜くと、殻に隠れていた足の後端と首が欠ける。
+  // 独立した閉じた軟体部を殻口の内側まで重ね、同じインスタンスに収める。
+  const n = nS + soft.vertexCount;
   const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), col = new Uint8Array(n * 3), misc = new Uint8Array(n * 2);
   for (let i = 0; i < nS; i++) {
     pos[i * 3] = -P.getX(i) * k;
@@ -71,17 +64,14 @@ export async function buildKawaninaNear(url: string, simple: TriMesh): Promise<T
       col[i * 3] = px[o]; col[i * 3 + 1] = px[o + 1]; col[i * 3 + 2] = px[o + 2];
     } else col.set([59, 52, 36], i * 3);
   }
-  for (const [v, i] of remap) {
-    pos.set(simple.pos.subarray(v * 3, v * 3 + 3), i * 3);
-    nrm.set(simple.nrm.subarray(v * 3, v * 3 + 3), i * 3);
-    col.set(simple.col.subarray(v * 3, v * 3 + 3), i * 3);
-    misc.set(simple.misc.subarray(v * 2, v * 2 + 2), i * 2);
-  }
+  pos.set(soft.pos, nS*3);
+  nrm.set(soft.nrm, nS*3);
+  col.set(soft.col, nS*3);
+  misc.set(soft.misc, nS*2);
   const si = g.index ? (g.index.array as ArrayLike<number>) : Array.from({ length: nS }, (_, i) => i);
-  const index = new Uint32Array(si.length + keepTri.length * 3);
-  index.set(si as ArrayLike<number>);
-  let o = si.length;
-  for (const t of keepTri) for (let j = 0; j < 3; j++) index[o++] = remap.get(simple.index[t * 3 + j])!;
+  const index = new Uint32Array(si.length + soft.index.length);
+  index.set(si);
+  for(let i=0;i<soft.index.length;i++) index[si.length+i]=nS+soft.index[i];
   g.dispose();
   return { vertexCount: n, triCount: index.length / 3, pos, nrm, col, misc, bone: null, index };
 }
