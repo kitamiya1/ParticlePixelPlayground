@@ -119,6 +119,7 @@ import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
 import { TankFixtures } from './AquaTankFixtures';
 import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { FlexBoard } from './AquaFlexBoard';
+import { FlexGrip } from './AquaFlex';
 import { fabrics } from './AquaFlexField';
 import { FlexSystem } from './AquaFlexSystem';
 import { AirView } from './AquaAirView';
@@ -4793,8 +4794,11 @@ async function boot() {
     }
     vistaTag.classList.toggle('show', camera.viewing);
     input.consume();
-    if (!draw) return;
-    nursery?.(time, !!fieldEd?.active);
+    if (draw) present(dtRaw, frameDt, alpha, dt);
+  };
+  // 物理の間の画面更新では入力・音・イベントを二度進めない。
+  const present = (dtRaw:number, frameDt:number, alpha:number, dt:number, between=false) => {
+    if (!between) nursery?.(time, !!fieldEd?.active);
     // 一人称：自分の胴体・脚を描かない・近い切り取り面を小さく
     view.hideBody = !creative?.mode && camera.fpW > 0.5;
     // （幼体はカメラが近いので、近い切り取り面も体に合わせて近く：fitCamera の camScale）
@@ -4802,19 +4806,23 @@ async function boot() {
     const R = view.renderer;
     R.info.reset();
     perf.gpuTimer?.begin();
-    flex.draw(!!fieldEd?.active);
-    fractureView.update(fractures);
-    if (dbgPaused && !creative?.mode) equip.updatePower(dtRaw);
-    if (creative?.mode || dbgPaused) equipView?.update(0);
-    lighting.refresh();
-    roomLightsView.update();
-    const blend = dt > 0 && !grab.busy && !grabL.busy && !focus.on && !fieldEd?.active;
+    const blend = (between || dt > 0) && !fieldEd?.active &&
+      (!grab.holdingCreature || grab.holdingCreature instanceof FlexGrip) &&
+      (!grabL.holdingCreature || grabL.holdingCreature instanceof FlexGrip);
+    flex.draw(!!fieldEd?.active, blend ? alpha : 1);
+    if (!between) {
+      fractureView.update(fractures);
+      if (dbgPaused && !creative?.mode) equip.updatePower(dtRaw);
+      if (creative?.mode || dbgPaused) equipView?.update(0);
+      lighting.refresh();
+      roomLightsView.update();
+    }
     if (dt > 0 && !labTrial && audio.useClips) {
       soundscape.hand(grab, 0, dt);
       soundscape.hand(grabL, 1, dt);
       soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw);
     }
-    view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1);
+    view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);
     if (album?.open) album.frame(canvas);
     observation?.draw();
     perf.gpuTimer?.end();
@@ -4973,8 +4981,7 @@ async function boot() {
     stepAcc += Math.min(Math.max((now - stepT) / 1000, 0), 0.25);
     stepT = Math.max(stepT, now);
     let n = Math.floor(stepAcc / STEP + 0.25);
-    // 刻みが進まない：描かない（前に描いたフレームからの間隔 dtRaw は次に描くときに数える）
-    if (n < 1) return;
+    if (n < 1 && (cap || !rendered || debug.freeze || creative?.mode || statusPanel.isOpen || fieldEd?.active)) return;
     lastDraw = !iv || now-lastDraw >= 2*iv ? now : lastDraw+iv;
     stepAcc -= n * STEP;
     /** 前に描いたフレームからの間隔（FPS・フレーム時間の計測用） */
@@ -4987,10 +4994,12 @@ async function boot() {
     last = Math.max(last, now);
     const tf = rendered < 3 ? performance.now() : 0;
     const t0 = performance.now();
+    const alpha = clamp(stepAcc/STEP+.25,0,1);
+    if (!n) present(0, dtRaw, alpha, 0, true);
     for (let i = 0; i < n && !computer?.open; i++) {
       const draw = i === n-1;
       if (draw) view.beforeStep(camera,crab);
-      tick(STEP, draw, dtRaw, Math.min(1,stepAcc/STEP+.25));
+      tick(STEP, draw, dtRaw, alpha);
     }
     const cpu = performance.now() - t0;
     perf.frame(dtRaw * 1000, cpu, drawStats);
@@ -5040,7 +5049,7 @@ async function boot() {
   // 別タブからの「移動」は生成ログが使う時刻と描画の初期化が済んでから、最初のフレームの前に実行する。
   if (labTrial && !play) {
     creatureLab?.start(params);
-    const sample = fabrics.find(k => k === params.get('flex'));
+    const sample = params.has('flex') && fabrics.find(k => k === (params.get('flex') || 'tube'));
     if (sample) flexBoard.spawn(sample);
     if (params.get('flex') === 'plant') visitPlants();
     if (params.has('species')) board?.setState('min');

@@ -35,7 +35,10 @@ export const MATERIALS = {
 };
 export type Fabric = keyof typeof MATERIALS;
 export const vec = (x=0,y=0,z=0):V3 => [x,y,z];
-const length = (a:readonly number[], b:readonly number[]) => Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+function length(a:readonly number[], b:readonly number[]) {
+  const x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2];
+  return Math.sqrt(x*x+y*y+z*z);
+}
 const copy = (a:V3,b:readonly number[]) => { a[0]=b[0]; a[1]=b[1]; a[2]=b[2]; };
 export function boxGap(b:Box,x:number,y:number,z:number) {
   return Math.max(0,b.min[0]-x,x-b.max[0],b.min[1]-y,y-b.max[1],b.min[2]-z,z-b.max[2]);
@@ -57,6 +60,7 @@ export interface Pattern {
 
 /** 静止中の面の距離と接平面。節点が接触領域を離れたら再照会する。 */
 class Plane {
+  constructor(private phase:number) {}
   origin = vec(1e6);
   normal = vec();
   d = Infinity;
@@ -66,7 +70,7 @@ class Plane {
     const margin=Math.max(.024,Math.min(.4,this.d-r-.006));
     if (++this.age < 32 && dx*dx+dy*dy+dz*dz < margin*margin)
       return this.d + dx*n[0]+dy*n[1]+dz*n[2];
-    this.age=0; o[0]=x; o[1]=y; o[2]=z;
+    this.age=this.phase; this.phase=0; o[0]=x; o[1]=y; o[2]=z;
     const d=this.d=w.staticContactSolid(x,y,z);
     n.fill(0);
     if (d<r+.035 && Number.isFinite(d)) {
@@ -109,21 +113,20 @@ export class FlexContacts {
     return this.cells.get(this.key(Math.floor(x/2),Math.floor(y/2),Math.floor(z/2))) ?? this.empty;
   }
   get big() { return this.large; }
-  movingNear(p:V3,r:number){
-    return this.touch(this.at(...p),p,r) || this.touch(this.large,p,r);
-  }
-  private touch(cell:Prop[],p:V3,r:number){
-    for(const pr of cell){
-      if(!pr.awake || pr.fixed) continue;
-      if((pr.held || Math.abs(pr.v[0])+Math.abs(pr.v[1])+Math.abs(pr.v[2])>.05) && length(p,pr.p)<pr.rb+r+.04) return true;
-    }
-    return false;
+  // 休止中に荷重が増えた時も、支えていた物が取り除かれた時も検出する。
+  clearance(p:V3,r:number,props:PropSystem){
+    let d=r+.025;
+    for(const pr of this.at(p[0],p[1],p[2])) if(length(p,pr.p)<pr.rb+d)
+      d=Math.min(d,props.surfaceDist(pr,p[0],p[1],p[2]));
+    for(const pr of this.large) if(length(p,pr.p)<pr.rb+d)
+      d=Math.min(d,props.surfaceDist(pr,p[0],p[1],p[2]));
+    return d;
   }
 }
 
 // 柔軟物同士は節点の近傍だけを照合。隣のセルに届く球だけ複数のセルへ登録する。
 // 節点とリストの領域は再利用し、同一物内の辺を相互に押し返さない。
-type Particle={body:FlexBody;i:number};
+type Particle={body:FlexBody;i:number;checked:number};
 export class FlexPairs {
   private cells=new Map<number,Particle[]>();
   private lists:Particle[][]=[];
@@ -133,9 +136,9 @@ export class FlexPairs {
   private insert(b:FlexBody,i:number){
     const p=b.pos[i],r=b.radius;
     let entry=this.points[this.count];
-    if(!entry) this.points.push(entry={body:b,i});
+    if(!entry) this.points.push(entry={body:b,i,checked:0});
     else {entry.body=b;entry.i=i;}
-    this.count++;
+    entry.checked=0; this.count++;
     const x0=Math.floor((p[0]-r)*3),y0=Math.floor((p[1]-r)*3),z0=Math.floor((p[2]-r)*3);
     const x1=Math.floor((p[0]+r)*3),y1=Math.floor((p[1]+r)*3),z1=Math.floor((p[2]+r)*3);
     for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++) for(let z=z0;z<=z1;z++){
@@ -144,35 +147,55 @@ export class FlexPairs {
       if(!cell) this.cells.set(key,cell=this.lists.pop()??[]);
       else for(const other of cell){
         const a=other.body,j=other.i;
-        if(a===b || (a.sleeping && b.sleeping)) continue;
+        if(a===b || (a.sleeping && b.sleeping) || other.checked===this.count) continue;
+        other.checked=this.count;
         const q=a.pos[j],dx=p[0]-q[0],dy=p[1]-q[1],dz=p[2]-q[2],rr=r+a.radius;
         const dd=dx*dx+dy*dy+dz*dz;
         if(dd>=rr*rr) continue;
-        const u=b.fixed[i]?0:b.pos.length/b.mat.mass,v=a.fixed[j]?0:a.pos.length/a.mat.mass;
+        // 複数のセルで同じ対を解かない。位置補正は履歴にも足し、
+        // 接近時の相対速度だけを逆質量に応じて両者に分配する。
+        const d=Math.sqrt(dd),pen=Math.min(.025,rr-d);
+        const nx=d?dx/d:0,ny=d?dy/d:1,nz=d?dz/d:0;
+        const op=b.prev[i],oq=a.prev[j];
+        const vx=(p[0]-op[0])-(q[0]-oq[0]),vy=(p[1]-op[1])-(q[1]-oq[1]),vz=(p[2]-op[2])-(q[2]-oq[2]);
+        const vn=vx*nx+vy*ny+vz*nz;
+        if(ny>.5) b.supportedBy(i,a,j);
+        if(ny<-.5) a.supportedBy(j,b,i);
+        const impact=pen>.004 || vn<-.002;
+        const u=b.blocked(i,nx,ny,nz) || (b.sleeping&&!impact)?0:b.pos.length/b.mat.mass;
+        const v=a.blocked(j,-nx,-ny,-nz) || (a.sleeping&&!impact)?0:a.pos.length/a.mat.mass;
         if(!(u+v)) continue;
-        const d=Math.sqrt(dd),k=Math.min(.025,rr-d)/(u+v)/(d||1),ny=d?dy:1;
-        if(u) {
-          p[0]+=u*k*dx;p[1]+=u*k*ny;p[2]+=u*k*dz;
-          if(b.sleeping) b.wake();
-        }
-        if(v) {
-          q[0]-=v*k*dx;q[1]-=v*k*ny;q[2]-=v*k*dz;
-          if(a.sleeping) a.wake();
-        }
+        const tx=vx-vn*nx,ty=vy-vn*ny,tz=vz-vn*nz;
+        const drag=Math.min(1,Math.min(a.mat.friction,b.mat.friction)*pen/(Math.sqrt(tx*tx+ty*ty+tz*tz)+1e-8));
+        const impulse=-Math.min(0,vn)*(1+.32*Math.min(a.mat.rebound,b.mat.rebound));
+        const move=(axis:number,n:number,t:number)=>{
+          const shift=n*pen/(u+v),history=shift-(n*impulse-t*drag)/(u+v);
+          p[axis]+=u*shift; op[axis]+=u*history;
+          q[axis]-=v*shift; oq[axis]-=v*history;
+        };
+        move(0,nx,tx);move(1,ny,ty);move(2,nz,tz);
+        if(u) b.pushed();
+        if(v) a.pushed();
       }
       cell.push(entry);
     }
   }
   solve(bodies:Map<string,FlexBody>){
     if(bodies.size<2 && !this.count) return;
-    // 静止した配線だけのフレームには探索が不要。
     let active=false;
-    for(const b of bodies.values()) if(b.held || (!b.sleeping && !b.id.startsWith('equip:'))) {active=true;break;}
+    for(const b of bodies.values()) if(!b.sleeping) {active=true;break;}
     if(!active && !this.count) return;
     for(const cell of this.cells.values()){cell.length=0;this.lists.push(cell);}
     this.cells.clear();this.count=0;
     if(!active || bodies.size<2){ this.points.length=0;return; }
-    for(const b of bodies.values()) for(let i=0;i<b.pos.length;i++) this.insert(b,i);
+    // 長い配線のうち、他の物の外接箱に届く節点だけを登録。
+    for(const b of bodies.values()) for(let i=0;i<b.pos.length;i++){
+      const p=b.pos[i];
+      for(const a of bodies.values()) if(a!==b && !(a.sleeping && b.sleeping) &&
+        boxGap(a.box,p[0],p[1],p[2])<=b.radius) {
+        this.insert(b,i); break;
+      }
+    }
     this.points.length=this.count;
   }
 }
@@ -180,6 +203,29 @@ export class FlexPairs {
 export class FlexBody {
   readonly pos:V3[]=[];
   readonly prev:V3[]=[];
+  readonly before:V3[]=[];
+  private readonly environment:number[]=[];
+  private readonly clearance:number[]=[];
+  private readonly supported:boolean[]=[];
+  private readonly supports:{body:FlexBody;i:number}[]=[];
+  supportedBy(i:number,body:FlexBody,j:number) {
+    const link=this.supports[i]??={body,i:j};
+    link.body=body; link.i=j;
+  }
+  lostSupport(bodies:Map<string,FlexBody>) {
+    for(let i=0;i<this.supports.length;i++){
+      const s=this.supports[i];
+      if(!s) continue;
+      if(bodies.get(s.body.id)!==s.body || length(this.pos[i],s.body.pos[s.i])>this.radius+s.body.radius+.004) {
+        delete this.supports[i];
+        if(this.sleeping) this.wake();
+      }
+    }
+  }
+  private readonly wet:number[]=[];
+  private paired=false;
+  private probe=0;
+  private advanced=0;
   readonly edges:Edge[]=[];
   readonly pins:Pin[]=[];
   readonly fixed:boolean[]=[];
@@ -204,6 +250,7 @@ export class FlexBody {
   private since=0;
   revision=0;
   sleeping=false;
+  enabled=true;
   visible=true;
   tension=0;
   constructor(readonly id:string, readonly label:string, mat:Material, pattern:Pattern) {
@@ -213,7 +260,7 @@ export class FlexBody {
     const add=(p:V3,pin=false)=>{
       const i=this.pos.length;
       this.pos.push(p); this.prev.push([...p]); this.fixed.push(pin);
-      this.planes.push(new Plane()); this.checkpoint.push([...p]);
+      this.planes.push(new Plane(i%32)); this.checkpoint.push([...p]); this.before.push([...p]);
       if(pin) this.pins.push({i,at:[...p],load:vec()});
     };
     const edge=(a:number,b:number,bend=false,cross=false,rest=length(this.pos[a],this.pos[b]))=>{
@@ -227,8 +274,9 @@ export class FlexBody {
       add([...first],fixed.includes(0));
       for(let i=1;i<count;i++){
         const a=path[i-1],b=path[i],d=length(a,b);
-        const L=i===count-1 && tail!==undefined ? tail : d*slack;
-        const n=clamp(Math.ceil(Math.max(d,L)/step),1,144);
+        // 保存済み配線の節点数と把持点は維持し、経路にない余長で全辺を圧縮しない。
+        const L=i===count-1 && tail!==undefined ? tail : d;
+        const n=clamp(Math.ceil(Math.max(d*slack,L)/step),1,144);
         for(let j=1;j<=n;j++){
           const t=j/n,k=this.pos.length;
           const p=vec();
@@ -242,8 +290,10 @@ export class FlexBody {
           add(p,j===n && fixed.includes(i));
           edge(k-1,k,false,false,L/n);
           this.arc.push(this.arc[k-1]+L/n);
-          if(k>1) edge(k-2,k,true,false,this.arc[k]-this.arc[k-2]);
-          this.mids.push(new Plane());
+          // 固定具は折れ点。両側の張力は伝えるが、固定具を挟んだ弦で
+          // 経路を一直線に伸ばすと接触反力と交互に働き、振動が続く。
+          if(k>1 && !this.fixed[k-1]) edge(k-2,k,true,false,this.arc[k]-this.arc[k-2]);
+          this.mids.push(new Plane((k+16)%32));
         }
       }
       this.cols=this.pos.length; this.rows=this.layers=1;
@@ -282,6 +332,14 @@ export class FlexBody {
   get radius(){ return this.layers>1 ? .035 : this.mat.thickness*.5; }
   get held(){ return this.grips[0].held || this.grips[1].held; }
   wake() { this.sleeping=false; this.rest=0; }
+  blocked(i:number,x:number,y:number,z:number) {
+    const n=this.planes[i].normal;
+    return this.fixed[i] || (this.supported[i] && n[0]*x+n[1]*y+n[2]*z<-.5);
+  }
+  pushed() {
+    if(this.sleeping) this.wake();
+    this.paired=true;
+  }
   bounds() {
     const {min,max}=this.box,r=this.radius;
     min.fill(Infinity); max.fill(-Infinity);
@@ -349,6 +407,7 @@ export class FlexBody {
   private contact(i:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[]) {
     const p=this.pos[i],o=this.prev[i],r=this.radius,n=this.planes[i];
     const d=n.scan(w,p[0],p[1],p[2],r);
+    this.supported[i]=d<r+.001;
     if(d<r) {
       const v=n.normal,pen=Math.min(.08,r-d);
       const vn=(p[0]-o[0])*v[0]+(p[1]-o[1])*v[1]+(p[2]-o[2])*v[2];
@@ -359,20 +418,26 @@ export class FlexBody {
         o[k]=p[k]-(dv-v[k]*vn)*(1-drag)+Math.min(0,vn)*v[k]*this.mat.rebound*.32;
       }
     }
-    this.ball(p,crab.x,crab.y+crab.radius,crab.z,crab.radius+r);
+    this.ball(p,o,crab.x,crab.y+crab.radius,crab.z,crab.radius+r);
     if(this.layers===2 && Math.abs(p[1]+r-crab.y)<.055 && Math.hypot(p[0]-crab.x,p[2]-crab.z)<crab.radius)
-      p[1]-=.009*(1-this.mat.hardness);
-    if(!this.held) for(const t of tips) this.ball(p,t.p[0],t.p[1],t.p[2],t.r+r);
-    this.propsAt(p,props,grid.at(...p));
-    this.propsAt(p,props,grid.big);
+      this.project(p,o,0,-1,0,.009*(1-this.mat.hardness));
+    if(!this.held) for(const t of tips) this.ball(p,o,t.p[0],t.p[1],t.p[2],t.r+r);
+    this.propsAt(p,o,props,grid.at(p[0],p[1],p[2]));
+    this.propsAt(p,o,props,grid.big);
   }
-  private ball(p:V3,x:number,y:number,z:number,r:number){
+  private project(p:V3,o:V3,x:number,y:number,z:number,pen:number) {
+    const vn=Math.min(0,(p[0]-o[0])*x+(p[1]-o[1])*y+(p[2]-o[2])*z);
+    const history=pen+vn*(1+this.mat.rebound*.32);
+    p[0]+=x*pen; p[1]+=y*pen; p[2]+=z*pen;
+    o[0]+=x*history; o[1]+=y*history; o[2]+=z*history;
+  }
+  private ball(p:V3,o:V3,x:number,y:number,z:number,r:number){
     const u=p[0]-x,v=p[1]-y,w=p[2]-z,l=u*u+v*v+w*w;
     if(l>=r*r || l<1e-10) return;
-    const d=Math.sqrt(l),q=Math.min(.07,r-d)/d;
-    p[0]+=u*q; p[1]+=v*q; p[2]+=w*q;
+    const d=Math.sqrt(l);
+    this.project(p,o,u/d,v/d,w/d,Math.min(.07,r-d));
   }
-  private propsAt(p:V3,props:PropSystem,list:Prop[]){
+  private propsAt(p:V3,o:V3,props:PropSystem,list:Prop[]){
     for(const pr of list) {
       const r=this.radius,x=p[0],y=p[1],z=p[2];
       if(length(p,pr.p)>pr.rb+r+.025) continue;
@@ -381,8 +446,7 @@ export class FlexBody {
       const e=.005,u=props.surfaceDist(pr,x+e,y,z)-d,v=props.surfaceDist(pr,x,y+e,z)-d,w=props.surfaceDist(pr,x,y,z+e)-d;
       const l=Math.hypot(u,v,w)||1;
       const weight=this.layers>1 && v<-.5*l && !pr.held ? Math.min(.025,pr.mass*.006)*(1-this.mat.hardness):0;
-      const q=(clamp(r-d,0,.065)+weight)/l;
-      p[0]+=u*q; p[1]+=v*q; p[2]+=w*q;
+      if(d<r || weight) this.project(p,o,u/l,v/l,w/l,clamp(r-d,0,.065)+weight);
     }
   }
   private midContact(w:AquariumWorld){
@@ -391,19 +455,18 @@ export class FlexBody {
       const a=this.pos[i],b=this.pos[i+1],plane=this.mids[i],r=this.radius;
       const d=plane.scan(w,(a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5,r);
       if(d>=r) continue;
-      for(let k=0;k<3;k++){
-        const q=plane.normal[k]*Math.min(.05,r-d);
-        if(!this.fixed[i]) a[k]+=q;
-        if(!this.fixed[i+1]) b[k]+=q;
-      }
+      const n=plane.normal,pen=Math.min(.05,r-d);
+      if(!this.fixed[i]) this.project(a,this.prev[i],n[0],n[1],n[2],pen);
+      if(!this.fixed[i+1]) this.project(b,this.prev[i+1],n[0],n[1],n[2],pen);
     }
   }
   private predict(w:AquariumWorld,h:number) {
     const m=this.mat,f=this.flow;
     for(let i=0;i<this.pos.length;i++){
       if(this.fixed[i]) continue;
-      const p=this.pos[i],o=this.prev[i],wet=p[1]<w.waterLevelAt(...p);
+      const p=this.pos[i],o=this.prev[i],wet=p[1]<w.waterLevelAt(p[0],p[1],p[2]);
       if(wet) w.flowAt(p[0],p[1],p[2],f);
+      this.wet[i]=wet?1+Math.hypot(f.vx,f.vy,f.vz):0;
       const drag=wet ? 5+Math.min(12,f.k):0;
       const damp=Math.exp(-h*(m.damping+drag)),g=PROP_TUNE.gAir*(wet?1-m.buoyancy:1);
       const q=this.offset;
@@ -423,23 +486,44 @@ export class FlexBody {
     }
     if(this.held || moved) this.wake();
     const tier=simTier(dist,this.held||moved);
-    const step=this.clock.step(dt,!this.visible&&dist>2&&!this.held&&!moved ? 2:tier,this.pos.length,frame);
-    if(!step) return;
+    // 活動時はまとめて8刻み解かず毎回2刻み。休止中は分散して外力だけ調べる。
     if(this.sleeping) {
-      // 定期的に支持の消失・流れの変化を拾う。
-      let hit=dist<crab.radius+.025;
-      if(!hit) for(const t of tips) if(boxGap(this.box,t.p[0],t.p[1],t.p[2])<t.r+.08) { hit=true; break; }
-      if(!hit) for(const p of this.pos) if(grid.movingNear(p,this.radius)){hit=true;break;}
-      if(!hit && (frame+this.pos.length)%61!==0) return;
-      this.sleeping=false;
+      if(!this.clock.step(dt,!this.visible&&dist>2?2:tier,this.pos.length,frame)) return;
+      const r=this.radius,cy=crab.y+crab.radius;
+      let hit=false;
+      if(dist<crab.radius || tips.length) for(const p of this.pos){
+        const dx=p[0]-crab.x,dy=p[1]-cy,dz=p[2]-crab.z;
+        if(dx*dx+dy*dy+dz*dz<(r+crab.radius-.002)**2){hit=true;break;}
+        for(const t of tips) if(length(p,t.p)<r+t.r-.002){hit=true;break;}
+        if(hit) break;
+      }
+      // 支持・流速が変わった場合だけ起こす。毎秒の強制再始動はしない。
+      const checks=Math.ceil(this.pos.length/24);
+      for(let j=0;j<checks && !hit;j++){
+        const i=this.probe++%this.pos.length;
+        if(this.fixed[i]) continue;
+        const p=this.pos[i],x=p[0],y=p[1],z=p[2],f=this.flow;
+        const d=w.staticContactSolid(x,y,z);
+        const wet=y<w.waterLevelAt(x,y,z);
+        if(wet) w.flowAt(x,y,z,f);
+        hit=Math.abs(Math.min(d,r+.04)-this.environment[i])>.008 ||
+          Math.abs((wet?1+Math.hypot(f.vx,f.vy,f.vz):0)-this.wet[i])>.015 ||
+          Math.abs(grid.clearance(p,r,props)-this.clearance[i])>.004;
+      }
+      if(!hit) return;
+      this.wake();
       for(const plane of this.planes) plane.age=32;
       for(const plane of this.mids) plane.age=32;
     }
+    this.clock.acc=0;
+    const step=this.clock.step(dt,0,this.pos.length,frame);
+    this.advanced=step;
+    for(let i=0;i<this.pos.length;i++) copy(this.before[i],this.pos[i]);
     this.elapsed=Math.min(.1,this.elapsed+step);
     for(const g of this.grips) if(g.held && this.rows===1) g.limitReach(step);
     while(this.elapsed>=H-1e-8){
       this.elapsed-=H;
-      for(const pin of this.pins) { copy(this.pos[pin.i],pin.at); pin.load.fill(0); }
+      for(const pin of this.pins) { copy(this.pos[pin.i],pin.at); copy(this.prev[pin.i],pin.at); pin.load.fill(0); }
       this.predict(w,H);
       const passes=this.held?8:tier===2 && !this.visible?3:4;
       for(let it=0;it<passes;it++){
@@ -479,7 +563,12 @@ export class FlexBody {
       }
     }
     this.bounds();
-    this.since+=step;
+  }
+  finish(w:AquariumWorld,grid:FlexContacts,props:PropSystem) {
+    if(this.paired) { this.bounds(); this.paired=false; }
+    if(!this.advanced) return;
+    this.since+=this.advanced;
+    this.advanced=0;
     if(this.since<.2) return;
     this.lastChange=0;
     for(let i=0;i<this.pos.length;i++){
@@ -490,7 +579,14 @@ export class FlexBody {
     this.since=0;
     if(this.rest>.45) {
       this.sleeping=true;
-      for(let i=0;i<this.pos.length;i++) copy(this.prev[i],this.pos[i]);
+      for(let i=0;i<this.pos.length;i++){
+        const p=this.pos[i];
+        copy(this.prev[i],p); copy(this.before[i],p);
+        if(!this.fixed[i]) {
+          this.environment[i]=Math.min(w.staticContactSolid(p[0],p[1],p[2]),this.radius+.04);
+          this.clearance[i]=grid.clearance(p,this.radius,props);
+        }
+      }
     }
   }
 }
@@ -514,7 +610,7 @@ export class FlexGrip implements GrabCreature {
   get mass(){ return this.anchored ? undefined : this.body.mat.mass; }
   get rb(){ return this.body.radius; }
   thick(){ return this.body.layers>1 ? .08 : 2*this.rb; }
-  grabbable(){ return true; }
+  grabbable(){ return this.body.enabled; }
   nearest(from:readonly number[],gap=Infinity){
     const b=this.body;
     if(boxGap(b.box,from[0],from[1],from[2])>1.5 || (b.rows===1 && Math.min(.06,this.thick()*(1-.6*this.soft))>gap)) return null;
@@ -564,7 +660,7 @@ export class FlexGrip implements GrabCreature {
       const pull=Math.max(0,Math.min(this.limit,Math.hypot(...this.force))-Math.hypot(...pin.load));
       const k=pull*dt/(pr.mass*(d-l));
       pr.v[0]+=x*k;pr.v[1]+=y*k;pr.v[2]+=z*k;
-      pr.wake();
+      if(pull>0) pr.wake();
     } else this.anchored=true;
     p[0]-=x; p[1]-=y; p[2]-=z;
   }

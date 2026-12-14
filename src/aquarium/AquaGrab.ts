@@ -854,11 +854,11 @@ export class PropSystem {
 
   fieldDist(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld = false, climbing = false): number {
     let d = Infinity;
-    for (const [id,pr] of this.fieldBodies) {
-      if (replaced(id) || (climbing && customClimb(id))) continue;
+    for (const pr of this.fieldBodies.values()) {
+      if (replaced(pr.id) || (climbing && customClimb(pr.id))) continue;
       if (pr === this.exclude || (!includeHeld && this.skipHeld && pr.held && !pr.anchored) || (material && pr.field!.material !== material)) continue;
       const dx = x - pr.p[0], dy = y - pr.p[1], dz = z - pr.p[2];
-      const bound = Math.hypot(dx, dy, dz) - pr.rb;
+      const bound = Math.sqrt(dx*dx + dy*dy + dz*dz) - pr.rb;
       if (bound > 0.5 || (bound > 0 && bound > d)) d = Math.min(d, bound);
       else d = Math.min(d, this.boundedSd(pr, dx, dy, dz, d));
     }
@@ -872,7 +872,7 @@ export class PropSystem {
       const b = Math.max(Math.abs(l[0]) - pr.semi[0], Math.abs(l[1]) - pr.semi[1], Math.abs(l[2]) - pr.semi[2]);
       if (b > 0 && b >= best) return Infinity;
     }
-    return propSd(pr, ...l);
+    return propSd(pr, l[0], l[1], l[2]);
   }
 
   /** その点を支えている可動の面（付着物・乗っているカニで共用）。 */
@@ -968,8 +968,8 @@ export class PropSystem {
     for (const b of this.boxes) {
       if (replaced(b.id) || b === this.exclude || (!includeHeld && this.skipHeld && b.held && !b.anchored)) continue;
       const dx = x - b.p[0], dy = y - b.p[1], dz = z - b.p[2];
-      const c = Math.hypot(dx, dy, dz) - (b.field ? b.rb : b.rb * 1.75);
-      if (c > 0 && c > d) continue;
+      const reach = (b.field ? b.rb : b.rb * 1.75) + Math.max(0, d);
+      if (dx*dx + dy*dy + dz*dz > reach*reach) continue;
       d = Math.min(d, this.boundedSd(b, dx, dy, dz, d));
     }
     return d;

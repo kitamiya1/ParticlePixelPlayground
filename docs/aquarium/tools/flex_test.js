@@ -127,6 +127,33 @@ function loads(a){
   return compression;
 }
 
+// 上から順に落とし、休止に入った後の4秒間の全節点と、支持を外した時の落下を調べる。
+function stacks(a){
+  const f=a.flex,out=[];
+  for(const keys of [['hose','cord','tube'],['cloth','towel'],['sponge','cloth'],['tube','tube']]){
+    const list=keys.map((key,i)=>f.add(makeFlex(key,'lab:stack'+i,{...IDENT,t:[-4,1.6+i*(keys[0]==='sponge'?.8:.18),1]})));
+    for(let i=0;i<360;i++) f.step(dt,a.crab,[]);
+    const at=list.map(b=>b.pos.map(p=>[...p]));
+    let drift=0;
+    for(let i=0;i<240;i++){
+      f.step(dt,a.crab,[]);
+      list.forEach((b,k)=>{
+        check(b.sleeping,keys+' 休止維持');
+        b.pos.forEach((p,j)=>{drift=Math.max(drift,distance(p,at[k][j]));});
+      });
+    }
+    check(drift<.001,keys+' 自発運動なし');
+    const bottom=list[0],top=list.at(-1),y=top.box.max[1];
+    check(top.box.min[1]>bottom.box.max[1]-.015,keys+' 上下の接触');
+    f.remove(bottom);
+    for(let i=0;i<150;i++) f.step(dt,a.crab,[]);
+    check(top.box.max[1]<y-.02,keys+' 支持を外して落下');
+    list.slice(1).forEach(b=>f.remove(b));
+    out.push({keys,drift});
+  }
+  return out;
+}
+
 function benchmark(a){
   const f=a.flex,c=a.crab,list=[],results=[];
   for(const n of [0,1,6,12]){
@@ -162,7 +189,7 @@ export function run(){
   check(a && new URLSearchParams(location.search).has('nosave'),'開発版の保存なしで実行してください');
   if(a.world.stand.lab){
     check(a.plantField.n && !a.flex.bodies.size,'?trial=lab&flex=plant を使用してください');
-    return {plants:a.plantField.n,materials:materials(a),compression:loads(a),timing:benchmark(a)};
+    return {plants:a.plantField.n,materials:materials(a),compression:loads(a),stacks:stacks(a),timing:benchmark(a)};
   }
   for(let i=0;i<90;i++) a.flex.step(dt,a.crab,[]);
   layout(a);

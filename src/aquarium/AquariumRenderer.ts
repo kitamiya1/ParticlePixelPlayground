@@ -1171,7 +1171,7 @@ export class AquariumRenderer {
   }
 
   /** 描画と苔の区画に同じ剛体変換を掛ける。エディターでは登録済みの配置を表示する。 */
-  updateFieldBodies(editing: boolean) {
+  updateFieldBodies(editing: boolean, alpha = 1) {
     for (const [id, mesh] of this.fieldBodyMeshes) {
       const body = this.props?.fieldBodies.get(id);
       if (mesh.userData.fracture) {
@@ -1185,9 +1185,9 @@ export class AquariumRenderer {
         mesh.geometry = this.geoCache.get(lod.tris[0])!.geo;
         lod.level = 0;
       } else if (body) {
-        this.q4.set(...body.q);
+        this.propPose(body,alpha);
         this.bodyOrigin.set(...body.home).applyQuaternion(this.q4).negate();
-        this.bodyOrigin.add(this.v4.set(...body.p));
+        this.bodyOrigin.add(this.v4);
         mesh.matrix.compose(this.bodyOrigin, this.q4, this.bodyOne);
       }
       mesh.updateMatrixWorld(true);
@@ -1912,9 +1912,21 @@ export class AquariumRenderer {
       bm.instanceMatrix.needsUpdate = ba.needsUpdate = bt.needsUpdate = true;
     }
     this.s4.setScalar(1);
-    // 挟める物：位置・向き（四元数）・大きさ
     this.updateShedViews(crab);
     this.updateLimbViews();
+  }
+
+  private readonly previousProps = new WeakMap<Prop,{p:THREE.Vector3;q:THREE.Quaternion}>();
+  private propPose(p:Prop,alpha:number) {
+    this.v4.set(...p.p);
+    this.q4.set(...p.q);
+    const last = this.previousProps.get(p);
+    if (alpha<1 && last && this.v4.distanceToSquared(last.p)<1) {
+      this.v4.lerp(last.p,1-alpha);
+      this.q4.slerp(last.q,1-alpha);
+    }
+  }
+  private drawProps(alpha:number) {
     for (const { mesh, list, kind } of this.propMeshes) {
       // 抜け殻はカニのメッシュで描く（updateShedViews）
       if (kind === 'molt' || kind === 'limb' || kind === 'corpse') {
@@ -1923,8 +1935,8 @@ export class AquariumRenderer {
         continue;
       }
       const put = (p: Prop, i: number) => {
-        this.q4.set(p.q[0], p.q[1], p.q[2], p.q[3]);
-        this.m4.compose(this.v4.set(p.p[0], p.p[1], p.p[2]), this.q4, this.s4.setScalar(p.scale));
+        this.propPose(p,alpha);
+        this.m4.compose(this.v4, this.q4, this.s4.setScalar(p.scale));
         mesh.setMatrixAt(i, this.m4);
       };
       list.forEach(put);
@@ -2513,14 +2525,22 @@ export class AquariumRenderer {
   private readonly previousRoot = new THREE.Vector3();
   private readonly drawAim = new THREE.Vector3();
   private previousRevision = -1;
+  private readonly previousRotation = new THREE.Quaternion();
   beforeStep(cam:AquaCamera, crab:CrabController) {
+    if (this.props) for (const p of this.props.props) {
+      let last = this.previousProps.get(p);
+      if (!last) this.previousProps.set(p,last={p:new THREE.Vector3(),q:new THREE.Quaternion()});
+      last.p.set(...p.p);
+      last.q.set(...p.q);
+    }
+    this.previousRotation.setFromRotationMatrix(this.rig.root);
     this.previousEye.set(...cam.pose.pos);
     this.previousAim.set(...cam.pose.target);
     this.previousRoot.setFromMatrixPosition(this.rig.root);
     this.previousRevision = crab.positionRevision;
   }
 
-  render(s: RenderSettings, cam: AquaCamera, crab: CrabController, time: number, dt: number, alpha = 1) {
+  render(s: RenderSettings, cam: AquaCamera, crab: CrabController, time: number, dt: number, alpha = 1, between = false) {
     const canvas = this.renderer.domElement;
     const cw = canvas.width, ch = canvas.height;
     // （画面の解像度の上限 dprCap をかけた倍率。ドットの大きさ = pixelScale 画面の px のまま）
@@ -2546,18 +2566,18 @@ export class AquariumRenderer {
     u.uRes.value.set(p.lowW, p.lowH);
     u.uCharPos.value.set(crab.x, crab.y, crab.z);
 
-    this.handleEvents(crab.drainEvents(), crab, time);
-    this.updateBubbles(dt, crab);
-    this.updateCreatures(crab,dt,time);
-    this.worms?.update(time);
-    this.digFx.update(dt, crab);
-    {
+    if (!between) {
+      this.handleEvents(crab.drainEvents(), crab, time);
+      this.updateBubbles(dt, crab);
+      this.updateCreatures(crab,dt,time);
+      this.worms?.update(time);
+      this.digFx.update(dt, crab);
       const cp = this.camera.position;
       this.siltFx.prepareMethods(COMPARE.split ? [STIR_TUNE.method, COMPARE.siltRight] : [STIR_TUNE.method]);
       this.siltFx.update(dt, [cp.x, cp.y, cp.z], sandFlowRef.cur);
     }
     this.stats.tris = this.baseTris + this.digFx.stats.tris - this.digFx.stats.hiddenTris;
-    this.plumbing?.update(dt, time);
+    if (!between) this.plumbing?.update(dt, time);
     this.cutU.uCutaway.value = cam.mode === 'diorama' ? 1 : 0;
     const cut = cam.cut;
     this.cutU.uCutTo.value.set(cut.to[0], cut.to[1], cut.to[2]);
@@ -2574,10 +2594,11 @@ export class AquariumRenderer {
     const fade = cam.mode === 'adventure' ? cam.crabFade : 0;
     this.crabFadeU.value.set(fade, fade * 0.45);
     const clear = cam.mode === 'observe' && crab.region === 'tank' ? 1 : 0;
-    this.glassClearU.value += (clear - this.glassClearU.value) * (dt > 0 ? 1 - Math.exp(-dt * 6) : 1);
+    if (!between) this.glassClearU.value += (clear - this.glassClearU.value) * (dt > 0 ? 1 - Math.exp(-dt * 6) : 1);
 
     // カメラ（低解像度ターゲットの大きさ = キャンバス + 余白。透視投影なので画素スナップのずれは 0）
-    this.updateFieldBodies(!!this.fieldView);
+    this.drawProps(alpha);
+    this.updateFieldBodies(!!this.fieldView,alpha);
     const fv = this.fieldView?.frame(p.lowW, p.lowH, p.canvasLowW, p.canvasLowH) ?? null;
     if (fv) {
       // （通常のカメラ用の手前の抜き・台の透かしは使わない）
@@ -2617,7 +2638,9 @@ export class AquariumRenderer {
     this.crabMesh.matrix.copy(this.rig.root);
     if (blend) {
       const root=this.crabMesh.matrix;
-      root.setPosition(this.drawAim.setFromMatrixPosition(root).lerp(this.previousRoot,blend));
+      this.drawAim.setFromMatrixPosition(root).lerp(this.previousRoot,blend);
+      root.makeRotationFromQuaternion(this.q4.setFromRotationMatrix(root).slerp(this.previousRotation,blend));
+      root.setPosition(this.drawAim);
     }
     this.crabMesh.matrixWorld.copy(this.crabMesh.matrix);
     const sd = { ...s, density: clamp(this.surfelDensity, 0.05, 1) };

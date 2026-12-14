@@ -30,6 +30,17 @@ export class FlexSystem {
     if(cell) for(const t of cell) t.load(x,y,z,r,f);
   }
   changing=false;
+  enabled=true;
+  setEnabled(on:boolean) {
+    if(!on) for(const b of this.bodies.values()) if(b.held) return false;
+    this.enabled=on;
+    for(const b of this.bodies.values()) b.enabled=on;
+    if(!on) {
+      this.changing=false;
+      this.stats.physics=0;
+    }
+    return true;
+  }
   private tubeRev=-1;
   private geometryRev=-1;
   private tail=-1;
@@ -53,6 +64,25 @@ export class FlexSystem {
     registerFlex(b=>this.add(b));
     this.syncWiring();
   }
+  // 検証場にある小石を選択中の線の端だけに結ぶ。
+  toggleWeight(b:FlexBody){
+    if(!this.world.stand.lab || !b.id.startsWith('lab:') || b.rows!==1) return false;
+    const stone=this.props.props.find(p=>p.id==='lab-light');
+    if(!stone || stone.held || b.held || !this.enabled) return false;
+    const i=b.pos.length-1;
+    if(b.pins.length) {
+      b.pins.pop();
+      b.fixed[i]=false;
+    } else {
+      for(const other of this.bodies.values()) if(other.pins.some(pin=>pin.body===stone)) return false;
+      const at:V3=[...b.pos[i]];
+      this.props.place(stone,at,stone.homeQ);
+      b.pins.push({i,at,load:[0,0,0],body:stone,update:v=>{v[0]=stone.p[0];v[1]=stone.p[1];v[2]=stone.p[2];}});
+      b.fixed[i]=true;
+    }
+    b.wake();
+    return true;
+  }
   private connect(b:FlexBody){
     if(b.rows!==1) return;
     for(const key of ['from','to']){
@@ -70,6 +100,7 @@ export class FlexSystem {
   }
   add(b:FlexBody) {
     if(b.id.startsWith('flex:')) this.connect(b);
+    b.enabled=this.enabled;
     this.bodies.set(b.id,b);
     if(b.layers===2){
       this.pads.push(b);
@@ -94,8 +125,10 @@ export class FlexSystem {
   }
   remove(b:FlexBody){
     if(b.held) return;
+    if(b.id.startsWith('lab:')) for(const pin of b.pins) if(pin.body && !pin.body.held) this.props.reset(pin.body);
     this.views.get(b)?.dispose(); this.views.delete(b);
     this.bodies.delete(b.id);
+    for(const other of this.bodies.values()) other.lostSupport(this.bodies);
     if(b.layers===2){
       this.pads.splice(this.pads.indexOf(b),1);
       if(!this.pads.length) this.world.flexContact=undefined;
@@ -124,7 +157,7 @@ export class FlexSystem {
     }
   }
   step(dt:number,crab:{x:number;y:number;z:number;radius:number},tips:readonly {p:readonly number[];r:number}[]){
-    if(dt<=0) return;
+    if(dt<=0 || !this.enabled) return;
     const start=performance.now();
     this.syncWiring();
     const s=this.stats;
@@ -145,11 +178,16 @@ export class FlexSystem {
     if(this.bodies.size) this.contacts.build(this.props);
     for(const b of this.bodies.values()){
       this.solving=b;
+      b.lostSupport(this.bodies);
       b.update(dt,this.frame,this.world,this.props,this.contacts,crab,tips);
-      if(b.sleeping) s.sleeping++;
       if(b.held) this.changing=true;
     }
     this.pairs.solve(this.bodies);
+    for(const b of this.bodies.values()){
+      this.solving=b;
+      b.finish(this.world,this.contacts,this.props);
+      if(b.sleeping) s.sleeping++;
+    }
     this.solving=undefined;
     s.steps++;
     s.physics+=(performance.now()-start-s.physics)*.05;
@@ -193,13 +231,13 @@ export class FlexSystem {
       }
     }
   }
-  draw(editing=false){
+  draw(editing=false,alpha=1){
     const start=performance.now();
     this.syncWiring();
     for(const [b,v] of this.views) {
       v.show(!editing || !b.id.startsWith("flex:"));
       b.visible=v.inView(this.renderer.scaleView);
-      if(b.visible || b.held) v.sync();
+      if(b.visible || b.held) v.sync(this.enabled?alpha:1);
     }
     this.stats.draw+=(performance.now()-start-this.stats.draw)*.05;
   }

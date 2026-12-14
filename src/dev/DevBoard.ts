@@ -659,7 +659,8 @@ export class DevBoard {
     const info = this.o.perfInfo();
     const lines = [
       `FPS            ${s.fps.toFixed(1)}`,
-      `フレーム時間    平均 ${s.frameAvg.toFixed(1)} ms ・ 95% ${s.frameP95.toFixed(1)} ・ 最大 ${s.frameMax.toFixed(1)}`,
+      `フレーム ms     平均 ${s.frameAvg.toFixed(1)} ・ p95 ${s.frameP95.toFixed(1)} ・ p99 ${s.frameP99.toFixed(1)} ・ 最大 ${s.frameMax.toFixed(1)}`,
+      `長いフレーム    25 ms超 ${s.over25} ・ 40 ms超 ${s.over40} / ${s.samples} 枚`,
       `CPU の処理      平均 ${s.cpuAvg.toFixed(2)} ms ・ 95% ${s.cpuP95.toFixed(2)}`,
       `GPU の処理      ${s.gpuAvg !== null ? `${s.gpuAvg.toFixed(2)} ms` : s.gpuSupported ? '（結果待ち）' : 'この環境では取得できません'}`,
       ...Object.entries(info).map(([k, v]) => `${k.padEnd(12, '　')}${v}`),

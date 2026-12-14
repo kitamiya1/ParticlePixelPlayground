@@ -380,7 +380,7 @@ function boxOutside(b: Box, x: number, y: number, z: number): number {
   const dx = Math.max(b.min[0] - x, 0, x - b.max[0]);
   const dy = Math.max(b.min[1] - y, 0, y - b.max[1]);
   const dz = Math.max(b.min[2] - z, 0, z - b.max[2]);
-  return Math.hypot(dx, dy, dz);
+  return Math.sqrt(dx*dx + dy*dy + dz*dz);
 }
 
 /** 折れ線の角を丸める（角ごとに二次ベジェで 6 分割。半径は隣の辺の半分まで） */

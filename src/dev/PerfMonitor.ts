@@ -15,6 +15,9 @@ export interface PerfSummary {
   fps: number;
   frameAvg: number;
   frameP95: number;
+  frameP99: number;
+  over25: number;
+  over40: number;
   frameMax: number;
   cpuAvg: number;
   cpuP95: number;
@@ -165,20 +168,20 @@ export function gpuTimerWhy(gl: WebGLRenderingContext | WebGL2RenderingContext |
 
 function summarize(dts: number[], cpus: number[], gpus: number[], gpuSupported: boolean): PerfSummary {
   const avg = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
-  const p95 = (a: number[]) => {
-    if (!a.length) return 0;
-    const s = [...a].sort((x, y) => x - y);
-    return s[Math.min(s.length - 1, Math.floor(s.length * 0.95))];
-  };
+  const sorted = [...dts].sort((x,y) => x-y);
+  const percentile = (a: number[], p: number) => a[Math.floor(a.length*p)] ?? 0;
   const fa = avg(dts);
   const r = (v: number) => +v.toFixed(2);
   return {
     fps: fa > 0 ? r(1000 / fa) : 0,
     frameAvg: r(fa),
-    frameP95: r(p95(dts)),
+    frameP95: r(percentile(sorted,.95)),
+    frameP99: r(percentile(sorted,.99)),
+    over25: dts.filter(t=>t>25).length,
+    over40: dts.filter(t=>t>40).length,
     frameMax: r(dts.length ? Math.max(...dts) : 0),
     cpuAvg: r(avg(cpus)),
-    cpuP95: r(p95(cpus)),
+    cpuP95: r(percentile([...cpus].sort((x,y)=>x-y),.95)),
     gpuAvg: gpus.length ? r(avg(gpus)) : null,
     gpuSupported,
     samples: dts.length,

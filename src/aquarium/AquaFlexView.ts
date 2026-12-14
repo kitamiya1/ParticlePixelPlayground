@@ -29,6 +29,8 @@ export class FlexView {
   private normal:THREE.BufferAttribute;
   private points:V3[]=[];
   private rev=-1;
+  private alpha=1;
+  private interpolated:V3[]=[];
   private detail=0;
   private eye=new THREE.Vector3();
 
@@ -81,16 +83,22 @@ export class FlexView {
     this.mesh.removeFromParent(); this.geo.dispose();
     if(this.mesh.material!==this.host.solid) (this.mesh.material as THREE.Material).dispose();
   }
-  sync(){
+  sync(alpha=1){
     const b=this.body,cam=this.host.camera();
     const {min,max}=b.box;
     this.eye.set((min[0]+max[0])*.5,(min[1]+max[1])*.5,(min[2]+max[2])*.5);
     const detail=b.rows===1 && this.eye.distanceTo(cam.position)<20?3:1;
-    if(this.rev===b.revision && this.detail===detail) return;
-    this.rev=b.revision; this.detail=detail;
-    if(b.rows===1) this.tube(detail);
+    if(b.sleeping) alpha=1;
+    if(this.rev===b.revision && this.detail===detail && this.alpha===alpha) return;
+    this.rev=b.revision; this.detail=detail; this.alpha=alpha;
+    const src=alpha===1?b.pos:this.interpolated;
+    if(alpha!==1) for(let i=0;i<b.pos.length;i++){
+      const p=src[i]??=vec(),a=b.before[i],q=b.pos[i];
+      for(let k=0;k<3;k++) p[k]=a[k]+(q[k]-a[k])*alpha;
+    }
+    if(b.rows===1) this.tube(detail,src);
     else {
-      for(let i=0;i<b.pos.length;i++) this.position.setXYZ(i,...b.pos[i]);
+      for(let i=0;i<src.length;i++) this.position.setXYZ(i,...src[i]);
       this.geo.computeVertexNormals();
     }
     this.position.needsUpdate=true; this.normal.needsUpdate=true;
@@ -98,8 +106,8 @@ export class FlexView {
     sphere.center.copy(this.eye);
     sphere.radius=.5*Math.hypot(max[0]-min[0],max[1]-min[1],max[2]-min[2])+.12;
   }
-  private tube(sub:number) {
-    const b=this.body,src=b.pos,pts=this.points,n=(src.length-1)*sub+1;
+  private tube(sub:number,src:V3[]) {
+    const b=this.body,pts=this.points,n=(src.length-1)*sub+1;
     for(let i=0;i<n;i++){
       const j=Math.floor(i/sub),t=i/sub-j;
       const a=src[Math.max(0,j-1)],m=src[j],q=src[Math.min(j+1,src.length-1)],d=src[Math.min(j+2,src.length-1)];

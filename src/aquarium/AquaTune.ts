@@ -99,7 +99,7 @@ export function registerCrabModelTunables(P: DevParams, model: { kind: number; l
 /**
  * 描画・電力・景色の実行時の値（main が毎フレーム読む。画質の段階で標準値が変わる）
  * - fpsCap：描画の上限（0 = 制限なし、60、45、30、24）。物理・操作は 1/60 秒の固定の刻みで進めるので、上限を変えても速さ・結果は変わらない
- *   （刻みが進まないフレームは描かない：120 Hz の画面でも描くのは最大 60 回 / 秒）
+ *   制限なしでは物理の刻みの間も画面の更新に合わせて位置を補間する。
  * - postLow：輪郭・ディザ・減色を低解像度の画素ごとに 1 回だけ計算する（切 = 変更前の画面の画素ごと。比較用。絵は同じ）
  * - dprCap：画面へ出す解像度の上限（端末の画素倍率の頭打ち）・pixelScale：ドットの大きさ（画面の px）
  * - surfelDensity：水草・葉の円盤の量（0.3〜1。少ないほど 1 枚を大きく）・fx：水中の効果（0〜2）・particles：泡の量
@@ -132,7 +132,7 @@ export const RUNTIME = {
 const mobile = typeof window !== 'undefined' && isTouchDevice();
 export const QUALITY_PROFILE: Record<Quality, Record<string, number>> = {
   power: { 'render.fpsCap': mobile ? 24 : 30, 'render.dprCap': 1, 'render.surfelDensity': 0.6, 'render.fx': 0, 'render.particles': 0.4, 'render.lifeLod': 6, 'render.autoQuality': 1, 'render.lodBias': 1.4 },
-  standard: { 'render.fpsCap': mobile ? 30 : 60, 'render.dprCap': mobile ? 1.5 : 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': mobile ? 6 : 9, 'render.autoQuality': 1, 'render.lodBias': mobile ? 1.2 : 1 },
+  standard: { 'render.fpsCap': mobile ? 30 : 0, 'render.dprCap': mobile ? 1.5 : 2, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': mobile ? 6 : 9, 'render.autoQuality': 1, 'render.lodBias': mobile ? 1.2 : 1 },
   high: { 'render.fpsCap': 0, 'render.dprCap': 3, 'render.surfelDensity': 1, 'render.fx': 2, 'render.particles': 1, 'render.lifeLod': 0, 'render.autoQuality': 0, 'render.lodBias': 1 },
 };
 
@@ -668,7 +668,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   // ---------------- 描画と電力 ----------------
   const RD = '描画と電力';
   P.bind(RUNTIME, 'render', {
-    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '制限なし'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS'], [24, '24 FPS']], desc: '物理・操作は 1/60 秒の固定の刻みで進めるので、速さ・動きの結果は変わらない（刻みが進まないフレームは描かないので、制限なしでも最大 60 回 / 秒）', apply: h.onRender },
+    fpsCap: { label: '描画の上限', cat: RD, kind: 'enum', options: [[0, '画面に同期'], [60, '60 FPS'], [45, '45 FPS'], [30, '30 FPS'], [24, '24 FPS']], desc: '物理・操作は 1/60 秒の固定刻み。画面の更新頻度を割り切れない上限では描画間隔が不均一になります。', apply: h.onRender },
     dprCap: { label: '画面の解像度の上限', cat: RD, min: 0.5, max: 3, step: 0.25, unit: '倍', desc: '端末の画素倍率の頭打ち（ドットの大きさは変わらない。後処理の重さが減る）', apply: h.onRender },
     pixelScale: { label: 'ドットの大きさ', cat: RD, kind: 'int', min: 1, max: 6, unit: 'px', desc: '大きいほど描く画素が減る（見た目が粗くなる）', apply: h.onRender },
     surfelDensity: { label: '水草・葉の円盤の量', cat: RD, min: 0.3, max: 1, desc: '少ないほど 1 枚を大きく描く（GPU の負荷が減る）', apply: h.onRender },
