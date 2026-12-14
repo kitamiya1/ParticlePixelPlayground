@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 as V } from 'three';
 import { clamp } from '../../core/math';
 import { LEGACY_SHAPE, legBone, type CrabShape } from '../crabModel';
 import type { CrabDimensions } from '../AquaCrabBody';
+import { travelProfiles } from './SpeciesMotion';
 import { SawaganiGait } from './SawaganiGait';
 import { signalTargets, type Wave } from './TubucaWave';
 import { slot, type Specimen } from './Specimen';
@@ -21,13 +22,14 @@ export function redhandThreat(seconds:number){
   return ease(.1,.84)*(1-ease(2.04,2.95));
 }
 
-export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave}, revised=false):CrabShape {
+export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave,previousGait?:boolean}, revised=false):CrabShape {
   const scale=d.legLength??1;
   let bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.218:revised&&id==='shore'?.164:height[id];
+  const carrier=revised&&id==='sponge'&&!motion.previousGait;
   const walking={
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
     shore:{yaw:[.67,.19,-.38,-1.03],span:.58,stride:.51,arm:.18,fold:.16},
-    sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
+    sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:carrier?.61:.74,arm:.32,fold:.20},
     box:{yaw:[.087,.018,-.12,-.31],span:.76,stride:.42,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.63,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
@@ -57,6 +59,8 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     return {lengths, frames, probe:{hip:[side*hip.x,hip.y,hip.z] as Point,l1,a:a+b,b:c,bend:.65,
       rest:{out:side*hip.x+span*Math.cos(yaw),fwd:hip.z+span*Math.sin(yaw)}}};
   });
+  const support=travelProfiles[id].support;
+  const turnRadius=Math.max(...legs.filter((_,i)=>i%4<support).map(({probe:{rest}})=>Math.hypot(rest.out,rest.fwd)));
   const arms=chains.slice(8,10).map(([root,elbow,wrist,,fixed,hinge,tip],i)=>{
     const size=(i?d.clawSizeL:d.clawSizeR)??1;
     const a=root.distanceTo(elbow), b=elbow.distanceTo(wrist);
@@ -108,7 +112,9 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
         pose[slot(i)+j].compose(start,rotation,factor.setScalar(size)).multiply(origins[i][j]).premultiply(body);
       }
       return {
-        gait:new SawaganiGait(profile?.stride??(id==='box'?.48:id==='shore'?.68:1)),
+        gait:new SawaganiGait(profile?.stride??(id==='box'?.48:id==='shore'?.68:1),
+          revised&&!motion.previousGait?{rows:support,forward:carrier?.08:.44,swing:carrier?.36:.39,
+            lift:carrier?.092:.079,turnRadius,lean:carrier?.046:0}:undefined),
         leg(side,row,target){
           const i=(side<0?0:4)+row, chain=chains[i], hip=chain[0];
           const {phase,amount}=motion;

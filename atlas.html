@@ -69,6 +69,11 @@
         </details>
       </div>
       <div class="actions"><button id="move" aria-pressed="false">歩く</button><button id="spin" aria-pressed="false">自動回転</button><button id="pause" aria-pressed="false">静止</button></div>
+      <select id="crabDirection" aria-label="カニの移動方向" hidden>
+        <option value="">得意な方向</option><option value="forward">前進</option><option value="backward">後退</option>
+        <option value="left">左へ</option><option value="right">右へ</option><option value="frontLeft">左斜め前</option>
+        <option value="frontRight">右斜め前</option><option value="turnLeft">左旋回</option><option value="turnRight">右旋回</option>
+      </select>
       <div class="compare" id="pairs">
         <label for="other">並べてみる</label>
         <select id="other"></select>

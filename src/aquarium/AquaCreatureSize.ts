@@ -51,6 +51,7 @@ export const STUDY_SCALE = {
   mitten: { mm: 60, model: .58 }, redhand: { mm: 30, model: .58 }, fiddler: { mm: 35, model: .58 },
   swimmer: { mm: 150, model: .78 }, box: { mm: 120, model: .58 }, sponge: { mm: 100, model: .58 },
   rock: { mm: 35, model: .58 }, mosaic: { mm: 45, model: .58 },
+  ranina: { mm: 95, model: .58 }, // アサヒガニ雌雄の原本比較のみ
   boxer: { mm: 8, model: .58 }, shore: { mm: 28, model: .58 },
   redBee: { mm: 25, model: .41 }, cherry: { mm: 23, model: .41 }, medaka: { mm: 35, model: .38 },
   // タカハヤ：配布キットの手順で作った試作（?kitfish=takahaya。docs/aquarium/creature-model-method/report.md）。全長 90 mm の成魚、模型は小魚と同じ長さ

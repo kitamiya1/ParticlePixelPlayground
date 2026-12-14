@@ -3,6 +3,8 @@ import { CREATURE_SCALE, STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS,LIMB_LABEL,type LimbId } from '../AquaLimbs';
 import { anatomy,type Species } from './Anatomy';
 import { Studio,limbs,model } from './Studio';
+import { Travel, travelProfiles } from './SpeciesMotion';
+import { travelControls } from './TravelControls';
 import { realSkin } from './RealSkin';
 import { bodyClawShape, crabBodyMesh } from '../CrabBodyGeometry';
 import { loadOriginal } from './Original';
@@ -170,7 +172,14 @@ function buttons(group:string,selected:string,change:(value:string)=>void){
   choose(group,selected);
   for(const b of el(group).querySelectorAll('button')) b.onclick=()=>{choose(group,b.value);change(b.value);};
 }
+const travel=new Travel(travelProfiles.sawagani);
+const directions=travelControls(travel,()=>{
+  if(action!=='run')el('action').querySelector<HTMLButtonElement>('[value="walk"]')!.click();
+  dirty=true;
+});
+el('pairOptions').after(directions.panel);
 function updateView(v:string){
+  directions.panel.hidden=v!=='skins';
   const entering=v==='original'&&!reference();
   if(entering||(v==='original'&&!original)){
     studio.pitch=.98;studio.yaw=.12;
@@ -308,6 +317,7 @@ canvas.onkeydown=e=>{
 };
 new ResizeObserver(()=>{dirty=true;}).observe(canvas);
 species();updateView(view);
+if(view==='skins'&&query.get('action')==='walk')el('action').querySelector<HTMLButtonElement>('[value="walk"]')!.click();
 let last=0,frames=0,since=0;
 function tick(now:number){
   requestAnimationFrame(tick);
@@ -350,7 +360,16 @@ function tick(now:number){
         realistic.rig.stanceOffset=slider('stance');
         realistic.rig.displayTarget=ready.checked||clip||action==='wave'?0:slider('display');
       }
-      for(const m of models)m.step(action==='run'?dt*.25:poseChanged?.25:dt,t,action==='walk',l,r,ready.checked||!!clip,action==='wave',action==='run');
+      const active=view==='skins'&&(action==='walk'||action==='run');
+      const delta=action==='run'?dt*.25:poseChanged&&!active?.25:dt;
+      if(view==='skins'){
+        travel.update(delta,action,t);
+        directions.update();
+      }
+      for(const m of models){
+        m.step(delta,t,action==='walk',l,r,ready.checked||!!clip,action==='wave',action==='run',undefined,active?travel:undefined);
+        m.track(active?travel:undefined);
+      }
       if(view==='skins'&&realistic){
         const score=Math.round(100*realistic.rig.display.power);
         el('poseScore').textContent='威嚇の強さ '+score+'%';
