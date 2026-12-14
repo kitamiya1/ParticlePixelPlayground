@@ -15,7 +15,7 @@ function isPhoto(value:unknown):value is Photo {
     [p.crab,p.name,p.place,p.note].every(s=>typeof s==='string');
 }
 
-export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string) {
+export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string,onPhoto?:()=>void) {
   let frames=0;
   if(shelf.persistent)try{frames=photoFrames(localStorage.getItem(pcKey('care')));}catch{/* 標準の撮影のみ */}
   let border=0;
@@ -225,6 +225,7 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
       if(generation!==epoch)return;
       if(!added){say('枚数または写真のサイズが上限です。');return;}
       note.value='';
+      onPhoto?.();
       await list(false,'撮影しました。');
     }catch{if(generation===epoch)say('保存できません。空き容量を確認してください。');}
     finally{busy=false;button('take').disabled=false;}

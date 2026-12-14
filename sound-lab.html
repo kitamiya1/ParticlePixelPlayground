@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>音響試聴室 ｜ 水槽探検</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./src/aquarium/audio/lab.css">
+</head>
+<body>
+<main>
+  <header><a href="./aquarium.html">← 水槽探検</a><a href="./crab-lab.html">カニ比較室 ↗</a></header>
+  <div class="head">
+    <h1>音響試聴室</h1>
+    <div id="summary"></div>
+  </div>
+  <div class="layout">
+    <section class="library" aria-label="音の一覧">
+      <div class="search">
+        <input type="search" id="query" placeholder="音を検索　例：ガラス、気泡" aria-label="音を検索">
+        <select id="group" aria-label="分類"><option value="">すべての分類</option></select>
+      </div>
+      <div class="filters">
+        <select id="status" aria-label="収録と評価">
+          <option>再生できる音</option><option>全項目</option><option>新規音あり</option>
+          <option>未制作</option><option>採用</option><option>保留</option><option>再制作</option>
+        </select>
+        <span id="count"></span>
+      </div>
+      <div id="list"></div>
+    </section>
+    <section class="desk" aria-label="再生と評価">
+      <div class="player">
+        <div class="kicker"><span id="category"></span><span id="position"></span></div>
+        <h2 id="name"></h2>
+        <div class="scope">
+          <svg viewBox="0 0 68 41" aria-hidden="true" shape-rendering="crispEdges">
+            <path fill="#a8dbbe" d="M26 0h4v4h-4zM37 4h3v3h-3zM32 9h2v2h-2z"/>
+            <path fill="#ff946e" d="M3 12h5v5h4v-5h4v10h-4v4h7v-5h6v-7h5v7h8v-7h5v7h6v5h7v-4h-4V12h4v5h4v-5h5v10h-5v8H49v2h9v4h4v4h-8v-4H44v4h-5v-4H29v4h-5v-4H14v4H6v-4h4v-4h9v-2H8v-8H3z"/>
+            <path fill="#173c34" d="M27 15h3v4h-3zM38 15h3v4h-3zM30 27h8v2h-8z"/>
+          </svg>
+          <canvas width="760" height="114" aria-label="再生中の音の波形"></canvas>
+        </div>
+        <div id="takes" aria-label="候補"></div>
+        <div class="transport">
+          <button id="prev" aria-label="前の音">◀</button>
+          <button id="play">▶　再生</button>
+          <button id="next" aria-label="次の音">▶</button>
+          <button id="stop">全停止</button>
+        </div>
+        <div class="modes"><label><input type="checkbox" id="loop">ループ</label><label><input type="checkbox" id="auto">連続再生</label></div>
+        <div id="message" role="status"></div>
+      </div>
+      <div class="mixHead"><h3>ミキサー</h3><span>種類ごとに重ねて再生</span></div>
+      <div id="mix"></div>
+      <div class="mixHead"><h3>候補の評価</h3><button id="export">評価を書き出す ↓</button></div>
+      <div id="ratings"><button>採用</button><button>保留</button><button>再制作</button></div>
+      <p id="note"></p>
+    </section>
+  </div>
+</main>
+<script type="module" src="./src/aquarium/audio/lab.ts"></script>
+</body>
+</html>

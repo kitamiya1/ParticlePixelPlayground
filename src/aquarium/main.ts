@@ -46,6 +46,7 @@ import { CLAW_TUNE, GrabSystem, PROP_KIND, PropSystem, qrot, type GrabCreature, 
 import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type Food } from './AquaEat';
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
+import { CrabSoundscape } from './audio/CrabSoundscape';
 import { AquaGamepad } from './AquaGamepad';
 import { LEGACY_SHAPE, scaleCrabShape, scaledLegacyShape } from './crabModel';
 import { buildSawaganiMesh, sawaganiSettings, sawaganiShape } from './SawaganiModel';
@@ -676,13 +677,18 @@ async function boot() {
     sound: (k, pan) => {
       if (k === 'grab') audio.clawShut(pan, true);
       else if (k === 'slip') audio.slip();
-      else if (k === 'tear' || k === 'cut') audio.tear();
-      else if (k === 'threat') audio.clawTouch('shell', pan, 0.35);
+      else if (k === 'tear' || k === 'cut') {
+        if (!audio.hit(k === 'cut' ? 'autotomy' : 'cut', .5, pan)) audio.tear();
+      } else if (k === 'threat') {
+        if (!audio.hit('threat', .4, pan)) audio.clawTouch('shell', pan, 0.35);
+      }
       else audio.bubble(undefined, 0.2);
     },
     vibrate: (ms) => vibrate(ms),
     onPrey: () => onPrey(),
     onCombat: (event, part) => {
+      if (event === 'injured') audio.cue('damage');
+      if (event === 'escaped') audio.cue('escape');
       if (enemy.testOn === null) recordCombat(activeLife(), event, part);
     },
     onCrayChange: (important) => important ? saver.markImportant() : saver.markMoved(),
@@ -995,6 +1001,7 @@ async function boot() {
   const eatG = () => (eat.side === 'R' ? grab : eat.side === 'L' ? grabL : null);
   // 効果音（最初に画面に触れた・キーを押したときに鳴らせるようになる）
   const audio = new AquaAudio();
+  const soundscape = new CrabSoundscape(audio);
   // 登れない壁へ押し続けたら、空いている鋏で壁をノックする（AquaKnock）
   const knock = new WallKnock(world, (kind, pan) => audio.clawTouch(kind, pan, 0.45));
   view.digFx.pebbleLost = (k) => decor.pebbleLost(k);
@@ -1266,6 +1273,9 @@ async function boot() {
   // 右上のメニュー（セーブ・仲間）と、短い知らせ
   const menu = document.createElement('div');
   menu.id = 'menu';
+  menu.addEventListener('click', e => {
+    if (e.target instanceof Element && e.target.closest('button:not(.status)')) audio.cue('select', .18);
+  }, true);
   document.body.appendChild(menu);
   const toastEl = document.createElement('div');
   toastEl.id = 'aqua-toast';
@@ -1498,7 +1508,7 @@ async function boot() {
     equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), rooms: lighting.snapshot() },
   });
   const saver = new AutoSaver(store, gather);
-  const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
+  const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast, onSaved: () => audio.cue('save', .28) });
   if (meshUi || crabTrial || labTrial || FIELD.local || FIELD.test) {
     saver.suspended = true;
     saveMenu.button.style.display = 'none';
@@ -1650,6 +1660,7 @@ async function boot() {
     resistanceTime = 0;
     lifeTransport.update(undefined, null, null);
     molt.t = 0;
+    audio.cue('molt');
     molt.shed = null;
     moltBtn.style.display = 'none';
   };
@@ -1666,6 +1677,7 @@ async function boot() {
     // 1. 脱皮の準備：身を低くして、体と脚をわずかに揺する（強い震えではなく、ゆっくりした力み）
     if (p < 0.36) crab.landImpact = Math.max(crab.landImpact, smoothstep(0, 0.12, p) * (0.3 + 0.07 * Math.sin(tw * 9) + 0.04 * Math.sin(tw * 23)));
     if (p >= 0.16 && !molt.shed) {
+      audio.cue('crack');
       // 2. 古い殻：いまの体の形・姿勢・色を写して、その場に置く（脱皮の間は動かさない）。中の新しい体は白っぽく柔らかい
       //    （殻と同じ形の体は殻の内側に隠れて見える：殻を手前に描く。AquariumRenderer の抜け殻の描画）
       const scale = molt.from * baseScale();
@@ -1710,7 +1722,11 @@ async function boot() {
     if (p >= 1) {
       molt.t = -1;
       growth.molting = -1;
-      if (molt.shed && sheds.includes(molt.shed)) settlingSheds.add(molt.shed);
+      if (molt.shed && sheds.includes(molt.shed)) {
+        settlingSheds.add(molt.shed);
+        audio.cue('shed', .25);
+      }
+      audio.cue('growth', .32, 0, 1, 'music');
       molt.shed = null;
       growth.applyMul();
       saver.markImportant();
@@ -1766,7 +1782,7 @@ async function boot() {
         shelf ??= store.album(created, noSave || FIELD.test || devOn || !created);
         const tankId = tanks.idAt(crab.x, crab.y+crab.radius, crab.z);
         const place = tracker.current?.name ?? (tankId !== HOME_TANK || crab.region === 'tank' ? tankName(tankId) : REGION_LABEL[crab.region]);
-        album = openAlbum(row, shelf, spots, place);
+        album = openAlbum(row, shelf, spots, place, () => audio.cue('photo', .26));
       } catch { toast('アルバムを開けませんでした。'); }
       finally { openingAlbum = false; }
     },
@@ -1781,6 +1797,7 @@ async function boot() {
     : { model: active ? playerSkin() : 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale * (active && trial ? trial.mm / CREATURE_SCALE.sawagani.mm : 1) };
   const toggleStatus = () => {
     if (statusPanel.isOpen) {
+      audio.cue('cancel', .18);
       statusPanel.close();
       return true;
     }
@@ -1819,6 +1836,7 @@ async function boot() {
     });
     const dead = lineage.dead.filter(r => !r.test).slice().reverse()
       .map(r => ({ ...statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)), heredity: heredityRows(r, r.development, r.abilities, id => lineage.nameOf(id)) }));
+    audio.cue('record', .28);
     statusPanel.open([...live, ...dead], lineage.activeId, lifeRecordingStop ? 'このページでは生活履歴の計測を停止しています。' : null);
     return true;
   };
@@ -2110,7 +2128,7 @@ async function boot() {
       else {
         const mut = ev.rec.genes?.mutations.length ? `・突然変異：${ev.rec.genes.mutations.map((m) => m.label).join('、')}` : '';
         toast(`子ガニ「${ev.rec.name}」が生まれた（${traitText(ev.rec.body?.growth.abilities)}${mut}）。${touch ? '右上の「カニ」' : 'L キー / 右上の「カニ」'}から操作できる`);
-        if (!ev.rec.test) saver.markImportant();
+        if (!ev.rec.test) { saver.markImportant(); audio.cue('hatch'); }
       }
       showCrabsBtn();
     }
@@ -2559,7 +2577,7 @@ async function boot() {
           audio.slip();
           vibrate([8, 24, 8]);
         } else if (e.kind === 'grab') {
-          audio.clawTouch(G.touchSound(), pan, G.focus ? Math.max(0.4, G.gripNow) : 0.8);
+          audio.clawTouch(G.touchSound(), pan, G.focus ? Math.max(0.4, G.gripNow) : 0.8, e.prop?.mass);
           vibrate(12);
         } else if (e.kind === 'release') {
           audio.clawRelease(pan, true);
@@ -2816,7 +2834,7 @@ async function boot() {
         vibrate(14);
       } else if (e.kind === 'cut') {
         view.tugFx('bubble', x, y, z, 4);
-        audio.tear();
+        if (!audio.hit('cut')) audio.tear();
         vibrate(10);
         guideToast(e.capped ? 'プラナリアを切った（もう増えすぎ：切れ端は溶けて消える）' : 'プラナリアを切った！（切れた 2 匹はそれぞれ再生する）');
       } else if (e.kind === 'reveal') {
@@ -2826,7 +2844,10 @@ async function boot() {
         }
       } else if (e.kind === 'retract') {
         if (near) audio.click(false);
-      } else if (e.kind === 'burrow') view.tugFx('crumble', x, y, z, 3, null);
+      } else if (e.kind === 'burrow') {
+        if (near) audio.cue('bury', .2);
+        view.tugFx('crumble', x, y, z, 3, null);
+      }
       // 初めての出会い：名前（1 回だけ）
       const first = e.kind === 'pop' || e.kind === 'peel' || e.kind === 'reveal' ? e.c.kind : null;
       if (first && !freshFirst.has(first)) {
@@ -2859,7 +2880,7 @@ async function boot() {
         vibrate([30, 40, 60]);
       } else if (e.kind === 'land') {
         view.puff(e.x, e.y, e.z, false);
-        audio.bubble(undefined, 0.18);
+        if (!audio.hit('bounce', .3)) audio.bubble(undefined, 0.18);
       }
       else if (e.kind === 'joined') {
         banner.className = 'show first hidden buddy';
@@ -2884,8 +2905,10 @@ async function boot() {
           const k = t.stage === 'early' ? 0.12 : t.stage === 'mid' ? 0.22 : 0.3;
           camera.kick((dx / l) * k, -0.05, (dz / l) * k);
           // 引き戻されたときの「ぐっ」（踏ん張る音）と泡
-          audio.grunt(t.stage === 'early' ? 0.3 : t.stage === 'mid' ? 0.6 : 0.9);
-          audio.bubble();
+          if (!audio.hit('resist', t.stage === 'early' ? .22 : t.stage === 'mid' ? .36 : .5)) {
+            audio.grunt(t.stage === 'early' ? 0.3 : t.stage === 'mid' ? 0.6 : 0.9);
+            audio.bubble();
+          }
           if (t.stage !== 'early') vibrate(18);
         } else if (t.kind === 'stage' && t.stage === 'late') view.tugFx('crumble', bx, by, bz, 8, null);
         else if (t.kind === 'grab') view.tugFx('bubble', bx, by, bz, 3);
@@ -4539,8 +4562,10 @@ async function boot() {
       for (const e of fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
         for (const { request, piece, point } of e.grips) (request === reqR ? grab : grabL).transferHold(e.old.body, piece, point);
         fractureView.split(e);
-        audio.tear();
-        audio.pop(0.22);
+        if (!audio.hit('crush')) {
+          audio.tear();
+          audio.pop(0.22);
+        }
         saver.markImportant();
       }
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
@@ -4557,17 +4582,22 @@ async function boot() {
       for (const e of equip.drain()) {
         const pan = Math.max(-1, Math.min(1, (e.at[0] - crab.x) * 0.2));
         if (e.kind === 'switch') {
-          audio.click(e.on);
-          audio.clawTouch('shell', pan, 0.6);
+          if (!audio.hit('switch', .42, pan)) {
+            audio.click(e.on);
+            audio.clawTouch('shell', pan, 0.6);
+          }
           saver.markDirty();
           if (e.device !== 'none') guideToast(`${e.device === 'pump' ? 'ポンプ' : e.device === 'light' ? '照明' : 'エアポンプ'}のスイッチを${e.on ? '入れた' : '切った'}`);
-        } else if (e.kind === 'thud') audio.clawTouch('wood', pan, Math.min(1, 0.4 + e.power));
-        else if (e.kind === 'rip') {
-          audio.tear();
-          audio.pop(0.3);
+        } else if (e.kind === 'thud') {
+          if (!audio.hit('bagThud', .3 + e.power * .4, pan)) audio.clawTouch('wood', pan, Math.min(1, 0.4 + e.power));
+        } else if (e.kind === 'rip') {
+          if (!audio.hit('bagRip', .45, pan)) {
+            audio.tear();
+            audio.pop(0.3);
+          }
           saver.markImportant();
           guideToast('エサの袋の封が破れた。傾けると粒の餌がこぼれる');
-        } else if (e.kind === 'spill') audio.clawTouch('stone', pan, 0.25);
+        } else if (e.kind === 'spill' && !audio.hit('spill', .25, pan)) audio.clawTouch('stone', pan, 0.25);
       }
       lighting.stepSwitches(dt, (id, control) => {
         const on = lighting.isOn(id);
@@ -4581,7 +4611,7 @@ async function boot() {
       if (!labTrial) air.update(dt);
       for (const e of air.drain()) {
         const pan = Math.max(-1, Math.min(1, (e.at[0] - crab.x) * 0.2));
-        if (e.kind === 'dialStop') audio.clawTouch('shell', pan, 0.3);
+        if (e.kind === 'dialStop' && !audio.hit('dial', .3, pan)) audio.clawTouch('shell', pan, 0.3);
       }
       if (Math.abs(air.pump.dial - airDialSaved) > 0.01 && !air.pump.held) {
         airDialSaved = air.pump.dial;
@@ -4713,7 +4743,13 @@ async function boot() {
           recordVisit(p, 'spots', e.spot.parent);
         });
         if (!labTrial) showBanner(e.spot, e.first, e.parentFirst);
-        if (e.first) saver.markImportant();
+        if (e.first) {
+          saver.markImportant();
+          if (!labTrial) {
+            audio.cue('discover', .3);
+            audio.cue('discovery', .3, 0, 1, 'music');
+          }
+        }
       }
       camera.setVista(labTrial ? null : tracker.current?.vista ?? null);
       const before = playTime;
@@ -4756,6 +4792,11 @@ async function boot() {
     lighting.refresh();
     roomLightsView.update();
     const blend = dt > 0 && !grab.busy && !grabL.busy && !focus.on && !fieldEd?.active;
+    if (dt > 0 && !labTrial && audio.useClips) {
+      soundscape.hand(grab, 0, dt);
+      soundscape.hand(grabL, 1, dt);
+      soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw);
+    }
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1);
     if (album?.open) album.frame(canvas);
     observation?.draw();
