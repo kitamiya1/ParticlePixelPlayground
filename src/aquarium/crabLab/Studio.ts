@@ -50,7 +50,7 @@ function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograp
   return material;
 }
 
-export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean},atlas?:THREE.Texture,parts=limbs, floor?:number) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};
@@ -68,7 +68,7 @@ export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,pho
   return {pivot,pose,rig,mesh,shape,bytes:bytes+(data.uv?.byteLength??0)+(tri.skin?tri.skin.weights.byteLength+tri.skin.joints.byteLength:0),triangles:tri.triCount,
     step(dt:number,t:number,walk:boolean,left:number,right:number,ready:boolean,wave:boolean,run=false,drive?:(rig:CrabRig)=>void){
       crab.state=run?'run':walk?'walk':'idle';
-      crab.localVX=crab.speed=run?4:walk?.72:0;
+      crab.localVX=crab.speed=run?(data.pace?.run??4):walk?(data.pace?.walk??.72):0;
       // 比較室では同一の移動速度を与え、模型ごとの歩幅で位相を決める。
       crab.stridePhase=floor!==undefined&&crab.speed ? t*crab.speed/(.64*strideLen(crab.speed)) : t*5;
       if(shape.articulate)crab.x+=crab.speed*dt;

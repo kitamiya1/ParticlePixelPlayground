@@ -105,13 +105,14 @@ for(const row of CREATURE_ROSTER){
 for(const [id,label,link] of [
   ['sawagani','リアルサワガニ','crab-lab.html'],['fiddler','シオマネキ雄','crab-lab.html?species=fiddler&rig&action=special'],
   ['sponge','カイカムリ雄','crab-lab.html?species=sponge&rig&action=special'],['swimmer','ガザミ雌','crab-lab.html?species=swimmer&rig&action=special'],['medaka','主水槽のメダカ','model-lab.html?id=medaka-swim'],
+  ['shore','イソガニ雌','crab-lab.html?species=shore&rig&action=special'],
   ['redBee','主水槽のレッドビー','model-lab.html?id=redbee-life']]){
   extra('real:'+id,label,'承認版','維持','承認済み・維持','原形・骨格・動作を保護','./'+link);
 }
 extra('classic:mosaic','スベスベマンジュウガニ','クラシック承認版','維持','承認済み・維持','クラシック系の形状・模様・動作を保護','./crab-lab.html?species=mosaic&rig');
 extra('classic:rock','イワガニ','比較資料','保留','原本の再選定が必要','旧作は独自造形の審査不合格。比較専用','./crab-lab.html?species=rock&rig');
 extra('game:pebble','小石','本編の動的モデル','改善','独自制作・再構成が必要','石ごとに傾斜と位置の異なる鉱物脈を追加');
-for(const [id,label] of Object.entries({redhand:'アカテガニ雌',mitten:'モクズガニ雌',box:'トラフカラッパ',shore:'イソガニ'}))
+for(const [id,label] of Object.entries({redhand:'アカテガニ雌',mitten:'モクズガニ雌',box:'トラフカラッパ'}))
   extra('real:'+id,label,'リアル比較版','維持','保留','部位・動作を別途再審査中。比較データを保護','./crab-lab.html?species='+id+'&rig');
 for(const [id,label] of Object.entries({corpse:'カニの遺体',limb:'欠損部位',molt:'抜け殻',cray:'ザリガニの残骸',snailShell:'カワニナの空殻'}))
   extra('derived:'+id,label,'遺体・殻','維持','保留','生体由来の形と状態を維持。欠損・消費後の近接照合は未実施');

@@ -14,7 +14,7 @@ export function showStages(chains:Vector3[][],id:string,name:string){
   const section=document.createElement('section');
   section.id='stages';
   section.innerHTML=`<div class="bar"><h2>${name}の制作工程</h2>
-    <nav aria-label="工程の撮影方向"><button value="front">正面</button>${counts.split?'<button value="side">側面</button>':''}<button value="back">背面（真上）</button><button value="belly">腹面</button></nav></div>
+    <nav aria-label="工程の撮影方向"><button value="front">正面</button>${counts.split||id==='mitten'?'<button value="side">側面</button>':''}<button value="back">背面（真上）</button><button value="belly">腹面</button></nav></div>
     <p>同じ向き・縮尺の Blender レンダリングです。画像を選ぶと拡大できます。${id==='fiddler'?'原本も右大鋏に向きをそろえています。':reference?'実物資料に基づき各部を別々に造形したため、分離図と骨格設定後の2段階です。':''}</p>
     <div class="plates"></div>
     <div class="bar"><label><input type="checkbox" checked> 骨格の支点を表示</label><a href="#view">動作を確認 ↑</a></div>

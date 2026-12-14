@@ -47,6 +47,7 @@ export async function previousS3(){
   return {removed,bytes,pos,normal,uv,map};
 }
 
+// 不合格版の比較専用。通常表示や新しい繁殖表示には使わない。
 export function ventral(m:ReturnType<typeof model>,mitten:boolean,state:Appearance,atlas:Texture,legacy?:Awaited<ReturnType<typeof previousS3>>){
   const male=state.sex==='M',brood=!male&&!!state.egg;
   if(brood&&mitten)return; // 旧版・現行版は同一の写真メッシュ
