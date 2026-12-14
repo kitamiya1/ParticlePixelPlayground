@@ -23,13 +23,13 @@ export function redhandThreat(seconds:number){
 
 export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave}, revised=false):CrabShape {
   const scale=d.legLength??1;
-  const bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.142:revised&&id==='shore'?.164:height[id];
+  let bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.218:revised&&id==='shore'?.164:height[id];
   const walking={
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
-    shore:{yaw:[.89,.28,-.31,-1.01],span:.58,stride:.51,arm:.34,fold:.16},
+    shore:{yaw:[.67,.19,-.38,-1.03],span:.58,stride:.51,arm:.18,fold:.16},
     sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
-    box:{yaw:[.84,.29,-.24,-.77],span:.47,stride:.17,arm:.24,fold:.12},
-    redhand:{yaw:[.86,.26,-.35,-1.02],span:.70,stride:.86,arm:.40,fold:.08},
+    box:{yaw:[.087,.018,-.12,-.31],span:.82,stride:.14,arm:.24,fold:.12},
+    redhand:{yaw:[.86,.26,-.35,-1.02],span:.63,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
     rock:{yaw:[.65,.12,-.42,-.98],span:.75,stride:.72,arm:.36,fold:.16},
@@ -74,8 +74,13 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     return {root,a,b,basis,closed,size,fingerSize:revised?size:shut.length()/finger.length(),shoulder,spec};
   });
   const [right,left]=arms;
+  // The feet stay planted. Raise the thorax before the common display pitch,
+  // allowing for shorter legs on the growth control.
+  const stretch=id==='redhand'&&revised?.147*clamp((scale-.65)/.35,0,1):0;
   return {
-    ...LEGACY_SHAPE,streamGait:true,radius:.267,bodyHeight,
+    ...LEGACY_SHAPE,streamGait:true,radius:.267,
+    get bodyHeight(){return bodyHeight+stretch*motion.amount;},
+    set bodyHeight(h){bodyHeight=h;},
     legs:legs.slice(0,4).map(x=>x.probe),leftLegs:legs.slice(4).map(x=>x.probe),
     shoulder:right.shoulder,shoulders:{R:right.shoulder,L:left.shoulder},
     claws:{R:right.spec,L:left.spec},palm:{R:1,L:1},maxFold:2.85,
@@ -145,6 +150,11 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             target.z+=Math.sign(hip.z)*.025*amount;
           }
           if(id==='shore')target.x+=side*(revised?.035:.058)*amount;
+          if(id==='box'&&revised){
+            // Draw the toes under the skirt as the shields close.
+            target.x+=(hip.x-target.x)*.20*amount;
+            target.z+=(hip.z-target.z)*.27*amount;
+          }
           const [a,b,c,e]=legs[i].lengths;
           const dx=target.x-hip.x, dz=target.z-hip.z, dy=target.y-hip.y;
           const span=Math.hypot(dx,dz), dist=Math.hypot(span,dy);
@@ -152,6 +162,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           // リアルサワガニ同様、腕節から先の三節を合成して長節の角度を解く。
           let flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
           if(id==='box'&&revised){
+            flex=Math.min(2.22,flex*2.1);
             // On the short proximal segments the returning toes have to fold
             // further during swing, otherwise the minimum IK radius is too large.
             const radius=(f:number)=>Math.hypot(b+c*Math.cos(.34*f)+e*Math.cos(f),c*Math.sin(.34*f)+e*Math.sin(f));
@@ -193,10 +204,11 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             const palm=pose[arm+1],finger=pose[arm+2],chain=chains[i];
             const grip=frame.copy(palm).invert().multiply(finger);
             const unfold=1-motion.amount;
+            const opening=[-.23,.19,.57];
             local.copy(body);
             for(let j=0;j<3;j++){
               const p=chain[j];
-              const angle=side*unfold*[-.075,.095,.32][j];
+              const angle=side*opening[j]*Math.pow(unfold,1.4-.4*j);
               local.multiply(new Matrix4().makeTranslation(p.x,p.y,p.z))
                 .multiply(new Matrix4().makeRotationY(angle)).multiply(origins[i][j]);
               if(j<2)pose[slot(i)+j].copy(local);
@@ -211,19 +223,19 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           }
           local.copy(body).invert().multiply(pose[arm]);
           const threat=id==='redhand'&&revised?motion.amount:0;
-          const reach=spec.armLength*(1-.22*threat);
+          const reach=Math.max(Math.abs(a-b)+.001,spec.armLength*(1-.30*threat));
           const wrist=point.set(0,0,reach).applyMatrix4(local);
           if(threat>0){
             // Use the same wrist for the IK chain and both digits. The
             // chela's local +Z points to the fixed tip, +Y to the hinge.
             const hand=pose[arm+1],finger=pose[arm+2];
             const grip=hand.clone().invert().multiply(finger);
-            const aim=new V(side*.13,.69,.71).normalize();
+            const aim=new V(side*.47,.74,.54).normalize();
             const from=wrist.clone().sub(root).normalize();
             const rotate=between(from,aim);
             from.applyQuaternion(new Quaternion().slerp(rotate,threat));
             wrist.copy(root).addScaledVector(from,reach);
-            const down=new V(-side*.20,-1,.08).normalize();
+            const down=new V(-side*.14,-1,.26).normalize();
             const normal=new V(0,0,side).cross(down).cross(down).negate().normalize();
             frame.makeBasis(normal,new V().crossVectors(down,normal),down).premultiply(body);
             rotation.setFromRotationMatrix(hand).slerp(restQ.setFromRotationMatrix(frame),threat*threat*(3-2*threat));
@@ -231,7 +243,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             finger.copy(hand).multiply(grip);
           }
           axis.set(side,0,0).transformDirection(local);
-          if(threat>0)axis.lerp(new V(side,.37,-.16),threat);
+          if(threat>0)axis.lerp(new V(side,.21,-.30),threat);
           const line=next.subVectors(wrist,root).normalize();
           const h=(a*a-b*b+reach**2)/(2*reach);
           axis.addScaledVector(line,-axis.dot(line)).normalize();
