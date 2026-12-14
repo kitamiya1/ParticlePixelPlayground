@@ -94,11 +94,15 @@ for (const bus of Object.keys(labels) as Bus[]) {
 
 function state() {
   const params = new URLSearchParams();
-  for (const v of voices.values()) if (v.index >= 0) params.set(v.id, String(v.index));
+  const choose = (id: string, i: number) => {
+    if (library[id]?.[i]?.role === 'walk-rock' && id !== 'walk-rock') params.set('walk-rock', id + '/' + i);
+    else params.set(id, String(i));
+  };
+  for (const v of voices.values()) if (v.index >= 0) choose(v.id, v.index);
   if (current.clips[take]) {
     if (current.bus === 'music' && current.id !== 'daily' && current.clips[take].seconds > 10)
       params.set('daily', current.id + '/' + take);
-    else params.set(current.id, String(take));
+    else choose(current.id, take);
   }
   $<HTMLAnchorElement>('trial').href = './aquarium.html?nosave&soundtrial&' + params;
   const playing = voices.get(current.bus);
@@ -180,7 +184,8 @@ function detail() {
     for (let i = current.old ? -1 : 0; i < current.clips.length; i++) {
       const btn = document.createElement('button');
       btn.textContent = i < 0 ? '従来音' : takeLabel(current.id, current.clips[i], i) +
-        (current.clips[i].approved ? current.clips[i].provisional ? '・暫定' : '・標準' : '') +
+        (current.clips[i].approved ? current.clips[i].provisional ? '・暫定' :
+          current.id === 'walk-sand' ? current.clips[i].role === 'walk-rock' ? '・岩の標準' : '・砂の標準' : '・標準' : '') +
         (scores[current.clips[i].file] ? '・' + scores[current.clips[i].file] : '');
       if (i >= 0 && current.clips[i].edition === 2) btn.className = 'second';
       btn.setAttribute('aria-pressed', String(i === take));

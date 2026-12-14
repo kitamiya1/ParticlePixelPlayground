@@ -26,6 +26,7 @@ export class SoundBank {
   private count = 0;
   pitchSpread = .02;
   private filter: BiquadFilterNode;
+  private readonly musicTrim: GainNode;
 
   constructor(readonly ctx: AudioContext, output: AudioNode, readonly library: Library) {
     this.filter = ctx.createBiquadFilter();
@@ -39,6 +40,8 @@ export class SoundBank {
     this.bus.world.connect(this.filter);
     this.bus.ui.connect(output);
     this.bus.ambience.connect(this.filter);
+    this.musicTrim = ctx.createGain();
+    this.musicTrim.connect(this.bus.music);
     this.bus.music.connect(output);
   }
 
@@ -55,6 +58,11 @@ export class SoundBank {
 
   underwater(depth: number) {
     this.filter.frequency.setTargetAtTime(20000 * .16 ** clamp(depth), this.ctx.currentTime, .12);
+  }
+
+  // 曲だけを滑らかに補正する。個人のミックスや単発ジングルには干渉しない。
+  musicLevel(level: number) {
+    this.musicTrim.gain.setTargetAtTime(clamp(level), this.ctx.currentTime, .15);
   }
 
   private async load(file: string): Promise<AudioBuffer> {
@@ -102,13 +110,13 @@ export class SoundBank {
   }
 
   // 従来音のない単発イベントだけ、短い初回読み込みを許す。
-  cue(id: string, level: number, pan: number, rate: number, bus: Route, enabled: () => boolean) {
-    if (this.hit(id, level, pan, rate, 0, bus)) return;
+  cue(id: string, level: number, pan: number, rate: number, bus: Route, enabled: () => boolean, spread = this.pitchSpread) {
+    if (this.hit(id, level, pan, rate, 0, bus, spread)) return;
     const file = this.library[id]?.[0]?.file;
     if (!file) return;
     const deadline = performance.now() + (bus === 'music' ? 1200 : 110);
     void this.loading.get(file)?.then(() => {
-      if (enabled() && performance.now() < deadline) this.hit(id, level, pan, rate, 0, bus);
+      if (enabled() && performance.now() < deadline) this.hit(id, level, pan, rate, 0, bus, spread);
     }).catch(() => {});
   }
 
@@ -201,7 +209,7 @@ export class SoundBank {
       const source = this.ctx.createMediaElementSource(el);
       const g = this.ctx.createGain();
       g.gain.value = level;
-      source.connect(g).connect(this.bus[bus]);
+      source.connect(g).connect(this.musicTrim);
       el.loop = repeat;
       el.onended = () => end();
       el.onerror = fail;

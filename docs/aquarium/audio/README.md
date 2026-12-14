@@ -4,7 +4,25 @@
 
 2026-12-14、調査起点は main の `3064272`。従来音はすべて [AquaAudio](../../../src/aquarium/AquaAudio.ts) の Web Audio 合成。試聴室では組合せや用途違いを含む41項目に整理した。代表音の制作起点は `36cf1c6`。Hugging Face の認証と公式3モデルの読取権限を確認済み。商用登録や別契約の要否は商用化前に確認する。
 
-## 第2回の評価反映と追加制作　2026-12-14
+## 本編レビュー反映　2026-12-15
+
+[本編・進行保存なし](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave) ／ [音響比較・保存なし](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave&soundtrial) ／ [第3回の足音](https://kitamiya1.github.io/ParticlePixelPlayground/sound-lab.html?round=3&pilot=walk-sand)
+
+|項目|変更前|新しい標準|
+|---|---|---|
+|砂・土の歩行と走行|第2回②（暫定）|第3回 追加①・乾いた葉から滑る粒（810240）|
+|岩・石の歩行と走行|標準なし|第3回 砂の追加③・湿った小石を転がる粒（810242）|
+|足音の音量・頻度|各100%|音量65%、頻度50%|
+|足音の音程の揺れ|本編±2%、比較画面±3%|体格補正後に±10%（上限）、再生速度は0.75〜1.30倍|
+|BGMの相対音量|陸上・水中とも100%|陸上70%、水面85%、水中100%|
+
+標準は計7件。日常BGMは引き続き第1回③を暫定採用。旧候補を保持し、試聴室の個別評価と走行専用の採用を優先する。第3回追加③は元の砂の一覧から岩向けとして選べる。歩行と走行では左右・前後を順にずらし、接地中の脚の材質を一群につき一度使用する。欠損脚、振り出し中の脚を除外し、足場が取れないときだけ従来の胴体位置で判定する。ほかのカニにも同じ材質判定を使う。
+
+「音響・足音とBGM」の補正は「音と設定」の保存値（初期値は効果音100%、BGM55%）と分離。水面上下0.24mの環境音と同じカメラ位置の比率で、曲の利得を時定数150msで平滑化する。音響比較の変更はタブ内だけに適用する。
+
+実機承認済みはカメラとカニの距離減衰、鋏の基準音程1.09倍、陸上と水中の環境音切替、滝の距離減衰。小型種・大型種・左右の鋏の差、長時間の音響バランス、スマートフォン実機の発熱と性能は未確認。
+
+## 第2回の評価反映と追加制作　2026-12-14（当時の記録）
 
 [標準音で本編を確認・保存なし](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave) ／ [保存なしの音響比較](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?nosave&soundtrial) ／ [追加素材を聴く](https://kitamiya1.github.io/ParticlePixelPlayground/sound-lab.html?round=3) ／ [砂を比較](https://kitamiya1.github.io/ParticlePixelPlayground/sound-lab.html?round=3&pilot=walk-sand)
 

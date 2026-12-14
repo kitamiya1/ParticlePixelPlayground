@@ -34,7 +34,7 @@ import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { LIGHT_TUNE } from './AquaLighting';
 import { AIR_TUNE } from './AquaAir';
-import { CLAW_AUDIO } from './audio/size';
+import { CLAW_AUDIO, MUSIC_AUDIO, STEP_AUDIO } from './audio/size';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, CYCLE_FIT, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -156,6 +156,15 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     size: { label: '体格・左右の鋏の補正', cat: sound, min: 0, max: 1.5, step: .05 },
     spread: { label: '再生ごとの音程の揺れ', cat: sound, min: 0, max: .08, step: .002 },
     level: { label: '鋏の音量', cat: sound, min: 0, max: 1.5, step: .05, unit: '倍' },
+  });
+  const steps = '音響・足音とBGM';
+  P.bind(STEP_AUDIO, 'stepAudio', {
+    level: { label: '足音の音量', cat: steps, min: 0, max: 1.5, step: .05, unit: '倍' },
+    spread: { label: '足音の音程の揺れ（±）', cat: steps, min: 0, max: .1, step: .01, unit: '倍' },
+    frequency: { label: '足音の頻度', cat: steps, min: .5, max: 1.6, step: .05, unit: '倍' },
+  });
+  P.bind(MUSIC_AUDIO, 'musicAudio', {
+    air: { label: '陸上のBGM音量（水中比）', cat: steps, min: 0, max: 1, step: .05, unit: '倍' },
   });
   const light = '照明';
   P.bind(EQUIP_TUNE, 'equip', {

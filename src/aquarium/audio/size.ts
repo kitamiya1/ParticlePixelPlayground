@@ -1,6 +1,8 @@
 import { clawShape, type CrabShape } from '../crabModel';
 
 export const CLAW_AUDIO = { pitch: 1.09, size: 1, spread: .026, level: 1 };
+export const STEP_AUDIO = { level: .65, spread: .10, frequency: .5 };
+export const MUSIC_AUDIO = { air: .7 };
 const limit = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
 // 甲幅と、把持で使う鋏の先端・支点・厚みを対数で合成。左右の見た目倍率は一度だけ掛ける。

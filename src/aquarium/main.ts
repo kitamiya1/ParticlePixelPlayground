@@ -2174,7 +2174,6 @@ async function boot() {
   let fullToastT = 0, lastFullBlocks = 0;
   // 右上の「音」（消音・音量・試し聞き）
   const audioMenu = new AudioMenu(menu, audio);
-  if (soundTrial) (await import('./audio/trial')).mountSoundTrial(audioMenu, audio, params);
   // 同じ欄に表示の設定（ボタンの大きさ・濃さ・案内）
   // 操作ボタンの配置（スマホ）：縦横 × 通常 / 集中で覚える（AquaHudLayout）。設定の欄の「操作ボタンの配置を編集」で編集する
   const hudLayout = touch ? new HudLayout() : null;
@@ -3127,6 +3126,7 @@ async function boot() {
       return uiPrefs.prefs[k];
     },
   });
+  if (soundTrial) (await import('./audio/trial')).mountSoundTrial(audioMenu, audio, params);
   // 見た目（ピクセル・後処理・ライティング・水中）の調整
   registerLookTunables(dev, settings);
   registerCompare(dev);
@@ -4832,7 +4832,7 @@ async function boot() {
     if (dt > 0 && !labTrial && audio.ready) {
       soundscape.hand(grab, 0, dt);
       soundscape.hand(grabL, 1, dt);
-      soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw, camera.pose.pos, lineage.npcs);
+      soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw, camera.pose.pos, lineage.npcs, rig);
     }
     followLab?.();
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);

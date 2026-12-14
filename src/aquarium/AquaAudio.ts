@@ -177,7 +177,6 @@ export class AquaAudio {
       level * voice.level, pan, voice.pitch, 0, 'sfx', this.trial ? this.pitchSpread : CLAW_AUDIO.spread);
   }
   pitchSpread = .02;
-  stepFrequency = 1;
   equipmentVolume = 1;
 
   // 試聴専用。設定の保存と再生中の別系統を触らず、同じ出力とキャッシュを使う。
@@ -199,10 +198,10 @@ export class AquaAudio {
     }
   }
 
-  cue(id: string, level = .45, pan = 0, rate = 1, bus: Route = 'sfx') {
+  cue(id: string, level = .45, pan = 0, rate = 1, bus: Route = 'sfx', spread?: number) {
     if (bus === 'sfx' && UI_SOUNDS.has(id)) bus = 'ui';
     if (this.useClips && this.canPlay() && this.prefs.mix[bus === 'ui' || bus === 'world' ? 'sfx' : bus])
-      this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay());
+      this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay(), spread);
   }
 
   music(id: string, gesture = false) {

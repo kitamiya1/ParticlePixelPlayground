@@ -430,6 +430,23 @@ export class CrabRig {
     return out;
   }
 
+  /** 現在の支持脚の材質。振り出し中の次の足場は返さない。 */
+  footMaterial(k: number) {
+    if (!this.feet || this.feet.missing[k]) return null;
+    if (this.gait !== 'cycle') {
+      const f = this.feet.feet[k];
+      return f.valid && !f.swing && f.mat !== 'none' ? f.mat : null;
+    }
+    if (!this.world || this.pinMode[k] === 2 || this.pinMode[k] === 3) return null;
+    if (this.pinMode[k] === 1) {
+      const p = this.pinAt[k];
+      return this.world.surfaceMaterial(p.x, p.y, p.z);
+    }
+    if (this.fitOk[k] !== 1) return null;
+    const i = k * 3;
+    return this.world.surfaceMaterial(this.fitHit[i], this.fitHit[i + 1], this.fitHit[i + 2]);
+  }
+
   attachFeet(world: AquariumWorld) {
     this.feet = new CrabFeet(world);
     this.world = world;

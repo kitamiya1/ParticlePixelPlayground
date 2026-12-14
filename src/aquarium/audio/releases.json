@@ -612,7 +612,7 @@
     },
     {
       "file": "./audio/walk-sand-small-sfx-646022-d3c0f623029b.flac",
-      "approved": true,
+      "approved": false,
       "seconds": 0.0687,
       "bytes": 3097,
       "model": "small-sfx",
@@ -640,9 +640,7 @@
         ],
         1350,
         8500
-      ],
-      "role": "walk-sand",
-      "provisional": true
+      ]
     },
     {
       "file": "./audio/walk-sand-small-sfx-646023-48fa00b4c053.flac",
@@ -718,7 +716,9 @@
     },
     {
       "file": "./audio/walk-sand-small-sfx-810240-eb63828c4e87.flac",
-      "approved": false,
+      "approved": true,
+      "role": "walk-sand",
+      "provisional": false,
       "seconds": 0.093,
       "bytes": 3580,
       "model": "small-sfx",
@@ -762,7 +762,9 @@
     },
     {
       "file": "./audio/walk-sand-small-sfx-810242-b66bf52f7c7a.flac",
-      "approved": false,
+      "approved": true,
+      "role": "walk-rock",
+      "provisional": false,
       "seconds": 0.093,
       "bytes": 3009,
       "model": "small-sfx",

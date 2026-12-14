@@ -1,26 +1,39 @@
 import type { AquaAudio } from '../AquaAudio';
 import type { CrabController } from '../CrabController';
+import type { CrabRig } from '../CrabRig';
 import type { AquariumWorld } from '../AquariumWorld';
 import type { GrabSystem, Prop } from '../AquaGrab';
 import { houseClock } from '../AquaHomeTime';
 import { SUMP } from '../AquariumStand';
 import { FALL_TUNE } from '../AquaFall';
 import { distanceGain } from '../../audio/SoundBank';
-import { bodyVoice } from './size';
+import { bodyVoice, MUSIC_AUDIO, STEP_AUDIO } from './size';
 
 export function waterMix(eyeY: number, waterY: number) {
   const t = Math.max(0, Math.min(1, .5 + (waterY - eyeY) / .48));
   return t * t * (3 - 2 * t);
 }
 
-function surface(c: CrabController, w: AquariumWorld) {
-  const m = w.surfaceMaterial(c.x, c.y, c.z);
+function surface(c: CrabController, w: AquariumWorld, m: string = w.surfaceMaterial(c.x, c.y, c.z)) {
   switch (m) {
     case 'soil': return 'sand';
     case 'acrylic': case 'pipe': return 'plastic';
     case 'opaque': case 'deck': case 'none': return 'floor';
     default: return m;
   }
+}
+
+// 多脚の接地を一音で代表する。半分の頻度でも同じ側・同じ脚ばかりを拾わない。
+function stepSurface(rig: CrabRig, c: CrabController, w: AquariumWorld, step: number) {
+  const first = Math.floor(step / 2);
+  for (let side = 0; side < 2; side++) {
+    const offset = ((step + side) % 2) * 4;
+    for (let i = 0; i < 4; i++) {
+      const mat = rig.footMaterial(offset + (first + i) % 4);
+      if (mat && mat !== 'none') return surface(c, w, mat);
+    }
+  }
+  return surface(c, w);
 }
 
 // 描画側が drainEvents する直前に読む。物理・移動・イベントの所有権を変えない。
@@ -68,7 +81,7 @@ export class CrabSoundscape {
   }
 
   update(c: CrabController, w: AquariumWorld, time: number, hidden: boolean, danger: boolean, yaw: number,
-         eye: readonly number[], npcs: ReadonlyMap<unknown, { ctrl: CrabController }>) {
+         eye: readonly number[], npcs: ReadonlyMap<unknown, { ctrl: CrabController; rig: CrabRig }>, rig: CrabRig) {
     const a = this.audio;
     if (!a.ready || a.prefs.muted || !a.prefs.volume) return;
     const b = a.bank!;
@@ -78,6 +91,7 @@ export class CrabSoundscape {
       b.follow(distanceGain(eye, c.x, c.y + c.radius, c.z));
       const wet = waterMix(eye[1], w.waterLevelAt(eye[0], eye[1], eye[2]));
       b.underwater(wet);
+      b.musicLevel(MUSIC_AUDIO.air + (1 - MUSIC_AUDIO.air) * wet);
       if (a.useClips) {
         const paired = tank && !!b.library.underwater && !!b.library.tank;
         const level = hidden && b.library.hide ? .12 : .36;
@@ -89,16 +103,16 @@ export class CrabSoundscape {
     if (!a.useClips) return;
     const { level: size, pitch: rate } = bodyVoice(c.radius);
     // 多脚の一群をまとめる。回数を変更しても、静止中に位相が飛んで発音しない。
-    this.elapsed += Math.max(0, c.stridePhase - this.phase) * a.stepFrequency;
+    this.elapsed += Math.max(0, c.stridePhase - this.phase) * STEP_AUDIO.frequency;
     this.phase = c.stridePhase;
     const step = Math.floor(this.elapsed / Math.PI);
     if (step !== this.stride && c.speed > .05 && (c.grounded || c.climbing)) {
       const action = c.climbing ? 'climb' : c.state === 'run' ? 'run' : 'walk';
-      const id = action + '-' + surface(c, w);
+      const id = action + '-' + stepSurface(rig, c, w, step);
       const sand = id === 'walk-sand' || id === 'run-sand';
       const level = sand ? (.18 + Math.min(.14, c.speed * .038)) * (.80 + .32 * Math.random())
         : .12 + Math.min(.18, c.speed * .05);
-      a.cue(id, level * size, step % 2 ? .14 : -.14, rate);
+      a.cue(id, level * size * STEP_AUDIO.level, step % 2 ? .14 : -.14, rate, 'sfx', STEP_AUDIO.spread);
     }
     this.stride = step;
     for (const e of c.events) {
@@ -112,16 +126,16 @@ export class CrabSoundscape {
     if (b.ctx.currentTime < this.next) return;
     this.next = b.ctx.currentTime + .25;
     let nearby = 0;
-    for (const {ctrl: other} of npcs.values()) {
+    for (const {ctrl: other, rig: otherRig} of npcs.values()) {
       if (other.speed < .05 || !other.grounded || other === c) continue;
       const v = distanceGain(eye, other.x, other.y + other.radius, other.z);
       if (v < .15) continue;
-      const phase = Math.floor(other.stridePhase / Math.PI);
+      const phase = Math.floor(other.stridePhase * STEP_AUDIO.frequency / Math.PI);
       if (phase !== this.npcSteps.get(other)) {
         this.npcSteps.set(other, phase);
         const voice = bodyVoice(other.radius);
-        a.cue('walk-' + surface(other, w), v * .16 * voice.level,
-          ((other.x-eye[0])*Math.cos(yaw)-(other.z-eye[2])*Math.sin(yaw))/6, voice.pitch, 'world');
+        a.cue('walk-' + stepSurface(otherRig, other, w, phase), v * .16 * voice.level * STEP_AUDIO.level,
+          ((other.x-eye[0])*Math.cos(yaw)-(other.z-eye[2])*Math.sin(yaw))/6, voice.pitch, 'world', STEP_AUDIO.spread);
       }
       if (++nearby === 3) break;
     }
