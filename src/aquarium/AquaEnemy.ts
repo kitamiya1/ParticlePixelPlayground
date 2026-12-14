@@ -196,7 +196,9 @@ export class EnemySystem {
     }
     const l = legOf(id)!, shape = this.d.shape();
     const L = (l.sx === 1 && shape.leftLegs || shape.legs)[l.i];
-    this.v.set(l.sx * L.a * 0.55, 0, 0).applyMatrix4(rig.bones[legBone(l.sx, l.i, true)]).applyMatrix4(rig.root);
+    if (shape.travel) shape.travel.legPoint(l.sx, l.i, rig.bones, this.v);
+    else this.v.set(l.sx * L.a * 0.55, 0, 0).applyMatrix4(rig.bones[legBone(l.sx, l.i, true)]);
+    this.v.applyMatrix4(rig.root);
     out[0] = this.v.x;
     out[1] = this.v.y;
     out[2] = this.v.z;

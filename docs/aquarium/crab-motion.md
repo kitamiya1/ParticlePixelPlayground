@@ -2,7 +2,7 @@
 
 [カイカムリの新旧](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&rig&gaits&camera=top) ／ [ガザミの実演](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&rig&action=special) ／ [アサヒガニ雌雄](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=ranina)
 
-カニ比較室の現行可動標本、サワガニの「骨格を比較」、標本室の歩行試作が対象。本編の操作キャラ追加、移動速度やセーブの変更はない。サワガニ原本の配布クリップ、AK-01の確認動作、旧版は従来どおり。[実機判定](crab-review.md)はカイカムリの前後歩行と背負い脚、ガザミの全身遊泳が暫定OK。ガザミ青色版、潜砂とミナミコメツキガニは実機審査待ち。
+カニ比較室の現行可動標本、サワガニの「骨格を比較」、標本室の歩行試作が対象。[本編の保存なし操作](playable-crabs.md)にも7種を接続。通常プレイの出現種と保存形式は維持。サワガニ原本の配布クリップ、AK-01の確認動作、旧版は従来どおり。[実機判定](crab-review.md)はカイカムリの前後歩行と背負い脚、ガザミの全身遊泳が暫定OK。ガザミ青色版とミナミコメツキガニも暫定OK。ガザミの潜砂と本編への接続は実機審査待ち。
 
 ## 操作と共通設定
 

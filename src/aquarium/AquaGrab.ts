@@ -2636,9 +2636,9 @@ export class GrabSystem {
   private fitWidth(pr: Prop | null, cr: GrabCreature | null) {
     const t = pr ? 2 * Math.min(...pr.semi) : cr?.thick ? cr.thick() : 0.04;
     this.width = Math.asin(clamp((Math.min(t, 0.30 * this.gripLever) - this.gripContact) / this.gripLever, 0.05, 0.95));
-    this.preOpen = Math.max(OPEN_MAX, this.width + 0.12);
+    this.preOpen = this.maxOpening < OPEN_MAX ? this.maxOpening : Math.max(OPEN_MAX, this.width + 0.12);
     // 集中モードで指が物に触れる押し込み（0.3〜0.7）：細い物ほど深く押し込んでから触れる。そこから先が握る強さ
-    this.c0 = clamp(0.3 + 0.4 * (1 - this.width / OPEN_MAX), 0.3, 0.7);
+    this.c0 = clamp(0.3 + 0.4 * (1 - this.width / this.maxOpening), 0.3, 0.7);
   }
 
   /**
@@ -2936,11 +2936,13 @@ export class GrabSystem {
   private blockedNow = false;
   /** 腕の届く長さ（付け根から。左の小さな鋏は短い） */
   armReach = ARM_REACH;
+  private maxOpening = OPEN_MAX;
+  private leverage = 1;
   private gripLever = LEGACY_SHAPE.gripLever * LEGACY_SHAPE.palm.R;
   private gripContact = LEGACY_SHAPE.gripContact * LEGACY_SHAPE.palm.R;
   /** 開ききった指の間（世界。挟める部位の太さの上限：生き物の体の部位ごとの太さと比べる） */
   get clawGap(): number {
-    return this.gripContact + this.gripLever * Math.sin(OPEN_MAX);
+    return this.gripContact + this.gripLever * Math.sin(this.maxOpening);
   }
 
   private side: 'L' | 'R' = 'R';
@@ -2955,6 +2957,10 @@ export class GrabSystem {
     const claw = clawShape(shape, side);
     const lever = claw.gripLever * shape.palm[side], contact = claw.gripContact * shape.palm[side];
     // 実測した肩→手首→指先の長さを持つリグには、クラシックの補正率を掛けない。
+    // Use the same opening limit as the visible claw. Leverage is a
+    // bounded gameplay ratio relative to the corresponding reference claw.
+    this.maxOpening = shape.travel ? Math.min(OPEN_MAX,shape.maxOpen![side]) : OPEN_MAX;
+    this.leverage = shape.travel ? clamp(Math.sqrt(lever/(LEGACY_SHAPE.gripLever*LEGACY_SHAPE.palm[side])),.5,2) : 1;
     this.armReach = shape.articulate ? length : ARM_REACH * length / legacyLength;
     this.prevAnchor = this.fAnchor = null;
     if (this.gripLever === lever && this.gripContact === contact) return;
@@ -2971,8 +2977,8 @@ export class GrabSystem {
    */
   pre(dt: number, held: boolean, crab: CrabController, claw: ClawView): HoldReq | null {
     const growth = crab.bodyGrowth ?? GROWTH_MUL;
-    this.armStrength = growth[this.side === 'L' ? 'armL' : 'armR'];
-    this.gripCapacity = growth[this.side === 'L' ? 'gripL' : 'gripR'];
+    this.armStrength = growth[this.side === 'L' ? 'armL' : 'armR'] * this.leverage;
+    this.gripCapacity = growth[this.side === 'L' ? 'gripL' : 'gripR'] * this.leverage;
     this.clawSpeed = growth[this.side === 'L' ? 'clawSpeedL' : 'clawSpeedR'];
     const anchor: V3 = [...claw.anchor] as V3;
     if (this.feeding && this.holdingCreature) this.clearFeedingAnchor(crab, anchor);

@@ -5,7 +5,7 @@ import type { Travel } from './SpeciesMotion';
 
 // The ground rig has already solved the fingers. Rotate whole subchains
 // about their posed pivots so the pinch and the lengths survive the stroke.
-export function swimPose(pose:Matrix4[],chains:Vector3[][],move:Travel){
+export function swimPose(pose:Matrix4[],chains:Vector3[][],move:Travel,inWorld=false){
   const water=move.profile.swim, wet=move.depth;
   if(!water||!wet)return;
   const cruise=clamp(move.speed/water.side,0,1);
@@ -61,7 +61,7 @@ export function swimPose(pose:Matrix4[],chains:Vector3[][],move:Travel){
   }
   const height=pose[25].elements[13];
   const bank=water.roll*cross+clamp(move.bank,-1,1)*.12+.025*Math.sin(move.phase);
-  delta.makeTranslation(0,height+wet*(water.rise+.012*Math.cos(move.phase*2)),0)
+  delta.makeTranslation(0,height+(inWorld?0:wet*(water.rise+.012*Math.cos(move.phase*2))),0)
     .multiply(temp.makeRotationZ(wet*bank))
     .multiply(temp.makeRotationX(-wet*(.06+water.pitch*ahead)))
     .multiply(temp.makeTranslation(0,-height,0));

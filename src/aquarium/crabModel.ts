@@ -85,7 +85,18 @@ export interface CrabArticulation {
   mouth(): void;
 }
 
+/** 操作個体にだけ適用。向きの固定中も速度は体軸から求める。 */
+export interface CrabTravel {
+  forward: boolean;
+  turn: number;
+  lock: boolean;
+  swim: boolean;
+  speed(x: number, z: number, run: boolean, swimming: boolean): number;
+  legPoint(side: number, row: number, bones: import('three').Matrix4[], out: import('three').Vector3): void;
+}
+
 export interface CrabShape {
+  travel?: CrabTravel;
   articulate?: (pose: import('three').Matrix4[]) => CrabArticulation;
   shoulders?: Record<'L'|'R',Point3>;
   armPitch?: number;

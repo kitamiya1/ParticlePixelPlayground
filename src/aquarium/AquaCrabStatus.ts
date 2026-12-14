@@ -29,8 +29,9 @@ export interface StatusIndividual {
   forecast?: { reasons: string[]; changes: MoltChange; ready: string };
 }
 
-export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: number) {
+export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: number, supportRows = 4) {
   const parts = new Limbs();
+  parts.supportRows = supportRows;
   parts.restoreSave(limbs, limbs.regenFrom);
   const { speed, step, ...attributes } = growthMultipliers(growth, size);
   const { mul } = parts;

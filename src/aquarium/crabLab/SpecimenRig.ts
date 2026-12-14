@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 as V } from 'three';
 import { clamp } from '../../core/math';
-import { LEGACY_SHAPE, legBone, type CrabShape } from '../crabModel';
+import { LEGACY_SHAPE, scaleCrabShape, legBone, type CrabShape } from '../crabModel';
 import type { CrabDimensions } from '../AquaCrabBody';
 import { travelProfiles } from './SpeciesMotion';
 import { SawaganiGait } from './SawaganiGait';
@@ -22,9 +22,11 @@ export function redhandThreat(seconds:number){
   return ease(.1,.84)*(1-ease(2.04,2.95));
 }
 
-export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave,previousGait?:boolean}, revised=false):CrabShape {
+export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave,previousGait?:boolean}, revised=false, worldScale?:number):CrabShape {
+  const unit=worldScale??1;
   const scale=d.legLength??1;
   let bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.218:revised&&id==='shore'?.164:height[id];
+  bodyHeight*=unit;
   const carrier=revised&&id==='sponge'&&!motion.previousGait;
   const walking={
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
@@ -77,7 +79,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     const closed=new Matrix4().makeRotationFromQuaternion(between(finger,shut)).multiply(basis);
     const shoulder:Point=[Math.abs(root.x),root.y,root.z];
     const spec={armLength:Math.max(Math.abs(a-b)+.001,(a+b)*.84),pinchZ,
-      fingerHinge:pivot.toArray() as Point,gripLever:shut.length(),gripContact:.004*size};
+      fingerHinge:pivot.toArray() as Point,gripLever:shut.length(),gripContact:.004*size*unit};
     return {root,a,b,basis,closed,size,fingerSize:revised?size:shut.length()/finger.length(),shoulder,spec};
   });
   const [right,left]=arms;
@@ -85,7 +87,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
   // allowing for shorter legs on the growth control.
   const stretch=id==='redhand'&&revised?.147*clamp((scale-.65)/.35,0,1):0;
   return {
-    ...LEGACY_SHAPE,streamGait:true,radius:.267,
+    ...scaleCrabShape(LEGACY_SHAPE,unit),streamGait:true,radius:.267*unit,
     get bodyHeight(){return bodyHeight+stretch*motion.amount;},
     set bodyHeight(h){bodyHeight=h;},
     legs:legs.slice(0,4).map(x=>x.probe),leftLegs:legs.slice(4).map(x=>x.probe),
@@ -113,7 +115,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
         pose[slot(i)+j].compose(start,rotation,factor.setScalar(size)).multiply(origins[i][j]).premultiply(body);
       }
       return {
-        gait:new SawaganiGait(profile?.stride??(id==='box'?.48:id==='shore'?.68:1),
+        gait:new SawaganiGait(unit*(profile?.stride??(id==='box'?.48:id==='shore'?.68:1)),
           revised&&!motion.previousGait?{rows:support,forward:carrier?.08:id==='soldier'?.19:.44,swing:carrier?.36:.39,
             lift:carrier?.092:.079,turnRadius,lean:carrier?.046:id==='soldier'?.03:0}:undefined),
         leg(side,row,target){
@@ -158,7 +160,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             target.x+=side*.035*amount;
             target.z+=Math.sign(hip.z)*.025*amount;
           }
-          if(id==='shore')target.x+=side*(revised?.035:.058)*amount;
+          if(id==='shore')target.x+=side*(revised?.035:.058)*amount*unit;
           if(id==='box'&&revised){
             // Draw the toes under the skirt as the shields close.
             target.x+=(hip.x-target.x)*.34*amount;
@@ -208,7 +210,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           if(id==='fiddler'&&revised&&motion.wave){
             signalTargets(pose,arm,motion.wave,root,spec.armLength,spec.fingerHinge);
           }
-          if(id==='box'&&revised){
+          if(id==='box'&&revised&&(!worldScale||motion.control<1)){
             // Keep the broad palms in front of the mouth even when gripping.
             // Rotate around successive measured pivots, then express the
             // existing grip angle in this wrist frame for the marker and skin.
@@ -264,7 +266,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             const carry=(.5-.5*Math.cos(phase))*feed;
             const down=new V(-side*(.15+.45*carry),-1+.47*carry,.24-.97*carry).normalize();
             const tip=new V(side*(.29-.24*carry),-.305-.076*feed+.353*carry,
-              .68-.33*carry+.065*feed*Math.sin(phase));
+              .68-.33*carry+.065*feed*Math.sin(phase)).multiplyScalar(unit);
             const aim=tip.addScaledVector(down,-spec.pinchZ).sub(root);
             const span=clamp(aim.length(),Math.abs(a-b)+.005,a+b-.005);
             wrist.lerp(aim.setLength(span).add(root),mix);
@@ -288,7 +290,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           pose[slot(i)+2].copy(pose[arm+1]).scale(factor.setScalar(size)).multiply(basis).multiply(origins[i][2]);
           pose[slot(i)+3].copy(pose[arm+2]).scale(factor.setScalar(fingerSize)).multiply(closed).multiply(origins[i][5]);
           // 防御時は原標本で噛み合っていた位置に両鋏を戻す。
-          if(id==='box'){
+          if(id==='box'&&!worldScale){
             const wristOrigin=chains[i][2];
             for(let j=0;j<4;j++){
               const mat=pose[slot(i)+j], mix=(1-motion.control)*(.74+.26*motion.amount);

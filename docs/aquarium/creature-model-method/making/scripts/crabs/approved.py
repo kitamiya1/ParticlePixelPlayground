@@ -3,6 +3,9 @@ import hashlib
 from pathlib import Path
 
 approved = {
+    # 暫定 OK。腹面・前方の修正は再審査を分ける。
+    'soldier': ('677d0a42046f60b02237e46512a3c019ec6adbc6dbb412daa7be6e643dab0e9f',
+                '4ddbc25fee24ade6df44ffc1164105286e2d81adaa889f9fcbcea93772743b42'),
     'shore': ('63df5fc01e6b9febd46b0ee8ca7811b736456175c50ceab6f1ead7d025ba9998',
               '9feef2dfbbf376847405ff6271a5741f0ae42b60a1ee2ebf77f47471c46794af'),
     'sawagani': ('613f33a94fe71bd3a98ad577092e1d57c623c54b80bf9c888f7ca4d84f0580af',
@@ -27,6 +30,9 @@ def verify(name,folder,files=('fiddler-rig.bin','final.webp')):
 
 if __name__=='__main__':
     lab = Path('src/aquarium/crabLab')
+    color = (lab/'SwimmerColor.ts').read_bytes().replace(b'\r\n', b'\n')
+    if hashlib.sha256(color).hexdigest() != '92daed0276f6e0ebc7dc3629b9e260569860cdad5371d007ea87200a90bdb157':
+        raise ValueError('Blue swimmer color differs from the provisionally approved shader.')
     for name in approved:
         if name=='sawagani':
             verify(name,lab,('sawagani-rig.glb','sawagani.jpg'))

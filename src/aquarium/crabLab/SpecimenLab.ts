@@ -30,8 +30,8 @@ document.title=name+' ｜ カニの形をくらべる';
 el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
 const review={
-  soldier:'可動試作 · 実機審査待ち',
-  fiddler:'リアル · 実機承認済み', swimmer:'造形承認済み · 全身遊泳は暫定OK · 青色は審査待ち',
+  soldier:'実機暫定OK · 腹面と前方のメッシュに課題',
+  fiddler:'リアル · 実機承認済み', swimmer:'造形承認済み · 全身遊泳と青色は暫定OK · 青みはやや強め',
   mitten:'シェル採用 · 腹面と抱卵は不合格', redhand:'腹面と抱卵は不合格',
   box:'再審査待ち · 歩脚の写真と歩行を改訂', sponge:'造形承認済み · 前後歩行と背負い脚は暫定OK', shore:'リアル · 実機承認済み',
   rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
@@ -45,13 +45,19 @@ el('view').innerHTML='<button value="solo">可動標本</button><button value="p
   (id==='fiddler'&&!revised?'<a href="?species=fiddler&legacy">旧試作へ</a>':'');
 el('action').innerHTML='<button value="pause">静止</button><button value="walk">歩行</button><button value="run">走行（¼速）</button>'+
   '<button value="special">'+(id==='fiddler'&&revised?'招き':actionName)+'</button><button value="hold">小球をつかむ</button><button value="spin">回転</button>';
+if(revised&&['fiddler','swimmer','sponge','shore','box','soldier','mosaic'].includes(id)){
+  el('view').insertAdjacentHTML('beforeend',`<a id="tryPlayer" href="./aquarium.html?trial=lab&nosave&play=${id}">水槽で操作する（保存なし）</a>`);
+}
 if(revised&&id==='sponge')el('view').insertAdjacentHTML('beforeend','<button value="gaits">旧歩行と比較</button>');
 const blue=revised&&id==='swimmer'?{value:query.get('color')==='blue'}:undefined;
 if(blue){
   el('view').insertAdjacentHTML('afterend',
     '<nav id="color" aria-label="ガザミの体色"><button value="original">原本色</button><button value="blue">鮮やかな青</button></nav>');
+  const link=el<HTMLAnchorElement>('tryPlayer'),original=link.href;
+  if(blue.value)link.href=original+'&color=blue';
   bind('color',blue.value?'blue':'original',v=>{
     blue.value=v==='blue';
+    link.href=original+(blue.value?'&color=blue':'');
     const url=new URL(location.href);
     if(blue.value)url.searchParams.set('color','blue');
     else url.searchParams.delete('color');

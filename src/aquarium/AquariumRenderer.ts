@@ -75,8 +75,11 @@ import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView,
 import type { NewtRig } from './NewtRig';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
+import { swimmerColor } from './crabLab/SwimmerColor';
+
 export type CrabSurface = TriMesh & { skin?: {
   uv: Float32Array; texture: THREE.Texture;
+  specimen?: 'original' | 'blue';
   joints: Uint8Array; weights: Float32Array; count: number;
 } };
 
@@ -103,6 +106,13 @@ function setSurface(mat: THREE.ShaderMaterial, tri: CrabSurface) {
   if (mat.defines.CRAB_PHOTO !== tri.skin?.count) {
     if (tri.skin) mat.defines.CRAB_PHOTO = tri.skin.count;
     else delete mat.defines.CRAB_PHOTO;
+    mat.needsUpdate = true;
+  }
+  if (mat.defines.SPECIMEN !== tri.skin?.specimen) {
+    if (tri.skin?.specimen) mat.defines.SPECIMEN = tri.skin.specimen;
+    else delete mat.defines.SPECIMEN;
+    if (tri.skin?.specimen === 'blue') mat.defines.SWIMMER_BLUE = 1;
+    else delete mat.defines.SWIMMER_BLUE;
     mat.needsUpdate = true;
   }
   if (tri.skin) mat.uniforms.uCrabPhoto = { value: tri.skin.texture };
@@ -194,6 +204,9 @@ attribute vec2 aMisc;
 #ifdef USE_BONES
 attribute float aBone;
 #ifdef CRAB_PHOTO
+#ifdef SWIMMER_BLUE
+varying float plate;
+#endif
 uniform mat4 uBones[CRAB_PHOTO];
 ${crabSkinVertex}
 #else
@@ -251,6 +264,9 @@ void main() {
   vNormal = normalize(mat3(modelMatrix) * n);
   #ifdef CRAB_PHOTO
     vCrabUV = uv;
+    #ifdef SWIMMER_BLUE
+      plate = aJoint.x;
+    #endif
   #endif
   vColor = aColor;
   vMisc = aMisc;
@@ -304,6 +320,9 @@ uniform float uCap;
 #ifdef CRAB_PHOTO
 uniform sampler2D uCrabPhoto;
 ${crabPigment}
+#ifdef SWIMMER_BLUE
+${swimmerColor}
+#endif
 varying vec2 vCrabUV;
 #endif
 uniform vec2 uCrabFade;
@@ -350,7 +369,14 @@ void main() {
   vec3 n = normalize(vNormal);
   vec3 base = vColor;
   #ifdef CRAB_PHOTO
-    base = min(vec3(1.), 1.19 * crabPigment(texture2D(uCrabPhoto, vCrabUV).rgb, vColor));
+    #ifdef SPECIMEN
+      base = texture2D(uCrabPhoto, vCrabUV).rgb;
+      #ifdef SWIMMER_BLUE
+        base = blueSwimmer(base);
+      #endif
+    #else
+      base = min(vec3(1.), 1.19 * crabPigment(texture2D(uCrabPhoto, vCrabUV).rgb, vColor));
+    #endif
   #endif
 #ifdef KIT_FISH
   vec4 kitTex = texture2D(uKitMap, vKitUv);
