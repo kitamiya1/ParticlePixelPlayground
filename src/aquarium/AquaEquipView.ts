@@ -1,17 +1,17 @@
-// 設備の見た目（Three.js）：水槽の照明（本体・脚・光る面・電源コード）・電源タップのスイッチ（シーソー・入の表示灯）・
+// 設備の見た目（Three.js）：水槽の照明（本体・脚・光る面）・電源タップのスイッチ（シーソー・入の表示灯）・
 // 台の中のエサの袋（閉じた袋 / 開いた袋。傾き・位置・中身の減り）。2026-12-03。
-// 形は AquariumStandBuild の部品（flatBox・frameBox・smoothTube・foodBag）で作り、動く部品はメッシュの行列だけを毎フレーム変える。
+// 形は AquariumStandBuild の部品（flatBox・frameBox・foodBag）で作り、動く部品はメッシュの行列だけを毎フレーム変える。
 
 import * as THREE from 'three';
-import { hex, mixRGB } from '../core/math';
+import { hex } from '../core/math';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { BAG, EQUIP_TUNE, type Equip } from './AquaEquip';
 import { boxCenter, xfMatrix, type V3 } from './AquaField';
 import { tankPhotometry } from './AquaLighting';
 import type { TankFixture } from './AquaTankFixtures';
 import { TANK } from './aquaConst';
-import { CABINET, DECK, POWER_STRIP, ROOM } from './AquariumStand';
-import { flatBox, foodBag, frameBox, smoothTube } from './AquariumStandBuild';
+import { CABINET, DECK } from './AquariumStand';
+import { flatBox, foodBag, frameBox } from './AquariumStandBuild';
 import { triGeometry } from './AquariumRenderer';
 
 type Host = { scene: THREE.Scene; solid: THREE.Material; glow: THREE.Material };
@@ -65,6 +65,7 @@ export class EquipView {
       const m = new THREE.Mesh(triGeometry(mb.finish()), H.solid);
       m.frustumCulled = false;
       m.matrixAutoUpdate = true;
+      m.userData.rest = m.geometry.getAttribute('position').array.slice();
       H.scene.add(m);
       return m;
     };
@@ -155,36 +156,15 @@ export class EquipView {
   }
 
   private buildWiring(lights: TankFixture[]) {
-    const mb = new MeshBuilder(), P = POWER_STRIP;
-    const px = P.x0+P.pitch*(P.light+.5)-.12, pzc = (P.z0+P.z1)/2, ptop = P.y0+P.h+.3;
-    const fl = ROOM.floorY+.07, bz = TANK.minZ-TANK.glass-.15, by = DECK.boardTop+.07;
-    const ex = DECK.board.maxX+.1, sx = CABINET.maxX+.3, inX = CABINET.maxX-.9;
-    const hub: V3 = [CABINET.maxX-.8,by,bz-.4];
-    const wire = (points: V3[]) => smoothTube(mb,points,.065,
-      u => mixRGB(hex('#e6e2d8'),hex('#ffffff'),Math.max(0,u)*.5),.75,8);
-    wire([hub,[ex,by-.1,bz-.4],[ex+.05,DECK.y0-.6,bz-.4],[sx,fl+.6,bz-.3],[sx,fl,bz+.8],
-      [sx,fl,0],[sx,fl,CABINET.maxZ+.5],[inX+.3,fl+.06,CABINET.maxZ+.9],[inX,fl+.2,CABINET.maxZ+.2],
-      [inX-.1,CABINET.floorTop+.07,CABINET.maxZ-.9],[px+.8,CABINET.floorTop+.07,pzc+1.4],
-      [px+.05,CABINET.floorTop+.3,P.z1+.15],[px,ptop,pzc+.31]]);
+    const mb = new MeshBuilder();
+    const by=DECK.boardTop+.07, hub:V3=[CABINET.maxX-.8,by,TANK.minZ-TANK.glass-.55];
     if (lights.length !== 1) flatBox(mb,{ min: [hub[0]-.32,by-.07,hub[2]-.19], max: [hub[0]+.32,by+.13,hub[2]+.19] },
       () => hex('#e6e2d8'),.75,() => true,.05);
-    for (const [i,light] of lights.entries()) {
-      const p = light.cable!, back = light.axes[2];
-      const exit = p.map((v,k) => v-back[k]*.2) as V3;
-      const z = bz-.15-i*.09;
-      const rearY = Math.max(exit[1],TANK.topY+.15);
-      const route: V3[] = [p,exit];
-      const overTank = exit[0] > TANK.minX && exit[0] < TANK.maxX && exit[2] > bz && exit[2] < TANK.maxZ+.4;
-      if (overTank && rearY > exit[1]+.05) route.push([exit[0],rearY,exit[2]]);
-      route.push([exit[0]+.2,overTank ? rearY : exit[1]-.1,z],[exit[0]+.4,(exit[1]+by)*.5,z],
-        [exit[0]+.8,by+.12,z],hub);
-      wire(route);
-    }
     return this.add(mb,this.host.solid);
   }
 
   update(dt: number) {
-    const T = EQUIP_TUNE, E = this.equip;
+    const E = this.equip;
     this.t += dt;
     this.updateFixtures();
     E.switches.rockers.forEach((r, i) => {
@@ -201,8 +181,13 @@ export class EquipView {
     const shake = B.tear > 0 ? Math.sin(this.t * 55) * 0.012 * (0.4 + B.tear) : 0;
     m.position.set(B.px + shake, B.y0, B.pz);
     m.rotation.set(0, 0, -B.phi);
-    // 中身が減ると袋が薄くなる（開けた袋だけ）
-    const full = Math.max(1, T.pellets);
-    m.scale.set(open ? 0.55 + 0.45 * Math.min(1, B.left / full) : 1, 1, 1);
+    // 開封・残量は元のゲーム側で管理し、絵と袋の表皮を同じ変位で挟む。
+    if(B.skin.depth || m.userData.pressed){
+      const p=m.geometry.getAttribute('position') as THREE.BufferAttribute,rest=m.userData.rest as Float32Array;
+      for(let i=0;i<p.count;i++) p.setX(i,B.surface(rest[3*i],rest[3*i+1],rest[3*i+2])/B.fullness);
+      p.needsUpdate=true;
+      m.userData.pressed=!!B.skin.depth;
+    }
+    m.scale.set(B.fullness,1,1);
   }
 }

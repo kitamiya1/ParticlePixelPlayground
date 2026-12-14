@@ -2223,6 +2223,7 @@ export const OPEN_MAX = 0.62;
  * 物（Prop）と違い、体の動き（穴からの引き出し・抵抗・伸び）は生き物の側が持つ。鋏の側はばね（clawSpring）でつなぐだけ
  */
 export interface GrabCreature {
+  readonly anchored?: boolean;
   readonly name: string;
   /** 案内を出す所（世界。見えている部分の中ほど・挟んでいる間はつかみ点）と、その大きさ */
   readonly p: readonly number[];
@@ -3344,7 +3345,7 @@ export class GrabSystem {
     // 持ち上げられない物：伸びきり（腕の長さ・関節の範囲の届かない残り）の度合いを、登る速さの制限として渡す（Tow.tethers）。
     // 壁・天井で把持点から離れる向きへ進むのは物を持ち上げることなので、持ち上がらない物では伸びきった所でその向きを止めきる
     // （重さの割合で緩めると、鋏が届かないまま登り続けて鋏と物が離れて見え、leash の引き戻しで体が揺れた）
-    const tether = pr && pr.anchored && this.tow ? Math.max(smoothstep(-0.03, 0, over), smoothstep(-0.01, 0.01, claw.reachErr - REACH_TOL)) : 0;
+    const tether = (pr?.anchored || cr?.anchored) && this.tow ? Math.max(smoothstep(-0.03, 0, over), smoothstep(-0.01, 0.01, claw.reachErr - REACH_TOL)) : 0;
     if (tether > 0 && this.tow) this.tow.tethers = [{ p: [g[0], g[1], g[2]], lim: tether }];
     if (over <= 0) {
       // 腕の長さの内でも、関節の範囲・体の向きで鋏が届かない（壁を登る体の後ろ下に残した石・体の真横の物）：描いた鋏の先から

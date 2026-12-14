@@ -45,6 +45,8 @@ const CELL = 0.8;
 const MARGIN = 0.4;
 
 export class PlantField {
+  stiffness=1;
+  resistance=1;
   readonly n: number;
   mode: PlantMode = 'dyn';
   /** 見通しの線でも草をよけるか（比較・検証用に切れる） */
@@ -376,9 +378,10 @@ export class PlantField {
           az = PUSH_K * (t[1] - dz) - c * vz;
         } else {
           // 離した直後（boingT）は減衰を弱く：ビヨーンと何度か揺れ戻る
-          const c = 2 * Math.sqrt(kp.k) * kp.zeta * (this.boingT[i] > 0 ? 0.38 : 1);
-          ax = -kp.k * dx - c * vx;
-          az = -kp.k * dz - c * vz;
+          const k = kp.k * this.stiffness;
+          const c = 2 * Math.sqrt(k) * kp.zeta * this.resistance * (this.boingT[i] > 0 ? 0.38 : 1);
+          ax = -k * dx - c * vx;
+          az = -k * dz - c * vz;
         }
         vx += ax * h;
         vz += az * h;

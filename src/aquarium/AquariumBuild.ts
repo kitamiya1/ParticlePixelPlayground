@@ -664,7 +664,9 @@ function buildRoom(world: AquariumWorld, far: boolean) {
       const color = hex(p.color);
       const plane = rampPlane(p);
       if (!plane) {
+        if(!far && p.top) p.top.start=mb.vertexCount+local.vertexCount;
         if(far||!detailPiece(local,s.id,p.box.min,p.box.max,p.color,METRE))flatBox(local, p.box, () => color, 0.75);
+        if(!far && p.top) p.top.end=mb.vertexCount+local.vertexCount;
         continue;
       }
       const part = new MeshBuilder();
@@ -1092,7 +1094,13 @@ export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { 
   const P = new PointsOut(light);
   const counts: Record<string, number> = {};
   const times: Record<string, number> = {};
-  if (world.stand.lab) return { ...P.toSet(rng), ms:0, counts, times };
+  if (world.stand.lab) {
+    if (new URLSearchParams(location.search).has('flex')) {
+      tapeGrass(P,world,rng,-7,1,.35,5);
+      stemPlants(P,world,rng,-6.2,1,.3,4,false);
+    }
+    return { ...P.toSet(rng), ms:performance.now()-t0, counts, times };
+  }
   let last = 0, lastT = t0;
   const mark = (k: string) => {
     counts[k] = P.count - last;

@@ -436,6 +436,10 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
       air = { dial: Math.min(1, Math.max(0, A.dial)), stone: { p: [p[0], p[1], p[2]], q: [q[0], q[1], q[2], q[3]] } };
     } else warnings.push('エアレーションの状態が違うので初期状態にしました');
   }
+  const flex = isObj(v.flex) ? Object.fromEntries(Object.entries(v.flex).slice(0,128).filter(([id,p]) =>
+    /^(equip|flex):[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id) && Array.isArray(p) && p.length<=1536 &&
+    p.length%3===0 && p.every(x=>typeof x==='number' && Number.isFinite(x) && Math.abs(x)<1000)
+  )) as Record<string,number[]> : undefined;
   const rooms = isObj(v.rooms) ? Object.fromEntries(
     Object.entries(v.rooms).slice(0, 32).filter(([id, value]) => value === true && /^[a-z][a-z0-9-]{0,23}$/.test(id))
   ) as NonNullable<EquipSave['rooms']> : undefined;
@@ -445,6 +449,7 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
   return {
     sw,
     ...(lights ? { lights } : {}),
+    ...(flex ? { flex } : {}),
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
     pellets,
     fallSand,

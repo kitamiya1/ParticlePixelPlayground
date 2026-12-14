@@ -794,7 +794,9 @@ export class AquariumWorld {
    */
   dyn: { dist(x: number, y: number, z: number, includeHeld?: boolean, limit?: number): number; sandDist?(x: number, y: number, z: number): number; fieldDist?(x: number, y: number, z: number, material?: FieldBodyPhysics['material'], includeHeld?: boolean, climbing?: boolean): number } | null = null;
 
-  /** contactSolid のうち動かない物だけ（箱は含めない） */
+  flexContact?:(x:number,y:number,z:number,limit:number)=>number;
+
+  /** contactSolid のうち箱以外の支持面 */
   staticContactSolid(x: number, y: number, z: number, view: DigView = 'live', loose?: (id: number) => boolean, bedAllowance = 0, bodyReach = 0): number {
     const S = this.stand;
     let d = this.placement ? this.panelDistance(x, y, z)
@@ -809,7 +811,7 @@ export class AquariumWorld {
         d = Math.min(d, sand + bedAllowance);
       }
     }
-    return d;
+    return this.flexContact ? this.flexContact(x,y,z,d) : d;
   }
 
   panelDistance(x: number, y: number, z: number, glass = true): number {

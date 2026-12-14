@@ -23,6 +23,7 @@ import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
 import type { RoomLightsSave } from './AquaLighting';
 import type { TankFixtures } from './AquaTankFixtures';
+import { Indent, indentAttrs } from './AquaIndent';
 import { FIELD_MIGRATE, registerField, type FieldLayout } from './AquaField';
 
 /**
@@ -280,6 +281,12 @@ export const BAG = { W: 1.3, H: 4.6, D: 3.6, seal: 0.5 } as const;
  */
 export class FoodBag implements Mover {
   readonly name = 'cabinetBag';
+  readonly skin = new Indent();
+  get fullness(){ return this.open ? .55+.45*Math.min(1,this.left/Math.max(1,EQUIP_TUNE.pellets)) : 1; }
+  surface(u:number,v:number,w:number){
+    const dent=this.skin.at(v,w);
+    return (u-(u+BAG.W/2)*dent)*this.fullness;
+  }
   readonly box: Box = { min: [0, 0, 0], max: [0, 0, 0] };
   readonly y0 = CABINET.floorTop;
   px = 0;
@@ -345,7 +352,8 @@ export class FoodBag implements Mover {
 
   sd(x: number, y: number, z: number): number {
     const l = this.toLocal(x, y, z, this.lt);
-    return sdBox(l[0], l[1], l[2], LOCAL_BOX);
+    const d=this.skin.at(l[1],l[2]);
+    return sdBox((l[0]/this.fullness+d*BAG.W/2)/(1-d), l[1], l[2], LOCAL_BOX);
   }
 
   refreshBox() {
@@ -375,6 +383,7 @@ export class FoodBag implements Mover {
    * blockers（カニの体の球）に当たる所へは傾かない（袋がカニに寄りかかって止まる。どくと倒れる）
    */
   update(dt: number, blockers: readonly { x: number; y: number; z: number; r: number }[], out: EquipEvent[]) {
+    this.skin.step(dt,.35);
     const T = EQUIP_TUNE, m = Math.max(0.02, T.bagMass), g = T.bagG;
     if (!this.lying) {
       const I = (m * (BAG.W * BAG.W + BAG.H * BAG.H)) / 3;
@@ -490,7 +499,7 @@ export class BagBodyGrip implements GrabCreature {
   }
 
   gripPoint(): readonly number[] {
-    return this.bag.toWorld(this.local[0], this.local[1], this.local[2], this.p);
+    return this.bag.toWorld(this.bag.surface(...this.local), this.local[1], this.local[2], this.p);
   }
 
   aim(at: readonly number[]) {
@@ -515,6 +524,7 @@ export class BagBodyGrip implements GrabCreature {
     const k = dt > 0 ? 1 / dt : 0;
     const out: V3 = [0, 0, 0];
     const raw = clawSpring(ex, ey, ez, (a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k, (a1[2] - a0[2]) * k, Math.max(0.3, EQUIP_TUNE.bagMass * 4), this.grip, out);
+    B.skin.press(this.local[1],this.local[2],.76,Math.min(raw+2,this.grip));
     if (!B.lying) {
       // 倒れる側の下の辺まわりのトルク（z 軸）：τz = rx Fy − ry Fx
       const rx = p[0] - B.px, ry = p[1] - B.y0;
@@ -631,6 +641,7 @@ export class BagSealGrip implements GrabCreature {
 // ---------------- 全体 ----------------
 
 export interface EquipSave {
+  flex?: Record<string,number[]>;
   /** 電源タップの口ごとのスイッチ（入 = true） */
   sw: boolean[];
   bag: { x: number; z: number; phi: number; open: boolean; left: number };
@@ -712,7 +723,7 @@ export class Equip {
         T.bagZ = std.bz + x.t[2];
         this.resetBag();
       },
-      attrs: [{ key: 'pellets', param: 'equip.pellets', apply: 'live' }, { key: 'mass', param: 'equip.bagMass', apply: 'live' }],
+      attrs: [...indentAttrs.map(a=>({...a, apply:'live' as const, set:(v:unknown)=>{ B.skin[a.key as 'hardness'|'recovery'|'rebound']=Number(v); }})), { key: 'pellets', param: 'equip.pellets', apply: 'live' }, { key: 'mass', param: 'equip.bagMass', apply: 'live' }],
       note: '「袋を戻す」の置き場所（設備の調整値 bagX / bagZ）。動かすと袋を戻す（中身も満タン）',
     });
     // 旧形式（PR #46 の equip: lightX…bagZ の絶対値）→ 共通の変換（objects）

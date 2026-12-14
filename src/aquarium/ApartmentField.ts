@@ -2,6 +2,7 @@ import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, customClimb, box
 import { apartmentPlan, apartmentRoomLocator, APARTMENT, PAINT, planPoint, type Fixture } from './ApartmentPlan';
 import { apartmentLightingFixtures } from './ApartmentLightingPlan';
 import { HOUSE_TO_MAIN, HOUSE_FROM_MAIN, housePoint, sdBox } from './aquaConst';
+import { indentAttrs, SoftTop } from './AquaIndent';
 import type { Box } from './AquariumStand';
 
 const lower = planPoint(0, -.24, -APARTMENT.balcony), upper = planPoint(APARTMENT.width, APARTMENT.height, APARTMENT.depth);
@@ -19,6 +20,7 @@ function union(boxes: Box[]): Box {
 }
 interface HousePiece {
   box: Box;
+  top?:SoftTop;
   color: string;
   detail?: boolean;
   rise?: 'x' | 'z' | '-z';
@@ -34,11 +36,12 @@ export function rampPlane(p: HousePiece) {
 }
 
 function pieceDistance(pieces: HousePiece[]) {
-  const parts = pieces.map(p => ({ box: p.box, plane: rampPlane(p) }));
-  return (x: number, y: number, z: number) => {
+  const parts = pieces.map(p => ({ box: p.box, plane: rampPlane(p), top:p.top }));
+  return (x: number, y: number, z: number, wx=x, wz=z) => {
     let distance = Infinity;
-    for (const { box, plane } of parts) {
+    for (const { box, plane, top } of parts) {
       let d = sdBox(x, y, z, box);
+      if (top?.depth) d=Math.max(d,y-box.max[1]+top.at(wx,wz));
       if (plane) {
         const run = (plane.axis === 0 ? x : z) - plane.base;
         d = Math.max(d, (y - box.min[1] - plane.slope * run) * plane.normalFactor);
@@ -50,7 +53,7 @@ function pieceDistance(pieces: HousePiece[]) {
 }
 
 function fixtureShape(f: Fixture) {
-  const pieces = f.pieces.map(p => ({
+  const pieces:HousePiece[] = f.pieces.map(p => ({
     box: { min: planPoint(p.x, p.y, p.z), max: planPoint(p.x + p.w, p.y + p.h, p.z + p.d) },
     color: PAINT[p.finish], detail: p.detail, rise: p.rise,
   }));
@@ -122,21 +125,32 @@ export class ApartmentField {
     const plan = FIELD_TRIAL === 'lab' ? [] : apartmentPlan();
     this.locateRoom = apartmentRoomLocator(plan);
     this.shapes = FIELD_TRIAL === 'lab' ? [] : [...plan, ...apartmentLightingFixtures(plan)].map(fixtureShape);
+    const isSoft=(p:HousePiece)=>p.color===PAINT.linen || p.color===PAINT.pillow;
     applyLayoutTo(this.shapes, s => s.id, (s, id) => registerField({
       id, label: s.label, cat: s.cat, kind: 'home', adapter: 'static', nativeClimb:s.climb,
       box: xfBox(s.box, HOUSE_TO_MAIN), pivot: housePoint(boxCenter(s.box)),
       sd: (x, y, z) => s.sd(...mapPoint(HOUSE_FROM_MAIN, x, y, z)),
       parent: s.parent,
+      attrs: s.pieces.some(p=>isSoft(p)) ? [...indentAttrs] : undefined,
       ops: { rot: [false, true, false], create: !s.lighting, scale: s.lighting ? [false, false, false] : [true, true, true], dup: !s.lighting, del: true },
-    }), (s, xf) => {
+    }), (s, xf, id) => {
       const pivot = boxCenter(s.box), actualPivot = housePoint(pivot);
       const matrix = compose(xfMatrix(xf, actualPivot), HOUSE_TO_MAIN);
       // 箱に各軸の倍率を焼いてから剛体変換する。薄い壁・机の脚まで接触距離が実寸になる。
       const resized = xf.s.some(v => v !== 1);
       const scale = xfMatrix({ ...IDENT, s: xf.s }, pivot);
-      const sd = resized ? pieceDistance(s.pieces.map(p => ({ ...p, box: xfBox(p.box, scale) }))) : s.sd;
       const inverse = compose(HOUSE_FROM_MAIN, xfInverse({ ...xf, s: [1, 1, 1] }, actualPivot));
-      return { ...s, matrix, box: xfBox(s.box, matrix), sd: (x: number, y: number, z: number) => sd(...mapPoint(inverse, x, y, z)) };
+      const pieces=s.pieces.map(p=>{
+        if(!isSoft(p)) return p;
+        const box=xfBox(p.box,matrix), local=xfBox(p.box,scale);
+        const inside=(x:number,z:number)=>{
+          const q=mapPoint(inverse,x,box.max[1],z);
+          return q[0]>=local.min[0] && q[0]<=local.max[0] && q[2]>=local.min[2] && q[2]<=local.max[2];
+        };
+        return {...p,top:new SoftTop(box,s.label,id,inside)};
+      });
+      const sd = pieceDistance(resized?pieces.map(p=>({...p,box:xfBox(p.box,scale)})):pieces);
+      return { ...s, pieces, matrix, box: xfBox(s.box, matrix), sd: (x:number,y:number,z:number) => sd(...mapPoint(inverse,x,y,z),x,z) };
     }, layout);
     this.root = tree([...this.shapes]);
     this.floors = this.shapes.filter(s => s.id.endsWith("Floor"));

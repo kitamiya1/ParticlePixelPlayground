@@ -14,6 +14,7 @@ import { ApartmentField, HOME_BOUNDS } from './ApartmentField';
 export { sdBox } from './aquaConst';
 import { TANK, sdBox } from './aquaConst';
 import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
+import { indentAttrs, SoftTop } from './AquaIndent';
 import { buildFieldProps, type FieldPropInst } from './AquaFieldProps';
 
 export type Vec3 = [number, number, number];
@@ -125,11 +126,11 @@ export interface Box {
 export const POWER_STRIP = { x0: 10.2, x1: 17.4, z0: 2.7, z1: 3.75, y0: -11.6, h: 0.62, n: 4, pitch: 1.8, plug: 1, light: 2, air: 0, off: [3] as number[] } as const;
 
 /**
- * 濾過槽の蓋（2026-12-03）：上縁に載せた透明なアクリルの板。配管（排水管・給水管・滝へ戻る管）の通る所だけ丸く開いている
+ * 濾過槽の蓋（2026-12-03）：上縁に載せた透明なアクリルの板。配管（排水管・給水管・滝へ戻る管）とポンプのコードの所だけ丸く開いている
  * （穴は管の外径にぴったりで、管の壁がふさぐ）。濾過槽の中からは、どの大きさの体でも上へ出られない（帰り道は滝へ戻る管だけ）。
  * 外からは蓋の上に乗って、中を見下ろせる
  */
-export const SUMP_LID = { t: 0.12 } as const;
+export const SUMP_LID = { t: 0.12, cableX: 7.55, cableZ: -5.3, cableRadius: .105 } as const;
 
 /** 動く物・調整で位置の変わる物（照明・エサの袋）の当たり判定。AquaEquip が登録する。box = 外接の箱（遠い点は箱までの距離で済ます） */
 export interface Mover {
@@ -142,6 +143,7 @@ export interface Mover {
 export type PartLook = 'cabinet' | 'door' | 'sponge' | 'wool' | 'basket' | 'pump' | 'box' | 'bucket' | 'rug' | 'book' | 'can' | 'rack' | 'bag' | 'strip' | 'switch' | 'plug' | 'sand2' | 'rock2';
 
 export interface BoxPart extends Box {
+  top?:SoftTop;
   look: PartLook;
   name: string;
   /** フィールドの配置データの ID（AquaField。組み立て時に付ける） */
@@ -701,6 +703,7 @@ export class AquaStand {
     };
     const parentOfName = (n: string) => (n === 'plug' || n === 'plug2' || n === 'plug3' ? 'box:powerStrip' : Object.keys(groups).find((g) => groups[g].kids(n)));
     const all: Box[] = [];
+    const hasSoftTop = (look: PartLook) => look==='sponge' || look==='wool' || look==='rug';
     const reg = (kind: string, p: { name: string; look: PartLook }, id: string, b: Box, sd: (x: number, y: number, z: number) => number, ops: FieldOps): FieldEntry => {
       all.push(b);
       const parent = parentOfName(p.name);
@@ -711,12 +714,15 @@ export class AquaStand {
       const strip = p.name === 'powerStrip' || p.name === 'plug' || p.name === 'plug2' || p.name === 'plug3';
       return registerField({
         id, label: STAND_LABEL[p.name] ?? p.name, kind, cat: standCat(p.name, p.look), adapter: 'static', box: b, sd, parent,
+        attrs: hasSoftTop(p.look) ? [...indentAttrs] : undefined,
         ops: strip ? { del: false, dup: false, ...(p.name === 'powerStrip' ? {} : { move: [false, false, false] }) } : { dup: true, del: true, ...ops },
         note: p.name === 'powerStrip' ? '電源タップを動かすと、差したプラグ・スイッチ・コードの付け根も付いてくる（反映してプレイの後）' : strip ? '電源タップの子（タップを動かすと付いてくる）' : undefined,
       });
     };
     const S3: [boolean, boolean, boolean] = [true, true, true];
     applyLayoutTo(this.opaque, (p) => idOf('box', p.name), (p, id) => reg('box', p, id, { min: [...p.min] as Vec3, max: [...p.max] as Vec3 }, (x, y, z) => sdBox(x, y, z, p), { scale: S3 }), (p, x) => ({ ...p, ...boxXf(p, x) }));
+    for (const b of this.opaque) if (b.fid && hasSoftTop(b.look))
+      b.top=new SoftTop(b,STAND_LABEL[b.name] ?? b.name,b.fid);
     applyLayoutTo(this.cyls, (p) => idOf('cyl', p.name), (p, id) => reg('cyl', p, id, { min: [p.c[0] - p.r, p.y0, p.c[1] - p.r], max: [p.c[0] + p.r, p.y1, p.c[1] + p.r] }, (x, y, z) => sdCyl(x, y, z, p), { scale: S3, uniformXZ: true }), (p, x) => {
       const cy = (p.y0 + p.y1) / 2, hh = ((p.y1 - p.y0) / 2) * Math.abs(x.s[1]);
       return { ...p, c: [p.c[0] + x.t[0], p.c[1] + x.t[2]] as [number, number], r: p.r * Math.abs(x.s[0]), y0: cy + x.t[1] - hh, y1: cy + x.t[1] + hh };
@@ -816,7 +822,10 @@ export class AquaStand {
     for (const b of this.acrylic) {
       let e = sdBox(x, y, z, b);
       // 蓋：配管の通る丸い穴（管の外径 + 少しの余白。管の壁がふさぐので、すき間からは出入りできない）
-      if (b === this.lid && e < 0.8) for (const p of [this.drain, this.ret, this.fall]) e = Math.max(e, -(p.interior(x, y, z) - (p.outer - p.inner) - 0.02));
+      if (b === this.lid && e < 0.8) {
+        for (const p of [this.drain, this.ret, this.fall]) e = Math.max(e, -(p.interior(x, y, z) - (p.outer - p.inner) - 0.02));
+        e = Math.max(e, SUMP_LID.cableRadius - Math.hypot(x - SUMP_LID.cableX, z - SUMP_LID.cableZ));
+      }
       d = Math.min(d, e);
     }
     return d;
@@ -831,6 +840,7 @@ export class AquaStand {
       if (y-b.max[1] >= d || b.min[1]-y >= d || x-b.max[0] >= d || b.min[0]-x >= d ||
           z-b.max[2] >= d || b.min[2]-z >= d) continue;
       let e = sdBox(x, y, z, b);
+      if (b.top?.depth) e=Math.max(e,y-b.top.height(x,z));
       if (e < 0.8 && b.name === 'pump') e = Math.max(e, -this.ret.interior(x, y, z));
       // （滝へ戻る管が台の奥の板を貫く穴）
       else if (e < 0.8 && b.name === 'back') e = Math.max(e, -this.fall.interior(x, y, z));

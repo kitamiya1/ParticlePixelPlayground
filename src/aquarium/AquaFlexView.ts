@@ -1,0 +1,138 @@
+import * as THREE from 'three';
+import { sharedTankLights } from './AquaTankLightTextures';
+import type { AirHost } from './AquaAirView';
+import { TANK } from './aquaConst';
+import { pipeFragment, pipeVertex } from './AquariumPlumbingFx';
+import { vec, type FlexBody } from './AquaFlex';
+import type { V3 } from './AquaGrab';
+
+// 透明なエア配管には従来の透明管シェーダーと照明を共有する。
+function clearTube(host:AirHost) {
+  const u=host.uniforms;
+  return new THREE.ShaderMaterial({
+    vertexShader:pipeVertex, fragmentShader:pipeFragment,
+    uniforms:{
+      uTime:u.uTime,...sharedTankLights(u),uHomeGridMin:u.uHomeGridMin,uHomeGridInvSize:u.uHomeGridInvSize,uHomeCell:u.uHomeCell,
+      uTint:{value:new THREE.Color(.86,.94,.94)},uFill:{value:0},uTopY:{value:0},uTopLight:{value:0},
+      uBoost:{value:.55},uWaterY:{value:TANK.waterY},uTankMin:{value:new THREE.Vector3(TANK.minX,TANK.floorY,TANK.minZ)},
+      uTankMax:{value:new THREE.Vector3(TANK.maxX,TANK.topY,TANK.maxZ)},
+    },
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  });
+}
+
+const sides=7;
+export class FlexView {
+  private geo=new THREE.BufferGeometry();
+  private mesh:THREE.Mesh;
+  private position:THREE.BufferAttribute;
+  private normal:THREE.BufferAttribute;
+  private points:V3[]=[];
+  private rev=-1;
+  private detail=0;
+  private eye=new THREE.Vector3();
+
+  constructor(private host:AirHost,readonly body:FlexBody){
+    const g=this.geo,b=body,line=b.rows===1,clear=b.id==='equip:airTube';
+    const n=line?((b.cols-1)*3+1)*sides:b.pos.length;
+    const dynamic=()=>new THREE.BufferAttribute(new Float32Array(n*3),3).setUsage(THREE.DynamicDrawUsage);
+    this.position=dynamic(); this.normal=dynamic();
+    g.setAttribute('position',this.position); g.setAttribute('normal',this.normal);
+    const col=new Uint8Array(n*3),misc=new Uint8Array(n*2),rgb=b.mat.color;
+    for(let i=0;i<n;i++){
+      const seam=!line && (i%b.cols===0 || i%b.cols===b.cols-1 || Math.floor(i/b.cols)%b.rows===0 || Math.floor(i/b.cols)%b.rows===b.rows-1);
+      const tint=seam?.78:.96+.04*Math.sin(i*13.31);
+      for(let k=0;k<3;k++) col[3*i+k]=((rgb>>(16-8*k))&255)*tint;
+      misc[2*i]=210;
+    }
+    g.setAttribute('aColor',new THREE.BufferAttribute(col,3,true));
+    g.setAttribute('aMisc',new THREE.BufferAttribute(misc,2,true));
+    if(line){
+      const indices:number[]=[];
+      for(let j=0;j<n/sides;j++){
+        this.points.push(vec());
+        if(!j) continue;
+        for(let k=0;k<sides;k++){
+          const i=(j-1)*sides+k,t=(j-1)*sides+(k+1)%sides;
+          indices.push(i,t,i+sides,t,t+sides,i+sides);
+        }
+      }
+      g.setIndex(indices);
+      if(clear) {
+        g.setAttribute('aLayer',new THREE.BufferAttribute(new Float32Array(n),1));
+        g.setAttribute('aAlong',new THREE.BufferAttribute(new Float32Array(n),1));
+      }
+    } else g.setIndex(b.facets);
+    const mat=clear?clearTube(host):line?host.solid:host.solid.clone();
+    if(!line) mat.side=THREE.DoubleSide;
+    this.mesh=new THREE.Mesh(g,mat);
+    if(clear) this.mesh.renderOrder=1.5;
+    (clear?host.alpha:host.scene).add(this.mesh);
+    this.sync();
+  }
+  private bounds=new THREE.Box3();
+  inView(view:import('./AquaScale').ScaleView){
+    this.bounds.min.fromArray(this.body.box.min);
+    this.bounds.max.fromArray(this.body.box.max);
+    return view.frustum.intersectsBox(this.bounds) && !view.occluded(this.bounds);
+  }
+  show(on:boolean){ this.mesh.visible=on; }
+  dispose(){
+    this.mesh.removeFromParent(); this.geo.dispose();
+    if(this.mesh.material!==this.host.solid) (this.mesh.material as THREE.Material).dispose();
+  }
+  sync(){
+    const b=this.body,cam=this.host.camera();
+    const {min,max}=b.box;
+    this.eye.set((min[0]+max[0])*.5,(min[1]+max[1])*.5,(min[2]+max[2])*.5);
+    const detail=b.rows===1 && this.eye.distanceTo(cam.position)<20?3:1;
+    if(this.rev===b.revision && this.detail===detail) return;
+    this.rev=b.revision; this.detail=detail;
+    if(b.rows===1) this.tube(detail);
+    else {
+      for(let i=0;i<b.pos.length;i++) this.position.setXYZ(i,...b.pos[i]);
+      this.geo.computeVertexNormals();
+    }
+    this.position.needsUpdate=true; this.normal.needsUpdate=true;
+    const sphere=this.geo.boundingSphere??=new THREE.Sphere();
+    sphere.center.copy(this.eye);
+    sphere.radius=.5*Math.hypot(max[0]-min[0],max[1]-min[1],max[2]-min[2])+.12;
+  }
+  private tube(sub:number) {
+    const b=this.body,src=b.pos,pts=this.points,n=(src.length-1)*sub+1;
+    for(let i=0;i<n;i++){
+      const j=Math.floor(i/sub),t=i/sub-j;
+      const a=src[Math.max(0,j-1)],m=src[j],q=src[Math.min(j+1,src.length-1)],d=src[Math.min(j+2,src.length-1)];
+      for(let k=0;k<3;k++){
+        const u=q[k]-m[k],v=.5*(q[k]-a[k]),w=.5*(d[k]-m[k]);
+        pts[i][k]=m[k]+t*(v+t*(3*u-2*v-w+t*(v+w-2*u)));
+      }
+    }
+    let px=0,py=1,pz=0,s=0;
+    const al=this.geo.getAttribute('aAlong');
+    for(let i=0;i<n;i++){
+      const a=pts[Math.max(i-1,0)],p=pts[i],q=pts[Math.min(i+1,n-1)];
+      let x=q[0]-a[0],y=q[1]-a[1],z=q[2]-a[2];
+      const l=Math.hypot(x,y,z)||1;
+      x/=l; y/=l; z/=l;
+      const dot=px*x+py*y+pz*z;
+      px-=dot*x; py-=dot*y; pz-=dot*z;
+      let len=Math.hypot(px,py,pz);
+      if(len<.001) {
+        if(Math.abs(y)>.9){px=y;py=-x;pz=0;} else {px=-z;py=0;pz=x;}
+        len=Math.hypot(px,py,pz)||1;
+      }
+      px/=len;py/=len;pz/=len;
+      s+=Math.hypot(p[0]-a[0],p[1]-a[1],p[2]-a[2]);
+      for(let j=0;j<sides;j++){
+        const k=i*sides+j,t=j*2*Math.PI/sides,c=Math.cos(t),sn=Math.sin(t);
+        const nx=c*px+sn*(y*pz-z*py),ny=c*py+sn*(z*px-x*pz),nz=c*pz+sn*(x*py-y*px);
+        this.normal.setXYZ(k,nx,ny,nz);
+        this.position.setXYZ(k,p[0]+b.radius*nx,p[1]+b.radius*ny,p[2]+b.radius*nz);
+        al?.setX(k,s);
+      }
+    }
+    if(al) al.needsUpdate=true;
+    this.geo.setDrawRange(0,(n-1)*sides*6);
+  }
+}

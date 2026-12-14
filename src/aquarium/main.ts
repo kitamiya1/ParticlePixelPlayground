@@ -118,6 +118,9 @@ import { stir, stirMotion } from './AquaStir';
 import { BAG, Equip, EQUIP_TUNE } from './AquaEquip';
 import { TankFixtures } from './AquaTankFixtures';
 import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
+import { FlexBoard } from './AquaFlexBoard';
+import { fabrics } from './AquaFlexField';
+import { FlexSystem } from './AquaFlexSystem';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
 import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
@@ -542,6 +545,7 @@ async function boot() {
     // 見通しの線：冒険カメラ → カニの体の中心（密集した水草の中でもカニを見失わないよう、線にかかる草もそっとよける）
     const P = camera.pose.pos;
     const sight = camera.mode === 'adventure' ? { a: [P[0], P[1], P[2]] as [number, number, number], b: [crab.x, crab.y + R, crab.z] as [number, number, number], r: 0.32 } : null;
+    flex.plantContacts(pushers);
     plantField.update(dt, pushers, sight);
   };
   // 景色の小石（約 520 個）と水槽の中の発見物の貝殻・巻貝も、どれでも挟める（挟んだ瞬間だけ物理の物にする：AquaDecor）
@@ -584,7 +588,16 @@ async function boot() {
     sandWake: (min, max) => sandFlowRef.cur?.activateBox(min, max),
   });
   if (!labTrial) for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
-  const airView = labTrial ? null : new AirView(view.airHost(), air, world);
+  const airView = labTrial ? null : new AirView(view.airHost(), air);
+  const flex = new FlexSystem(world, props, air, fixtures, view, grab, grabL);
+  const visitPlants = () => {
+    const root = plantField.table.root, x = root[0], z = root[2] - crab.radius - .32;
+    if (!plantField.n) return;
+    crab.teleport(x, z, world.groundAt(x, z) + .02);
+    crab.heading = 0;
+    camera.placeBehind(crab);
+  };
+  const flexBoard = new FlexBoard(flex, crab, plantField, visitPlants);
   /** 負荷の表示（開発用設定ボードの「設備」）：流れる砂・砂煙り・エアレーションの 1 フレームあたりの時間（ms、平均） */
   const fxLoad = { sand: 0, silt: 0, prevSand: 0 };
   let airDialSaved = air.pump.dial;
@@ -1398,6 +1411,7 @@ async function boot() {
     }
     // エアレーション（版 10 のまま追加）：無い（古い保存）= ダイヤル 0.6・エアストーンは置き場所
     air.restore(d.equip?.air ?? null);
+    flex.restore(d.equip?.flex);
     lighting.restore(d.equip?.rooms);
     airDialSaved = air.pump.dial;
     // プレイヤー：保存した位置が固体の中なら（あり得ないが）スタート地点へ
@@ -1505,7 +1519,7 @@ async function boot() {
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
-    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), rooms: lighting.snapshot() },
+    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), flex: flex.snapshot(), rooms: lighting.snapshot() },
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast, onSaved: () => audio.cue('save', .28) });
@@ -4167,13 +4181,13 @@ async function boot() {
           }
         },
         open: IS_APP ? async () => (await openTextFile(2_000_000))?.text ?? null : null,
-        extraTabs: [{ id: 'creative', label: 'クリエイティブ', mount: el => creativeBoard!.mount(el), tick: () => creativeBoard!.tick() }, { id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'creatures', label: '生き物検証場', mount: (el) => creatureLab!.mount(el), tick: () => creatureLab!.tick() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
+        extraTabs: [{ id: 'creative', label: 'クリエイティブ', mount: el => creativeBoard!.mount(el), tick: () => creativeBoard!.tick() }, { id: 'compare', label: '描画比較', mount: el => compareBoard!.mount(el), tick: () => compareBoard!.tick() }, padConfigTab(dev, pad, toast, ['視点']), { id: 'test', label: 'テスト', mount: (el) => dbgTools!.mount(el), tick: () => dbgTools!.render() }, { id: 'creatures', label: '生き物検証場', mount: (el) => creatureLab!.mount(el), tick: () => creatureLab!.tick() }, { id: 'growth', label: '成長', mount: (el) => mountGrowthTab(el), tick: () => growthTabTick() }, { id: 'enemy', label: '外敵', mount: (el) => mountEnemyTab(el), tick: () => enemyTabTick() }, { id: 'flex', label: '柔軟物', mount: el => flexBoard.mount(el), tick: () => flexBoard.tick() }, { id: 'equip', label: '設備', mount: (el) => mountEquipTab(el), tick: () => equipTabTick() }, { id: 'lineage', label: '繁殖・個体', mount: (el) => mountLineageTab(el), tick: () => lineageTabTick() }, { id: 'field', label: 'フィールド', mount: (el) => fieldEd!.mount(el), tick: () => fieldEd!.tick() }],
         toast,
         onHover: (over) => (input.mouseBlocked = over),
       })
     : null;
   if (labTrial && board) {
-    if (!play) board.openTab('creatures');
+    if (!play) board.openTab(params.has('flex') ? 'flex' : 'creatures');
     lighting.set('fish', true);
   }
   if (params.has('editor') && board && fieldEd) {
@@ -4571,6 +4585,8 @@ async function boot() {
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
+      flex.step(dt, crab, tips);
+      if (flex.changing) saver.markMoved();
       lifeTransport.update(activeLife(), grab.holding, grabL.holding, dt, grab, grabL, crab);
       enemy.stepCrayBody(dt);
       // 抜けた・ちぎれた水草のかけらを、その鋏に挟ませる
@@ -4786,6 +4802,7 @@ async function boot() {
     const R = view.renderer;
     R.info.reset();
     perf.gpuTimer?.begin();
+    flex.draw(!!fieldEd?.active);
     fractureView.update(fractures);
     if (dbgPaused && !creative?.mode) equip.updatePower(dtRaw);
     if (creative?.mode || dbgPaused) equipView?.update(0);
@@ -5023,6 +5040,9 @@ async function boot() {
   // 別タブからの「移動」は生成ログが使う時刻と描画の初期化が済んでから、最初のフレームの前に実行する。
   if (labTrial && !play) {
     creatureLab?.start(params);
+    const sample = fabrics.find(k => k === params.get('flex'));
+    if (sample) flexBoard.spawn(sample);
+    if (params.get('flex') === 'plant') visitPlants();
     if (params.has('species')) board?.setState('min');
   }
   if (play) {
@@ -5078,7 +5098,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

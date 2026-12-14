@@ -1376,7 +1376,7 @@ export class FieldEditor {
     const inn = (n: string) => this.pipeInner(n);
     for (let m = 0; m <= MOLT_AT.length; m++) {
       const r = R.base * Math.pow(1 + GROWTH_TUNE.sizeStep, m), rs = r * (1 - GROWTH_TUNE.squeeze);
-      const ok = (n: string) => `${r < inn(n) ? '○' : '×'} / ${rs < inn(n) ? '○' : '×'}`;
+      const ok = (n: string) => !PIPE_BASE[n] ? '—' : `${r < inn(n) ? '○' : '×'} / ${rs < inn(n) ? '○' : '×'}`;
       rows.push(`${m}${m === this.C.molts() ? '（今）' : ''}　${r.toFixed(3)}　${(r * 2).toFixed(2)}　${(r * 0.75).toFixed(2)}　${ok('drain')}　${ok('fall')}　${ok('ret')}`);
     }
     return rows.join(String.fromCharCode(10));

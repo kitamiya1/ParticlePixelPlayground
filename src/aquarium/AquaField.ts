@@ -466,7 +466,7 @@ export interface FieldEntry {
 }
 
 /** 一覧の分類の並び */
-export const FIELD_CATS = ['岩', '流木', '配管', '濾過槽の中身', '水槽台', '台の中', '裏の棚', '部屋の家具', '別の水槽', '設備', '置き物', 'まとまり'];
+export const FIELD_CATS = ['岩', '流木', '配管', '濾過槽の中身', '水槽台', '台の中', '裏の棚', '部屋の家具', '別の水槽', '設備', '柔軟物', '置き物', 'まとまり'];
 
 export const FIELD_REG = new Map<string, FieldEntry>();
 

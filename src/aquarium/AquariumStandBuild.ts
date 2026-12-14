@@ -392,6 +392,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     // 底面は床に接していて見えないので張らない（三角形の数を抑える）
     const noBottom = (f: string) => f !== 'bottom';
     const a0 = mb.indexCount;
+    if(p.top) p.top.start=mb.vertexCount;
     if (p.look === 'basket') {
       gridBox(mb, p, 0.1, col, sun, 0.4, noBottom);
       // 成形かごの上縁と補強リブ。かごの登録範囲に含める。
@@ -428,6 +429,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     } else {
       flatBox(mb, p, (f) => col(0, 0, 0, 0, f === 'top' ? 1 : 0, 0), sun);
     }
+    if(p.top) p.top.end=mb.vertexCount;
     recordRange(p.fid, 'stand', a0, mb.indexCount);
   }
   // 段の箱のラベル（前面の白い札）
@@ -468,7 +470,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   flatBox(emissive, { min: [SUMP.minX + 0.5, DECK.y0 - 0.1, -0.35], max: [SUMP.maxX - 0.5, DECK.y0 - 0.01, 0.35] }, () => hex('#fff4dc'), 1);
   flatBox(mb, { min: [SUMP.minX + 0.3, DECK.y0 - 0.06, -0.5], max: [SUMP.maxX - 0.3, DECK.y0, 0.5] }, () => hex('#9a9da0'), 0.5, (f) => f !== 'top');
 
-  // 電源タップ（本体・差込口・プラグ・コード）は 1 つの範囲（タップを動かすと編集中の影ごと動く）
+  // 電源タップ（本体・差込口・プラグ）は 1 つの範囲（タップを動かすと編集中の影ごと動く）
   const ps0 = mb.indexCount;
   powerStrip(mb, emissive, S.opaque);
   recordRange(S.opaque.find((q) => q.name === 'powerStrip')?.fid, 'stand', ps0, mb.indexCount);
@@ -605,8 +607,8 @@ export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number],
 
 /**
  * スイッチ付きの電源タップ（日本で一般的な、口ごとにスイッチの付いた白いタップ）：白い本体・上面の差込口（少し盛り上がった枠と
- * 縦の 2 本の穴）・口ごとの赤いスイッチ（入 = 赤く光る：emissive。切 = 暗い赤）・差したプラグとそのコード（台の中のポンプへ）・
- * 本体の電源コード（部屋の壁の方へ）。部品の箱（当たり判定）は AquaStand.opaque の powerStrip / switchN / plug
+ * 縦の 2 本の穴）・口ごとの赤いスイッチ（入 = 赤く光る：emissive。切 = 暗い赤）・差したプラグ・
+ * コードは AquaFlexRoutes。部品の箱（当たり判定）は AquaStand.opaque の powerStrip / switchN / plug
  */
 function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxPart[]) {
   const P = POWER_STRIP, fl = P.y0, top = fl + P.h;
@@ -627,7 +629,6 @@ function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxP
   }
   // 差したプラグ（灰色の箱・刃は口の中）とそのコード：プラグの奥から床へ下り、濾過槽の右の壁を上ってポンプ室のポンプへ
   const pl = parts.find((q) => q.name === 'plug');
-  const CORD = hex('#2c2e32');
   // 照明のプラグ（白。コードは AquaEquip の見た目：照明の位置で引き直す）
   const pl2 = parts.find((q) => q.name === 'plug2');
   if (pl2) flatBox(mb, pl2, (f) => (f === 'top' ? hex('#f4f2ec') : hex('#d8d4ca')), 0.75, (f) => f !== 'bottom', 0.05);
@@ -636,18 +637,7 @@ function powerStrip(mb: MeshBuilder, emissive: MeshBuilder, parts: readonly BoxP
   if (pl3) flatBox(mb, pl3, (f) => (f === 'top' ? hex('#f2f0ea') : hex('#d4d0c6')), 0.75, (f) => f !== 'bottom', 0.05);
   if (pl) {
     flatBox(mb, pl, (f) => (f === 'top' ? hex('#5a5d62') : hex('#46494e')), 0.75, (f) => f !== 'bottom', 0.05);
-    const px = (pl.min[0] + pl.max[0]) / 2, py = pl.max[1] - 0.12;
-    const cord: number[][] = [
-      [px, py, pl.min[2] + 0.02], [px, py - 0.05, pl.min[2] - 0.35], [px - 0.2, fl + 0.07, pl.min[2] - 0.9],
-      [SUMP.maxX + 0.25, fl + 0.07, -4.6], [SUMP.maxX + 0.1, fl + 0.5, -5.2], [SUMP.maxX + 0.1, SUMP.rimY + 0.15, -5.3],
-      [SUMP.maxX - 0.7, SUMP.rimY + 0.2, -5.3], [7.6, -9.0, -5.1],
-    ];
-    smoothTube(mb, cord, 0.07, (u) => mixRGB(CORD, hex('#5a5e66'), Math.max(0, u) * 0.6), 0.7, 8);
   }
-  // 本体の電源コード：右の端から台の床を手前へ → 開いた扉から部屋の床へ下り、壁の方へ
-  const rf = ROOM.floorY + 0.08;
-  const pc: number[][] = [[P.x1 + 0.02, fl + 0.3, zc], [P.x1 + 0.5, fl + 0.08, zc + 0.6], [17.3, fl + 0.08, 8.0], [16.8, fl + 0.08, CABINET.maxZ - 0.5], [16.4, rf, CABINET.maxZ + 0.6], [14.0, rf, 15.5], [8.0, rf, 19.0]];
-  smoothTube(mb, pc, 0.075, (u) => mixRGB(hex('#e8e4da'), hex('#ffffff'), Math.max(0, u) * 0.5), 0.75, 8);
 }
 
 /** 管が砂を貫く所の穴の半径の、管の外径からの余白（砂の網の丸い穴と砂の断面の円筒が同じ円になるように共有する） */

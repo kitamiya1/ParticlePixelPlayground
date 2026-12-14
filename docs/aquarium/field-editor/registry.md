@@ -107,7 +107,7 @@ defineFieldProp({
 - 置き物が動く・落ちる・引きずられると、まわりの通常の砂を調べ直し（支えを失えば落ちる）、底質があれば砂煙り（`objectDrop`・`objectDrag`）が出る。
 - 水を動かす設備（エアレーション・吐出口など）は、登録とは別に `setCurrent`（`AquaCurrent.ts`）で流れを出す。
 - エアレーション（`AquaAir.registerField`）：`equip:airPump`（移動・向き y）・`equip:airStone`（置き場所 x, z・向き y）・`equip:airCup1`〜`4`（ガラスに沿った x, y）を live で登録した。
-  チューブ・電源コードは登録した位置から引き直す（専用の保存形式は無し）。[aeration/report.md](../aeration/report.md) 6 章。
+  [チューブ・電源コード](../flexible.md)の初期経路は登録した位置から引き直す。物性は共通属性に、変形は通常セーブの任意項目に記録する。[aeration/report.md](../aeration/report.md) 6 章。
 
 
 ## 登攀と天井歩行の許可範囲
@@ -155,3 +155,7 @@ defineFieldProp({
 
 - 通常プレイ・PC内・複製槽・飼育比較へ候補魚は持ち込まない。比較元の水域または編集後の飼育環境に一致しない場合は空槽。代表長から算出した余白を幅・奥行き・水深で確保できない場合も空槽。
 - 観察魚の登録は標本の `school`、寸法は `STUDY_SCALE`。尾柄の基準点をそろえた二つのボーンが必要。形状の生成と描画は比較槽に限る。標本番号は並びで変わるので、記録には文字列 ID を使う。
+
+## 柔軟物
+
+[柔軟物の配置・設定](../flexible.md)。原型は `AquaFlexField.registerFlex` で登録する。追加した物の ID は `flex:材質名~番号` で、属性・初期位置は通常の `clones` を使う。ろ材・座面の軟らかい部分とエサ袋には既存 ID のまま硬さ・弾性・復元速度を追加した。
