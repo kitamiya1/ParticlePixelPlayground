@@ -1,6 +1,8 @@
-import { savePreference } from './AquaPlatform';
+import { IS_APP, savePreference } from './AquaPlatform';
+import { SoundBank, type Bus, type Mix, type Voice } from '../audio/SoundBank';
+import { labels, selected } from './audio/choices';
 
-// 効果音（Web Audio API でその場で合成する。音の素材ファイルは使わない = すべてこのゲームのための音）。
+// 採用済みの素材が未登録・未読・読込失敗なら従来の Web Audio 合成をその場で鳴らす。
 // - 引っ張っている間：砂のこすれる音（ノイズを帯域フィルターに通す。張力・こすれ・引き出しの速さで大きく・明るく）と、
 //   踏ん張る低い唸り（張力が高いほど音程が上がる）。生き物が引き戻した・暴れた瞬間に短い「ぐっ」
 // - 抜けた瞬間：「スポン！」（高い音から一気に下がる短い音 + 栓が抜けるような破裂のノイズ + 泡の粒の音）
@@ -16,29 +18,50 @@ export interface AudioPrefs {
   /** 0..1 */
   volume: number;
   muted: boolean;
+  mix: Mix;
+  legacy: boolean;
 }
+
+const defaults = (): AudioPrefs => ({ volume: .7, muted: false, mix: { sfx: 1, ambience: 1, music: .55 }, legacy: false });
 
 export class AquaAudio {
   ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private output: GainNode | null = null;
+  bank: SoundBank | null = null;
+  private track: Voice | null = null;
+  private nextMusic = 15;
+  private library = selected();
   private noiseBuf: AudioBuffer | null = null;
   /** 砂のこすれ（ループのノイズ → 帯域 → 音量） */
   private scrape: { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
   /** 踏ん張りの唸り（のこぎり波 → 低域 → 音量） */
   private strain: { osc: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
-  prefs: AudioPrefs = { volume: 0.7, muted: false };
+  prefs = defaults();
   readonly stats = { unlocks: 0, plays: 0, state: 'none' as string, lastError: '' };
   /** 状態が変わったとき（設定の欄の表示） */
   onChange: () => void = () => {};
 
-  constructor() {
+  constructor(preview?: { ctx: AudioContext; output: AudioNode }) {
+    if (preview) {
+      this.ctx = preview.ctx;
+      this.master = preview.ctx.createGain();
+      this.master.connect(preview.output);
+      this.prefs.volume = 1;
+      this.prefs.legacy = true;
+      this.noiseBuf = this.makeNoise(1.5);
+      return;
+    }
     this.prefs = readPrefs();
     // 最初の利用者の操作で作る・止まっていれば再開する（iOS は touchend / click の中で resume する必要がある）
     const unlock = () => this.unlock();
     for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const) window.addEventListener(t, unlock, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
-      if (document.visibilityState === 'hidden') void this.ctx.suspend().catch(() => {});
+      if (document.visibilityState === 'hidden') {
+        this.stopMusic();
+        void this.ctx.suspend().catch(() => {});
+      }
     });
   }
 
@@ -52,9 +75,12 @@ export class AquaAudio {
           return;
         }
         this.ctx = new C();
-        this.master = this.ctx.createGain();
-        this.master.connect(this.ctx.destination);
+        this.output = this.ctx.createGain();
+        this.output.connect(this.ctx.destination);
+        this.bank = new SoundBank(this.ctx, this.output, this.library);
+        this.master = this.bank.bus.sfx;
         this.applyVolume();
+        if (this.useClips && !this.prefs.muted) this.bank.warm('shut');
         this.noiseBuf = this.makeNoise(1.5);
         // 無音の短い音（iOS で鳴る状態にする）
         const b = this.ctx.createBuffer(1, 1, 22050);
@@ -65,6 +91,11 @@ export class AquaAudio {
         this.stats.unlocks++;
       }
       if (this.ctx.state !== 'running') void this.ctx.resume().then(() => this.onChange()).catch((e) => (this.stats.lastError = String(e)));
+      else if (this.retryMusic) {
+        const id = this.retryMusic;
+        this.retryMusic = '';
+        this.music(id, true);
+      }
       this.stats.state = this.ctx.state;
     } catch (e) {
       this.stats.lastError = String(e);
@@ -94,9 +125,74 @@ export class AquaAudio {
   }
 
   private applyVolume() {
-    if (!this.master || !this.ctx) return;
+    if (!this.output || !this.ctx) return;
     const v = this.prefs.muted ? 0 : this.prefs.volume * this.prefs.volume;
-    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    this.output.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    this.bank?.mix(this.prefs.mix);
+    if (!v || !this.prefs.mix.music || this.prefs.legacy) this.stopMusic();
+    if (!v || this.prefs.legacy) this.bank?.stopLoops();
+  }
+
+  setMix(bus: Bus, value: number) {
+    this.prefs.mix[bus] = Math.min(1, Math.max(0, value));
+    this.applyVolume();
+    writePrefs(this.prefs);
+    this.onChange();
+  }
+
+  setLegacy(value: boolean) {
+    this.prefs.legacy = value;
+    if (value) this.bank?.underwater(0);
+    this.applyVolume();
+    writePrefs(this.prefs);
+    this.onChange();
+  }
+
+  get useClips() { return !!this.bank && !this.prefs.legacy && this.hasClips; }
+  private hasClips = Object.keys(this.library).length > 0;
+
+  hit(id: string, level = .5, pan = 0, rate = 1, when = 0, bus: Bus = 'sfx') {
+    if (!this.useClips || !this.canPlay() || !this.bank!.hit(id, level, pan, rate, when, bus)) return false;
+    this.stats.plays++;
+    return true;
+  }
+
+  private stopMusic() {
+    this.track?.stop();
+    this.track = null;
+    this.retryMusic = '';
+  }
+
+  private retryMusic = '';
+
+  cue(id: string, level = .45, pan = 0, rate = 1, bus: Bus = 'sfx') {
+    if (this.useClips && this.canPlay() && this.prefs.mix[bus])
+      this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay());
+  }
+
+  music(id: string, gesture = false) {
+    const ctx = this.ctx;
+    if (!this.useClips || !ctx || !this.canPlay() || !this.prefs.mix.music || this.track || (!gesture && ctx.currentTime < this.nextMusic)) return;
+    const clip = this.library[id]?.[0];
+    if (!clip) return;
+    this.track = this.bank!.play(clip, 'music', false, error => {
+      this.track = null;
+      this.nextMusic = ctx.currentTime + 45 + Math.random() * 60;
+      if (error) {
+        this.stats.lastError = error;
+        if (!gesture) this.retryMusic = id;
+      }
+    }, .6);
+  }
+
+  stopPreview() {
+    this.master?.disconnect();
+    this.setAir(0, 0);
+    this.setTug(null);
+    for (const c of Object.values(this.creak)) {
+      c?.src.stop();
+      c?.lfo.stop();
+    }
   }
 
   private makeNoise(sec: number): AudioBuffer {
@@ -122,6 +218,7 @@ export class AquaAudio {
 
   visitorSteps(volume: number, pan: number) {
     if (!this.canPlay() || volume <= .002) return;
+    if (this.hit('visitor', volume, pan)) return;
     const now = this.ctx!.currentTime, out = this.outAt(pan);
     for (let i = 0; i < 4; ++i) {
       const t = now + i * .46, v = volume * (.55 + i * .15);
@@ -133,6 +230,7 @@ export class AquaAudio {
 
   frogCall(volume: number, marking: number) {
     if (volume < .002 || !this.canPlay()) return;
+    if (this.hit('frog', volume, 0, .95 + marking * .1)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass'; filter.frequency.value = 880 + marking*240; filter.Q.value = 1.25;
@@ -157,6 +255,10 @@ export class AquaAudio {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
+    if (this.useClips && this.canPlay()) {
+      if (this.bank!.loop('pump', hum * .3)) hum = 0;
+      if (this.bank!.loop('air', bubble * .35)) bubble = 0;
+    }
     if ((hum < 0.002 && bubble < 0.002) || !this.canPlay()) {
       if (this.airLoop) {
         const a = this.airLoop;
@@ -177,7 +279,8 @@ export class AquaAudio {
       hf.frequency.value = 320;
       const hg = ctx.createGain();
       hg.gain.value = 0;
-      hum.connect(hf).connect(hg).connect(this.master);
+      const out = this.bank?.bus.ambience ?? this.master;
+      hum.connect(hf).connect(hg).connect(out);
       hum.start();
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuf;
@@ -189,7 +292,7 @@ export class AquaAudio {
       bf.Q.value = 2.2;
       const bg = ctx.createGain();
       bg.gain.value = 0;
-      src.connect(bf).connect(bg).connect(this.master);
+      src.connect(bf).connect(bg).connect(out);
       src.start();
       this.airLoop = { hum, hf, hg, src, bf, bg };
     }
@@ -208,6 +311,7 @@ export class AquaAudio {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
+    if (this.useClips && this.bank!.loop('tug', t && this.canPlay() ? .1 + t.load * .28 + t.rub * .08 + t.extV * .15 : 0, 'sfx')) t = null;
     if (!t || !this.canPlay()) {
       if (this.scrape) {
         this.scrape.gain.gain.setTargetAtTime(0, now, 0.06);
@@ -263,6 +367,7 @@ export class AquaAudio {
   /** 短い「ぐっ」（生き物が引き戻した・暴れた）。level 0..1 */
   grunt(level: number) {
     if (!this.canPlay()) return;
+    if (this.hit('grunt', .32 + level * .35)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = 'triangle';
@@ -279,6 +384,7 @@ export class AquaAudio {
   /** 「スポン！」：抜けた瞬間。power 0..1 */
   pop(power: number) {
     if (!this.canPlay()) return;
+    if (this.hit('pop', .45 + power * .4)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     // 1. 栓が抜ける破裂（短いノイズ・高めの帯域）
     this.noiseBurst(now, 0.06, 2400, 0.9, 0.35 + power * 0.2);
@@ -311,6 +417,7 @@ export class AquaAudio {
    */
   slurp(power: number) {
     if (!this.canPlay()) return;
+    if (this.hit('slurp', .35 + power * .4)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     // 1. 湿った破裂（低めの帯域のノイズ・短い）
     this.noiseBurst(now, 0.05, 900, 1.2, 0.28 + power * 0.18);
@@ -347,6 +454,7 @@ export class AquaAudio {
   /** 泡：ぷくっ（短く上がる音） */
   bubble(at?: number, vol = 0.14) {
     if (!this.canPlay()) return;
+    if (this.hit('bubble', vol * 1.8, 0, 1, at)) return;
     const ctx = this.ctx!, now = at ?? ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = 'sine';
@@ -362,6 +470,7 @@ export class AquaAudio {
   /** 滑った：きしむ音 */
   slip() {
     if (!this.canPlay()) return;
+    if (this.hit('slip')) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = 'square';
@@ -382,6 +491,7 @@ export class AquaAudio {
   /** 挟んだ・離した：小さなカチッ */
   click(close: boolean) {
     if (!this.canPlay()) return;
+    if (this.hit(close ? 'clickOn' : 'clickOff', .32)) return;
     const now = this.ctx!.currentTime;
     this.noiseBurst(now, 0.025, close ? 3200 : 2200, 4, close ? 0.12 : 0.07);
   }
@@ -394,6 +504,7 @@ export class AquaAudio {
    */
   munch(kind: 'leaf' | 'crunch' | 'soft' | 'squish', k = 0.5) {
     if (!this.canPlay()) return;
+    if (this.hit('eat-' + kind, .28 + .25 * Math.min(1, k * 4))) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const v = 0.6 + 0.6 * Math.min(1, k * 4);
     const jit = 0.9 + Math.random() * 0.2;
@@ -450,6 +561,7 @@ export class AquaAudio {
   /** 食べ終えた：ごくん（低く短い音と、口の中の水が動く泡 2 粒） */
   gulp() {
     if (!this.canPlay()) return;
+    if (this.hit('gulp', .36)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const o = ctx.createOscillator();
     o.type = 'sine';
@@ -468,6 +580,7 @@ export class AquaAudio {
   /** 食べられない物を押し戻した：ぷっ（短い息のようなノイズと泡）。bring = 口元へ運んだ物 */
   spit(bring: boolean) {
     if (!this.canPlay()) return;
+    if (this.hit(bring ? 'spitHeld' : 'spit', .32)) return;
     const now = this.ctx!.currentTime;
     this.noiseBurst(now, 0.05, bring ? 1300 : 1800, 1.2, bring ? 0.08 : 0.04);
     this.bubble(now + 0.03, 0.06);
@@ -478,6 +591,7 @@ export class AquaAudio {
   /** 藻をむしり取った：細かく裂ける音 */
   tear() {
     if (!this.canPlay()) return;
+    if (this.hit('tear', .36)) return;
     const now = this.ctx!.currentTime;
     for (let i = 0; i < 3; i++) this.noiseBurst(now + i * 0.03, 0.025, 2200 + i * 500, 2.2, 0.06);
     this.stats.plays++;
@@ -498,6 +612,7 @@ export class AquaAudio {
   /** 何も挟まずに閉じきった：硬いカチッ（2 つの短い破裂） */
   clawShut(pan = 0, big = true) {
     if (!this.canPlay()) return;
+    if (this.hit(big ? 'shut' : 'shutSmall', big ? .46 : .36, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.016, big ? 3600 : 4300, 5, 0.16, out);
     const o = ctx.createOscillator();
@@ -520,8 +635,10 @@ export class AquaAudio {
    * 物を挟んだ瞬間の接触の音（材質ごと）：stone = コツッ、shell = カチ（高め）、wood = コトッ（低め）、plant = クシュッ、
    * soft = 柔らかく湿った音（生き物）。k = 強さ（0..1。握る強さ・挟んだ速さ）
    */
-  clawTouch(kind: 'stone' | 'shell' | 'plant' | 'soft' | 'wood' | 'glass', pan = 0, k = 0.7) {
+  clawTouch(kind: 'stone' | 'shell' | 'plant' | 'soft' | 'wood' | 'glass', pan = 0, k = 0.7, mass = .2) {
     if (!this.canPlay()) return;
+    const weight = Math.min(1, mass / (mass + .3));
+    if (this.hit('touch-' + kind, .12 + .35 * k + .14 * weight, pan, 1 + k * .08 - weight * .18)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     const v = 0.55 + 0.45 * Math.max(0, Math.min(1, k)), jit = 0.92 + Math.random() * 0.16;
     const tone = (type: OscillatorType, f0: number, f1: number, len: number, vol: number, q = 0) => {
@@ -568,6 +685,7 @@ export class AquaAudio {
   /** 手放した：控えめなパチッ（指が開く音と小さな水の動き） */
   clawRelease(pan = 0, held = true) {
     if (!this.canPlay()) return;
+    if (this.hit(held ? 'release' : 'open', held ? .32 : .19, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.022, 2500, 2.4, held ? 0.08 : 0.04, out);
     this.noiseBurst(now + 0.01, 0.018, 1400, 2, held ? 0.05 : 0.025, out);
@@ -583,8 +701,17 @@ export class AquaAudio {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     let c = this.creak[side];
-    const on = this.canPlay() && level > 0.04;
+    const active = this.canPlay() && level > 0.04;
+    const replaced = this.useClips && this.bank!.loop('creak', active ? level * .25 : 0, 'sfx', 'creak' + side, pan);
+    const on = active && !replaced;
     if (!c && !on) return;
+    if (c && !on) {
+      c.gain.gain.setTargetAtTime(0, ctx.currentTime, .04);
+      c.src.stop(ctx.currentTime + .24);
+      c.lfo.stop(ctx.currentTime + .24);
+      this.creak[side] = null;
+      return;
+    }
     if (!c) {
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuf;
@@ -644,11 +771,17 @@ export class AquaAudio {
 function readPrefs(): AudioPrefs {
   try {
     const v = JSON.parse(localStorage.getItem(AUDIO_KEY) ?? 'null');
-    if (v && typeof v.volume === 'number' && typeof v.muted === 'boolean') return { volume: Math.max(0, Math.min(1, v.volume)), muted: v.muted };
+    if (v && typeof v.volume === 'number' && typeof v.muted === 'boolean') {
+      const p = defaults();
+      for (const key of Object.keys(p.mix) as Bus[]) {
+        if (Number.isFinite(v.mix?.[key])) p.mix[key] = Math.min(1, Math.max(0, v.mix[key]));
+      }
+      return { ...p, volume: Math.max(0, Math.min(1, v.volume)), muted: v.muted, legacy: v.legacy === true };
+    }
   } catch {
     /* 読めなければ既定 */
   }
-  return { volume: 0.7, muted: false };
+  return defaults();
 }
 
 function writePrefs(p: AudioPrefs) {
@@ -682,7 +815,9 @@ export class AudioMenu {
     p.innerHTML = `<div class="head"><b>音と設定</b><button type="button" class="close" aria-label="閉じる">×</button></div>
       <label class="row"><input type="checkbox" data-k="mute"> 消音（ミュート）</label>
       <label class="row">音量 <input type="range" min="0" max="100" step="5" data-k="vol"><span data-k="v"></span></label>
-      <div class="row"><button type="button" data-k="test">試しに鳴らす（スポン）</button></div>
+      ${Object.entries(labels).map(([k, label]) => `<label class="row">${label} <input type="range" min="0" max="100" step="5" data-bus="${k}"><span data-value="${k}"></span></label>`).join('')}
+      <label class="row"><input type="checkbox" data-k="legacy"> 従来音だけで遊ぶ</label>
+      <div class="row"><button type="button" data-k="test">試しに鳴らす</button>${IS_APP ? '' : '<a href="./sound-lab.html" style="color:inherit">音響試聴室へ</a>'}</div>
       <div class="sub" data-k="st"></div>`;
     document.body.appendChild(p);
     this.panel = p;
@@ -692,9 +827,16 @@ export class AudioMenu {
     const vol = p.querySelector<HTMLInputElement>('[data-k="vol"]')!;
     mute.addEventListener('change', () => audio.setMuted(mute.checked));
     vol.addEventListener('input', () => audio.setVolume(Number(vol.value) / 100));
+    for (const range of p.querySelectorAll<HTMLInputElement>('[data-bus]'))
+      range.addEventListener('input', () => audio.setMix(range.dataset.bus as Bus, Number(range.value) / 100));
+    const legacy = p.querySelector<HTMLInputElement>('[data-k="legacy"]')!;
+    legacy.addEventListener('change', () => audio.setLegacy(legacy.checked));
     p.querySelector('[data-k="test"]')!.addEventListener('click', () => {
       audio.unlock();
       setTimeout(() => audio.pop(0.8), 30);
+    });
+    p.addEventListener('change', e => {
+      if (e.target instanceof HTMLInputElement && e.target.type === 'checkbox') audio.cue('confirm', .2);
     });
     audio.onChange = () => this.render();
     this.render();
@@ -712,6 +854,12 @@ export class AudioMenu {
     this.button.title = P.muted ? '音：消音中（音と設定）' : `音：${Math.round(P.volume * 100)}（音と設定）`;
     const p = this.panel;
     p.querySelector<HTMLInputElement>('[data-k="mute"]')!.checked = P.muted;
+    p.querySelector<HTMLInputElement>('[data-k="legacy"]')!.checked = P.legacy;
+    for (const k of Object.keys(P.mix) as Bus[]) {
+      const value = String(Math.round(P.mix[k] * 100));
+      p.querySelector<HTMLInputElement>('[data-bus="' + k + '"]')!.value = value;
+      p.querySelector('[data-value="' + k + '"]')!.textContent = value;
+    }
     p.querySelector<HTMLInputElement>('[data-k="vol"]')!.value = String(Math.round(P.volume * 100));
     p.querySelector('[data-k="v"]')!.textContent = `${Math.round(P.volume * 100)}`;
     const st = !a.ctx ? '画面に触れると音が出せるようになります' : a.ctx.state === 'running' ? '音を出せます（端末の消音スイッチが入っていると鳴らないことがあります）' : `音の準備中（${a.ctx.state}）：画面に触れてください`;

@@ -29,10 +29,12 @@ jobs:
       - name: 実機承認済みのカニ6種を照合
         run: python3 -B docs/aquarium/creature-model-method/making/scripts/crabs/approved.py
       - run: npm ci
+      - name: 公開音源と台帳の照合
+        run: node docs/aquarium/tools/check_audio.mjs
       - run: npm run build
       - name: 本編・両比較ページとサワガニ原本の確認
         run: |
-          for page in aquarium model-lab crab-lab; do
+          for page in aquarium model-lab crab-lab sound-lab; do
             test -s "dist/$page.html" || { echo "Missing dist/$page.html"; exit 1; }
           done
           cmp src/aquarium/crabLab/sawagani-rig.glb dist/assets/sawagani-rig-*.glb

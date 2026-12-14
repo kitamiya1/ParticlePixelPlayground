@@ -1,0 +1,239 @@
+"""Stable Audio 3 自宅制作。生成、検査、ゲーム用音源の登録を別操作にする。"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / "src/aquarium/audio"
+TRIAL = ROOT / "試し"
+if ROOT.parent.name == "試し":
+    TRIAL = ROOT.parent
+STUDIO = TRIAL / "StableAudio3"
+os.environ["HF_HUB_CACHE"] = str(STUDIO / "models")
+os.environ["HF_XET_CACHE"] = str(STUDIO / "xet")
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ["TORCH_HOME"] = str(STUDIO / "torch")
+CAT = json.loads((SOURCE / "catalog.json").read_text(encoding="utf8"))
+PILOT = {"shut", "walk-sand", "tank", "daily"}
+CODE = "4007b6f2987bcb760626c2b4ae3e3541753984e9"
+LICENSE = "https://stability.ai/community-license-agreement"
+
+
+def save(path, obj):
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+
+
+def specs(key):
+    group, label, bus, subject, variants, kind = CAT[key]
+    loop = kind == "loop" or bus == "ambience"
+    if bus == "music":
+        prompt = "Instrumental acoustic game soundtrack, " + subject + ", spacious, natural dynamics, no vocals"
+        seconds = 6 if kind == "short" else 75
+    elif loop:
+        prompt = "Continuous natural field recording of " + subject + ", steady level, no voices, no music"
+        seconds = 14 if bus == "ambience" else 5
+    else:
+        prompt = "Isolated close-up foley, " + subject + ", intimate scale, dry detailed transient, quiet background, no music"
+        seconds = 4 if key in {"visitor", "waterChange", "frog"} else 2
+    return dict(id=key, group=group, label=label, bus=bus, prompt=prompt, duration=seconds,
+                variants=variants, loop=loop, primary="small-music" if bus == "music" else "small-sfx")
+
+
+def process(samples, sr, spec, folder, stem):
+    import imageio_ffmpeg
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    def db(v):
+        return round(float(20 * np.log10(max(v, 1.e-9))), 2)
+
+    if not np.isfinite(samples).all() or len(samples) < sr * .03:
+        raise ValueError("無効な波形")
+    music = spec["bus"] == "music"
+    loop = spec["loop"]
+    raw_clip = float(np.mean(np.abs(samples) >= .99999))
+    x = samples - samples.mean(axis=0)
+    if spec["bus"] == "sfx":
+        x = x.mean(axis=1, keepdims=True)
+    rate = 44100 if music else 24000 if loop else 32000
+    if rate != sr:
+        x = resample_poly(x, rate, sr, axis=0)
+    peak = float(np.max(np.abs(x)))
+    if peak < .0005:
+        raise ValueError("ほぼ無音")
+    trim = cross = 0
+    if loop:
+        # [head, body, tail] → [body, tail→head]。継ぎ目は原音の連続するサンプル。
+        cross = min(int(.65 * rate), len(x) // 6)
+        t = np.linspace(0, np.pi / 2, cross)[:, None]
+        blend = x[-cross:] * np.cos(t) + x[:cross] * np.sin(t)
+        x = np.concatenate([x[cross:-cross], blend])
+        # 連続波形の中で全チャンネルの隣接差が小さい位置を境界にする。
+        delta = np.max(np.abs(np.diff(x[:max(2, rate // 100)], axis=0)), axis=1)
+        x = np.roll(x, -int(np.argmin(delta)) - 1, axis=0)
+    elif not music:
+        active = np.flatnonzero(np.max(np.abs(x), axis=1) > peak * .018)
+        trim = max(0, int(active[0]) - int(.003 * rate))
+        x = x[trim:int(active[-1]) + int(.075 * rate)]
+        for i, n in enumerate([int(.002 * rate), int(.012 * rate)]):
+            k = min(n, len(x) // 3)
+            if k:
+                (x if not i else x[::-1])[:k] *= np.linspace(0, 1, k)[:, None]
+    rms = float(np.sqrt(np.mean(x ** 2)))
+    if rms < 1.e-5:
+        raise ValueError("実効値が小さすぎる")
+    target = {"sfx": -20, "ambience": -25, "music": -23}[spec["bus"]]
+    gain = min(.78 / float(np.max(np.abs(x))), 10 ** (target / 20) / rms, 12)
+    x = (x * gain).astype("float32")
+    out = folder / (stem + (".mp3" if music else ".flac"))
+    if music:
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-n",
+                        "-f", "f32le", "-ar", str(rate), "-ac", str(x.shape[1]), "-i", "pipe:0",
+                        "-codec:a", "libmp3lame", "-b:a", "160k", str(out)], input=x.tobytes(), check=True)
+    else:
+        sf.write(out, x, rate, subtype="PCM_16")
+    y, actual_sr = sf.read(out, dtype="float32", always_2d=True)
+    if actual_sr != rate or not np.isfinite(y).all() or len(y) < rate * .02:
+        raise ValueError("圧縮後の形式に異常")
+    # チャンネル別にスペクトルの重心を測る。音の自然さ・聴き疲れは試聴で評価。
+    window = y[:rate * 3]
+    power = (np.abs(np.fft.rfft(window, axis=0)) ** 2).sum(axis=1)
+    centroid = np.average(np.fft.rfftfreq(len(window), 1 / rate), weights=power)
+    p = np.max(np.abs(y))
+    lead = int(np.flatnonzero(np.max(np.abs(y), axis=1) >= p * .018)[0])
+    seam = float(np.max(np.abs(y[-1] - y[0]))) if loop else None
+    flags = []
+    if raw_clip > .001 or p >= .99:
+        flags.append("clipping")
+    if not music and not loop and lead > .01 * rate:
+        flags.append("late")
+    if seam is not None and seam > .1:
+        flags.append("seam")
+    return dict(file=out.name, bytes=out.stat().st_size, sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
+                seconds=round(len(y) / rate, 4), rate=rate, channels=y.shape[1], peakDb=db(p),
+                rmsDb=db(np.sqrt(np.mean(y ** 2))), rawClippedRatio=raw_clip, gainDb=db(gain),
+                centroidHz=round(float(centroid)), leadMs=round(lead * 1000 / rate, 2),
+                trimMs=round(trim * 1000 / rate, 2), crossfadeFrames=cross, seam=seam, flags=flags)
+
+
+def generate(args):
+    items = [specs(key) for key in dict.fromkeys(args.ids)]
+    if any(s["id"] not in PILOT for s in items) and not args.pilot_checked:
+        raise SystemExit("まず代表音を試聴し、確認後に --pilot-checked を付けてください")
+    if any(args.model not in (s["primary"], "medium") for s in items):
+        raise SystemExit("Small の用途と素材が一致しません")
+    jobs = [(s, i) for s in items for i in range(min(args.count, s["variants"]))]
+    if len(jobs) > 24:
+        raise SystemExit("1回の上限は24候補です")
+    from huggingface_hub import get_token, hf_hub_download
+    if not get_token():
+        raise SystemExit("Hugging Face でモデルの規約を確認し、専用環境の hf auth login を実行してください")
+    import torch
+    import soundfile as sf
+    from stable_audio_3 import StableAudioModel
+    device = "cuda" if torch.cuda.is_available() and not args.cpu else "cpu"
+    if args.model == "medium":
+        import importlib.util
+        if device != "cuda" or torch.cuda.get_device_capability()[0] < 8 or not importlib.util.find_spec("flash_attn"):
+            raise SystemExit("この環境では Medium の標準 Flash Attention 2 構成を使用できません")
+    TRIAL.mkdir(exist_ok=True)
+    if shutil.disk_usage(TRIAL).free < 12 * 1024**3:
+        raise SystemExit("ディスクの空きが不足しています")
+    repo = "stabilityai/stable-audio-3-" + args.model
+    cfg = Path(hf_hub_download(repo, "model_config.json"))
+    model = StableAudioModel.from_pretrained(args.model, device=device, model_half=device == "cuda")
+    folder = TRIAL / datetime.now().strftime("回_%Y%m%d_%H%M%S")
+    folder.mkdir()
+    (folder / "masters").mkdir()
+    (folder / "game").mkdir()
+    print(folder)
+    sr = model.model.sample_rate
+    for spec, index in jobs:
+        start = time.monotonic()
+        seed = args.seed + index
+        stem = f'{spec["id"]}-{args.model}-{seed}'
+        raw = model.generate(prompt=spec["prompt"], duration=spec["duration"], steps=8, seed=seed,
+                             batch_size=1, chunked_decode=True)[0].detach().cpu().float().numpy().T
+        sf.write(folder / "masters" / (stem + ".wav"), raw, sr, subtype="FLOAT")
+        entry = dict(**spec, model=args.model, seed=seed, steps=8, device=device, sourceRate=sr,
+                     code=CODE, repo=repo, revision=cfg.parent.name, license=LICENSE, review="未試聴")
+        try:
+            entry.update(process(raw, sr, spec, folder / "game", stem))
+        except ValueError as error:
+            entry["flags"] = [str(error)]
+        entry["elapsed"] = round(time.monotonic() - start, 2)
+        save(folder / (stem + ".json"), entry)
+        print(stem, entry["elapsed"], "s", entry["flags"])
+
+
+def stage(args):
+    path = SOURCE / "releases.json"
+    data = json.loads(path.read_text(encoding="utf8"))
+    if args.ratings:
+        scores = json.loads(args.ratings.read_text(encoding="utf8"))
+        for clips in data.values():
+            for c in clips:
+                if c["file"] in scores:
+                    c["approved"] = scores[c["file"]] == "採用"
+    for record in args.records:
+        if not args.cleared:
+            raise SystemExit("聴取・利用条件・公開範囲を確認した候補だけ --cleared で登録します")
+        entry = json.loads(record.read_text(encoding="utf8"))
+        key = entry["id"]
+        if key not in CAT or entry["flags"] or entry["code"] != CODE:
+            raise SystemExit("検査記録を確認してください")
+        suffix = ".mp3" if CAT[key][2] == "music" else ".flac"
+        name = f'{key}-{entry["model"]}-{int(entry["seed"])}{suffix}'
+        if entry["file"] != name or entry["model"] not in ("medium", specs(key)["primary"]):
+            raise SystemExit("音源名またはモデルの不一致")
+        src = record.parent / "game" / name
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        if digest != entry["sha256"]:
+            raise SystemExit("圧縮後の音源が変更されています")
+        target = ROOT / "public/audio" / (src.stem + "-" + digest[:12] + suffix)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            shutil.copyfile(src, target)
+        url = "./audio/" + target.name
+        clips = data.setdefault(key, [])
+        if not any(c["file"] == url for c in clips):
+            clips.append(dict(file=url, approved=False, **{k: entry[k] for k in (
+                "seconds", "bytes", "model", "seed", "revision", "steps", "sha256", "code", "license")}))
+    save(path, data)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan")
+    g = sub.add_parser("generate")
+    g.add_argument("model", choices=["small-sfx", "small-music", "medium"])
+    g.add_argument("ids", nargs="+", choices=list(CAT))
+    g.add_argument("--count", type=int, choices=range(1, 5), default=2)
+    g.add_argument("--seed", type=int, default=261214)
+    g.add_argument("--cpu", action="store_true")
+    g.add_argument("--pilot-checked", action="store_true")
+    s = sub.add_parser("stage")
+    s.add_argument("records", type=Path, nargs="*")
+    s.add_argument("--cleared", action="store_true")
+    s.add_argument("--ratings", type=Path)
+    args = parser.parse_args()
+    if args.command == "plan":
+        for k in CAT:
+            p = specs(k)
+            print(k, p["group"], p["label"], p["primary"], p["variants"], p["duration"])
+    elif args.command == "generate":
+        generate(args)
+    else:
+        stage(args)
+
+
+if __name__ == "__main__":
+    main()

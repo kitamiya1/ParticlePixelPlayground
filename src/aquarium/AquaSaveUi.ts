@@ -174,6 +174,7 @@ export class AutoSaver {
 }
 
 export interface SaveMenuDeps {
+  onSaved?: () => void;
   saver: AutoSaver;
   ctx: SaveContext;
   /** 起動時に読み込んだ結果の説明（壊れていた・戻した など。無ければ null） */
@@ -264,6 +265,7 @@ export class SaveMenu {
       if (s.sessionProtected) return d.toast('このページではセーブを保護中です');
       if (s.store.conflict) return d.toast('別のタブと競合しているため、このタブからは保存しません');
       const ok = await s.flush();
+      if (ok) d.onSaved?.();
       d.toast(ok ? '保存しました' : s.store.conflict ? '別のタブで新しい進捗が保存されていたため、保存しませんでした' : `保存できませんでした（${s.store.stats.lastError}）`);
       this.refresh();
     });

@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: app ? { aquarium: page('./aquarium.html') } : {
           modelLab: page('./model-lab.html'),
+          soundLab: page('./sound-lab.html'),
           main: page('./index.html'), aquarium: page('./aquarium.html'), meshUi: page('./mesh-ui.html'),
           atlas: page('./atlas.html'), pcTank: page('./pc-tank.html'), crabLab: page('./crab-lab.html'),
         },
