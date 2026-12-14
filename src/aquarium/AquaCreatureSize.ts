@@ -51,6 +51,8 @@ export const STUDY_SCALE = {
   mitten: { mm: 60, model: .58 }, redhand: { mm: 30, model: .58 }, fiddler: { mm: 35, model: .58 },
   swimmer: { mm: 150, model: .78 }, box: { mm: 120, model: .58 }, sponge: { mm: 100, model: .58 },
   rock: { mm: 35, model: .58 }, mosaic: { mm: 45, model: .58 },
+  // タスマニアキングクラブ雄（若い成体、甲幅 200 mm。最大 460 mm）。docs/aquarium/crab-giant.md
+  giant: { mm: 200, model: .58 },
   soldier: { mm: 10, model: .58 }, // 琉球列島の Mictyris guinotae
   ranina: { mm: 95, model: .58 }, // アサヒガニ雌雄の原本比較のみ
   boxer: { mm: 8, model: .58 }, shore: { mm: 28, model: .58 },

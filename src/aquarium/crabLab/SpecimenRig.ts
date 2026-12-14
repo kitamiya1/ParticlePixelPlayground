@@ -8,7 +8,7 @@ import { signalTargets, type Wave } from './TubucaWave';
 import { slot, type Specimen } from './Specimen';
 
 type Point=[number,number,number];
-const height={soldier:.386,fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,redhand:.21,rock:.177,mosaic:.16};
+const height={soldier:.386,fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,redhand:.21,rock:.177,mosaic:.16,giant:.20};
 const inverseOrigin=(p:V)=>new Matrix4().makeTranslation(-p.x,-p.y,-p.z);
 const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
 
@@ -20,6 +20,16 @@ export function redhandThreat(seconds:number){
     return u*u*(3-2*u);
   };
   return ease(.1,.84)*(1-ease(2.04,2.95));
+}
+
+// タスマニアキングクラブの大鋏：ゆっくり開いて溜め、一気に噛み合わせて保つ（rad、静止時の開きへの追加分）。
+export function giantCrunch(seconds:number){
+  const t=seconds%2.6;
+  const ease=(start:number,end:number)=>{
+    const u=clamp((t-start)/(end-start),0,1);
+    return u*u*(3-2*u);
+  };
+  return .52*ease(.15,1.05)*(1-ease(1.5,1.62));
 }
 
 export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave,previousGait?:boolean}, revised=false, worldScale?:number):CrabShape {
@@ -39,6 +49,8 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
     rock:{yaw:[.65,.12,-.42,-.98],span:.75,stride:.72,arm:.36,fold:.16},
     mosaic:{yaw:[.44,.01,-.46,-1.01],span:.70,stride:.55,arm:.19,fold:.24},
+    // 重い大型種。短い歩幅で脚を広く張り、大鋏は体の前に寄せる。
+    giant:{yaw:[.66,.20,-.34,-.86],span:.70,stride:.60,arm:.14,fold:.22},
   };
   const profile=revised&&id in walking?walking[id as keyof typeof walking]:undefined;
   const legs=chains.slice(0,8).map((points,i)=>{
@@ -261,8 +273,31 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           }
           local.copy(body).invert().multiply(pose[arm]);
           const threat=id==='redhand'&&revised?motion.amount:0;
-          let reach=Math.max(Math.abs(a-b)+.001,spec.armLength*(1-.30*threat));
+          // 大鋏だけを顔の前へ構える。小鋏は通常の操作のまま。
+          const guard=id==='giant'&&revised&&side<0?motion.amount:0;
+          let reach=Math.max(Math.abs(a-b)+.001,spec.armLength*(1-.30*threat-.16*guard));
           const wrist=point.set(0,0,reach).applyMatrix4(local);
+          if(guard>0){
+            // 指の開きは掌の局所X軸まわり、可動指の支点を中心に足す。
+            const hand=pose[arm+1],finger=pose[arm+2];
+            const grip=hand.clone().invert().multiply(finger);
+            const open=giantCrunch(motion.phase)*guard;
+            const [px,py,pz]=spec.fingerHinge;
+            grip.premultiply(frame.makeTranslation(-px,-py,-pz))
+              .premultiply(new Matrix4().makeRotationX(-open))
+              .premultiply(frame.makeTranslation(px,py,pz));
+            const aim=new V(-side*.30,.34,.89).normalize();
+            const from=wrist.clone().sub(root).normalize();
+            from.applyQuaternion(new Quaternion().slerp(between(from,aim),guard));
+            wrist.copy(root).addScaledVector(from,reach);
+            // 不動指を内側へ、可動指の付け根を上に向ける。
+            const tipward=new V(-side*.86,.16,.48).normalize();
+            const across=new V(0,1,0).cross(tipward).normalize();
+            frame.makeBasis(across,new V().crossVectors(tipward,across),tipward).premultiply(body);
+            rotation.setFromRotationMatrix(hand).slerp(restQ.setFromRotationMatrix(frame),guard*guard*(3-2*guard));
+            hand.makeRotationFromQuaternion(rotation).setPosition(next.copy(wrist).applyMatrix4(body));
+            finger.copy(hand).multiply(grip);
+          }
           if(threat>0){
             // Use the same wrist for the IK chain and both digits. The
             // chela's local +Z points to the fixed tip, +Y to the hinge.

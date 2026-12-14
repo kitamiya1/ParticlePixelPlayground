@@ -13,6 +13,7 @@ export const specimens = {
   soldier: ['ミナミコメツキガニ','Mictyris guinotae','性別未判定','24c2366329c64f5f9b0158cb0562b17d','砂から採餌','丸い体を高く支えて前進します。左右の鋏で砂を口へ運び、潜砂時は回転しながら沈みます。'],
   sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','前後を主に前2対で歩き、後2対は背負う物のために空けます。「旧歩行と比較」で同じ標本を並べられます。'],
   shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。鋏脚と歩脚の基節を腹面から取り直しました。付け根と各脚を個別に確認できます。'],
+  giant: ['タスマニアキングクラブ','Pseudocarcinus gigas','雄','','大鋏で砕く','右の大鋏（臼歯のある砕く鋏）を顔の前へ構え、ゆっくり開いてから一気に噛み合わせます。左の小鋏は切る鋏です。'],
 } as const;
 export type Specimen = keyof typeof specimens;
 

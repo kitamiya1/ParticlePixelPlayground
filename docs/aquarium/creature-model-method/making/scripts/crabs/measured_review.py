@@ -14,7 +14,7 @@ def write(root,render_root,name):
     verify(name,work)
     dest = Path('src/aquarium/crabLab/review')/name
     dest.mkdir(parents=True,exist_ok=True)
-    reference = name in ('rock','mosaic')
+    reference = name in ('rock','mosaic','giant')
     stages = ['parts','bind'] if reference else ['source','light','split','parts','bind']
     centre,radius = json.loads((work/'frame.json').read_text())
     counts = {} if reference else {k:len(np.load(work/f'{k}.npz')['t']) for k in ('source','light')}

@@ -96,6 +96,7 @@ export async function checkTubuca(id='fiddler', render=false) {
       if(special&&id==='redhand')motion.amount=redhandThreat(phase);
       m.rig.displayTarget=motion.wave?.body*.67||(special&&id==='redhand'?1.12*motion.amount:0);
       if(id==='rock')shape.bodyHeight=.177-.039*motion.amount;
+      if(id==='giant')motion.amount=special?Math.min(1,1.6*(1-Math.cos(phase*.6))):0;
       if(id==='mosaic'){
         motion.amount=special?Math.min(1,1.45*(1-Math.cos(phase*1.4))):0;
         m.rig.stanceOffset=-.34*motion.amount;
