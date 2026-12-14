@@ -66,16 +66,18 @@ function hardware(b:Assembly,shelf:boolean,joint:string) {
   b.plate(0,64,216,1176,7,6,0x55372b);
 }
 
-function furniture(b:Assembly, url:string, joint='', detailed=false) {
+export type Contact = (name:string,lo:Point,hi:Point,bone:number)=>void;
+export function furniture(b:Assembly, url:string, joint='', detailed=false, contact?:Contact) {
   const bytes=Uint8Array.from(atob(url.split(',')[1]), c=>c.charCodeAt(0));
   const data=new DataView(bytes.buffer);
+  const decoder=new TextDecoder();
   let offset=0;
   function word() { offset+=2; return data.getUint16(offset-2,true); }
   function coord() { offset+=2; return data.getInt16(offset-2,true)/10; }
   function normal() { return data.getInt8(offset++)/127; }
   while(offset<bytes.length) {
     const n=bytes[offset++], count=word(), indices=word();
-    const name=String.fromCharCode(...bytes.subarray(offset,offset+n));
+    const name=decoder.decode(bytes.subarray(offset,offset+n));
     offset+=n;
     const base=b.mb.vertexCount, bone=Number(name===joint);
     const lo:Point=[Infinity,Infinity,Infinity], hi:Point=[-Infinity,-Infinity,-Infinity];
@@ -115,6 +117,7 @@ function furniture(b:Assembly, url:string, joint='', detailed=false) {
       b.mb.triByNormals(base+i,base+j,base+k);
     };
     for(let i=0;i<indices;i+=3)face(word(),word(),word());
+    if(contact) { contact(name,lo,hi,bone); continue; }
     // 板は面取りを除いた外寸。結合されている引き手・引き出しは内部を塞がない。
     const panel=(min:Point,max:Point)=>{
       const box={min,max};

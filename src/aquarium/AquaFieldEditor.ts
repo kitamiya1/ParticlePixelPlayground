@@ -1349,7 +1349,10 @@ export class FieldEditor {
         h += `</div>`;
       }
       h += `<pre class="db-growth fe-info"></pre>`;
-      h += `<details class="fe-list"><summary>物の一覧（分類別・${this.objs.length}）</summary>${this.listHtml()}</details>`;
+      h += `<details class="fe-list"><summary>物の一覧（分類別・${this.objs.length}）</summary><div class="db-bar">
+        <input type="search" class="fe-query" placeholder="名前・分類・ID" aria-label="配置物を検索" value="${esc(this.query)}">
+        <label><input type="checkbox" class="fe-create" ${this.placeable?'checked':''}> 新規配置できる種類</label>
+      </div><div class="fe-results">${this.listHtml()}</div></details>`;
       h += `<details><summary>寸法</summary><pre class="db-growth">${this.constText()}</pre></details>`;
       h += `<details><summary>体の大きさと通れる所（段階ごと）</summary><pre class="db-growth">${this.bodyText()}</pre><p class="db-note">硬 = 硬い殻・柔 = 脱皮直後（体を縮められる）。段の目安 = 越えられる段の高さ（半径 × 0.75）。成長の段階は「成長」の欄・下の「テストの開始」で変えられます。</p></details>`;
     }
@@ -1372,7 +1375,19 @@ export class FieldEditor {
       el.querySelector('.fe-pend')!.textContent = `未反映の変更 ${pend} 件`;
       return;
     }
+    const expanded = el.querySelector<HTMLDetailsElement>('.fe-list')?.open;
     el.innerHTML = h;
+    const list = el.querySelector<HTMLDetailsElement>('.fe-list');
+    if (list) {
+      list.open = !!expanded;
+      const query = list.querySelector<HTMLInputElement>('.fe-query')!;
+      const create = list.querySelector<HTMLInputElement>('.fe-create')!;
+      query.oninput = create.onchange = () => {
+        this.query = query.value;
+        this.placeable = create.checked;
+        list.querySelector('.fe-results')!.innerHTML = this.listHtml();
+      };
+    }
     const snap = el.querySelector<HTMLSelectElement>('select[data-a="snap"]');
     if (snap) snap.value = String(this.snapT);
     el.querySelector('.fe-info') && ((el.querySelector('.fe-info') as HTMLElement).textContent = this.infoText());
@@ -1405,14 +1420,33 @@ export class FieldEditor {
     this.change(() => (this.draft = l));
   }
 
+  private query = '';
+  private placeable = false;
+
+  openCatalog(query: string) {
+    this.query = query;
+    this.setActive(true);
+    const list = this.el?.querySelector<HTMLDetailsElement>('.fe-list');
+    if (list) {
+      list.open = true;
+      list.scrollIntoView({ block: 'start' });
+    }
+  }
+
   private listHtml(): string {
+    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0)+96));
+    const terms = normalize(this.query).split(/\s+/).filter(Boolean);
     const groups = new Map<string, FObj[]>();
     for (const o of this.objs) {
+      if (this.placeable && (!o.e.ops.create || this.isClone(o.id))) continue;
+      const words = normalize(o.label+' '+o.cat+' '+o.id);
+      if (!terms.every(t => words.includes(t))) continue;
       const a = groups.get(o.cat) ?? [];
       a.push(o);
       groups.set(o.cat, a);
     }
     let h = '';
+    if (!groups.size) return '<p class="db-note">一致する物がありません。</p>';
     const cats = [...FIELD_CATS.filter((c) => groups.has(c)), ...[...groups.keys()].filter((c) => !FIELD_CATS.includes(c))];
     for (const cat of cats) {
       const a = groups.get(cat)!;
@@ -1422,7 +1456,7 @@ export class FieldEditor {
         return `<button type="button" data-a="sel:${o.id}"${this.sel === o ? ' class="on"' : ''}>${mark}${esc(o.label)}</button>`;
       }).join('')}</div></div>`;
     }
-    return h + '<p class="db-note">＊ 変更・＋ 複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽の内寸・水位・底床厚は、選択した物の固有属性から変更します。</p>';
+    return h + '<p class="db-note">＊ 変更・＋ 未配置または複製・✕ 削除（static の物は「反映してプレイ」で反映）。一覧は共通の登録（registerField）から作る。水槽の内寸・水位・底床厚は、選択した物の固有属性から変更します。</p>';
   }
 
   /** 固有属性の入力欄（属性の定義から作る） */
@@ -1465,7 +1499,10 @@ export class FieldEditor {
     if (a.startsWith('m:')) return this.setMode(a.slice(2) as 'translate');
     if (a.startsWith('sel:')) {
       const n = this.byId.get(a.slice(4));
-      if (n) this.select(n);
+      if (n) {
+        this.select(n);
+        this.el?.querySelector('.fe-sel')?.scrollIntoView({block:'nearest'});
+      }
       return;
     }
     if (a.startsWith('pt:')) return this.select(o, Number(a.slice(3)));

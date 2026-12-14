@@ -1,0 +1,105 @@
+// 原本は標本室の比較でだけ参照。ゲーム側は bake_household.py の部品と同じ mm 座標を使う。
+import kits from './home/kits.json';
+import { furniture, type Contact } from './HouseholdFurniture';
+import type { Assembly, HouseholdRow, StudyJoint } from './StudyHousehold';
+import type { Point } from './StudyParts';
+import { sdBox } from './aquaConst';
+
+const baked=import.meta.glob<string>('./home/*.bin',{query:'?url&inline',import:'default',eager:true});
+type Selection=[string,string,HouseholdRow[2],string,number,string,string,string?,StudyJoint?,string?];
+const selections:Selection[]=[
+  ['robotVacuum','ロボット掃除機','家電','本体径',340,'前面バンパー、測距塔、底の三輪とサイドブラシ。内部は未収録。','RV'],
+  ['stickVacuum','スティック掃除機','家電','高さ',1106,'ダストカップ、パイプ、ヘッドと収納スタンド。','SV'],
+  ['floorFan','リビング扇風機','家電','高さ',978,'前後のガード内で羽根の向きを変更。','FF','Blades',
+    {axis:'z',pivot:[0,800,55],amount:360,grip:[100,800,60],label:'羽根'}],
+  ['fridgeFine','二扉冷蔵庫','家電','幅',600,'右の蝶番で下扉を開く。庫内に二枚の棚。','FR2','Door0',
+    {axis:'y',pivot:[300,60,325],amount:100,grip:[-265,873,376],label:'冷蔵室の扉'},'fridge'],
+  ['washerFine','縦型洗濯機・内槽付き','家電','幅',560,'後ろに倒れるふた、洗濯槽と底の回転盤。','WTO','Lid',
+    {axis:'x',pivot:[0,920,-255],amount:-82,grip:[0,930,140],label:'上ぶた'},'washer'],
+  ['lowTable','棚付きローテーブル','家具','幅',1050,'天板下に中棚。四本脚の間と棚下に空間。','LT'],
+  ['teaTable','丸いちゃぶ台','家具','直径',800,'低い丸天板を支える幕板と貫。','CB'],
+  ['familyTable','四人掛け食卓','家具','幅',1350,'二人用とは天板の大きさと脚の間隔が異なる。','DT4'],
+  ['futon','敷いた布団と枕','家具','敷布団の幅',1000,'掛け布団の端を折り返し、枕を頭側に置いた一組。','FTL'],
+  ['foldedFuton','畳んだ布団と枕','家具','幅',1000,'敷布団の三つ折りと、重ねた掛け布団。','FTF'],
+  ['monitor','液晶モニター','PC・電子機器','幅',620,'背面に映像入力と電源端子、台座に角度調整軸。','MON'],
+  ['keyboard','フルキーボード','PC・電子機器','幅',450,'独立したキーキャップ、矢印とテンキー。','KBF'],
+  ['compactKeyboard','テンキーレスキーボード','PC・電子機器','幅',360,'背の高いキーと短い筐体。','KBT'],
+  ['handheld','携帯ゲーム機','PC・電子機器','幅',240,'横長の液晶、左右のスティック、充電端子。','HH'],
+  ['pocketGame','折りたたみ携帯ゲーム機','PC・電子機器','幅',150,'背の蝶番で画面が開き、十字キーが見える。','CL','Lid',
+    {axis:'x',pivot:[0,15.8,-39.5],amount:-120,grip:[0,24,39],label:'液晶側'}],
+  ['gameDock','携帯ゲーム機のドック','PC・電子機器','幅',140,'端子と底の脚が付いた卓上台。','DK'],
+  ['tvRemote','テレビのリモコン','生活用品','長さ',170,'方向キー、決定ボタンと裏面の電池ぶた。','TV'],
+  ['acRemote','エアコンのリモコン','生活用品','長さ',145,'液晶表示、風量ボタンと送信窓。','AC'],
+  ['clock','置き時計','生活用品','幅',260,'針と風防の縁、木製の台。','MC'],
+  ['tissue','ティッシュ箱','生活用品','奥行',120,'両端の折り返しと口から引き出した一枚。','TB'],
+  ['shirt','畳んだTシャツ','生活用品','幅',306,'襟ぐりと袖の折り目。','TSH'],
+  ['sweater','畳んだスウェット','生活用品','幅',328,'袖口と丸首のリブ。','SWT'],
+  ['towels','重ねたタオル','生活用品','幅',323,'長い縁と折り返しの層。','TWL'],
+  ['broom','掃除用ほうき','生活用品','全長',1100,'柄と束ねた穂先。','BR'],
+  ['dustpan','ちりとり','生活用品','幅',250,'柄の吊り穴と受け皿の縁。','DP'],
+  ['roundRug','円形ラグ','建具・内装','直径',1400,'丸い縁と厚さ18 mmの起毛。','RGC'],
+  ['carpet','長方形カーペット','建具・内装','長辺',1900,'厚さ15 mm、幅1300 mmの敷物。','RGR'],
+];
+
+export function kitSource(id:string) {
+  const row=selections.find(s=>'home:'+s[0]===id);
+  if(!row)return;
+  const prefix=row[6], slug=Object.entries(kits).find(([,kit])=>prefix in kit.pieces)![0];
+  return {prefix:prefix+'_',slug,previous:row[9] && 'home:'+row[9]};
+}
+
+// 一つのノードに結合された部品とくぼみは個別に扱う。開閉する部品の接触にも同じ骨を使う。
+function contact(b:Assembly,key:string):Contact {
+  return (name,lo,hi,bone)=>{
+    const slab=(min:Point,max:Point)=>{
+      const box={min,max};
+      b.panels.push({box,bone,sdf:(x,y,z)=>sdBox(x,y,z,box)});
+    };
+    const disk=(x:number,z:number,r:number,y:number,top:number,hole=0)=>{
+      b.panels.push({box:{min:[x-r,y,z-r],max:[x+r,top,z+r]},bone,sdf:(u,v,w)=>{
+        const d=Math.hypot(u-x,w-z);
+        return Math.max(y-v,v-top,d-r,hole?hole-d:-Infinity);
+      }});
+    };
+    if(key==='FR2' && name==='Body') {
+      slab(lo,[300,1500,-275]);
+      for(const x of [-300,275])slab([x,0,-275],[x+25,1500,280]);
+      for(const [y,h] of [[0,72],[1058,1082],[1470,1500]])slab([-275,y,-275],[275,h,280]);
+    } else if(key==='FR2' && name.startsWith('Door')) {
+      slab(lo,[300,hi[1],325]);
+      const [bottom,top]=name==='Door0'?[704,1042]:[1128,1303];
+      slab([-276,bottom,351],[-254,top,hi[2]]);
+      for(const y of [bottom,top-18])slab([-276,y,325],[-254,y+18,352]);
+    } else if(key==='WTO' && name==='Body') {
+      slab(lo,[280,356,290]);
+      for(const x of [-280,260])slab([x,356,-290],[x+20,840,290]);
+      for(const z of [-290,270])slab([-260,356,z],[260,840,z+20]);
+    } else if(key==='WTO' && name==='TopHousing') {
+      b.panels.push({box:{min:lo,max:hi},bone,sdf:(x,y,z)=>Math.max(sdBox(x,y,z,{min:lo,max:hi}),177-Math.hypot(x,z+35))});
+    } else if(key==='WTO' && (name==='Tub'||name==='TubRing')) {
+      disk(0,-35,hi[0],lo[1],hi[1],name==='Tub'?197:180);
+    } else if(key==='RV' && name==='Wheels') {
+      for(const x of [-110,110])slab([x-12,0,-22],[x+12,44,22]);
+      disk(0,120,10,0,20);
+    } else if(key==='RV' && name==='Bumper') {
+      b.panels.push({box:{min:lo,max:hi},bone,sdf:(x,y,z)=>Math.max(sdBox(x,y,z,{min:lo,max:hi}),Math.hypot(x,z)-176)});
+    } else if(key==='RV' && name==='SideBrush') {
+      // 上から見た回転域。
+      const r=Math.max(hi[0]-lo[0],hi[2]-lo[2])/2;
+      disk((hi[0]+lo[0])/2,(hi[2]+lo[2])/2,r,lo[1],hi[1]);
+    } else if(key==='RV'||key==='RGC'||key==='CB' && ['Top','ApronRing'].includes(name) || key==='FF' && name==='Base') {
+      disk((hi[0]+lo[0])/2,(hi[2]+lo[2])/2,(hi[0]-lo[0])/2,lo[1],hi[1],name==='ApronRing'?360:0);
+    } else if(key==='FF' && /Guard|Blades/.test(name)) {
+      const radius=(hi[0]-lo[0])/2;
+      const box={min:[-radius,800-radius,lo[2]] as Point,max:[radius,800+radius,hi[2]] as Point};
+      b.panels.push({box,bone,sdf:(x,y,z)=>Math.max(Math.hypot(x,y-800)-radius,lo[2]-z,z-hi[2])});
+    } else if(name==='CornerBlocks') {
+      for(const x of [lo[0],hi[0]-48])for(const z of [lo[2],hi[2]-48])slab([x,lo[1],z],[x+48,hi[1],z+48]);
+    } else slab(lo,hi);
+  };
+}
+
+export const kitStudies:HouseholdRow[]=selections.map(([id,label,group,measure,mm,note,key,moving,joint])=>[
+  id,label,group,measure,mm,note+' Free Game 3D Assets ／ CC0',
+  b=>furniture(b,baked['./home/'+key+'.bin'],moving,false,contact(b,key)),joint,
+]);

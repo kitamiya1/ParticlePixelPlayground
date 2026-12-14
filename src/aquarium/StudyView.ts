@@ -6,6 +6,7 @@ import { triGeometry } from './AquariumRenderer';
 import { CrabController } from './CrabController';
 import { CrabRig } from './CrabRig';
 import { CRAB_BONE_COUNT } from './crabModel';
+import { kitSource } from './StudyKits';
 import type { Study } from './StudyCatalog';
 
 const post = {palette:'levels',outline:.84,outlineThresh:.072,outlineDarken:.44,dither:.25,ditherMatrix:4,colorLevels:28};
@@ -143,15 +144,23 @@ export function specimen(row:Study,coarse=false) {
 
 /** 比較室だけで取得版 GLB を開く。元のマテリアル・UV・法線を使い、該当する一台だけ表示。 */
 async function originalFurniture(row:Study, pivot:THREE.Group) {
-  const shelf=row.id==='home:openShelf', prefix=shelf?'OSV_':'CBW_';
-  const url=shelf ? new URL('./room-open-shelf-kit.glb',import.meta.url) : new URL('./room-cupboard-kit.glb',import.meta.url);
+  const kit=kitSource(row.id), shelf=row.id==='home:openShelf';
+  const prefix=kit?.prefix ?? (shelf?'OSV_':'CBW_');
+  const urls=import.meta.glob<string>('./home/*/*.glb',{query:'?url',import:'default',eager:true});
+  const url=kit ? new URL(urls['./home/'+kit.slug+'/'+kit.slug+'.glb'],document.baseURI) : shelf ? new URL('./room-open-shelf-kit.glb',import.meta.url) : new URL('./room-cupboard-kit.glb',import.meta.url);
   const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js');
   const {scene}=await new GLTFLoader().loadAsync(url.href);
   const group=new THREE.Group(), materials=new Set<THREE.Material>();
   scene.traverse(node=>{
     if(!(node instanceof THREE.Mesh))return;
     for(const m of [node.material].flat())materials.add(m);
-    if(node.name.startsWith(prefix)) group.add(node.clone());
+    // 複数材質の場合は親ノードに部品名と蝶番の位置が入る。
+    if(node.name.startsWith(prefix)||node.parent?.name.startsWith(prefix)) {
+      const mesh=node.clone();
+      node.updateWorldMatrix(true,false);
+      node.matrixWorld.decompose(mesh.position,mesh.quaternion,mesh.scale);
+      group.add(mesh);
+    }
     else node.geometry.dispose();
   });
   const destroy=()=>{
@@ -227,6 +236,7 @@ export class StudyView {
     this.floor.renderOrder=-1;
     this.scene.add(this.floor);
   }
+  pixel=true;
   load(rows:Study[],coarse:boolean,original?: (status:string)=>void) {
     this.releaseSource?.();
     this.releaseSource=undefined;
@@ -235,7 +245,7 @@ export class StudyView {
     this.models=rows.map(row=>({row,model:specimen(row,coarse)}));
     for(const {model} of this.models) this.scene.add(model.pivot);
     if(original) {
-      const {row,model}=this.models[1];
+      const {row,model}=this.models[rows.length-2];
       model.pivot.children[0].visible=false;
       original('原本を読込中…');
       originalFurniture(row,model.pivot).then(dispose=>{
@@ -271,6 +281,10 @@ export class StudyView {
       model.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
       model.step(this.t,dt,this.walking,this.opening,this.showGrip);
     });
+    if(!this.pixel) {
+      this.renderer.render(this.scene,this.camera);
+      return;
+    }
     this.pipeline.renderScene(this.renderer,this.scene,this.camera);
     this.pipeline.composite(this.renderer,post,this.camera,this.zero);
   }

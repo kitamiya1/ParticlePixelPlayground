@@ -1,4 +1,6 @@
-import { catalog, type Study } from './StudyCatalog';
+import { kitSource } from './StudyKits';
+import { modernIds } from './StudyHousehold';
+import { catalog, placeableStudies, type Study } from './StudyCatalog';
 import { StudyView } from './StudyView';
 
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -14,7 +16,10 @@ const maintenance=['openShelfFine','cupboardFine','cupboardTrayFine','openShelf'
   'canister','filter','bioRings','hose','net','rack','fishRack','dining','diningChair','wardrobe']
   .map(id=>rowFor('home:'+id)!);
 const collection='水換えと家具';
-const rowsOf=(group:string)=>group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
+const addition='住戸の追加素材';
+const additions=catalog.filter(r=>r.world==='home' && (modernIds.has(r.id.slice(5)) ||
+  ['tv','tvStand','mug','plates','grass','rhizome','alga','leaf','mangrove','fern'].includes(r.id.slice(5))));
+const rowsOf=(group:string)=>group===addition?additions:group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
 const tabs=el('tabs');
 const toggle=(id:string,on:boolean)=>el(id).setAttribute('aria-pressed',String(on));
 const error=el('error');
@@ -46,6 +51,8 @@ function start() {
   slider.onchange=grip.onchange=()=>pose(new URL(location.href));
   let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
   toggle('pause',paused);
+  const pixel=el<HTMLInputElement>('pixel');
+  pixel.onchange=()=>{view.pixel=pixel.checked;view.draw(0);};
   const versions=el<HTMLInputElement>('compareVersions');
   versions.checked=intro.get('versions')==='1';
   versions.onchange=()=>load();
@@ -53,18 +60,26 @@ function start() {
     const row=rowFor(model.value)!;
     const pair=rowFor(other.value);
     const base=row.id.replace(/Fine$/,'');
-    const supported=['home:cupboard','home:cupboardTray','home:openShelf'].includes(base);
+    const kit=kitSource(row.id);
+    const legacy=['home:cupboard','home:cupboardTray','home:openShelf'].includes(base);
+    const supported=legacy||!!kit;
     el('versions').hidden=!supported;
-    const triple=supported && versions.checked;
-    other.disabled=triple;
-    const rows=triple?[rowFor(base)!,rowFor(base)!,rowFor(base+'Fine')!]:pair?[row,pair]:[row];
+    el('versionLabel').textContent=legacy||kit?.previous?'既存・原本・改善案を比較':'原本・配置版を比較';
+    const compare=supported && versions.checked;
+    other.disabled=compare;
+    const rows=compare ? legacy ? [rowFor(base)!,rowFor(base)!,rowFor(base+'Fine')!] :
+      kit?.previous ? [rowFor(kit.previous)!,row,row] : [row,row] : pair?[row,pair]:[row];
+    const sourceIndex=compare?rows.length-2:-1;
     const source=document.createElement('span');
-    const tris=view.load(rows,coarse.checked,triple?status=>source.textContent=status:undefined);
+    const tris=view.load(rows,coarse.checked,compare?status=>source.textContent=status:undefined);
     const i=catalog.indexOf(row);
     el('number').textContent='No. '+String(i+1).padStart(3,'0')+' / '+catalog.length;
     el('realm').textContent=(row.world==='pc'?'PC内・仮想':'本編')+'　'+(row.original?'既存':'試作');
     el('label').textContent=row.label;
-    el('feature').textContent=triple?rows[2].feature+' 原本は配布時の閉じた姿。':row.feature;
+    const registered=row.world==='home' && placeableStudies.has(row.id.slice(5));
+    const quality=legacy && (compare||row.id.endsWith('Fine'))?'暫定OK':additions.includes(row)?'品質評価待ち':'';
+    if(registered)el('realm').textContent=[row.group,'配置可',quality].filter(Boolean).join(' ・ ');
+    el('feature').textContent=compare?rows.at(-1)!.feature+' 原本は配布時の姿。':row.feature;
     const swim=el<HTMLAnchorElement>('swim');
     swim.hidden=true;
     swim.removeAttribute('href');
@@ -73,27 +88,29 @@ function start() {
       swim.href='./aquarium.html?'+new URLSearchParams({trial:'shoal',water:row.habitat[0],fish:row.id});
       swim.textContent='比較水槽で泳ぎを見る（保存なし）';
     }
-    if(maintenance.includes(row)) {
+    if(registered || maintenance.includes(row)) {
       swim.hidden=false;
-      swim.href='./aquarium.html?trial=household';
-      swim.textContent='フィールドで配置を試す（保存なし）';
+      swim.href='./aquarium.html?trial=household&editor='+encodeURIComponent(registered?'prop:trial-'+row.id.slice(5):row.id==='home:serviceTank'?'tank:comparison':row.id);
+      swim.textContent='エディターで配置を試す（保存なし）';
     }
     el('size').textContent=row.measure+' '+row.mm+' mm';
-    el('info').textContent=rows.map((r,j)=>(triple && j===1?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
+    el('info').textContent=rows.map((r,j)=>(j===sourceIndex?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
       (r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
     el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
-    if(triple)same.checked=true;
-    same.disabled=triple || !pair;
-    view.same=triple || !!pair && same.checked;
-    document.querySelector('.captions')!.replaceChildren(...(triple||pair?rows:[]).map((r,j)=>{
-      if(triple && j===1)return source;
+    if(compare)same.checked=true;
+    same.disabled=compare || !pair;
+    view.same=compare || !!pair && same.checked;
+    document.querySelector('.captions')!.replaceChildren(...(compare||pair?rows:[]).map((r,j)=>{
+      if(j===sourceIndex)return source;
       const span=document.createElement('span');
-      span.textContent=triple?(j===0?'既存 #125':'改善案'):r.label+' '+r.mm+' mm';return span;
+      span.textContent=compare?(j===0?(legacy?'既存 #125':'既存'):(legacy||kit?.previous?'改善案':'配置版')):r.label+' '+r.mm+' mm';return span;
     }));
     const url=new URL(location.href);
-    if(tabs.querySelector('[aria-pressed=true]')?.textContent===collection)url.searchParams.set('set','household');
+    const active=tabs.querySelector('[aria-pressed=true]')?.textContent;
+    if(active===addition)url.searchParams.set('set','modern');
+    else if(active===collection)url.searchParams.set('set','household');
     else url.searchParams.delete('set');
-    if(triple)url.searchParams.set('versions','1');else url.searchParams.delete('versions');
+    if(compare)url.searchParams.set('versions','1');else url.searchParams.delete('versions');
     url.searchParams.set('id',row.id);
     if(pair) url.searchParams.set('pair',pair.id);else url.searchParams.delete('pair');
     if(view.same) url.searchParams.set('scale','1');else url.searchParams.delete('scale');
@@ -102,11 +119,19 @@ function start() {
   function show(group:string,id?:string) {
     for(const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.textContent===group));
     const rows=rowsOf(group);
-    model.replaceChildren(...rows.map(r=>new Option(r.label,r.id)));
+    model.replaceChildren();
+    if(group===addition) {
+      for(const cat of new Set(rows.map(r=>r.group))) {
+        const opt=document.createElement('optgroup');
+        opt.label=cat;
+        for(const r of rows)if(r.group===cat)opt.append(new Option(r.label,r.id));
+        model.append(opt);
+      }
+    } else model.append(...rows.map(r=>new Option(r.label,r.id)));
     model.value=id??rows[0].id;
     load();
   }
-  for(const group of [collection,...groups]) {
+  for(const group of [addition,collection,...groups]) {
     const button=document.createElement('button');
     button.textContent=group;button.onclick=()=>show(group);
     tabs.append(button);
@@ -119,7 +144,8 @@ function start() {
   }
   other.value=rowFor(intro.get('pair')??'')?.id??'';
   same.checked=intro.get('scale')==='1';
-  if(intro.get('set')==='household')show(collection,maintenance.includes(initial)?initial.id:undefined);
+  if(intro.get('set')==='modern')show(addition,additions.includes(initial)?initial.id:'home:robotVacuum');
+  else if(intro.get('set')==='household')show(collection,maintenance.includes(initial)?initial.id:undefined);
   else show(tabOf(initial),initial.id);
   tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   model.onchange=other.onchange=same.onchange=coarse.onchange=load;

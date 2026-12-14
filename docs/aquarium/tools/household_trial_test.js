@@ -181,3 +181,57 @@ export function testCamera(a=window.__aqua) {
   check(w.cameraTerrain(x,y+.2,z)<0,'盛土');
   return {frames,min,maxStep};
 }
+
+// 新規の aquarium.html?trial=household&editor=1 で実行。試作タブの下書きだけを変更。
+export async function editModern(ed=window.__fieldEd) {
+  if(FIELD_TRIAL!=='household'||FIELD.test||sessionStorage.getItem(FIELD_KEY))throw Error('新しい試作タブが必要');
+  const {modernIds}=await import('/src/aquarium/StudyHousehold.ts');
+  const ids=[...modernIds,'tv','tvStand','plates','mug','fern','grass','alga','leaf','rhizome','mangrove'];
+  const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+  const key=id=>'prop:trial-'+id;
+  for(const id of ids){
+    const e=FIELD_REG.get(key(id));
+    check(e?.catalogOnly && !FIELD_RANGES.has(e.id) && e.ops.dup && e.ops.del && e.ops.create && e.sd && e.preview,id);
+    for(const name of ['climbMode','climbAngle','ceilingWalk','ceilingMin','ceilingMax'])check(e.attrs.some(a=>a.key===name),id+name);
+    const tri=e.preview();
+    check(tri.triCount>0 && tri.pos.every(Number.isFinite) && tri.nrm.every(Number.isFinite),'配置版 '+id);
+    for(let i=0;i<tri.pos.length;i++){
+      const a=i%3;
+      check(tri.pos[i]>=e.box.min[a]-.01&&tri.pos[i]<=e.box.max[a]+.01,'判定範囲 '+id+' '+a+' '+tri.pos[i]);
+    }
+  }
+  for(const [id,p,inside] of [['fridgeFine',[0,500,300],[0,500,0]],['washerFine',[0,930,0],[0,650,0]]]){
+    const d=FIELD_PROP_DEFS.find(d=>d.id===key(id));
+    const sd=(opening,pt)=>d.shape(k=>k==='opening'?opening:0).sd(...pt.map(x=>x*mm));
+    const one=d.shape(k=>k==='opening'?100:0);
+    check(one.anchors.grip.every(Number.isFinite) && Math.abs(one.sd(...one.anchors.grip))<.35,'把持点 '+id);
+    check(sd(0,p)<0&&sd(100,p)>.1&&sd(100,inside)>.1,'開口と空洞 '+id);
+  }
+  const search=value=>{
+    const input=ed.el.querySelector('.fe-query');
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  const set=(k,value)=>{
+    const input=ed.el.querySelector('[data-a="'+k+'"]');
+    check(input,k);
+    if(value===undefined)return input.click();
+    if(typeof value==='boolean')input.checked=value;else input.value=String(value);
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  search('家電 ろぼっと');
+  check(ed.el.querySelectorAll('.fe-results button').length===2,'検索');
+  set('sel:'+key('robotVacuum'));set('create');set('dup');set('del');
+  search('fridgefine');set('sel:'+key('fridgeFine'));set('create');
+  set('n:t:0',36);set('n:r:1',45);set('n:s:0',.9);
+  set('at:opening',75);set('at:climbMode',1);set('at:ceilingWalk',true);
+  set('at:climbAngle',100);set('at:ceilingMax:1',.6);
+  set('dup');set('at:opening',0);
+  search('smartphone');set('sel:'+key('smartphone'));set('create');set('at:fixed',false);
+  const text=JSON.stringify(loadDraft());
+  ed.importText(text);
+  const {clones}=ed.draft, c=clones[1];
+  check(clones.length===4&&c.r[1]===45&&c.s[0]===.9&&c.t[0]===36&&c.a.opening===75&&clones[2].a.opening===0&&
+    c.a.ceilingWalk&&c.a.ceilingMax[1]===.6&&c.a.climbMode===1&&c.a.climbAngle===100&&clones[3].a.fixed===false,'配置JSON復元');
+  return {registered:ids.length,clones:clones.length};
+}

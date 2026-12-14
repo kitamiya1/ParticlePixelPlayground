@@ -165,7 +165,11 @@ function equipment(kind:string,b:StudyParts){
 }
 
 // 伸び始め・成株と収穫後を同じ形状から生成する。根元を原点に固定。
-export function planted(kind:'grass'|'rhizome'|'alga'|'fern'|'mangrove'|'leaf', stage=1, hue=0) {
+type PlantKind='grass'|'rhizome'|'alga'|'fern'|'mangrove'|'leaf';
+export function planted(kind:PlantKind, stage=1, hue=0) {
+  return buildCrabMesh(plantParts(kind,stage,hue));
+}
+export function plantParts(kind:PlantKind, stage=1, hue=0) {
   const b=new StudyParts();
   const size=Math.min(1,Math.max(.24,stage));
   if(kind==='grass') {
@@ -224,7 +228,7 @@ export function planted(kind:'grass'|'rhizome'|'alga'|'fern'|'mangrove'|'leaf', 
     }
   }
   if(kind==='fern'||kind==='grass') for(const part of b.parts) part.cell*=1.28;
-  return buildCrabMesh(b.parts);
+  return b.parts;
 }
 
 type Prototype = [string,string,string,number,string,()=>ReturnType<typeof buildCrabMesh>,Study['motion']?,Study['habitat']?];

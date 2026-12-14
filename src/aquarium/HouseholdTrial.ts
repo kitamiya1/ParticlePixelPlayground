@@ -1,14 +1,17 @@
 // 標本の部品・ボーンをフィールドの接触形状と彩色メッシュに共用する。
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
-import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldXf, type V3 } from './AquaField';
+import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldAttr, type FieldXf, type V3 } from './AquaField';
 import { defineFieldProp, FIELD_PROP_DEFS } from './AquaFieldProps';
-import { goods, studyById } from './StudyCatalog';
-import { Assembly, householdStudies, householdAssembly, type StudyJoint } from './StudyHousehold';
-import { habitatObject, habitatStudies } from './StudyHabitats';
+import { goods, studyById, placeableStudies } from './StudyCatalog';
+import { Assembly, householdAssembly, modernIds, type StudyJoint } from './StudyHousehold';
+import { habitatObject, habitatStudies, plantParts } from './StudyHabitats';
 import { phoneAssembly, itemParts } from './StudyObjects';
 
+const plants=['grass','rhizome','alga','fern','mangrove','leaf'] as const;
 const equipment=habitatStudies.filter(r=>r.group==='飼育設備'||r.group==='生活用品').map(r=>r.id.slice(5));
 function assembly(id:string) {
+  const plant=plants.find(k=>k===id);
+  if(plant)return new Assembly(plantParts(plant));
   if(equipment.includes(id)||id==='phone') {
     const b=new Assembly();
     if(id==='phone')phoneAssembly(b);
@@ -55,12 +58,16 @@ const placement: [string,V3][]=[
   ['landingNet',[-24.3,worktop,-2.2]],
 ];
 
+// 可動にできる軽い小物のみ。初期値は演出用の概算 kg。登録だけでは動かさない。
+const portable:Record<string,number>={
+  smartphone:.175,charger:.065,tvRemote:.11,acRemote:.09,wirelessPad:.085,handheld:.32,pocketGame:.2,
+  forceps:.035,thermometer:.015,drinkCan:.35,twig:.01,mug:.28,gameDock:.12,
+};
 export function registerHousehold() {
-  const ids=['phone',...equipment,...householdStudies.map(row=>row.id.slice(5)),...goods.map(([id])=>id)];
-  for(const id of ids) {
+  for(const id of placeableStudies) {
     // 比較槽は水・照明も連動する tank:comparison を使う。机の試作は既存の ID を優先。
     const key='prop:trial-'+id;
-    if(id==='serviceTank'||id==='ruin'||FIELD_PROP_DEFS.some(d=>d.id===key))continue;
+    if(FIELD_PROP_DEFS.some(d=>d.id===key))continue;
     const legacy=placement.find(p=>p[0]===id);
     const origin:V3=legacy?.[1]??[0,0,0];
     const placed=FIELD_TRIAL==='household' && legacy && !['mainMat','rinseMat','siphon'].includes(id);
@@ -69,12 +76,24 @@ export function registerHousehold() {
     const joint:StudyJoint|undefined=id==='phone'
       ? {axis:'x',pivot:[0,0,0],amount:172,grip:[0,0,-96],label:'液晶側'}
       : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
-    const movable=id==='spareRing';
+    const mass=portable[id];
+    const attrs:FieldAttr[]=joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[];
+    if(mass)attrs.push(
+      {key:'fixed',label:'固定する',kind:'bool',def:true},
+      {key:'mass',label:'質量',kind:'num',def:mass,min:.005,max:10,step:.005,unit:'kg'},
+      {key:'friction',label:'摩擦係数',kind:'num',def:.55,min:0,max:2,step:.01},
+      {key:'buoyancy',label:'全没時の浮力 / 自重',kind:'num',def:id==='twig'?1.2:.6,min:0,max:3,step:.01},
+    );
     defineFieldProp({
       id:key, label, cat:group, catalogOnly,
-      pivot:id==='cupboard'||id.endsWith('Fine')?origin:undefined,
-      note:equipment.includes(id)?'標本の形と接触を確認する固定模型。通電・通水なし。':joint?'開き具合を変えて「反映してプレイ」で内部と足場を確認。':movable?'鋏でつかめる素焼きのろ材。':'プレイ中は固定。',
-      attrs:joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[],
+      pivot:id==='cupboard'||id.endsWith('Fine')||(joint && modernIds.has(id))?origin:undefined,
+      note:[
+        mass?'標準は固定。「固定する」を外して反映すると物性と把持が有効。':
+          id==='spareRing'?'鋏でつかめる素焼きのろ材。':'プレイ中は固定。',
+        equipment.includes(id)||['飼育設備','家電','PC・電子機器'].includes(group)?'模型のため通電・通水なし。':'',
+        joint?'可動部の姿勢は「反映してプレイ」で更新。':'',
+      ].join(''),
+      attrs,
       ops:{rot:[true,true,true],scale:[true,true,true],create:true,del:true,dup:true},
       shape(a) {
         const b=assembly(id), pivot:V3=joint?.pivot??[0,0,0];
@@ -85,11 +104,15 @@ export function registerHousehold() {
         const bound=(side:'min'|'max')=>origin.map((v,i)=>v+mm*Math[side](...boxes.map(box=>box[side][i]))) as V3;
         const box={min:bound('min'),max:bound('max')};
         const toWorld=(x:number,y:number,z:number):V3=>[origin[0]+mm*x,origin[1]+mm*y,origin[2]+mm*z];
+        let mesh:ReturnType<Assembly['finish']>|undefined;
+        const movable=mass && a('fixed')===false;
         return {
           box,color:0xffffff,
-          highFriction:id==='siphon'||id==='mainMat'||id==='rinseMat',
-          gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:undefined,
-          physics:movable?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
+          anchors:joint?{grip:toWorld(...mapPoint(forward,...joint.grip))}:undefined,
+          highFriction:id==='roundRug'||id==='carpet'||id==='siphon'||id==='mainMat'||id==='rinseMat',
+          gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:label,
+          physics:movable?{material:id==='twig'?'wood':'rock',mass:Number(a('mass')),friction:Number(a('friction')),
+            buoyancy:Number(a('buoyancy')),soaked:0,absorption:0}:id==='spareRing'?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
           sd(x,y,z) {
             const u=(x-origin[0])/mm, v=(y-origin[1])/mm, w=(z-origin[2])/mm;
             const local=joint?mapPoint(inverse,u,v,w):undefined;
@@ -102,7 +125,7 @@ export function registerHousehold() {
             return d*mm;
           },
           draw(mb,edit,center) {
-            const tri=b.finish(), base=mb.vertexCount;
+            const tri=mesh??=b.finish(), base=mb.vertexCount;
             const m=xfMatrix(edit,center), n=xfInverse(edit,center);
             for(let k=0;k<tri.pos.length;k+=3) {
               const moved=tri.bone?.[k/3];
