@@ -46,6 +46,18 @@ interface Weights {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * 体の傾き（地面・壁の向きへの追従）の回る速さの上限（rad/秒）。壁へ張り付く・壁の上端を越える時に面の向きが急に替わると、
+ * 割合だけの追従では 1 フレームに 10〜15° 回り、体がカクついた（K3・K4）
+ */
+const BODY_TURN_MAX = 6.5;
+/** q を target へ割合 k だけ寄せる。ただし回る角度は maxAngle（rad）まで */
+function slerpCapped(q: THREE.Quaternion, target: THREE.Quaternion, k: number, maxAngle: number) {
+  const ang = q.angleTo(target);
+  if (ang < 1e-6) return;
+  q.slerp(target, Math.min(k, maxAngle / ang));
+}
+
 /** 右の鋏（大きい方）の向きと大きさ・挟む所（掌の座標。不動指と可動指の間） */
 const GRIP_SX = -1;
 /**
@@ -83,6 +95,10 @@ const ikMax = (j: number) => Math.max(ikMin(j) + 0.05, j === 0 ? ARM_TUNE.yawMax
  * 宙・水中・沈む・転ぶ間は（脚を大きく漕ぐので）制限を緩める
  */
 const ESCAPE_ANGLES = [1.5,1.64,1.83,2.08];
+/** 脚の回避の候補へ寄せる速さ（1 秒に脚の届く長さの何倍・畳みは 1 秒に何） */
+const ESCAPE_RATE = 10;
+/** 従来の足運びの支持脚が届く範囲を越えた時の踏み替えの長さ（秒） */
+const PIN_RESTEP = 0.15;
 const ESCAPE_SPANS = [.77,.46,.86,.86,.45,.45,.73,.73,.73,.73,.46,.46,.46,.46,.15,.15,.15];
 
 export const LEG_TUNE = { yawRange: 0.34, hipMin: -0.45, hipMax: 0.85, kneeMin: 0.3, kneeMax: 2.5, outMin: 0.25 };
@@ -105,6 +121,11 @@ const offKey = () => Object.values(LEG_OFFSET).join(',');
  */
 /** ぶら下がりの体の傾き（実機レビュー 2026-12-14）：k = 支点の下へ振れる割合・max = 上限（rad）・in / out = 寄る・戻る速さ（/秒） */
 export const HANG = { k: 0.85, max: 1.2, in: 5, out: 3 };
+/**
+ * 従来の足運びの支持脚の固定（K1）：on = 支持脚を着地した所に留める。lo / hi = 歩行の位相の 1 フレームの進み（rad）がこの範囲で
+ * 固定を弱めて切る（走りの速い足運びでは 1 歩が 3 フレームほどになり、固定した脚の関節が 2 フレームおきに折り返して震えて見える）
+ */
+export const CYCLE_PIN = { on: true, lo: 0.6, hi: 0.95 };
 export const CYCLE_FIT = { on: true, up: 0.09, down: 0.2, inMin: 0.55, droop: 0.05, body: 0.5, tiltMax: 14, lower: 0.04, raise: 0.05 };
 
 /** 挟む鋏の状態（AquaGrab.rigGrip が毎フレーム書く） */
@@ -374,6 +395,8 @@ export class CrabRig {
     this.feet?.reset();
     this.hOff.fill(0);
     this.evade.fill(0);
+    this.evadeGoal.fill(0);
+    for (const v of this.escapeGoal) v.setScalar(0);
     for (const v of this.legPull) v.setScalar(0);
     this.escapeCost.fill(Infinity);
     this.fitOk.fill(-1);
@@ -474,7 +497,7 @@ export class CrabRig {
       f.crossVectors(l, n);
       this.m1.makeBasis(l, n, f);
       this.qTmp.setFromRotationMatrix(this.m1);
-      this.qFrame.slerp(this.qTmp, 1 - Math.exp(-dt * 14));
+      slerpCapped(this.qFrame, this.qTmp, 1 - Math.exp(-dt * 14), BODY_TURN_MAX * dt);
       this.root.makeRotationFromQuaternion(this.qFrame);
       this.vTmp.set(0, 1, 0).applyQuaternion(this.qFrame);
       this.wasFrame = true;
@@ -500,7 +523,7 @@ export class CrabRig {
         }
       }
       // 張り付いた直後・離れた直後は傾きが大きく変わるので、壁登りの間は少し速く追う
-      this.tilt.slerp(this.qTmp, 1 - Math.exp(-dt * (8 + 4 * W.climb)));
+      slerpCapped(this.tilt, this.qTmp, 1 - Math.exp(-dt * (8 + 4 * W.climb)), BODY_TURN_MAX * dt);
       this.vTmp.set(0, 1, 0).applyQuaternion(this.tilt);
       this.root.makeRotationFromQuaternion(this.qTmp.copy(this.tilt).multiply(this.qYaw));
     }
@@ -587,7 +610,9 @@ export class CrabRig {
     if (this.gait === 'cycle') this.fitCycle(dt, c, W, tumble, ph, ampF);
     else this.fitW = 0;
     this.rootInv.copy(this.root).invert();
-    if (stream) this.thoraxInv.copy(this.body).invert();
+    // 脚の IK は胴体（body：歩行の上下・左右の揺れ・傾き）の座標で解く。以前は流れ歩きの種だけで、従来の骨格は胴体の高さだけを
+    // 引いていたので、胴体の傾き・揺れの分だけ描いた足先が目標からずれ、接地中の足先が揺れて滑り・めり込んだ（K1・K2）
+    this.thoraxInv.copy(this.body).invert();
 
     // 待機中の脚の踏み直し
     for (let i = 0; i < 8; i++) this.tap[i] = Math.max(0, this.tap[i] - dt);
@@ -669,6 +694,14 @@ export class CrabRig {
           const ly = this.feet.localY[k8];
           if (Number.isFinite(ly)) this.hOff[k8] += (clamp(ly, -HYBRID.hMax, HYBRID.hMax) - this.hOff[k8]) * (1 - Math.exp(-dt * 12));
           fy += this.hOff[k8] * this.ikW * (1 - this.footW) * (1 - W.dig);
+        }
+        // 従来の足運びの支持脚を地面に留める（K1）：位相で振る足先は体に対して正弦で動くので、支持の間も地面の上を滑っていた。
+        // 着地した所を世界に固定し、離地から次の着地までに位相どおりの足先へ戻す（振り出し・歩幅・持ち上げ・周期は従来のまま）。
+        // 壁・段を登る間も同じ（登っている間の支持脚が面の上を滑らない・壁で止まっている脚が動かない：K3・K4）
+        if (!step && CYCLE_PIN.on) {
+          const rate = (c.speed * dt) / (0.64 * strideLen(c.speed));
+          const pw = (1 - smoothstep(CYCLE_PIN.lo, CYCLE_PIN.hi, rate)) * this.limW * (W.walk + W.run + W.climb) * (1 - W.dig) * (1 - W.pull) * (grounded || c.climbing ? 1 : 0);
+          [fx, fy, fz] = this.pinCycle(k8, phi, pw, strideLen(c.speed), ampF, fx, fy, fz, dt);
         }
         // 接地 IK：足先を世界に固定した足場（根の座標へ直す）へ。掘っている間の前脚は従来の動きのまま
         const kI = this.visW * (i === 0 ? 1 - W.dig : 1);
@@ -1322,7 +1355,91 @@ export class CrabRig {
   private readonly evade = new Float32Array(8);
   private readonly escapeCost = new Float32Array(8).fill(Infinity);
   private readonly escapeTarget = Array.from({length:8}, () => new THREE.Vector3());
+  /**
+   * 脚の回避の目標（K2・K3）：選んだ候補（ずれ・畳み）。描くずれ（legPull・evade）はこの目標へ速さの上限つきで寄せる。候補は離散的
+   * （踏み直す・前後へ逃がす・脚を上げる）なので、そのまま使うと候補が替わったフレームに足先が瞬間移動し、関節が跳ねた
+   */
+  private readonly escapeGoal = Array.from({length:8}, () => new THREE.Vector3());
+  private readonly evadeGoal = new Float32Array(8);
   private readonly probeJoint = new THREE.Vector3();
+
+  /**
+   * 従来の足運びの支持脚の固定（K1）：脚ごとの状態（0 = 使わない、1 = 支持中で世界に固定、2 = 振り出し中）・固定した足場（世界）・
+   * 位相どおりの足先からのずれ（根の座標）・離地した時のずれ。3 = 届く範囲を越えて踏み替え中
+   */
+  private readonly pinMode = new Int8Array(8);
+  /** 支持脚の固定のずれに掛けて描いた重み（固定を外す時に、描いていた所から戻す） */
+  private readonly pinK = new Float32Array(8).fill(1);
+  /** 踏み替え（状態 3）の進み 0..1 */
+  private readonly pinT = new Float32Array(8);
+  private readonly pinAt = Array.from({ length: 8 }, () => new THREE.Vector3());
+  private readonly pinOff = Array.from({ length: 8 }, () => new THREE.Vector3());
+  private readonly pinLift = Array.from({ length: 8 }, () => new THREE.Vector3());
+
+  /**
+   * 位相どおりの足先（根の座標）を、支持の間は着地した所へ固定した足先にする。支持（cos φ ≤ 0）へ入ったら足先を世界に留め、
+   * 振り出し（cos φ > 0）の間に離地のずれを 0 へ戻す（着地は位相どおりの所）。ずれは歩幅の 0.9 倍まで（それを越える速さ・回転では
+   * 足場をずらす。届かない所へ脚を伸ばさない）。pw（歩く・走るの重み）が無い間は、ずれをなめらかに 0 へ戻す
+   */
+  private pinCycle(k: number, phi: number, pw: number, amp: number, ampF: number, fx: number, fy: number, fz: number, dt: number): [number, number, number] {
+    const off = this.pinOff[k], P = this.pinAt[k];
+    if (pw < 0.05) {
+      // 重みで薄めて描いていた分から戻し始める（薄める前のずれへ跳ばない。段・壁へ登り始めた所の足先の飛び：K2）
+      if (this.pinMode[k] !== 0) off.multiplyScalar(this.pinK[k]);
+      this.pinMode[k] = 0;
+      this.pinK[k] = 1;
+      off.multiplyScalar(Math.exp(-dt * 8));
+      if (off.lengthSq() < 1e-10) off.setScalar(0);
+      return [fx + off.x, fy + off.y, fz + off.z];
+    }
+    const swing = Math.cos(phi) > 0;
+    const TAU = 2 * Math.PI, travel = 0.64 * amp;
+    if (swing) {
+      const u = Math.min(1, ((((phi + Math.PI / 2) / Math.PI) % 2) + 2) % 2), s = smoothstep(0, 1, u);
+      // 離地：支持の最後のフレームの足場からのずれを、次の着地（位相どおりの足先）までに 0 へ戻す
+      if (this.pinMode[k] !== 2) {
+        if (this.pinMode[k] === 1) off.copy(P).applyMatrix4(this.rootInv).sub(this.fv.set(fx, fy, fz));
+        this.pinLift[k].copy(off);
+      }
+      this.pinMode[k] = 2;
+      off.copy(this.pinLift[k]).multiplyScalar(1 - s);
+    } else {
+      // 着地（振り出しから支持へ）：着地の瞬間（位相 π/2。振り出しの終わり = 位相どおりの足先）の所から、着地の後に体が進んだ分だけ
+      // 後ろを足場にする（フレームの刻みの途中で着いた分。着地のフレームに足先が体と一緒に進まない）。使い始め：いまの足先を固定する
+      if (this.pinMode[k] === 3) {
+        // 踏み替え中：離した所から位相どおりの足先へ、少し持ち上げて運ぶ。運び終えたら、そこを新しい足場にする
+        const T = (this.pinT[k] = Math.min(1, this.pinT[k] + dt / PIN_RESTEP)), s = smoothstep(0, 1, T);
+        off.copy(this.pinLift[k]).multiplyScalar(1 - s);
+        off.y += Math.sin(Math.PI * T) * 0.5 * this.pinLift[k].length();
+        if (T >= 1) this.pinMode[k] = 0;
+      } else {
+        if (this.pinMode[k] === 2) {
+          const d = (((phi - Math.PI / 2) % TAU) + TAU) % TAU, back = ampF * (this.strideAt(Math.PI / 2) - this.strideAt(phi)) - travel * d;
+          P.set(fx + this.dirX * back, fy, fz + this.dirZ * back).applyMatrix4(this.root);
+        } else if (this.pinMode[k] !== 1) P.set(fx + off.x, fy + off.y, fz + off.z).applyMatrix4(this.root);
+        off.copy(P).applyMatrix4(this.rootInv).sub(this.fv.set(fx, fy, fz));
+        const lim = Math.max(0.9 * amp, 1e-4), l = off.length();
+        if (l > lim && this.pinMode[k] === 1) {
+          // 足場が届く範囲（歩幅の 0.9 倍）を越えた：足先を地面の上で引きずらず、持ち上げて踏み替える（段・壁へ登り始めて体が
+          // 急に上がる・速く回るなど。K2・K3）。届く範囲の端（前のフレームまで描いていた所）から始める
+          off.multiplyScalar(lim / l);
+          this.pinLift[k].copy(off);
+          this.pinT[k] = 0;
+          this.pinMode[k] = 3;
+        } else {
+          this.pinMode[k] = 1;
+          if (l > lim) {
+            off.multiplyScalar(lim / l);
+            P.set(fx + off.x, fy + off.y, fz + off.z).applyMatrix4(this.root);
+          }
+        }
+      }
+    }
+    // 歩き始め・止まる間は重みで混ぜる（重みが 1 なら固定どおり）
+    const k2 = Math.min(1, pw);
+    this.pinK[k] = k2;
+    return [fx + off.x * k2, fy + off.y * k2, fz + off.z * k2];
+  }
 
   /** 接地面を保ったまま同じ IK で候補を解く。骨行列の伸縮や胴体の補正はしない。 */
   private placeLeg(dt:number, side:1|-1, row:number, index:number, x:number, y:number, z:number, planted:number) {
@@ -1341,12 +1458,22 @@ export class CrabRig {
     };
     const clear = distance(hip);
     const relax=Math.exp(-dt*10);
+    const goal = this.escapeGoal[index];
     const settle = () => {
       offset.multiplyScalar(relax);
       this.evade[index] *= relax;
       if (this.evade[index]<.001) this.evade[index]=0;
       if (offset.lengthSq()<1e-8) offset.setScalar(0);
+      goal.copy(offset);
+      this.evadeGoal[index]=this.evade[index];
     };
+    // 選んだ候補へ寄せる（1 秒に脚の届く長さの ESCAPE_RATE 倍・畳みは 1 秒に ESCAPE_RATE）
+    const approach = () => {
+      const d=offset.distanceTo(goal), max=reach*dt*ESCAPE_RATE;
+      if (d>max) offset.lerp(goal,max/d); else offset.copy(goal);
+      this.evade[index]+=clamp(this.evadeGoal[index]-this.evade[index],-dt*ESCAPE_RATE,dt*ESCAPE_RATE);
+    };
+    const moving = () => offset.distanceToSquared(goal)>1e-10 || this.evade[index]!==this.evadeGoal[index];
     if (clear > reach*1.12) {
       this.escapeCost[index]=Infinity;
       settle();
@@ -1406,7 +1533,11 @@ export class CrabRig {
       return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
     }
     // 支点自体が壁に近く全候補が接触する時も、状況の変わらない全探索を繰り返さない。
-    if (!moved && Math.abs(best-this.escapeCost[index])<=margin) return;
+    if (!moved && Math.abs(best-this.escapeCost[index])<=margin) {
+      if (!moving()) return;
+      approach();
+      return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
+    }
     last.set(tx,ty,tz);
     let bx=offset.x, by=offset.y, bz=offset.z, fold=this.evade[index];
     const ux=side*(x-hx), uz=z-hz, span=Math.hypot(ux,uz);
@@ -1428,20 +1559,19 @@ export class CrabRig {
       }
     }
     this.escapeCost[index]=best;
-    offset.set(bx,by,bz);
-    this.evade[index]=fold;
-    this.solveLeg(side,row,x+bx,y+by,z+bz,planted,undefined,fold);
+    goal.set(bx,by,bz);
+    this.evadeGoal[index]=fold;
+    approach();
+    this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
   }
 
   private solveLeg(sx: 1 | -1, i: number, fx: number, fy: number, fz: number, planted: number, joints?: THREE.Vector3[], avoidance=0) {
     const L = (sx === 1 && this.shape.leftLegs || this.legs)[i];
     // 足先の目標を胸板の座標へ戻してから曲げる。胴の揺れを足先へ二重に足さない。
-    if (this.shape.streamGait) {
-      this.fv.set(fx, fy, fz).applyMatrix4(this.thoraxInv);
-      if (this.articulation) return this.articulation.leg(sx, i, this.fv, joints, avoidance);
-      fx = this.fv.x; fy = this.fv.y; fz = this.fv.z;
-    }
-    const hipX = sx * L.hip[0], hipY = L.hip[1] + (this.shape.streamGait ? 0 : this.body.elements[13]), hipZ = L.hip[2];
+    this.fv.set(fx, fy, fz).applyMatrix4(this.thoraxInv);
+    if (this.shape.streamGait && this.articulation) return this.articulation.leg(sx, i, this.fv, joints, avoidance);
+    fx = this.fv.x; fy = this.fv.y; fz = this.fv.z;
+    const hipX = sx * L.hip[0], hipY = L.hip[1], hipZ = L.hip[2];
     const out = (fx - hipX) * sx;
     const fwd = fz - hipZ;
     const tip = legTip(L);

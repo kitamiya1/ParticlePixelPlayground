@@ -1736,7 +1736,9 @@ export class CrabController {
         if (!(this.burstT && this.shape.travel?.forward) && cx * F[0] + cyy * F[1] + cz * F[2] < 0) { cx = -cx; cyy = -cyy; cz = -cz; }
         const sinA = (F[1] * cz - F[2] * cyy) * n[0] + (F[2] * cx - F[0] * cz) * n[1] + (F[0] * cyy - F[1] * cx) * n[2];
         const cosA = F[0] * cx + F[1] * cyy + F[2] * cz;
-        const angle = Math.atan2(sinA, cosA) * (1 - Math.exp(-(this.burstT ? 18 : 6) * dt));
+        // 挟んでいる間は、床の上と同じくゆっくり向きを変える（登り始めに体が急に回ると、肩が挟んだ物へ寄って腕が畳みきれず、
+        // 鋏の先が物から離れた：K7）
+        const angle = Math.atan2(sinA, cosA) * (1 - Math.exp(-(this.burstT ? 18 : 6 * (inp.tow ? 0.35 : 1)) * dt));
         const limit = this.burstT ? (inp.tow ? 6 : 16) : this.shape.travel?.turn;
         rotateAbout(F, n, limit ? clamp(angle,-limit*dt,limit*dt) : angle);
       }

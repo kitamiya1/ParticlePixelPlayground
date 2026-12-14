@@ -48,34 +48,36 @@ export const LIMIT = {
   heldJitter: 0.02,
 };
 
-// 既知の不具合：main（2026-12-14、36cf1c6）で測った値。種:歩き方 → 場面.項目 → 値。原因と再現方法は open-issues.md の
-// 「カニの動きの回帰検査（2026-12-14）」。直したら値を消す（fixed に出る）。悪化（1.25 倍を超える）は fails になる
+// 既知の不具合：main（2026-12-14、36cf1c6）で測った値。K1〜K7 の修正（2026-12-14）で直った項目は消し、良くなった項目は修正後の値へ
+// 下げた（上げた値は無い）。種:歩き方 → 場面.項目 → 値。原因と再現方法は open-issues.md の「カニの動きの回帰検査（2026-12-14）」。
+// 直したら値を消す（fixed に出る）。悪化（1.25 倍を超える）は fails になる
 export const KNOWN = {
   // リアルサワガニ・既定の歩き方（ハイブリッド：平地は従来の足運び、段差・壁は接地 IK）
   'real-sawagani:hybrid': {
-    'walk.slipMax': 0.174, 'run.slipMax': 0.242, 'slopeDown.slipMax': 0.224, 'slopeUp.slipMax': 0.184, // K1 足先の滑り
-    'step.jointMax': 58.305, 'step.jointOsc': 17, 'step.tipMax': 1.361, 'step.slipMax': 0.814, 'step.pen': -0.738, 'step.bodyAcc': 0.229, // K2 段差
-    'wallClimb.jointMax': 59.36, 'wallClimb.jointOsc': 16, 'wallClimb.tipMax': 2.559, 'wallClimb.slipMax': 1.922, 'wallClimb.pen': -1.164, // K3 壁の登り始め
-    'wallClimb.bodyRot': 8.954, 'wallClimb.bodyAcc': 0.137, 'wallRest.tipMax': 0.091,
+    'walk.slipMax': 0.068, 'run.slipMax': 0.117, 'slopeDown.slipMax': 0.154, 'slopeUp.slipMax': 0.134, // K1 足先の滑り（残り：坂の支持脚の IK の届く範囲）
+    'step.jointMax': 36.73, 'step.jointOsc': 13, 'step.tipMax': 0.92, 'step.slipMax': 0.41, 'step.pen': -0.737, 'step.bodyAcc': 0.229, // K2 段差
+    'wallClimb.jointMax': 59.36, 'wallClimb.jointOsc': 14, 'wallClimb.tipMax': 0.748, 'wallClimb.slipMax': 0.536, 'wallClimb.pen': -1.164, // K3 壁の登り始め
+    'wallClimb.bodyRot': 8.005, 'wallClimb.bodyAcc': 0.082, 'wallRest.tipMax': 0.049,
   },
   // リアルサワガニ・従来の歩き方（cycle）
   'real-sawagani:cycle': {
-    'walk.slipMax': 0.174, 'run.slipMax': 0.249, 'slopeDown.slipMax': 0.189, 'slopeUp.slipMax': 0.193, // K1
-    'step.jointMax': 57.144, 'step.tipMax': 2.204, 'step.slipMax': 0.486, 'step.pen': -0.651, 'step.bodyRot': 8.251, 'step.bodyAcc': 0.075, // K2
-    'wallClimb.jointMax': 84.061, 'wallClimb.jointOsc': 58, 'wallClimb.tipMax': 1.828, 'wallClimb.slipMax': 0.336, 'wallClimb.pen': -0.948, // K4 従来の壁登り
-    'wallClimb.bodyRot': 14.855, 'wallClimb.bodyAcc': 0.192, 'wallRest.tipMax': 0.281,
+    'walk.slipMax': 0.068, 'run.slipMax': 0.117, 'slopeDown.slipMax': 0.136, 'slopeUp.slipMax': 0.136, // K1
+    'step.jointMax': 34.409, 'step.tipMax': 0.662, 'step.slipMax': 0.486, 'step.pen': -0.636, // K2
+    'wallClimb.jointMax': 42.303, 'wallClimb.jointOsc': 41, 'wallClimb.slipMax': 0.336, 'wallClimb.pen': -0.779, // K4 従来の壁登り
   },
   // ミナミコメツキガニ（甲幅 10 mm。前歩き）
   'soldier:hybrid': {
-    'run.slipMax': 0.656, 'turn.tipMax': 0.536, // K5 小型種の走行・旋回の足先
-    'step.tipMax': 0.533, 'step.slipMax': 0.533, 'step.pen': -0.824, 'step.bodyAcc': 0.107, // K2
-    'wallClimb.tipMax': 0.261, 'wallClimb.slipMax': 0.311, 'wallClimb.bodyAcc': 0.06, // K3
+    'turn.tipMax': 0.444, // K5 小型種の旋回の足先（その場の旋回。足先の飛びの基準に回転の分を入れていない）
+    'step.tipMax': 0.507, 'step.slipMax': 0.441, 'step.bodyAcc': 0.107, // K2
+    'wallClimb.tipMax': 0.261, 'wallClimb.slipMax': 0.127, 'wallClimb.bodyAcc': 0.06, // K3
   },
   // タスマニアキングクラブ（甲幅 200 mm。検証壁は体より低いので wall は skip）
   'giant:hybrid': {
-    'turn.tipMax': 0.276, 'step.tipMax': 0.378, 'step.slipMax': 0.262, 'step.pen': -0.579, // K2・K5
-    'grip_lab-light_R.anchorAbove': 1.008, 'grip_lab-light_L.anchorAbove': 0.894, // K6 大型種の鋏が床の物に届かない
-    'grip_lab-heavy_R.anchorAbove': 0.946, 'grip_lab-heavy_L.anchorAbove': 0.891,
+    'turn.tipMax': 0.276, 'step.slipMax': 0.262, 'step.pen': -0.41, // K2・K5
+  },
+  // カイカムリ（main 36cf1c6 で測った値。2026-12-14 に追加。床の物を挟めないのは K6 の修正で直った）
+  'sponge:hybrid': {
+    'turn.tipMax': 0.306, 'step.slipMax': 0.256, 'step.pen': -0.427, // K2・K5
   },
 };
 
@@ -140,8 +142,8 @@ export async function crabRegress(a = window.__aqua, o = {}) {
   // frames：進めるフレーム、drive(i)：毎フレームの入力。返り値は R に対する割合と度
   const measure = (frames, drive = () => {}) => {
     const m = { frames, tipMax: 0, tipOsc: 0, jointMax: 0, jointOsc: 0, slipMax: 0, slipMean: 0, stretch: 0, pen: 0, bodyRot: 0, bodyAcc: 0, nonFinite: 0, air: 0, steps: 0, climb: 0, path: 0 };
-    // 最悪のフレーム（再現用）：足先の飛び・関節の変化・体の回転
-    const worst = { tip: null, joint: null, body: null, pen: null };
+    // 最悪のフレーム（再現用）：足先の飛び・関節の変化・体の回転・めり込み・接地中の滑り・体のカクつき
+    const worst = { tip: null, joint: null, body: null, pen: null, slip: null, acc: null };
     let prev = null, prevD = [], prevA = [], prevDA = [], revA = [], revT = [], prevRoot = rig.root.elements.slice(), p1 = null, p2 = null, on = [];
     let slipSum = 0, slipN = 0;
     const st0 = rig.feet.stats.steps;
@@ -199,7 +201,7 @@ export async function crabRegress(a = window.__aqua, o = {}) {
             revT[k] = i;
           }
           prevD[k] = dp;
-          if (touch && on[k]) { m.slipMax = Math.max(m.slipMax, mv); slipSum += mv; slipN++; }
+          if (touch && on[k]) { if (mv > m.slipMax) { m.slipMax = mv; worst.slip = snap(i, k, mv); } slipSum += mv; slipN++; }
         }
         on[k] = touch;
       });
@@ -209,7 +211,10 @@ export async function crabRegress(a = window.__aqua, o = {}) {
       if (rot > m.bodyRot) { m.bodyRot = rot; worst.body = snap(i, -1, rot); }
       prevRoot = e.slice();
       const p = [e[12], e[13], e[14]];
-      if (p1 && p2 && (c.grounded || c.climbing)) m.bodyAcc = Math.max(m.bodyAcc, dist([p[0] - p1[0], p[1] - p1[1], p[2] - p1[2]], [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]]) / R);
+      if (p1 && p2 && (c.grounded || c.climbing)) {
+        const acc = dist([p[0] - p1[0], p[1] - p1[1], p[2] - p1[2]], [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]]) / R;
+        if (acc > m.bodyAcc) { m.bodyAcc = acc; worst.acc = snap(i, -1, acc); }
+      }
       p2 = p1; p1 = p;
     }
     m.slipMean = slipN ? slipSum / slipN : 0;
