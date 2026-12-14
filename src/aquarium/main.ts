@@ -414,7 +414,7 @@ async function boot() {
   const findRanges: ({ v0: number; vn: number } | null)[] = [];
   const findsMesh = buildFindsMesh(finds, built.light, findRanges);
   // 遠くで使う粗い形（同じ形の作り方を SDF の格子 2 倍・4 倍で。AquaScale：描く直前に遠い個体を移す）。
-  // 起動の時間を延ばさないよう、起動の後に 1 フレームに 1 つずつ作って差し込む（lodJobs。それまでは元の形のまま）
+  // 1件でもフレームの予算を超えるので、操作開始前の描画準備に含める。
   const lodJobs: (() => void)[] = [];
   const lodInst = new Map<TriMesh, TriMesh[]>();
   const withLod = <T extends TriMesh>(build: () => T): T => {
@@ -786,7 +786,7 @@ async function boot() {
   });
   const lifeTransport = new LifeTransport();
   let resistanceTime = 0;
-  // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く（起動の後に作る：lodJobs。それまでは元の形）
+  // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く。
   function npcLodFor(size: number, d?: CrabDimensions): TriMesh[] {
     if (!legacyLods) return [];
     const k = (model.legacyScale * size).toFixed(3);
@@ -803,7 +803,6 @@ async function boot() {
     () => view.attachFieldLod('woods', buildMeshLod(world, built.light, 'woods')),
     ...fieldBodies.map(body => () => view.attachFieldBodyLod(body.id, buildFieldBodyLod(world, built.light, body.id))),
   );
-  let lodMs = 0, lodMax = 0;
   // ---------------- 死亡・遺体・砂の返却（AquaDeath） ----------------
   // 捕食された（ザリガニ）・テストで死んだカニは、そのときの姿勢・大きさ・欠損・体色の遺体を残す（ザリガニが食べに来る・数と寿命の上限）。
   // 持っていた砂は遺体のそばへ盛って地形へ返す
@@ -5009,18 +5008,6 @@ async function boot() {
     }
     afterFrame(dtRaw, cpu);
     rendered++;
-    // 起動の後（30 フレーム目から）、遠くで使う粗い形を 1 フレームに 1 つずつ作る
-    if (rendered >= 30 && lodJobs.length) {
-      const tj = performance.now();
-      lodJobs.shift()!();
-      if (!lodJobs.length) {
-        view.attachInstLods(lodInst);
-        for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions));
-      }
-      lodMs += performance.now() - tj;
-      if (!lodJobs.length) diag(`lod meshes ${lodMs.toFixed(0)}ms (after boot, 1 job/frame, max ${lodMax.toFixed(0)}ms)`);
-      lodMax = Math.max(lodMax, performance.now() - tj);
-    }
     if (tf) diag(`frame ${rendered} took ${(performance.now() - tf).toFixed(0)}ms programs=${view.renderer.info.programs?.length ?? 0}`);
     // 最初の 60 秒（自動検証の間は 4 分）は 5 秒ごとに記録する
     beatT += dtRaw;
@@ -5029,6 +5016,40 @@ async function boot() {
       beat();
     }
   };
+  // 置いた直後は全ての小物が同時に接地を探索する。通常プレイでは
+  // 初期の落下と支持だけを実際の固定刻みで解く。入力・生活・保存は進めない。
+  // 検証場や試作配置は落下開始から観察する。
+  if (!labTrial && !trial && !FIELD.local && !FIELD.test && !meshUi) {
+    const start = performance.now();
+    const settleSteps = 42;
+    let nextPaint = start;
+    for (let i=0; i<settleSteps; i++) {
+      if (performance.now() >= nextPaint) {
+        loading.textContent = `接地を確認しています… ${i+1} / ${settleSteps}`;
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        nextPaint = performance.now()+32;
+      }
+      props.updateMany(STEP,crab,[]);
+      flex.step(STEP,crab,[]);
+    }
+    SIM_STATS.reset();
+    diag(`settled props ${(performance.now()-start).toFixed(0)}ms awake=${props.stats.awake}`);
+  }
+  // モデル生成は同期処理。まとまりごとにブラウザへ制御を戻して進捗を表示する。
+  const lodStart = performance.now();
+  let nextYield = lodStart;
+  for (let i=0; i<lodJobs.length; i++) {
+    if (performance.now() >= nextYield) {
+      loading.textContent = `遠景を準備しています… ${i+1} / ${lodJobs.length}`;
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      nextYield = performance.now()+10;
+    }
+    lodJobs[i]();
+  }
+  lodJobs.length = 0;
+  view.attachInstLods(lodInst);
+  for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions));
+  diag(`lod meshes ${(performance.now()-lodStart).toFixed(0)}ms (before play)`);
   loading.textContent = '描画を準備しています…';
   selftest.mode = await selftestP;
   if (selftest.mode) diag(`selftest ${selftest.mode}`);
@@ -5063,6 +5084,13 @@ async function boot() {
       board?.setState('min');
     });
   }
+  // 最初の描画にはバッファ転送など初回だけの費用がある。最初の1枚まで
+  // 準備画面を保ち、その時間を次の刻みの追い付き処理に使わない。
+  if (gpu.canRender && !selftest.mode && !computer?.open && !observation?.paused()) {
+    const first = performance.now();
+    tick(STEP);
+    diag(`first draw ${(performance.now()-first).toFixed(0)}ms`);
+  }
   loading.remove();
   /** 起動から最初のフレームまで（生成 + 保存データの読み込み・復元） */
   const bootMs = performance.now() - t0;
@@ -5088,6 +5116,8 @@ async function boot() {
     }
     diag(`layout inner=${window.innerWidth}x${window.innerHeight} canvas=${cr.width.toFixed(0)}x${cr.height.toFixed(0)}@${cr.top.toFixed(0)} safe(t,r,b,l)=${safe.join(',')} lowestControl=${lowName}:${low.toFixed(0)} limit=${(window.innerHeight - safe[2]).toFixed(0)}`);
   });
+  // 読み込み時間を初回の物理やフレーム計測へ混ぜない。
+  last = stepT = performance.now();
   requestAnimationFrame(loop);
   // 自動検証（アプリ版：環境変数 AQUA_SELFTEST、ブラウザ版：?selftest=）。gpu = 起動の 4 秒後にその場で 2.5 秒掘って保存し、
   // 状態を記録する（CI が外から GPU 処理を止め、復旧の後も穴・手持ちの砂が残るかを記録で確かめる）
