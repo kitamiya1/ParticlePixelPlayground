@@ -9,7 +9,7 @@ const tubuca:Meta={centre:[250,0,250],radius:103,counts:{source:920544,light:310
 export function showStages(chains:Vector3[][],id:string,name:string){
   const {centre,radius,counts}=id==='fiddler'?tubuca:meta[`./review/${id}/review.json`];
   const reference=!counts.source;
-  const stages=[['source','原本'],['light','軽量化直後'],['split','分離直後'],['parts',reference?'部位別の造形':counts.split?'切断面の修復後':'分離・修復'],['bind','骨格設定後']]
+  const stages=[['source','原本'],['light','軽量化直後'],['split',id==='box'?'甲の抽出':'分離直後'],['parts',id==='box'?'部位を再構成':reference?'部位別の造形':counts.split?'切断面の修復後':'分離・修復'],['bind','骨格設定後']]
     .filter(([key])=>counts[key]);
   const section=document.createElement('section');
   section.id='stages';

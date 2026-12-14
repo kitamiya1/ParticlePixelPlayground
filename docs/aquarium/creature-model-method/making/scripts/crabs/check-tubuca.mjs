@@ -1,7 +1,7 @@
 // Vite 開発サーバー上のブラウザで実行。比較室と同じメッシュと CrabRig を使う。
 export async function checkTubuca(id='fiddler', render=false) {
   const {loadSpecimen,slot}=await import('/src/aquarium/crabLab/Specimen.ts');
-  const {specimenShape}=await import('/src/aquarium/crabLab/SpecimenRig.ts');
+  const {specimenShape,redhandThreat}=await import('/src/aquarium/crabLab/SpecimenRig.ts');
   const {model,limbs}=await import('/src/aquarium/crabLab/Studio.ts');
   const {tubucaWave}=await import('/src/aquarium/crabLab/TubucaWave.ts');
   const sample=await loadSpecimen(id,true);
@@ -85,7 +85,8 @@ export async function checkTubuca(id='fiddler', render=false) {
       const phase=time-3;
       motion.wave=special&&id==='fiddler'?tubucaWave(phase):undefined;
       motion.amount=motion.wave?.body??(special?(id==='swimmer'?1:.5-.5*Math.cos(phase*2.8)):0);
-      m.rig.displayTarget=motion.wave?.body*.67||(special&&id==='redhand'?.65*motion.amount:0);
+      if(special&&id==='redhand')motion.amount=redhandThreat(phase);
+      m.rig.displayTarget=motion.wave?.body*.67||(special&&id==='redhand'?1.42*motion.amount:0);
       if(id==='rock')shape.bodyHeight=.177-.039*motion.amount;
       if(id==='mosaic'){
         motion.amount=special?Math.min(1,1.45*(1-Math.cos(phase*1.4))):0;

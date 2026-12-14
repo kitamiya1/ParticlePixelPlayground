@@ -4,8 +4,10 @@ from shutil import copyfile
 import sys
 
 from PIL import Image
+from approved import verify
 
 work, renders = map(Path, sys.argv[1:3])
+verify('fiddler',work)
 dest = Path('src/aquarium/crabLab/tubuca')
 dest.mkdir(exist_ok=True)
 copyfile(work/'fiddler-rig.bin',dest/'rig.bin')

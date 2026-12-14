@@ -4,12 +4,14 @@ import json
 from shutil import copyfile
 import sys
 
+from approved import verify
 import numpy as np
 from PIL import Image
 
 
 def write(root,render_root,name):
     work,render = root/name,render_root/name
+    verify(name,work)
     dest = Path('src/aquarium/crabLab/review')/name
     dest.mkdir(parents=True,exist_ok=True)
     reference = name in ('rock','mosaic')

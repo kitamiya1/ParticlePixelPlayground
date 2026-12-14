@@ -11,6 +11,16 @@ const height={fiddler:.23,swimmer:.17,mitten:.26,shore:.20,sponge:.24,box:.208,r
 const inverseOrigin=(p:V)=>new Matrix4().makeTranslation(-p.x,-p.y,-p.z);
 const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize(),b.clone().normalize());
 
+// Rise first, turn the palms inward, hold the display, then release.
+export function redhandThreat(seconds:number){
+  const t=seconds%4.2;
+  const ease=(start:number,end:number)=>{
+    const u=clamp((t-start)/(end-start),0,1);
+    return u*u*(3-2*u);
+  };
+  return ease(.1,.84)*(1-ease(2.04,2.95));
+}
+
 export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave}, revised=false):CrabShape {
   const scale=d.legLength??1;
   const bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.142:revised&&id==='shore'?.164:height[id];
@@ -18,7 +28,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
     shore:{yaw:[.89,.28,-.31,-1.01],span:.58,stride:.51,arm:.34,fold:.16},
     sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
-    box:{yaw:[.88,.28,-.26,-.86],span:.51,stride:.17,arm:.24,fold:.12},
+    box:{yaw:[.84,.29,-.24,-.77],span:.47,stride:.17,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.70,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
@@ -200,10 +210,30 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             return;
           }
           local.copy(body).invert().multiply(pose[arm]);
-          const wrist=point.set(0,0,spec.armLength).applyMatrix4(local);
+          const threat=id==='redhand'&&revised?motion.amount:0;
+          const reach=spec.armLength*(1-.22*threat);
+          const wrist=point.set(0,0,reach).applyMatrix4(local);
+          if(threat>0){
+            // Use the same wrist for the IK chain and both digits. The
+            // chela's local +Z points to the fixed tip, +Y to the hinge.
+            const hand=pose[arm+1],finger=pose[arm+2];
+            const grip=hand.clone().invert().multiply(finger);
+            const aim=new V(side*.13,.69,.71).normalize();
+            const from=wrist.clone().sub(root).normalize();
+            const rotate=between(from,aim);
+            from.applyQuaternion(new Quaternion().slerp(rotate,threat));
+            wrist.copy(root).addScaledVector(from,reach);
+            const down=new V(-side*.20,-1,.08).normalize();
+            const normal=new V(0,0,side).cross(down).cross(down).negate().normalize();
+            frame.makeBasis(normal,new V().crossVectors(down,normal),down).premultiply(body);
+            rotation.setFromRotationMatrix(hand).slerp(restQ.setFromRotationMatrix(frame),threat*threat*(3-2*threat));
+            hand.makeRotationFromQuaternion(rotation).setPosition(next.copy(wrist).applyMatrix4(body));
+            finger.copy(hand).multiply(grip);
+          }
           axis.set(side,0,0).transformDirection(local);
+          if(threat>0)axis.lerp(new V(side,.37,-.16),threat);
           const line=next.subVectors(wrist,root).normalize();
-          const h=(a*a-b*b+spec.armLength**2)/(2*spec.armLength);
+          const h=(a*a-b*b+reach**2)/(2*reach);
           axis.addScaledVector(line,-axis.dot(line)).normalize();
           const elbow=root.clone().addScaledVector(line,h).addScaledVector(axis,Math.sqrt(Math.max(0,a*a-h*h)));
           segment(i,0,root,elbow,1);

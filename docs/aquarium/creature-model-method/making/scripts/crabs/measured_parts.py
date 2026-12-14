@@ -208,7 +208,14 @@ def separate(name,p,t,center,radius,lines):
         cost[0,(r>95)&(z<258)] += 65
         cost[0, (y>45)&(z<277)&(r>79)] += 86
         cost[0, (y<74)&(z>193)&(r<90)] -= 95
-        cost[0,(r>104)&(z>308)] += 65
+        # Follow the carapace edge behind the cheliped, including the
+        # irregular triangular cheek at z=340..385 on both sides.
+        edge = np.interp(z,[252,280,305,335,388],[100,105,131,150,155])
+        cheek = (z>255)&(r<edge)
+        cost[0,cheek] -= 160
+        cost[1:,cheek] += 160
+        cost[0,(r>=edge)&(z>302)] += 110
+        cost[1:33,(r>=edge)&(z>302)] += 130
         cost[1:, (r<66)&(z>208)] += 90
         cost[33:,(y>48)&(z<280)] += 150
         cost[1:9,(y>50)&(z<272)] += 72
@@ -226,10 +233,14 @@ def separate(name,p,t,center,radius,lines):
         cost[1:, (r<65)&(z<311)] += 100
     if name=='redhand':
         outer = abs(x-250)
-        arm = (z>284)&(z<347)&(y>-11)&(y<79)&(outer>65)&(outer>74+.39*y)&(outer<132)
-        cost[0,arm] += 85
-        cost[1:33,arm] += 80
-        cost[33:, (z<282)|(outer<58)] += 85
+        # Front and rear seams of the rising meri. At y=43 the rear
+        # surface reaches z=263. The previous z=284 slice bisected both arms.
+        edge = np.interp(y,[-14,10,43,72,98],[61,68,79,81,92])
+        rear = np.interp(y,[-14,10,43,72,98],[288,273,261,266,274])
+        arm = (z>rear)&(y>-12)&(outer>edge)&(outer<np.interp(y,[-12,12,50,90],[94,104,124,146]))
+        cost[:33,arm] += 245
+        cost[33:,~arm&(z<318)&(y<65)] += 145
+        cost[0,(outer<edge)&(z>278)] -= 100
     lab = cost.argmin(0)
     for _ in range(3):
         votes = (lab[adj][None,:,:]==np.arange(len(cost))[:,None,None]).sum(2)
@@ -251,6 +262,9 @@ def separate(name,p,t,center,radius,lines):
         # the base (38 -> 41 -> 40 -> 39), not the order in the projection.
         lab = np.where(lab==39,41,np.where(lab==41,39,lab))
         lines[3][:,:3] = [[170,29,176],[144,57,186],[116,59,173],[129,59,152],[138,60,124]]
+    if name=='redhand':
+        # The posterior sliver is continuous with P4 only (no P5 edge).
+        lab[(lab==25)&(x<152)&(z<191)&(y<9)] = 34
     expected = set(range(25,66))
     assert found==expected, (name,expected-found)
     return lab,adj
@@ -299,7 +313,44 @@ def export(name,out):
             fit_left(name,points,joints,row,center,np.ones(3),.29/radius[0])
         else:
             contacts(row,points[joints==28+i*4],points[joints==29+i*4])
-    pack(out,points,faces,joints,lines,center,np.ones(3),.29/radius[0])
+    if name in ('shore','sponge'):
+        # At x=135 and x=320 the eight fused bases span two rows in height.
+        # Keep P2..P5 distal sections, seat one rebuilt merus per socket.
+        from reference_plates import Plates
+        plates = Plates(False)
+        roots = [[147,5,254],[147,1,229],[148,2,203],[152,5,178],
+                 [315,6,255],[315,1,230],[314,2,204],[311,6,178]]
+        bases = 26+np.arange(8)*4
+        if name=='sponge':
+            # Each carrying leg folds back. The fused scan contains strips
+            # of the adjacent leg and dorsal shield, even after voxel repair.
+            # Interpolate between the measured bends, preserving asymmetry.
+            for i in (2,3,6,7):
+                row = lines[i]
+                if i==7:
+                    row[-1,:3] = [320,64,139]
+                for j in range(4):
+                    plates.segment(26+i*4+j,1,*row[j:j+2,:3],[13,12,10,7][j],
+                                   [12,10,7,1.6][j],flat=.81,bow=1 if j<3 else -4)
+            for i in (0,4,8,9):
+                a,b = lines[i][:2,:3]
+                plates.segment(26+i*4,1,a,b,22,29 if i>=8 else 21,n=18,flat=.84,bow=4)
+            bases = np.unique(plates.skin)
+        keep = ~np.isin(joints,bases)
+        faces = (keep.cumsum()-1)[faces[keep[faces[:,0]]]]
+        points,joints = points[keep],joints[keep]
+        for i,key in enumerate(bases if name=='shore' else []):
+            row = lines[i]
+            row[0,:3] = roots[i]
+            a,b = row[:2,:3]
+            plates.ellipsoid(a,[13,13,11],0)
+            plates.segment(key,1,a,b,row[0,3]*.89,row[1,3],n=16,flat=.72,bow=2)
+        faces = np.vstack([faces,np.array(plates.t)+len(points)])
+        points = np.vstack([points,plates.p])
+        joints = np.r_[joints,plates.skin]
+        # The comparison room slices the index buffer by rigid group.
+        faces = faces[np.argsort(joints[faces[:,0]],kind='stable')]
+    pack(out,points,faces,joints,lines,center,np.ones(3),.29/radius[0],compound=name in ('shore','sponge'))
 
 
 if __name__=='__main__':
