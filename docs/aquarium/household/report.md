@@ -2,6 +2,10 @@
 
 [三段棚](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:openShelfFine&versions=1) ／ [食器棚の扉](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:cupboardFine&versions=1&open=40) ／ [中央の引き出し](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:cupboardTrayFine&versions=1&open=60) ／ [フィールド](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=household) ／ [床でカメラを試す](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=household&start=floor) ／ [配置 JSON](placement.json)
 
+## 家具の品質比較
+
+[原本・現行・移植の5品を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials) ／ [原因の切り分け・負荷・制作手順案](materials.md)。PR #134 のレビュー後に追加した承認待ちの比較。下記の従来の比較とは別に、同じ照明と本編初期値のピクセル描画で確認できる。
+
 ## 現代の住戸の追加素材
 
 [追加素材を分類別に見る](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&versions=1) ／ [冷蔵庫の三者比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:fridgeFine&versions=1&open=90&grip=1) ／ [台帳と保留事項](../model-ledger.md#現代の住戸の追加素材)

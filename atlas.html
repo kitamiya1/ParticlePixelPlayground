@@ -34,15 +34,36 @@
         <label><input type="checkbox" id="grip"> 把持点の候補を表示</label>
       </div>
       <label><input type="checkbox" id="pixel" checked> ゲームのピクセル描画</label>
+      <div id="materials" hidden>
+        <label for="viewMode">表示する模型</label>
+        <select id="viewMode">
+          <option value="all">原本・現行・移植を並べる</option>
+          <option value="original">原本 GLB</option>
+          <option value="current">現行の頂点色</option>
+          <option value="port">移植版</option>
+          <option value="auto">移植版 ＋ 距離別 LOD</option>
+        </select>
+        <label><input type="checkbox" id="sideLight"> 横から光を当てる</label>
+        <details><summary>材質と陰影を切り分ける</summary>
+          <label for="surface">移植版の材質</label>
+          <select id="surface">
+            <option value="full">原本どおり</option>
+            <option value="normal">法線マップなし</option>
+            <option value="orm">粗さ 1・金属度 0</option>
+            <option value="ao">遮蔽マップなし</option>
+          </select>
+          <label><input type="checkbox" id="studio"> 現行だけ従来の標本室の陰影に戻す</label>
+        </details>
+      </div>
       <div class="actions"><button id="move" aria-pressed="false">歩く</button><button id="spin" aria-pressed="false">自動回転</button><button id="pause" aria-pressed="false">静止</button></div>
-      <div class="compare">
+      <div class="compare" id="pairs">
         <label for="other">並べてみる</label>
         <select id="other"></select>
         <label id="versions" hidden><input type="checkbox" id="compareVersions"> <span id="versionLabel">既存・原本・改善案を比較</span></label>
         <label><input type="checkbox" id="same" disabled> 同じ縮尺で比べる</label>
       </div>
       <details><summary>制作情報</summary><output id="info"></output>
-        <label><input type="checkbox" id="coarse"> 粗い格子で見る</label>
+        <label id="grid"><input type="checkbox" id="coarse"> 粗い格子で見る</label>
       </details>
     </aside>
   </div>

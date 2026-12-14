@@ -200,6 +200,8 @@
 
 **配置可・品質評価待ち 65点**。下の配布モデル27点、実物資料や既存の部品から組んだ28点、既存の一体物を分けた4点、既存の植物標本6点。標本の追加は59点。実装上の標本IDは `home:<名前>`、配置原型は `prop:trial-<名前>`。新規品を部屋に自動配置しない。原本があるものは上の比較画面で配布時の状態と配置版を照合できる。冷蔵庫と洗濯機は従来の仮配置版も並ぶ。
 
+[5品の品質再審査](household/materials.md) ／ [標本室で原本・現行・移植を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials)。LT・FF・FTF・AC・KBF は原本の材質を保つ試作。標本室のみ、品質承認待ち。
+
 #### 取得した原本
 
 すべて Free Game 3D Assets、[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。商用利用・改変可、クレジット不要。このライブラリは生成AIを使用した素材を含む。販売・公開時は各プラットフォームの規約に従い、生成AI利用を申告する。下表は原本の配布ページと採用部品（代表寸法は mm、概数）。
@@ -222,7 +224,7 @@
 | [room-vacuum-cleaner-kit](https://3d.freegameui.net/models/room-vacuum-cleaner-kit) | 734,576 | [ロボット掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:robotVacuum&versions=1)（RV・本体径340）、[スティック掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:stickVacuum&versions=1)（SV・高さ1106） |
 | [room-washing-machine-kit](https://3d.freegameui.net/models/room-washing-machine-kit) | 3,756,092 | [縦型洗濯機・内槽付き](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:washerFine&versions=1)（WTO・幅560） |
 
-[取得版の SHA-256・採用部品・横原点](../../src/aquarium/home/kits.json)を照合する。[既存の変換](tools/bake_household.py)を引数なしで実行（NumPy、Pillow）。再取得は `npx -y freegame3d@1 download model/<キット名> --out src/aquarium/home --format glb --json`。各 GLB のうち選んだ物の全三角形と部品名を保持し、m を mm に変換して 0.1 mm 刻みに量子化。UV のベース色と遮蔽を頂点に焼き、ラグ・木製天板・布団の広い面を細分。印刷・木目の細部、透過、法線マップ、粗さ、金属度の再現には限界がある。原本は比較時だけ読み込む。[部品別の接触](../../src/aquarium/StudyKits.ts)は箱、円筒、環などで近似し、冷蔵庫の庫内と洗濯槽は中を空けた。手が触れる扉とふたには原本の回転軸を使用。
+[取得版の SHA-256・採用部品・横原点](../../src/aquarium/home/kits.json)を照合する。[既存の変換](tools/bake_household.py)を引数なしで実行（NumPy、Pillow）。再取得は `npx -y freegame3d@1 download model/<キット名> --out src/aquarium/home --format glb --json`。各 GLB の選択部品の全三角形を入力し、部品名を保持して m を mm に変換し 0.1 mm 刻みに量子化。HH・CL・DK・TV・AC の計94面は量子化でつぶれ、描画メッシュでは除外される。UV のベース色と遮蔽を頂点に焼き、ラグ・木製天板・布団の広い面を細分。印刷・木目の細部、透過、法線マップ、粗さ、金属度の再現には限界がある。原本は比較時だけ読み込む。[部品別の接触](../../src/aquarium/StudyKits.ts)は箱、円筒、環などで近似し、冷蔵庫の庫内と洗濯槽は中を空けた。手が触れる扉とふたには原本の回転軸を使用。
 
 ロボット掃除機は RV の本体・バンパー・センサー帯・ブラシ・開始ボタン・測距塔・車輪が分かれている。車輪3個は同じノード。内部、開閉部、モーター、ダストボックスは原本にない。現時点の接触は外周、ブラシの回転域、車輪など。内部用の部品と侵入可能な空洞を持つ原本は保留。充電台は別の静止模型。[将来案](game-design.md#ロボット掃除機の検討案)
 

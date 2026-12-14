@@ -1,7 +1,8 @@
 import { kitSource } from './StudyKits';
 import { modernIds } from './StudyHousehold';
 import { catalog, placeableStudies, type Study } from './StudyCatalog';
-import { StudyView } from './StudyView';
+import { samples } from './StudyMaterials';
+import { StudyView, type MaterialReview } from './StudyView';
 
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const model=el<HTMLSelectElement>('model'), other=el<HTMLSelectElement>('other');
@@ -15,11 +16,12 @@ const rowFor=(id:string)=>catalog.find(row=>row.id===id);
 const maintenance=['openShelfFine','cupboardFine','cupboardTrayFine','openShelf','cupboard','cupboardTray','mainMat','rinseMat','shrimpTubes','serviceTank','siphon','drawers','serviceBox','landingNet','spareRing','food','bucket',
   'canister','filter','bioRings','hose','net','rack','fishRack','dining','diningChair','wardrobe']
   .map(id=>rowFor('home:'+id)!);
+const materialTab='家具の品質比較';
 const collection='水換えと家具';
 const addition='住戸の追加素材';
 const additions=catalog.filter(r=>r.world==='home' && (modernIds.has(r.id.slice(5)) ||
   ['tv','tvStand','mug','plates','grass','rhizome','alga','leaf','mangrove','fern'].includes(r.id.slice(5))));
-const rowsOf=(group:string)=>group===addition?additions:group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
+const rowsOf=(group:string)=>group===materialTab?samples.map(id=>rowFor(id)!):group===addition?additions:group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
 const tabs=el('tabs');
 const toggle=(id:string,on:boolean)=>el(id).setAttribute('aria-pressed',String(on));
 const error=el('error');
@@ -52,26 +54,81 @@ function start() {
   let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
   toggle('pause',paused);
   const pixel=el<HTMLInputElement>('pixel');
-  pixel.onchange=()=>{view.pixel=pixel.checked;view.draw(0);};
+  view.pixel=pixel.checked=intro.has('pixel')?intro.get('pixel')!=='0':intro.get('set')!=='materials';
+  pixel.onchange=()=>{
+    view.pixel=pixel.checked;
+    const url=new URL(location.href);
+    url.searchParams.set('pixel',view.pixel?'1':'0');
+    history.replaceState(null,'',url);
+    view.draw(0);
+  };
+  const mode=el<HTMLSelectElement>('viewMode'),surface=el<HTMLSelectElement>('surface');
+  const studio=el<HTMLInputElement>('studio'), side=el<HTMLInputElement>('sideLight');
+  let review:MaterialReview|undefined, status='',lastId='';
+  function captions(){
+    if(!review)return;
+    const names:Record<string,string>={original:'原本 GLB',current:'現行・頂点色',port:status,auto:status};
+    if(status.startsWith('GLB'))names.original=status;
+    if(studio.checked)names.current='現行・旧陰影';
+    if(mode.value==='auto'&&status==='遠景・現行'&&studio.checked)names.auto='遠景・旧陰影';
+    const keys=mode.value==='all'?['original','current','port']:[mode.value];
+    document.querySelector('.captions')!.replaceChildren(...keys.map(k=>{
+      const span=document.createElement('span');
+      span.textContent=names[k];
+      if(k==='port'||k==='auto')span.className='candidate';
+      return span;
+    }));
+  }
+  function settings(){
+    return {mode:mode.value,surface:surface.value,studio:studio.checked,side:side.checked};
+  }
+  mode.onchange=surface.onchange=studio.onchange=side.onchange=()=>{
+    if(!review)return;
+    if(mode.value!==review.mode)view.zoom=1;
+    Object.assign(review,settings());
+    captions();
+    view.draw(0);
+  };
   const versions=el<HTMLInputElement>('compareVersions');
   versions.checked=intro.get('versions')==='1';
   versions.onchange=()=>load();
   function load() {
     const row=rowFor(model.value)!;
-    const pair=rowFor(other.value);
+    const active=tabs.querySelector('[aria-pressed=true]')?.textContent;
+    const testing=active===materialTab;
+    const pair=testing?undefined:rowFor(other.value);
+    el('materials').hidden=!testing;
+    el('pairs').hidden=testing;
+    el('grid').hidden=testing;
+    if(!testing && lastId){view.zoom=1;view.yaw=-.47;view.pitch=.38;}
+    if(testing && !lastId){
+      mode.value='all';
+      studio.checked=side.checked=false;
+    }
+    if(testing && lastId!==row.id){
+      surface.value='full';
+      surface.querySelector<HTMLOptionElement>('[value=normal]')!.disabled=['home:floorFan','home:keyboard'].includes(row.id);
+      view.yaw=row.id==='home:acRemote'?Math.PI-.32:-.47;
+      view.pitch=row.id==='home:acRemote'?1.06:row.id==='home:keyboard' ? .93:.45;
+      view.zoom=1;
+    }
+    lastId=testing?row.id:'';
+    status='GLB 読込中…';
+    review=testing?{...settings(),status:text=>{status=text;captions();},
+      stats:text=>el('info').textContent=text+'\n形状と画像の概算。画像は原本と移植で共有。\nFree Game 3D Assets ／ CC0'}:undefined;
     const base=row.id.replace(/Fine$/,'');
     const kit=kitSource(row.id);
     const legacy=['home:cupboard','home:cupboardTray','home:openShelf'].includes(base);
     const supported=legacy||!!kit;
     el('versions').hidden=!supported;
     el('versionLabel').textContent=legacy||kit?.previous?'既存・原本・改善案を比較':'原本・配置版を比較';
-    const compare=supported && versions.checked;
-    other.disabled=compare;
+    const compare=!testing && supported && versions.checked;
+    other.disabled=compare||testing;
     const rows=compare ? legacy ? [rowFor(base)!,rowFor(base)!,rowFor(base+'Fine')!] :
       kit?.previous ? [rowFor(kit.previous)!,row,row] : [row,row] : pair?[row,pair]:[row];
     const sourceIndex=compare?rows.length-2:-1;
     const source=document.createElement('span');
-    const tris=view.load(rows,coarse.checked,compare?status=>source.textContent=status:undefined);
+    const tris=view.load(rows,!testing&&coarse.checked,compare?status=>source.textContent=status:undefined,review);
     const i=catalog.indexOf(row);
     el('number').textContent='No. '+String(i+1).padStart(3,'0')+' / '+catalog.length;
     el('realm').textContent=(row.world==='pc'?'PC内・仮想':'本編')+'　'+(row.original?'既存':'試作');
@@ -79,7 +136,13 @@ function start() {
     const registered=row.world==='home' && placeableStudies.has(row.id.slice(5));
     const quality=legacy && (compare||row.id.endsWith('Fine'))?'暫定OK':additions.includes(row)?'品質評価待ち':'';
     if(registered)el('realm').textContent=[row.group,'配置可',quality].filter(Boolean).join(' ・ ');
-    el('feature').textContent=compare?rows.at(-1)!.feature+' 原本は配布時の姿。':row.feature;
+    el('feature').textContent=testing?({
+      'home:lowTable':'天板の木目と脚の縁を見比べます。',
+      'home:floorFan':'ガードの隙間と羽根の陰影を確認。原本に法線マップはありません。',
+      'home:foldedFuton':'折り目の陰影と布の表面を見比べます。',
+      'home:acRemote':'液晶とボタンの境目を確認します。原本の液晶も無表示です。',
+      'home:keyboard':'キーの隙間と表面を見比べます。原本に法線マップはありません。',
+    }[row.id]+' 単体表示でさらに拡大できます。'):compare?rows.at(-1)!.feature+' 原本は配布時の姿。':row.feature;
     const swim=el<HTMLAnchorElement>('swim');
     swim.hidden=true;
     swim.removeAttribute('href');
@@ -94,7 +157,7 @@ function start() {
       swim.textContent='エディターで配置を試す（保存なし）';
     }
     el('size').textContent=row.measure+' '+row.mm+' mm';
-    el('info').textContent=rows.map((r,j)=>(j===sourceIndex?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
+    if(!testing)el('info').textContent=rows.map((r,j)=>(j===sourceIndex?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
       (r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
     el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
     if(compare)same.checked=true;
@@ -106,8 +169,8 @@ function start() {
       span.textContent=compare?(j===0?(legacy?'既存 #125':'既存'):(legacy||kit?.previous?'改善案':'配置版')):r.label+' '+r.mm+' mm';return span;
     }));
     const url=new URL(location.href);
-    const active=tabs.querySelector('[aria-pressed=true]')?.textContent;
-    if(active===addition)url.searchParams.set('set','modern');
+    if(testing){captions();url.searchParams.set('set','materials');url.searchParams.set('pixel',view.pixel?'1':'0');}
+    else if(active===addition)url.searchParams.set('set','modern');
     else if(active===collection)url.searchParams.set('set','household');
     else url.searchParams.delete('set');
     if(compare)url.searchParams.set('versions','1');else url.searchParams.delete('versions');
@@ -131,7 +194,7 @@ function start() {
     model.value=id??rows[0].id;
     load();
   }
-  for(const group of [addition,collection,...groups]) {
+  for(const group of [materialTab,addition,collection,...groups]) {
     const button=document.createElement('button');
     button.textContent=group;button.onclick=()=>show(group);
     tabs.append(button);
@@ -144,7 +207,8 @@ function start() {
   }
   other.value=rowFor(intro.get('pair')??'')?.id??'';
   same.checked=intro.get('scale')==='1';
-  if(intro.get('set')==='modern')show(addition,additions.includes(initial)?initial.id:'home:robotVacuum');
+  if(intro.get('set')==='materials')show(materialTab,samples.includes(initial.id)?initial.id:undefined);
+  else if(intro.get('set')==='modern')show(addition,additions.includes(initial)?initial.id:'home:robotVacuum');
   else if(intro.get('set')==='household')show(collection,maintenance.includes(initial)?initial.id:undefined);
   else show(tabOf(initial),initial.id);
   tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -161,7 +225,12 @@ function start() {
   function rotate(x:number,y:number) {
     view.yaw+=x;view.pitch=Math.min(1.57,Math.max(-1.57,view.pitch+y));view.draw(0);
   }
-  function zoom(k:number) {view.zoom=Math.max(.42,Math.min(3.6,view.zoom*k));view.draw(0);}
+  function zoom(k:number) {
+    // 三列のときは隣の標本と重ねない。単体で細部を拡大できる。
+    const max=review?.mode==='all' ? 1.18 : 3.6;
+    view.zoom=Math.max(review?.mode==='auto' ? .12:.42,Math.min(max,view.zoom*k));
+    view.draw(0);
+  }
   el('minus').onclick=()=>zoom(.8);
   el('plus').onclick=()=>zoom(1.25);
   el('reset').onclick=()=>{view.yaw=0;view.pitch=.12;view.zoom=1;toggle('spin',view.spin=false);view.draw(0);};

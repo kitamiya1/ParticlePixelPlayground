@@ -59,3 +59,11 @@ footer b{color:var(--gold)}
   #feature{min-height:0;margin:8px 0 12px}.stamp{padding:9px 12px}.captions{font-size:11px;bottom:51px}
   .zoom{bottom:6px}.zoom button{min-height:36px}footer span{display:none}
 }
+
+#materials{margin:12px 0}
+#materials select{width:100%;margin:4px 0 8px;font-size:14px}
+#materials details{margin:10px 0;padding:8px 0 0}
+#materials summary{margin-bottom:6px}
+#materials label{margin:4px 0}
+.captions span{min-width:0}
+.captions .candidate{color:var(--gold)}

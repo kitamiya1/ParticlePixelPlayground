@@ -44,8 +44,10 @@ const selections:Selection[]=[
 export function kitSource(id:string) {
   const row=selections.find(s=>'home:'+s[0]===id);
   if(!row)return;
-  const prefix=row[6], slug=Object.entries(kits).find(([,kit])=>prefix in kit.pieces)![0];
-  return {prefix:prefix+'_',slug,previous:row[9] && 'home:'+row[9]};
+  const prefix=row[6];
+  const [slug,kit]=Object.entries(kits).find(([,kit])=>prefix in kit.pieces)!;
+  const pieces:Record<string,number>=kit.pieces;
+  return {prefix:prefix+'_',slug,center:pieces[prefix],moving:row[7],previous:row[9] && 'home:'+row[9]};
 }
 
 // 一つのノードに結合された部品とくぼみは個別に扱う。開閉する部品の接触にも同じ骨を使う。
