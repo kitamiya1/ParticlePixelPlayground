@@ -1,4 +1,5 @@
 // 比較用の小部品。ボーンのローカル座標で SDF、外接箱、塗りを一緒に作る。
+import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { sdCapsule, sdEllipsoid, type Sdf } from '../visual/sdf/sdf';
 import type { RGB } from '../core/math';
 import type { CrabPart } from './crabModel';
@@ -9,6 +10,7 @@ export const bytes = (c: number): RGB => [c >> 16, (c >> 8) & 255, c & 255];
 export const rgb = (c: number): RGB => [(c >> 16)/255, ((c >> 8) & 255)/255, (c & 255)/255];
 
 export class StudyParts {
+  readonly mb=new MeshBuilder();
   constructor(readonly parts: CrabPart[] = []) {}
 
   solid(center: Point, half: Point, cell: number, sdf: Sdf, paint: Paint, bone = 0) {

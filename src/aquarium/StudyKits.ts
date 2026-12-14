@@ -1,4 +1,4 @@
-// 原本は標本室の比較でだけ参照。ゲーム側は bake_household.py の部品と同じ mm 座標を使う。
+// 原本と bake_household.py の遠景用部品に同じ mm 座標を使う。
 import kits from './home/kits.json';
 import { furniture, type Contact } from './HouseholdFurniture';
 import type { Assembly, HouseholdRow, StudyJoint } from './StudyHousehold';
@@ -41,7 +41,13 @@ const selections:Selection[]=[
   ['carpet','長方形カーペット','建具・内装','長辺',1900,'厚さ15 mm、幅1300 mmの敷物。','RGR'],
 ];
 
+export const shelfIds=['home:openShelf','home:cupboard','home:cupboardTray'];
 export function kitSource(id:string) {
+  if(shelfIds.includes(id)){
+    const shelf=id==='home:openShelf';
+    return {prefix:shelf?'OSV_':'CBW_',slug:shelf?'room-open-shelf-kit':'room-cupboard-kit',
+      center:shelf?-2652.5:700,moving:shelf?undefined:id==='home:cupboard'?'Door3':'Drawer1',previous:undefined};
+  }
   const row=selections.find(s=>'home:'+s[0]===id);
   if(!row)return;
   const prefix=row[6];

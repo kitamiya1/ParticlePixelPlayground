@@ -1,5 +1,7 @@
 # 標本室のモデル台帳
 
+2026-12-14 更新　[全資産の照合と制作手順](quality.md) ／ [今回の改善と全件の判定](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=quality&id=home:leaf&versions=1&pixel=0)。家具5品の材質保持方式を承認済み手順に変更。個別のユーザー承認とは区別する。
+
 [制作工程](development.md) ／ [登録データ](../../src/aquarium/StudyCatalog.ts) ／ [縮尺](../../src/aquarium/AquaCreatureSize.ts) ／ [既存種の測定と出典](creature-scale/report.md)
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
@@ -78,7 +80,7 @@
 | アピストグラマ・カカトゥオイデス `apisto` | *Apistogramma cacatuoides* | [なちゃっと apisto](https://cda-social.github.io/aquarium/fish/v2/apisto.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 低 | 背びれの突起の変形と尾の開きを比較 |
 | オトシンクルス `oto` | *Otocinclus spp.* | [なちゃっと otocinclus](https://cda-social.github.io/aquarium/fish/v2/otocinclus.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 参照種 O. vittatus との相違を確認し、吸着中の姿勢と口の接触を追加 |
 | ウツボ `moray` | *Gymnothorax kidako* | [なちゃっと utsubo](https://cda-social.github.io/aquarium/fish/v2/utsubo.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 全身のうねりと岩穴での胴の衝突を合わせる |
-| ドジョウ `loach` | *Misgurnus anguillicaudatus* | [なちゃっと dojou](https://cda-social.github.io/aquarium/fish/v2/dojou.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 完成品と既存の底魚を比較。ひげを保ち潜砂時の接触を合わせる。2026-12-13 同梱し `?kitfish=dojou` で試作（底に腹をつけ夜行性・腸呼吸）。本編の底魚（潜砂）へつなぐのは次の段階 |
+| ドジョウ `loach` | *Misgurnus anguillicaudatus* | [なちゃっと dojou](https://cda-social.github.io/aquarium/fish/v2/dojou.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 完成品と既存の底魚を比較。ひげを保ち潜砂時の接触を合わせる。2026-12-13 同梱し `?kitfish=dojou` で試作（底に腹をつけ夜行性・腸呼吸）。2026-12-14 に本編の底魚（潜砂）へ導入済み |
 | タカハヤ 雌 `takahaya` | *Rhynchocypris oxycephalus jouyi*（配布表記。[琵琶湖博物館](https://jmapps.ne.jp/biwahaku_n/det.html?data_id=191485)では *R. oxycephala jouyi*） | [ffish](https://sketchfab.com/3d-models/774e791a64d84822bc7394c9fe8587cf) CC0 | 21,920面・画像1 | 骨未確認・動き1 | 中 | 可動版を[既存の画像由来試作](#カニ以外の生物と水草)と先に比較。遊泳の速度と尾の拍を接続。2026-12-13 可動版は Objaverse に無く取得できず。既存の試作に渓流の泳ぎ方（`SWIM_STYLE.takahaya`）を足した |
 | カワヨシノボリ 雄 `rockGoby` | *Rhinogobius flumineus* | [ffish](https://sketchfab.com/3d-models/fd7718d6144848b983fc9b6d94a4d3e5) CC0 | 669,170面・画像3 | 骨未確認・動き0 | 中 | 配布キットの総称「ヨシノボリ」は種未同定。同種標本を軽量化し背びれ2枚と腹側を残す |
 | トビハゼ `mudskipper` | *Periophthalmus modestus* | [ffish](https://sketchfab.com/3d-models/3e868e81be79482c80619d93476eb663) CC0 | 314,863面・画像2 | 骨未確認・動き0 | 高 | 胸びれ・眼を分け、泥上の支持と水中の推進を切り替える |
@@ -200,7 +202,7 @@
 
 **配置可・品質評価待ち 65点**。下の配布モデル27点、実物資料や既存の部品から組んだ28点、既存の一体物を分けた4点、既存の植物標本6点。標本の追加は59点。実装上の標本IDは `home:<名前>`、配置原型は `prop:trial-<名前>`。新規品を部屋に自動配置しない。原本があるものは上の比較画面で配布時の状態と配置版を照合できる。冷蔵庫と洗濯機は従来の仮配置版も並ぶ。
 
-[5品の品質再審査](household/materials.md) ／ [標本室で原本・現行・移植を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials)。LT・FF・FTF・AC・KBF は原本の材質を保つ試作。標本室のみ、品質承認待ち。
+[5品の品質再審査](household/materials.md) ／ [標本室で原本・現行・移植を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials)。LT・FF・FTF・AC・KBF の承認方式を17キット30品へ展開。原本の選択部品・旧頂点色・移植版を比較できる。
 
 #### 取得した原本
 
@@ -224,7 +226,7 @@
 | [room-vacuum-cleaner-kit](https://3d.freegameui.net/models/room-vacuum-cleaner-kit) | 734,576 | [ロボット掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:robotVacuum&versions=1)（RV・本体径340）、[スティック掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:stickVacuum&versions=1)（SV・高さ1106） |
 | [room-washing-machine-kit](https://3d.freegameui.net/models/room-washing-machine-kit) | 3,756,092 | [縦型洗濯機・内槽付き](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:washerFine&versions=1)（WTO・幅560） |
 
-[取得版の SHA-256・採用部品・横原点](../../src/aquarium/home/kits.json)を照合する。[既存の変換](tools/bake_household.py)を引数なしで実行（NumPy、Pillow）。再取得は `npx -y freegame3d@1 download model/<キット名> --out src/aquarium/home --format glb --json`。各 GLB の選択部品の全三角形を入力し、部品名を保持して m を mm に変換し 0.1 mm 刻みに量子化。HH・CL・DK・TV・AC の計94面は量子化でつぶれ、描画メッシュでは除外される。UV のベース色と遮蔽を頂点に焼き、ラグ・木製天板・布団の広い面を細分。印刷・木目の細部、透過、法線マップ、粗さ、金属度の再現には限界がある。原本は比較時だけ読み込む。[部品別の接触](../../src/aquarium/StudyKits.ts)は箱、円筒、環などで近似し、冷蔵庫の庫内と洗濯槽は中を空けた。手が触れる扉とふたには原本の回転軸を使用。
+[取得版の SHA-256・採用部品・横原点](../../src/aquarium/home/kits.json)を照合する。[既存の変換](tools/bake_household.py)を引数なしで実行（NumPy、Pillow）。再取得は `npx -y freegame3d@1 download model/<キット名> --out src/aquarium/home --format glb --json`。各 GLB の選択部品の全三角形を入力し、部品名を保持して m を mm に変換し 0.1 mm 刻みに量子化。HH・CL・DK・TV・AC の計94面は量子化でつぶれ、描画メッシュでは除外される。UV のベース色と遮蔽を頂点に焼き、ラグ・木製天板・布団の広い面を細分。印刷・木目の細部、透過、法線マップ、粗さ、金属度の再現には限界がある。頂点色は遠景・編集中・読込待ちに使用。近景は選択した部品の材質保持版を読む。[部品別の接触](../../src/aquarium/StudyKits.ts)は箱、円筒、環などで近似し、冷蔵庫の庫内と洗濯槽は中を空けた。手が触れる扉とふたには原本の回転軸を使用。
 
 ロボット掃除機は RV の本体・バンパー・センサー帯・ブラシ・開始ボタン・測距塔・車輪が分かれている。車輪3個は同じノード。内部、開閉部、モーター、ダストボックスは原本にない。現時点の接触は外周、ブラシの回転域、車輪など。内部用の部品と侵入可能な空洞を持つ原本は保留。充電台は別の静止模型。[将来案](game-design.md#ロボット掃除機の検討案)
 
@@ -254,7 +256,7 @@
 | [Room Open Shelf Kit](https://3d.freegameui.net/models/room-open-shelf-kit)・CC0 1.0 | 3,106,424 B、SHA-256照合済み。縦型 OSV の7部品、660面 | 420×292×880 | 固定。棚板・側板・背板に個別の当たり。標本 `home:openShelf` と二槽の間。 |
 | [Room Cupboard Kit](https://3d.freegameui.net/models/room-cupboard-kit)・CC0 1.0 | 1,883,620 B、SHA-256照合済み。腰高 CBW の22部品、1,208面 | 1,220×503×950（引き手込み） | 左扉0～90°は `home:cupboard` とLDK、中央段0～280 mmは標本 `home:cupboardTray`。扉・引き手・中棚・レールを分離。 |
 
-この2点の原本 GLB は標本室の三者比較時だけ読み込む。形状・ハッシュを再照合し、家具の候補に限って板・金物の表現を追加。三段棚、食器棚の扉と引き出しは [暫定OKの比較案](household/report.md#代表例の選定)。正式配置には未採用。
+この2点は OSV・CBW を品別に抽出し、通常版3件の近景にも使用。形状・ハッシュを再照合し、家具の候補に限って板・金物の表現を追加。三段棚、食器棚の扉と引き出しは [暫定OKの比較案](household/report.md#代表例の選定)。正式配置には未採用。
 
 両キットとも商用利用・改変可、クレジット不要。[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。Free Game 3D Assets には生成AIを使用した素材が含まれる。公開・販売時は各プラットフォームの規約に従って生成AIの利用を申告する。
 

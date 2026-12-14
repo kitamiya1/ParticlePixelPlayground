@@ -127,14 +127,26 @@ function can(b:Assembly) {
 }
 
 function branch(b:Assembly) {
-  const bark=(x:number,y:number,z:number)=>Math.sin(x*.23+y*1.8+z*2)>.55?0x936c43:0x694629;
+  const bark=(x:number,y:number,z:number)=>{
+    const ridge=Math.sin(.16*x+2.46*y+1.8*z+Math.sin(.27*x-z));
+    const pore=Math.cos(x*1.4-y*.37)*Math.sin(z*1.83);
+    return ridge<-.78?0x452d21:pore>.86?0xc59d72:ridge+pore>.63?0x956848:0x65432e;
+  };
   b.rod([-86,5,2],[-3,6,-9],5,4,bark);
   b.rod([-3,6,-9],[76,7,4],4,2,bark);
   b.rod([-14,6,-7],[26,19,-30],3,2,bark);
   b.rod([26,19,-30],[48,26,-29],2,1,bark);
   b.rod([41,7,0],[55,10,16],2,1,bark);
-  b.oval([-90,5,2],[1.5,4,4],0xc49458);
-  for(const x of [16,41,68])b.oval([x,10,-8+x*.15],[3,2,2],0x503d2b);
+  b.oval([-90,5,2],[1.45,4,4],(_x,y,z)=>{
+    const r=Math.hypot(y-5,z-2);
+    return r>3.55?0x69422d:Math.cos(5*r)>.44?0xac7742:0xe3b778;
+  });
+  for(const s of [-1,1])b.rod([-89,5+s*2,1],[-92.8,5+s*2,1.45],.75,.21,0xbd9164);
+  for(const x of [16,41,68]){
+    const z=-9+(x+3)*13/79;
+    b.rod([x,7,z],[x+2,11,z+1],2.7,1.52,bark);
+    b.oval([x+2,12,z+1],[1.51,.77,1.45],0xb38858);
+  }
 }
 
 export const careStudies:HouseholdRow[]=[

@@ -27,6 +27,7 @@ import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
 import { PixelPipeline } from '../render/PixelPipeline';
+import { FieldMaterials } from './FieldMaterials';
 import { BAYER, LIGHTING_CHUNK, OCCLUDER_CUT_CHUNK } from '../render/shaders';
 import type { SplatPointSet } from '../render/shared/PointSet';
 import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
@@ -869,6 +870,7 @@ export class AquariumRenderer {
   /** 画面の解像度で最後に重ねて描く物（ギズモ・枠線・格子。フィールドの編集のときだけ） */
   readonly overlay = new THREE.Scene();
   /** フィールドの編集が隠す・写す・表示を切り替えるメッシュ */
+  private readonly fieldMaterials: FieldMaterials;
   private readonly fieldBodyMeshes = new Map<string, THREE.Mesh>();
 
   fieldMesh(kind: FieldMeshKind): THREE.Mesh {
@@ -1232,6 +1234,7 @@ export class AquariumRenderer {
       this.bonedLods.set(mesh, { tris: [tri], detail: [meanEdge(tri)], level: 0, held: new Set([tri]) });
       this.stats.tris += tri.triCount;
     }
+    this.fieldMaterials = new FieldMaterials(world.stand.props, this.fieldBodyMeshes, this.meshScene, cutMat.uniforms);
     // 穴掘りで底床の区画を隠す・小石を消すので、底床と小石は頂点番号・位置を書き換えられるようにする
     geos.get(meshes.terrain)!.getIndex()!.setUsage(THREE.DynamicDrawUsage);
     (geos.get(meshes.pebbles)!.getAttribute('position') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
@@ -2678,6 +2681,7 @@ export class AquariumRenderer {
     for (const il of this.instLods) on ? il.apply(v) : il.off();
     this.shrimpHerd?.applyScale(v, on);
     this.updateBonedLods(v);
+    this.fieldMaterials.draw(v, editing, hid, this.fieldMeshes.stand.visible || hid.includes(this.fieldMeshes.stand));
     return () => {
       for (const m of hid) m.visible = true;
     };

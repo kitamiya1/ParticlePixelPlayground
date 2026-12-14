@@ -8,7 +8,7 @@ import { CrabRig } from './CrabRig';
 import { CRAB_BONE_COUNT } from './crabModel';
 import { aquariumPixelScale, aquariumPost, displayColor } from './AquaPixel';
 import { pickLevel, SCALE } from './AquaScale';
-import { litVertexColors, loadMaterials, meshCost } from './StudyMaterials';
+import { kitUrl, litVertexColors, loadMaterials, meshCost } from './StudyMaterials';
 import { kitSource } from './StudyKits';
 import type { Study } from './StudyCatalog';
 
@@ -19,10 +19,12 @@ const vertexShader = `
   attribute vec2 aMisc;
   uniform mat4 pose[25];
   uniform float tail;
+  uniform float hip;
   varying vec3 color;
   void main() {
     mat4 transform = pose[int(aBone + .5)];
     vec3 p = (transform * vec4(position,1.)).xyz;
+    if(hip>0. && aBone>.5) p=mix(position,p,smoothstep(hip,hip*2.1,abs(position.z)));
     p.x += tail * aMisc.y * aMisc.y;
     vec3 n = normalize(normalMatrix * mat3(transform) * normal);
     float light = max(0.,dot(n,normalize(vec3(-.45,.85,.48))));
@@ -53,7 +55,9 @@ export function specimen(row:Study,coarse=false) {
   const rig=shape?new CrabRig(shape):null;
   const crab=shape?new CrabController(stage??=new AquariumWorld(),shape):null;
   const pose=rig?.bones??Array.from({length:CRAB_BONE_COUNT},()=>new THREE.Matrix4());
-  const uniforms={pose:{value:pose},tail:{value:0}};
+  const hip:Record<string,number>={ant:2,spider:7,beetle:7,stag:7,cricket:4,roach:4,mantid:2,
+    woodlouse:1.45,sowbug:1.45,isopod:.58,amphipod:.28};
+  const uniforms={pose:{value:pose},tail:{value:0},hip:{value:hip[row.id.slice(5)]??0}};
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader});
   Object.assign(material.defaultAttributeValues,{aBone:[0]});
   const mesh=new THREE.Mesh<THREE.BufferGeometry,THREE.Material>(triGeometry(tri),material);
@@ -147,10 +151,9 @@ export function specimen(row:Study,coarse=false) {
 
 /** 比較室だけで取得版 GLB を開く。元のマテリアル・UV・法線を使い、該当する一台だけ表示。 */
 async function originalFurniture(row:Study, pivot:THREE.Group) {
-  const kit=kitSource(row.id), shelf=row.id==='home:openShelf';
-  const prefix=kit?.prefix ?? (shelf?'OSV_':'CBW_');
-  const urls=import.meta.glob<string>('./home/*/*.glb',{query:'?url',import:'default',eager:true});
-  const url=kit ? new URL(urls['./home/'+kit.slug+'/'+kit.slug+'.glb'],document.baseURI) : shelf ? new URL('./room-open-shelf-kit.glb',import.meta.url) : new URL('./room-cupboard-kit.glb',import.meta.url);
+  const kit=kitSource(row.id)!;
+  const prefix=kit.prefix;
+  const url=new URL(kitUrl(row.id),document.baseURI);
   const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js');
   const {scene}=await new GLTFLoader().loadAsync(url.href);
   const group=new THREE.Group(), materials=new Set<THREE.Material>();
@@ -272,14 +275,44 @@ export class StudyView {
       original('原本を読込中…');
       originalFurniture(row,model.pivot).then(dispose=>{
         if(revision!==this.revision) return dispose();
-        this.releaseSource=dispose;
+        const release=this.releaseSource;
+        this.releaseSource=()=>{release?.();dispose();};
         original('原本 GLB');
         this.draw(0);
       }).catch(()=>{ if(revision===this.revision)original('原本の読込失敗'); });
     }
+    if(!review&&!coarse)this.usePorts(original?rows.length-2:-1);
     this.floor.material.uniforms.night.value=rows[0].world==='pc';
     this.t=0;
     return this.models.map(({model})=>model.triangles);
+  }
+  private usePorts(skip:number){
+    const controller=new AbortController(),release=this.releaseSource;
+    const ports=new Map<string,Promise<Awaited<ReturnType<typeof loadMaterials>>>>();
+    const resources=new Set<Awaited<ReturnType<typeof loadMaterials>>>();
+    this.releaseSource=()=>{
+      controller.abort();
+      release?.();
+      for(const r of resources)r.dispose();
+    };
+    for(const [index,{row,model}] of this.models.entries()){
+      if(index===skip||!kitSource(row.id))continue;
+      let load=ports.get(row.id);
+      if(!load){load=loadMaterials(row.id,controller.signal,true);ports.set(row.id,load);}
+      load.then(r=>{
+        if(controller.signal.aborted){if(!resources.has(r)){resources.add(r);r.dispose();}return;}
+        resources.add(r);
+        const group=r.port.clone();
+        group.position.copy(model.mesh.position);
+        const joint=group.children[1];
+        joint.matrixAutoUpdate=false;
+        joint.matrix=model.jointMatrix;
+        model.pivot.add(group);
+        model.mesh.visible=false;
+        if(model.marker)group.add(model.marker);
+        this.draw(0);
+      }).catch(e=>{if(!controller.signal.aborted)console.warn('頂点色に切替',row.id,e);});
+    }
   }
   private materialStudy(model:ReturnType<typeof specimen>,row:Study,review:MaterialReview){
     const {pivot,mesh,marker,jointMatrix}=model;
@@ -292,7 +325,7 @@ export class StudyView {
     let glb:Awaited<ReturnType<typeof loadMaterials>>|undefined;
     let level=0, last='', surface='', failed=false;
     const count=()=>review.mode==='all'?3:1;
-    review.stats('現行　'+baked);
+    review.stats('旧版　'+baked);
     loadMaterials(row.id,controller.signal).then(result=>{
       if(controller.signal.aborted)return result.dispose();
       glb=result;
@@ -301,7 +334,7 @@ export class StudyView {
       port.position.copy(mesh.position);
       left.add(original);
       right.add(port);
-      review.stats(['原本　'+meshCost(original),'現行　'+baked,'移植　'+meshCost(port),glb.timing].join('\n'));
+      review.stats(['原本　'+meshCost(original),'旧版　'+baked,'移植　'+meshCost(port),glb.timing].join('\n'));
       if(marker){original.add(grips[0]);port.add(grips[1]);}
       this.draw(0);
     }).catch(e=>{

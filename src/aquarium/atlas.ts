@@ -1,3 +1,4 @@
+import { changes, reviews, records, previous as priorStudy, fieldKey } from './StudyQuality';
 import { kitSource } from './StudyKits';
 import { modernIds } from './StudyHousehold';
 import { catalog, placeableStudies, type Study } from './StudyCatalog';
@@ -16,12 +17,13 @@ const rowFor=(id:string)=>catalog.find(row=>row.id===id);
 const maintenance=['openShelfFine','cupboardFine','cupboardTrayFine','openShelf','cupboard','cupboardTray','mainMat','rinseMat','shrimpTubes','serviceTank','siphon','drawers','serviceBox','landingNet','spareRing','food','bucket',
   'canister','filter','bioRings','hose','net','rack','fishRack','dining','diningChair','wardrobe']
   .map(id=>rowFor('home:'+id)!);
+const qualityTab='今回の改善';
 const materialTab='家具の品質比較';
 const collection='水換えと家具';
 const addition='住戸の追加素材';
 const additions=catalog.filter(r=>r.world==='home' && (modernIds.has(r.id.slice(5)) ||
   ['tv','tvStand','mug','plates','grass','rhizome','alga','leaf','mangrove','fern'].includes(r.id.slice(5))));
-const rowsOf=(group:string)=>group===materialTab?samples.map(id=>rowFor(id)!):group===addition?additions:group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
+const rowsOf=(group:string)=>group===qualityTab?changes:group===materialTab?samples.map(id=>rowFor(id)!):group===addition?additions:group===collection?maintenance:catalog.filter(r=>tabOf(r)===group);
 const tabs=el('tabs');
 const toggle=(id:string,on:boolean)=>el(id).setAttribute('aria-pressed',String(on));
 const error=el('error');
@@ -64,12 +66,12 @@ function start() {
   };
   const mode=el<HTMLSelectElement>('viewMode'),surface=el<HTMLSelectElement>('surface');
   const studio=el<HTMLInputElement>('studio'), side=el<HTMLInputElement>('sideLight');
-  let review:MaterialReview|undefined, status='',lastId='';
+  let review:MaterialReview|undefined, status='',lastId='',previousId='';
   function captions(){
     if(!review)return;
-    const names:Record<string,string>={original:'原本 GLB',current:'現行・頂点色',port:status,auto:status};
+    const names:Record<string,string>={original:'原本 GLB',current:'旧版・頂点色',port:status,auto:status};
     if(status.startsWith('GLB'))names.original=status;
-    if(studio.checked)names.current='現行・旧陰影';
+    if(studio.checked)names.current='旧版・旧陰影';
     if(mode.value==='auto'&&status==='遠景・現行'&&studio.checked)names.auto='遠景・旧陰影';
     const keys=mode.value==='all'?['original','current','port']:[mode.value];
     document.querySelector('.captions')!.replaceChildren(...keys.map(k=>{
@@ -115,34 +117,46 @@ function start() {
     lastId=testing?row.id:'';
     status='GLB 読込中…';
     review=testing?{...settings(),status:text=>{status=text;captions();},
-      stats:text=>el('info').textContent=text+'\n形状と画像の概算。画像は原本と移植で共有。\nFree Game 3D Assets ／ CC0'}:undefined;
+      stats:text=>el('info').textContent=text+'\n形状と画像の概算。縮小した画像は別に集計。\nFree Game 3D Assets ／ CC0'}:undefined;
     const base=row.id.replace(/Fine$/,'');
     const kit=kitSource(row.id);
+    const before=priorStudy(row);
     const legacy=['home:cupboard','home:cupboardTray','home:openShelf'].includes(base);
-    const supported=legacy||!!kit;
+    const supported=legacy||!!kit||!!before;
     el('versions').hidden=!supported;
-    el('versionLabel').textContent=legacy||kit?.previous?'既存・原本・改善案を比較':'原本・配置版を比較';
+    el('versionLabel').textContent=before?'改善前・改善後を比較':legacy||kit?.previous?'既存・原本・改善案を比較':'原本・配置版を比較';
     const compare=!testing && supported && versions.checked;
     other.disabled=compare||testing;
-    const rows=compare ? legacy ? [rowFor(base)!,rowFor(base)!,rowFor(base+'Fine')!] :
+    const rows=compare ? before ? [before,row] : legacy ? [rowFor(base)!,rowFor(base)!,rowFor(base+'Fine')!] :
       kit?.previous ? [rowFor(kit.previous)!,row,row] : [row,row] : pair?[row,pair]:[row];
-    const sourceIndex=compare?rows.length-2:-1;
+    const sourceIndex=compare&&!before?rows.length-2:-1;
     const source=document.createElement('span');
-    const tris=view.load(rows,!testing&&coarse.checked,compare?status=>source.textContent=status:undefined,review);
+    if(!testing&&previousId!==row.id){
+      if(row.id==='home:leaf'){view.pitch=1.04;view.yaw=-.21;}
+      else if(before){view.pitch=.73;view.yaw=-.52;}
+      else if(['home:wardrobe','home:store'].includes(row.id)){view.pitch=.31;view.yaw=Math.PI-.51;}
+      else if(['home:fridge','home:kitchen','home:serviceCabinet','home:linenCabinet'].includes(row.id)){view.pitch=.38;view.yaw=1.14;}
+      else {view.pitch=.38;view.yaw=-.47;}
+    }
+    previousId=row.id;
+    const tris=view.load(rows,!testing&&coarse.checked,compare&&!before?status=>source.textContent=status:undefined,review);
     const i=catalog.indexOf(row);
     el('number').textContent='No. '+String(i+1).padStart(3,'0')+' / '+catalog.length;
-    el('realm').textContent=(row.world==='pc'?'PC内・仮想':'本編')+'　'+(row.original?'既存':'試作');
     el('label').textContent=row.label;
     const registered=row.world==='home' && placeableStudies.has(row.id.slice(5));
-    const quality=legacy && (compare||row.id.endsWith('Fine'))?'暫定OK':additions.includes(row)?'品質評価待ち':'';
+    const assessment=reviews[i],quality=assessment.result;
+    el('assessment').textContent=quality+' ・ '+assessment.reason;
+    el('materialLink').hidden=!kit||testing;
+    el('materialLink').onclick=()=>show(materialTab,row.id);
+    if(!registered)el('realm').textContent=[tabOf(row),quality].join(' ・ ');
     if(registered)el('realm').textContent=[row.group,'配置可',quality].filter(Boolean).join(' ・ ');
-    el('feature').textContent=testing?({
+    el('feature').textContent=testing?(({
       'home:lowTable':'天板の木目と脚の縁を見比べます。',
       'home:floorFan':'ガードの隙間と羽根の陰影を確認。原本に法線マップはありません。',
       'home:foldedFuton':'折り目の陰影と布の表面を見比べます。',
       'home:acRemote':'液晶とボタンの境目を確認します。原本の液晶も無表示です。',
       'home:keyboard':'キーの隙間と表面を見比べます。原本に法線マップはありません。',
-    }[row.id]+' 単体表示でさらに拡大できます。'):compare?rows.at(-1)!.feature+' 原本は配布時の姿。':row.feature;
+    }[row.id]??row.feature)+' 単体表示でさらに拡大できます。'):compare?rows.at(-1)!.feature+' 原本は配布時の姿。':row.feature;
     const swim=el<HTMLAnchorElement>('swim');
     swim.hidden=true;
     swim.removeAttribute('href');
@@ -153,7 +167,7 @@ function start() {
     }
     if(registered || maintenance.includes(row)) {
       swim.hidden=false;
-      swim.href='./aquarium.html?trial=household&editor='+encodeURIComponent(registered?'prop:trial-'+row.id.slice(5):row.id==='home:serviceTank'?'tank:comparison':row.id);
+      swim.href='./aquarium.html?trial=household&editor='+encodeURIComponent(row.id==='home:serviceTank'?'tank:comparison':fieldKey(row));
       swim.textContent='エディターで配置を試す（保存なし）';
     }
     el('size').textContent=row.measure+' '+row.mm+' mm';
@@ -166,10 +180,12 @@ function start() {
     document.querySelector('.captions')!.replaceChildren(...(compare||pair?rows:[]).map((r,j)=>{
       if(j===sourceIndex)return source;
       const span=document.createElement('span');
-      span.textContent=compare?(j===0?(legacy?'既存 #125':'既存'):(legacy||kit?.previous?'改善案':'配置版')):r.label+' '+r.mm+' mm';return span;
+      span.textContent=compare?before?(j===0?'改善前':'改善後'):(j===0?(legacy?'既存 #125':'既存'):(legacy||kit?.previous?'改善案':'配置版')):r.label+' '+r.mm+' mm';return span;
     }));
     const url=new URL(location.href);
+    if(!el<HTMLDetailsElement>('audit').open)url.searchParams.delete('list');
     if(testing){captions();url.searchParams.set('set','materials');url.searchParams.set('pixel',view.pixel?'1':'0');}
+    else if(active===qualityTab)url.searchParams.set('set','quality');
     else if(active===addition)url.searchParams.set('set','modern');
     else if(active===collection)url.searchParams.set('set','household');
     else url.searchParams.delete('set');
@@ -183,7 +199,7 @@ function start() {
     for(const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.textContent===group));
     const rows=rowsOf(group);
     model.replaceChildren();
-    if(group===addition) {
+    if(group===addition||group===qualityTab||group===materialTab) {
       for(const cat of new Set(rows.map(r=>r.group))) {
         const opt=document.createElement('optgroup');
         opt.label=cat;
@@ -194,7 +210,7 @@ function start() {
     model.value=id??rows[0].id;
     load();
   }
-  for(const group of [materialTab,addition,collection,...groups]) {
+  for(const group of [qualityTab,materialTab,addition,collection,...groups]) {
     const button=document.createElement('button');
     button.textContent=group;button.onclick=()=>show(group);
     tabs.append(button);
@@ -207,7 +223,49 @@ function start() {
   }
   other.value=rowFor(intro.get('pair')??'')?.id??'';
   same.checked=intro.get('scale')==='1';
-  if(intro.get('set')==='materials')show(materialTab,samples.includes(initial.id)?initial.id:undefined);
+  const outcome=el<HTMLSelectElement>('outcome'),category=el<HTMLSelectElement>('category');
+  const find=el<HTMLInputElement>('find'),audit=el<HTMLDetailsElement>('audit');
+  const results=['改善','維持','保留'];
+  el('summary').textContent=results.map(value=>value+' '+records.filter(r=>r.result===value).length).join('　');
+  outcome.add(new Option('対応すべて',''));
+  for(const value of results)outcome.add(new Option(value,value));
+  category.add(new Option('すべての分類',''));
+  for(const group of new Set(records.map(r=>r.group)))category.add(new Option(group,group));
+  function filter(){
+    const list=records.filter(r=>(!outcome.value||outcome.value===r.result)&&(!category.value||category.value===r.group)&&
+      [r.label,r.id,r.state,r.reason].join(' ').toLowerCase().includes(find.value.trim().toLowerCase()));
+    el('count').textContent=list.length+' 件';
+    el('inventory').replaceChildren(...list.map(r=>{
+      const line=document.createElement('div'),title=document.createElement('a'),note=document.createElement('span');
+      const target=r.study;
+      title.textContent=r.label;
+      if(target){
+        title.href='?id='+encodeURIComponent(r.id);
+        title.onclick=e=>{
+          if(e.metaKey||e.ctrlKey)return;
+          e.preventDefault();
+          audit.open=false;versions.checked=false;other.value='';
+          show(r.result==='改善'?qualityTab:tabOf(target),r.id);
+          el('tabs').scrollIntoView({block:'nearest'});
+        };
+      }else if(r.href)title.href=r.href;
+      const tag=document.createElement('small');
+      tag.textContent=r.result+' ・ '+r.group+' ／ '+r.id;
+      note.textContent=r.state+'　'+r.reason;
+      line.append(tag,title,note);
+      return line;
+    }));
+  }
+  outcome.onchange=category.onchange=find.oninput=filter;
+  audit.ontoggle=()=>{if(audit.open)filter();};
+  const focus=intro.get('list');
+  if(focus&&results.includes(focus)){
+    outcome.value=focus;
+    audit.open=true;
+    filter();
+  }
+  if(intro.get('set')==='quality')show(qualityTab,changes.includes(initial)?initial.id:'home:leaf');
+  else if(intro.get('set')==='materials')show(materialTab,samples.includes(initial.id)?initial.id:undefined);
   else if(intro.get('set')==='modern')show(addition,additions.includes(initial)?initial.id:'home:robotVacuum');
   else if(intro.get('set')==='household')show(collection,maintenance.includes(initial)?initial.id:undefined);
   else show(tabOf(initial),initial.id);

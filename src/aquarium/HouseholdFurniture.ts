@@ -68,6 +68,7 @@ function hardware(b:Assembly,shelf:boolean,joint:string) {
 
 export type Contact = (name:string,lo:Point,hi:Point,bone:number)=>void;
 export function furniture(b:Assembly, url:string, joint='', detailed=false, contact?:Contact) {
+  b.trim=false; // 暫定承認済みの追加金物と板の輪郭は固定。
   const bytes=Uint8Array.from(atob(url.split(',')[1]), c=>c.charCodeAt(0));
   const data=new DataView(bytes.buffer);
   const decoder=new TextDecoder();

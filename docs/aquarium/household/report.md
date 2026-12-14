@@ -4,7 +4,7 @@
 
 ## 家具の品質比較
 
-[原本・現行・移植の5品を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials) ／ [原因の切り分け・負荷・制作手順案](materials.md)。PR #134 のレビュー後に追加した承認待ちの比較。下記の従来の比較とは別に、同じ照明と本編初期値のピクセル描画で確認できる。
+[原本・旧版・移植の30品を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials) ／ [原因の切り分け・負荷・制作手順案](materials.md)。PR #134 の後に5品の材質保持方式を承認。[今回の展開と制約](../quality.md)。下記の従来の比較とは別に、同じ照明と本編初期値のピクセル描画で確認できる。
 
 ## 現代の住戸の追加素材
 

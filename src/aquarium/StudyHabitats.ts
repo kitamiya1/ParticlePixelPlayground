@@ -1,4 +1,6 @@
 import { buildCrabMesh } from './AquariumBuild';
+import { oakLeaf, fern } from './StudyFoliage';
+import { blend } from './StudySurface';
 import { Assembly } from './StudyHousehold';
 import { StudyParts, type Point } from './StudyParts';
 import type { Study } from './StudyCatalog';
@@ -97,6 +99,12 @@ function equipment(kind:string,b:StudyParts){
       b.block([0,49,0],[56,19,61],16,white);
       b.oval([0,65,0],[24,4,24],pale);
       b.oval([0,67,0],[13,4,13],body);
+      b.rod([0,70,1],[0,70,10],1,1,white);
+      for(let j=-3;j<=3;j++){
+        const t=j*.42;
+        b.rod([17*Math.sin(t),68,17*Math.cos(t)],[20*Math.sin(t),68,20*Math.cos(t)],.67,.53,body);
+        b.block([j*8,29,-60],[2.1,6,1.8],.9,rubber);
+      }
       for(const s of [-1,1]){
         b.rod([s*13,31,58],[s*13,31,74],3,2.5,pale);
         for(const j of [-1,1])b.oval([s*39,7,j*41],[10,7,10],rubber);
@@ -110,17 +118,18 @@ function equipment(kind:string,b:StudyParts){
         const a=tau*j/7;
         b.rod([3*Math.cos(a),26,3*Math.sin(a)],[16*Math.cos(a+.37),26,16*Math.sin(a+.37)],2.8,4.3,0x7ce7e2,1);
       }
-      for(const x of [-10,0,10])b.rod([x,32,-20],[x,32,20],.94,.94,body);
+      for(const x of [-16,-8,0,8,16])b.rod([x,32,-20],[x,32,20],.94,.94,body);
       for(const z of [-62,-48])b.block([0,0,z],[13,13,4],2,rubber);
       break;
     case 'stone':
       b.tube([0,17,0],9,32,18,(x,y,z)=> Math.cos(y*5+x*2+z)>0?0x66abbf:0x4387a2);
       b.tube([0,34,0],9.5,4,19,white);
       b.tube([0,40,0],3,9,1.5,white);
+      for(const y of [39,42])b.tube([0,y,0],3.5,1.2,1.2,pale);
       break;
     case 'filter':
       b.tube([0,9,0],45,17,90,body);
-      for(let i=0;i<9;i++)b.tube([0,20+i*8,0],40,6,35,i%2?0x494751:0x393942);
+      for(let i=0;i<9;i++)b.tube([0,20+i*8,0],40,6,35,(x,y,z)=>Math.cos(2*x+3*z)*Math.sin(y*5-z)>.57?0x24252a:i%2?0x494751:0x393942);
       b.tube([0,79,0],12,132,3,pale);
       b.tube([0,92,0],15,11,7,rubber);
       b.tube([0,123,0],4,81,1.6,white);
@@ -136,12 +145,17 @@ function equipment(kind:string,b:StudyParts){
         }
       }
       for(let j=-4;j<=4;j++)b.rod([-34,j*7+50,-59],[34,j*7+50,-59],1.25,1.25,rubber);
+      for(let j=-4;j<=4;j++)b.rod([j*8,18,-59],[j*8,82,-59],.94,.94,rubber);
       b.rod([0,129,0],[0,346,0],5,8,0x578d99);
       b.tube([0,342,0],9,13,18,0x88b5b3);
       break;
     case 'testVial':
       b.tube([0,34,0],9,68,2,0xa5cccc);
       b.tube([0,71,0],10,11,20,0x438d9a);
+      for(let j=0;j<24;j++){
+        const x=10*Math.cos(tau*j/24),z=10*Math.sin(tau*j/24);
+        b.rod([x,67,z],[x,75,z],.53,.53,0x6aa7ad);
+      }
       for(let j=0;j<6;j++)b.rod([-5,12+8*j,8],[j%2?3:0,12+8*j,8],.69,.69,body);
       break;
     case 'suction':
@@ -151,6 +165,7 @@ function equipment(kind:string,b:StudyParts){
       break;
     case 'valve':
       for(const s of [-1,1])b.rod([0,0,0],[s*19,0,0],4,3,pale);
+      for(const s of [-1,1])for(const x of [11,15])b.rod([s*x,0,0],[s*(x+1.5),0,0],4.17,3.43,white);
       b.tube([0,3,0],7,17,14,body);
       b.rod([0,13,-9],[0,13,9],3,3,0xe56849);
       break;
@@ -167,18 +182,24 @@ function equipment(kind:string,b:StudyParts){
 // 伸び始め・成株と収穫後を同じ形状から生成する。根元を原点に固定。
 type PlantKind='grass'|'rhizome'|'alga'|'fern'|'mangrove'|'leaf';
 export function planted(kind:PlantKind, stage=1, hue=0) {
-  return buildCrabMesh(plantParts(kind,stage,hue));
+  return plantAssembly(kind,stage,hue).finish();
 }
-export function plantParts(kind:PlantKind, stage=1, hue=0) {
-  const b=new StudyParts();
+export function plantAssembly(kind:PlantKind, stage=1, hue=0, previous=false) {
+  const b=new Assembly();
   const size=Math.min(1,Math.max(.24,stage));
-  if(kind==='grass') {
+  if(!previous&&kind==='leaf')oakLeaf(b);
+  else if(!previous&&kind==='fern')fern(b,size);
+  else if(kind==='grass') {
     for(let j=0;j<5;j++){
       const x=16*(j-2), z=Math.sin(j*9)*11;
       if(j>0)b.rod([x-16,0,Math.sin((j-1)*9)*11],[x,0,z],1.1,1.1,0x899255);
+      for(let k=-1;k<=1;k++)b.rod([x,0,z],[x+k*4,-size*(5+2*k),z+2],.47,.2,0xb3a379);
       for(let i=0;i<8;i++){
         const a=tau*i/8,h=size*(29+10*Math.cos(i*21+j*5));
-        b.rod([x,0,z],[x+9*Math.cos(a),h,z+8*Math.sin(a)],1.05,.46,hue>0?0xbad449:i%3?0x81b339:0xb1cf56);
+        const mid:Point=[x+2*Math.cos(a),h*.59,z+1.7*Math.sin(a)];
+        const blade=(_x:number,y:number)=>blend(0x567534,hue>0?0xc5dc5a:i%3?0x88c24d:0xbad662,y/h);
+        b.rod([x,0,z],mid,.86,.63,blade);
+        b.rod(mid,[x+9*Math.cos(a),h,z+8*Math.sin(a)],.63,.24,blade);
       }
     }
   } else if(kind==='rhizome'){
@@ -190,7 +211,11 @@ export function plantParts(kind:PlantKind, stage=1, hue=0) {
       b.solid([x,y+5,s*35],[11,12,26],1.1,(u,v,w)=>{
         const t=(s*w-35)/25;
         return (Math.hypot((u-x)/(9.7+1.15*Math.cos(12*t)),(v-y-5-5*t-1.67*Math.sin(t*7))/2,t)-1)*3;
-      },(u,v)=>Math.abs(u-x)<1.2?0x8dab5c:hue>0?0x446d6c:v>y+7?0x467957:0x2b604a);
+      },(u,v,w)=>{
+        const d=Math.abs(u-x),vein=Math.cos((w*s-.76*d)*1.2);
+        return blend(hue>0?0x285259:0x194931,hue>0?0x86aaa5:0x83aa65,
+          d<.78?.94:.28+.12*Math.sin(w*.43)+.31*Math.max(0,vein)**5+.014*(v-y));
+      });
     }
   } else if(kind==='alga'){
     for(let j=0;j<3;j++){
@@ -199,7 +224,7 @@ export function plantParts(kind:PlantKind, stage=1, hue=0) {
         const t=y/h;
         const u=x-k*t*48-6*Math.sin(t*8),v=z-9*Math.cos(t*9+j*5)-4*Math.sin(x*.18);
         return Math.max(Math.abs(v)-2.9,(Math.hypot(u/(19+14*t),2*t-1)-1)*10,4-Math.hypot(u+4,y-55));
-      },(x,y)=>Math.sin(.22*x+.07*y)>.31?0x71b757:0x398653);
+      },(x,y)=>blend(0x1f693d,0x9cd65a,.2+.48*y/h+.15*Math.sin(.22*x+.07*y)+.09*Math.cos(x*.61-y*.31)));
     }
   }else if(kind==='fern'||kind==='leaf'){
     const count=kind==='leaf'?1:6;
@@ -218,17 +243,18 @@ export function plantParts(kind:PlantKind, stage=1, hue=0) {
       }
     }
   }else {
-    b.rod([0,63,0],[0,201,0],22,12,0x85563e);
+    const bark=(x:number,y:number,z:number)=>blend(0x483427,0xa77c58,.36+.22*Math.sin(x*1.5+z*.74+.1*y)+.17*Math.cos(z*2.1-.045*y)+y*.001);
+    b.rod([0,63,0],[0,201,0],22,12,bark);
     for(let i=0;i<8;i++){
       const a=tau*i/8, x=Math.cos(a),z=Math.sin(a);
       const joint:Point=[68*x,86+22*Math.sin(i*37),68*z];
-      b.rod([0,110+i*9,0],joint,11,8,0x975f3f);
-      b.rod(joint,[111*x,0,111*z],8,4,0x81513b);
-      b.rod(joint,[84*x-38*z,0,84*z+38*x],6,3,0x916048);
+      b.rod([0,110+i*9,0],joint,11,8,bark);
+      b.rod(joint,[111*x,0,111*z],8,4,bark);
+      b.rod(joint,[84*x-38*z,0,84*z+38*x],6,3,bark);
     }
   }
   if(kind==='fern'||kind==='grass') for(const part of b.parts) part.cell*=1.28;
-  return b.parts;
+  return b;
 }
 
 type Prototype = [string,string,string,number,string,()=>ReturnType<typeof buildCrabMesh>,Study['motion']?,Study['habitat']?];
@@ -247,7 +273,7 @@ export const habitatStudies=[
     ['rhizome','ブセファランドラ','葉長',50,'這う根茎に波打つ青緑の葉。',()=>planted('rhizome'),undefined,['fresh']],
     ['alga','アナアオサ','高さ',100,'ちぢれた緑色の薄い葉状体と小さな穴。',()=>planted('alga'),undefined,['marine']],
     ['fern','タマシダ','葉の広がり',290,'弧を描く葉軸の両側に小葉が並ぶ。',()=>planted('fern')],
-    ['leaf','落ち葉','葉の長さ',100,'両側の縁が縮れた黄褐色の一葉。',()=>planted('leaf')],
+    ['leaf','落ち葉','葉の長さ',100,'コナラを参考にした枯れ葉。側脈の先の鋸歯、縁の欠けと反り、裏面の退色。',()=>planted('leaf')],
     ['mangrove','マングローブ風の根','切り出した高さ',210,'幹から何本もの支柱根が伸び、小さな生き物が潜れる。',()=>planted('mangrove'),undefined,['brackish']],
   ]),
   ...rows('飼育設備',[

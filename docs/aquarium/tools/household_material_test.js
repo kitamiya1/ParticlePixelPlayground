@@ -1,9 +1,10 @@
 // Vite の atlas.html?set=materials で実行。選択、描画条件を変更する。結果は保存しない。
 // 8 回描画ごとに 1 画素読み戻して同期。初回描画を除いた 5 組の中央値。MAE は全画面の RGB 平均絶対差。
 import {catalog} from '/src/aquarium/StudyCatalog.ts';
+import {fabricLimit} from '/src/aquarium/StudyFabric.ts';
 import {samples} from '/src/aquarium/StudyMaterials.ts';
 
-export async function testMaterials(){
+export async function testMaterials(ids=samples){
   const el=id=>document.getElementById(id), change=(id,value)=>{
    const elem=el(id);
    if(typeof value==='boolean')elem.checked=value;else elem.value=value;
@@ -16,7 +17,7 @@ export async function testMaterials(){
   change('sideLight',false);
   change('grip',false);
   const results=[];
-  for(const id of samples){
+  for(const id of ids){
    change('model',id);
    for(let i=0;i<160&&!el('info').textContent.includes('取得');i++)await wait(40);
    if(!el('info').textContent.includes('取得'))throw Error('load '+id);
@@ -52,7 +53,9 @@ export async function testMaterials(){
         let delta=0;
         for(let j=0;j<p.length;j++)delta+=Math.abs(p[j]-orig[j]);
         result[key+'MAE']=+(delta/(canvas.width*canvas.height*3)).toFixed(4);
-        if(mode==='port'&&result[key+'MAE']>.1)throw Error(id+' 原本との差を確認 '+key);
+        // 布類は形状も変更。原本との差がなくなったときは変形処理の脱落を検出する。
+        if(mode==='port'&&fabricLimit(id)&&!px&&delta===0)throw Error(id+' 布の変位なし');
+        if(mode==='port'&&!fabricLimit(id)&&result[key+'MAE']>.1)throw Error(id+' 原本との差を確認 '+key);
         if(mode==='current'&&delta===0)throw Error(id+' 頂点色の対照がありません');
       }
     }

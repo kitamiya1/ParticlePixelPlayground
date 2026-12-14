@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { displayColor } from './AquaPixel';
-import { kitSource } from './StudyKits';
+import { softenFabric, fabricLimit } from './StudyFabric';
+import { kitSource, kitStudies, shelfIds } from './StudyKits';
 
-export const samples = ['home:lowTable','home:floorFan','home:foldedFuton','home:acRemote','home:keyboard'];
-const urls=import.meta.glob<string>('./home/*/*.glb',{query:'?url',import:'default',eager:true});
+export const samples = [...kitStudies.map(([id])=>'home:'+id),...shelfIds];
+const urls=import.meta.glob<string|Record<string,string>>(['./home/*/*.glb','./room-*-kit.glb'],{query:'?url',import:'default',eager:true});
+
+// 開発時は取得版、公開時は同じ部品・画像を使う品別のGLB。
+export function kitUrl(id:string){
+  const kit=kitSource(id)!;
+  const src=urls['./home/'+kit.slug+'/'+kit.slug+'.glb']??urls['./'+kit.slug+'.glb'];
+  return typeof src==='string'?src:src[kit.prefix];
+}
 
 // 現行の頂点色データを同じ光源で観察する対照。格納された表示用 RGB を線形に戻す。
 export function litVertexColors(joint:THREE.Matrix4) {
@@ -49,14 +57,14 @@ export function meshCost(root:THREE.Object3D) {
   return faces.toLocaleString()+' 面 / '+calls+' 描画 / '+(bytes/1048576).toFixed(2)+' MiB';
 }
 
-// 台帳の5点は独立した最上位ノードの集合。該当しない品の画像はデコードしない。
+// 台帳のキットは独立した最上位ノードの集合。該当しない品の画像はデコードしない。
 // 原本と移植は同じ画像を使い、移植だけを同一材質・同一関節ごとに結合する。
-export async function loadMaterials(id:string, signal:AbortSignal) {
+export async function loadMaterials(id:string, signal:AbortSignal, field=false) {
   const kit=kitSource(id)!;
   const start=performance.now();
   const [{GLTFLoader},response]=await Promise.all([
     import('three/examples/jsm/loaders/GLTFLoader.js'),
-    fetch(urls['./home/'+kit.slug+'/'+kit.slug+'.glb'],{signal}),
+    fetch(kitUrl(id),{signal}),
   ]);
   if(!response.ok)throw new Error('GLB '+response.status);
   const bytes=await response.arrayBuffer();
@@ -71,6 +79,7 @@ export async function loadMaterials(id:string, signal:AbortSignal) {
   }));
   const {scene}=await loader.parseAsync(bytes,'');
   const decoded=performance.now();
+  const cloth=fabricLimit(id);
   const original=new THREE.Group(), port=new THREE.Group();
   const moving:THREE.Group[]=[];
   const materials=new Map<THREE.MeshStandardMaterial,THREE.MeshStandardMaterial>();
@@ -80,7 +89,7 @@ export async function loadMaterials(id:string, signal:AbortSignal) {
     original.removeFromParent();
     port.removeFromParent();
     for(const g of geometries)g.dispose();
-    for(const [m,copy] of materials){m.dispose();copy.dispose();}
+    for(const [m,copy] of materials){if(m!==copy)m.dispose();copy.dispose();}
     for(const tex of textures)tex.dispose();
     for(const image of new Set([...textures].map(t=>t.image)))if(image instanceof ImageBitmap)image.close();
   };
@@ -107,12 +116,15 @@ export async function loadMaterials(id:string, signal:AbortSignal) {
             for(const v of Object.values(mat))if(v instanceof THREE.Texture)textures.add(v);
           }
           const transform=new THREE.Matrix4().multiplyMatrices(mm,node.matrixWorld);
-          const reference=new THREE.Mesh(node.geometry,mat);
-          reference.applyMatrix4(transform);
-          src.add(reference);
-          geometries.add(node.geometry);
+          if(!field){
+            const reference=new THREE.Mesh(node.geometry,mat);
+            reference.applyMatrix4(transform);
+            src.add(reference);
+            geometries.add(node.geometry);
+          }
           if(!parts.has(mat))parts.set(mat,[]);
-          parts.get(mat)!.push(node.geometry.clone().applyMatrix4(transform));
+          const piece=node.geometry.clone().applyMatrix4(transform);
+          parts.get(mat)!.push(cloth?softenFabric(piece,part.name):piece);
         });
       }
       for(const [mat,pieces] of parts){
@@ -122,7 +134,42 @@ export async function loadMaterials(id:string, signal:AbortSignal) {
         dst.add(new THREE.Mesh(merged,materials.get(mat)!));
       }
     }
-    if(!materials.size || (kit.moving&&!moving[0].children.length))throw new Error('GLB の部品不足');
+    if(!materials.size || (kit.moving&&!moving[1].children.length))throw new Error('GLB の部品不足');
+    // 材質が参照する画像ごとに一度だけ縮小。法線・ORMも元の色空間を維持する。
+    const limit=cloth||1024;
+    const scaled=new Map<THREE.Texture['source'],THREE.Source<ImageBitmap>>();
+    for(const copy of materials.values())for(const [key,tex] of Object.entries(copy)){
+      signal.throwIfAborted();
+      if(!(tex instanceof THREE.Texture))continue;
+      const {width,height}=tex.image,scale=limit/Math.max(width,height);
+      if(scale>=1)continue;
+      let source=scaled.get(tex.source);
+      if(!source){
+        const bitmap=await createImageBitmap(tex.image,{resizeWidth:Math.max(1,Math.round(width*scale)),
+          resizeHeight:Math.max(1,Math.round(height*scale)),resizeQuality:'high',colorSpaceConversion:'none',premultiplyAlpha:'none'});
+        source=new THREE.Source(bitmap);
+        scaled.set(tex.source,source);
+      }
+      const small=tex.clone();
+      small.source=source;
+      small.needsUpdate=true;
+      textures.add(small);
+      Object.assign(copy,{[key]:small});
+    }
+    if(field){
+      const keep=new Set<THREE.Texture>();
+      for(const copy of materials.values())for(const tex of Object.values(copy))if(tex instanceof THREE.Texture)keep.add(tex);
+      for(const tex of textures)if(!keep.has(tex)){
+        tex.dispose();
+        if(tex.image instanceof ImageBitmap)tex.image.close();
+        textures.delete(tex);
+      }
+      materials.clear();
+      // 解放時は移植版だけが残る。原本の画像や形を参照し続けない。
+      port.traverse(node=>{if(node instanceof THREE.Mesh)materials.set(node.material,node.material);});
+    }
+    const maps=[...materials.values()].map(copy=>({copy,normalMap:copy.normalMap,roughnessMap:copy.roughnessMap,
+      metalnessMap:copy.metalnessMap,aoMap:copy.aoMap,metalness:copy.metalness,roughness:copy.roughness}));
     const merged=performance.now();
     return {original,port,dispose,
       timing:`GLB ${(bytes.byteLength/1048576).toFixed(2)} MiB ・ 取得と展開 ${Math.round(decoded-start)} ms ・ 結合 ${(merged-decoded).toFixed(1)} ms`,
@@ -130,7 +177,8 @@ export async function loadMaterials(id:string, signal:AbortSignal) {
         for(const group of moving){group.matrixAutoUpdate=false;group.matrix.copy(matrix);group.matrixWorldNeedsUpdate=true;}
       },
       surface(mode:string){
-        for(const [mat,copy] of materials){
+        for(const mat of maps){
+          const copy=mat.copy;
           copy.normalMap=mode==='normal'?null:mat.normalMap;
           copy.roughnessMap=mode==='orm'?null:mat.roughnessMap;
           copy.metalnessMap=mode==='orm'?null:mat.metalnessMap;

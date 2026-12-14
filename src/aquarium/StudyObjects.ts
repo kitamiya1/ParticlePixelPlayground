@@ -2,6 +2,8 @@ import { Assembly } from './StudyHousehold';
 import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { flatBox } from './AquariumStandBuild';
 import { apartmentPlan, PAINT } from './ApartmentPlan';
+import { blend } from './StudySurface';
+import { detailPiece } from './ApartmentDetail';
 import { hex } from '../core/math';
 import { StudyParts, rgb, type Point } from './StudyParts';
 import { buildCrabMesh } from './AquariumBuild';
@@ -18,6 +20,7 @@ export function furnishing(f: typeof furnishings[number]) {
       const mb=new MeshBuilder();
       for (const p of f.pieces) {
         const {x,y,z,w,h,d}=p;
+        if(detailPiece(mb,f.id,[x,y,z],[x+w,y+h,z+d],PAINT[p.finish],1))continue;
         flatBox(mb,{min:[x,y,z],max:[x+w,y+h,z+d]},()=>hex(PAINT[p.finish]),1);
       }
       return mb.finish();
@@ -105,12 +108,25 @@ export function itemParts(kind: Exclude<ObjectKind,'ruler'>) {
         const a=i*2.4;
         const tip:Point=[43*Math.cos(a),130+i*11,43*Math.sin(a)];
         b.rod([0,83,0],tip,3,2,0x60834c);
-        b.oval(tip,[23,9,16],i%2?0x81a443:0x52814a);
+        const dx=Math.cos(a),dz=Math.sin(a);
+        b.solid(tip,[34,13,34],1.1,(u,v,w)=>{
+          const x=u-tip[0],z=w-tip[2],t=(x*dx+z*dz)/28,q=x*dz-z*dx;
+          const arch=v-tip[1]+5*t*t-.24*Math.abs(q)-2*t;
+          return Math.max(Math.abs(arch)-1.19,(Math.hypot(t,q/(14-4*t))-1)*9);
+        },(u,v,w)=>{
+          const x=u-tip[0],z=w-tip[2],q=Math.abs(x*dz-z*dx);
+          return blend(i%2?0x37652f:0x164c33,0xa3bf58,q<1?.86:.27+.24*Math.max(0,Math.cos(x*dx+z*dz-q*.76))**4);
+        });
       }
     } else {
       const at=(a:number):Point=>[134*Math.cos(a),188+134*Math.sin(a),0];
       for(let i=0;i<16;i++) b.rod(at(i*Math.PI/16),at((i+1)*Math.PI/16),4,4,steel);
       b.rod([-42,320,0],[42,320,0],10,10,cream);
+      for(const s of [-1,1]){
+        b.rod([119*s,188,0],[136*s,188,0],12,10,0x26658c);
+        b.oval([136*s,188,0],[3,7,7],steel);
+      }
+      for(const y of [54,104,154])b.rod([-17,y,99+y*.138],[17,y,99+y*.138],1,1,0xb6dae0);
     }
   } else if(kind==='capsule') {
     b.oval([0,0,0],[24,24,24],(_x,y)=>y>1?0xff7551:y< -1?0xfdf0d5:0xba4836);
@@ -121,19 +137,30 @@ export function itemParts(kind: Exclude<ObjectKind,'ruler'>) {
     b.block([0,292,185],[72,18,4],3,0x394354);
     b.block([0,295,189],[61,2,2],1,0x121d28);
     b.oval([47,230,186],[12,12,5],0x77ecce);
+    for(const x of [-53,-28]){
+      b.block([x,230,186],[9,4,1],.83,steel);
+      b.block([x,230,187],[7.4,2.8,1],.6,0x152536);
+      b.block([x,231,188],[5.7,.83,.6],.3,0x386fbd);
+    }
+    for(const x of [-3,13])b.oval([x,230,186],[4,4,2],x>0?0x9b5053:0x518161);
     for(let i=0;i<11;i++) b.block([0,30+i*9,185],[62,2,2],1,0x53646e);
   } else if(kind==='mouse') {
     b.oval([0,15,0],[31,20,53],(_x,y)=>y<12?charcoal:cream);
-    b.oval([0,33,-17],[4,4,11],charcoal);
+    b.oval([0,33,-17],[4,4,11],(_x,y,z)=>Math.sin(y*.86+z*1.64)>.24?0x4b5051:0x212633);
+    for(const s of [-1,1])b.solid([s*13,26,-21],[15,12,28],1.05,(x,y,z)=>{
+      const body=(Math.hypot(x/31,(y-15)/20,z/53)-1)*20;
+      return Math.max(Math.abs(body-.32)-1.33,1-s*x,z+1,11-y);
+    },(_x,y)=>blend(0xb2aa96,cream,(y-16)/20));
     b.rod([0,15,-49],[0,6,-108],2,2,charcoal);
   } else if(kind==='speaker') {
     b.block([0,81,0],[46,81,48],5,0x995d38);
     for(const [y,r] of [[53,34],[124,20]]) {
-      b.oval([0,y,48],[r,r,6],charcoal);
+      b.oval([0,y,48],[r,r,6],(x,v)=>blend(0x1d2227,0x566166,.45+.26*Math.cos(Math.hypot(x,v-y)*1.28)));
+      for(const s of [-1,1])for(const t of [-1,1])b.oval([s*r*.85,y+t*r*.85,48],[2,2,1.7],steel);
       b.oval([0,y,51],[r*.48,r*.48,9],steel);
     }
   } else if(kind==='book') {
-    b.block([0,10,0],[63,8,90],1,cream);
+    b.block([0,10,0],[63,8,90],1,(_x,y,z)=>blend(cream,0xa7906b,.24+.18*Math.cos(y*2.97+z*.015)));
     for(const y of [1,19]) b.block([0,y,0],[65,1.5,92],1,0x323e75);
     b.block([-64,10,0],[3,10,92],2,0x323e75);
     b.block([12,21,-38],[36,1,8],1,0xdbac5e);

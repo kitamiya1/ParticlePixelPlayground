@@ -1,6 +1,6 @@
 # 家具・家電・生活用品の原本比較
 
-2026-12-14　PR #134 実機レビュー後の制作案。**標本室だけの試作、承認待ち**。65点の評価と通常配置は変更していない。
+2026-12-14　5品の材質保持方式は承認済み。[本編への導入と30品への展開](../quality.md)。以下は承認前に測定した初版の記録。掲載数値は今回の布の加工・画像縮小・品別抽出より前の値。
 
 [木製ローテーブル](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:lowTable) ／ [扇風機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:floorFan) ／ [畳んだ布団](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:foldedFuton) ／ [リモコン](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:acRemote) ／ [キーボード](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:keyboard)
 

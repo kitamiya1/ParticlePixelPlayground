@@ -4,14 +4,15 @@ import { FIELD_TRIAL, editOf, mapPoint, xfBox, xfInverse, xfMatrix, type FieldAt
 import { defineFieldProp, FIELD_PROP_DEFS } from './AquaFieldProps';
 import { goods, studyById, placeableStudies } from './StudyCatalog';
 import { Assembly, householdAssembly, modernIds, type StudyJoint } from './StudyHousehold';
-import { habitatObject, habitatStudies, plantParts } from './StudyHabitats';
+import { habitatObject, habitatStudies, plantAssembly } from './StudyHabitats';
+import { kitSource } from './StudyKits';
 import { phoneAssembly, itemParts } from './StudyObjects';
 
 const plants=['grass','rhizome','alga','fern','mangrove','leaf'] as const;
 const equipment=habitatStudies.filter(r=>r.group==='飼育設備'||r.group==='生活用品').map(r=>r.id.slice(5));
 function assembly(id:string) {
   const plant=plants.find(k=>k===id);
-  if(plant)return new Assembly(plantParts(plant));
+  if(plant)return plantAssembly(plant);
   if(equipment.includes(id)||id==='phone') {
     const b=new Assembly();
     if(id==='phone')phoneAssembly(b);
@@ -72,7 +73,7 @@ export function registerHousehold() {
     const origin:V3=legacy?.[1]??[0,0,0];
     const placed=FIELD_TRIAL==='household' && legacy && !['mainMat','rinseMat','siphon'].includes(id);
     const catalogOnly=!placed && !editOf(key);
-    const {label,joint:part,group}=studyById('home','home:'+id)!;
+    const {label,joint:part,group,mm:length}=studyById('home','home:'+id)!;
     const joint:StudyJoint|undefined=id==='phone'
       ? {axis:'x',pivot:[0,0,0],amount:172,grip:[0,0,-96],label:'液晶側'}
       : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
@@ -108,6 +109,7 @@ export function registerHousehold() {
         const movable=mass && a('fixed')===false;
         return {
           box,color:0xffffff,
+          model:kitSource('home:'+id)?{id:'home:'+id,origin,joint:forward,mm:length}:undefined,
           anchors:joint?{grip:toWorld(...mapPoint(forward,...joint.grip))}:undefined,
           highFriction:id==='roundRug'||id==='carpet'||id==='siphon'||id==='mainMat'||id==='rinseMat',
           gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:label,

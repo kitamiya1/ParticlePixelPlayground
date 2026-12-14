@@ -37,6 +37,8 @@ function smartphone(b:Assembly) {
   b.plate(0,9,0,68,1.5,143,ink);
   b.plate(0,10.5,0,65,.4,139,0x213856);
   b.plate(0,10.9,-66,14,.3,4,ink);
+  b.tube([4,11.2,-66],1.5,.34,1.5,0x465264);
+  b.plate(-2,11.2,-66,6,.33,.8,steel);
   b.plate(0,10.9,66,21,.3,1,ice);
   b.plate(0,3.8,74,9,3,1,ink);
   for(const s of sides)for(let i=0;i<5;i++)b.plate((10+2.6*i)*s,4.6,74,1.4,1.4,.8,rubber);
@@ -61,12 +63,15 @@ function power(b:Assembly,strip:boolean) {
       b.plate(x,26,0,32,1,36,ice);
       for(const s of sides)b.plate(x,27,6.35*s,7,.6,1.8,ink);
     }
+    for(const x of [-114,111])b.tube([x,25,0],2.5,2,2.5,steel);
+    for(let i=0;i<5;i++)b.rod([-120-i*3,12,0],[-121-i*3,12,0],6.2-i*.35,6-i*.35,ice);
     cord(b,3.6,ivory,[[-115,12,0],[-148,8,0],[-184,4,15],[-209,4,58],[-239,4,85],[-298,4,89]]);
     plug(b,-312,89);
   } else {
     b.block([0,15,0],[21,15,20],5,ivory);
     for(const s of sides) {
       b.plate(-28,12,6.35*s,16,6,1.5,steel);
+      b.oval([-32,15,7*s],[1.2,1.2,.24],rubber);
       b.plate(21,13+5*s,0,1,4,11,rubber);
       b.plate(22,14.4+5*s,0,1,1,8,sea);
     }
@@ -84,7 +89,8 @@ function usb(b:Assembly) {
   for(const [u,v] of [[54,2],[x+13,4]]) {
     b.plate(u,v-2,-98,11,5,18,ivory);
     b.plate(u,v-1,-110,8.4,2.4,7,steel);
-    b.plate(u,v-.4,-114,6,1,.4,ink);
+    b.plate(u,v-.4,-113.5,6,1,.4,ink);
+    for(let i=-3;i<=3;i++)b.plate(u+i*.7,v-.3,-113.75,.29,.42,.22,0xe4ba77);
     for(let j=0;j<3;j++)b.plate(u,v-1.6,-88+j*2,5,4,1,rubber);
   }
 }
@@ -102,6 +108,8 @@ function puck(b:Assembly,smart:boolean) {
     b.tube([0,11,0],16,1.6,2,steel);
     b.plate(0,5,49,11,1,1,led);
     b.plate(0,4,-49,10,4,1,steel);
+    b.plate(0,5,-49.5,8,2,.4,ink);
+    for(let j=0;j<8;j++)b.plate(38*Math.sin(j*.7854),0,38*Math.cos(j*.7854),4,1.2,4,steel);
   }
 }
 

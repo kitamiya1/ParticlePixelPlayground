@@ -83,15 +83,20 @@ function magazine(b:Assembly) {
 
 function curtain(b:Assembly) {
   // 十山のひだを二重の曲面にする。裾と上の帯は縫い返し。
-  const count=160, bands=[0,13,86,1895,1960,2000], tau=2*Math.PI;
-  const depth=(x:number)=>34*Math.cos(x*tau/100);
+  const count=160, bands=[0,13,86,...Array.from({length:17},(_,i)=>160+i*101),1895,1960,2000], tau=2*Math.PI;
+  const depth=(x:number,y:number)=>{
+    const f=1-y/2000;
+    return (31+3*f)*Math.cos(x*tau/100+f*(.59*Math.sin(x*.018+f*4)+.3*Math.sin(y*.007)));
+  };
   for(const side of sides) {
     for(let i=0;i<=count;i++){
-      const x=1000*i/count-500, slope=34*tau/100*Math.sin(x*tau/100);
-      const length=Math.hypot(1,slope);
+      const x=1000*i/count-500;
       for(let j=0;j<bands.length;j++){
-        const shade=j===0||j===bands.length-1?0x6a8c92:j===1||j===4?0x7d9ea5:0x98b6ba;
-        const k=b.mb.vertex(x,bands[j],depth(x)+side*2,side*slope/length,0,side/length,...bytes(shade),1,.12);
+        const y=bands[j],slope=(depth(x-1,y)-depth(x+1,y))/2;
+        const rise=(depth(x,y-1)-depth(x,y+1))/2;
+        const length=Math.hypot(1,slope,rise);
+        const shade=j===0||j===bands.length-1?0x6a8c92:j===1||j===bands.length-2?0x7d9ea5:0x98b6ba;
+        const k=b.mb.vertex(x,bands[j],depth(x,y)+side*2,side*slope/length,side*rise/length,side/length,...bytes(shade),1,.12);
         if(i&&j) {
           const u=k-bands.length;
           b.mb.triByNormals(u-1,u,k);
@@ -101,7 +106,7 @@ function curtain(b:Assembly) {
     }
   }
   b.panels.push({box:{min:[-500,0,-36],max:[500,2000,36]},bone:0,sdf:(x,y,z)=>
-    Math.max(Math.abs(x)-500,Math.abs(y-1000)-1000,(Math.abs(z-depth(x))-2)/2.4)});
+    Math.max(Math.abs(x)-500,Math.abs(y-1000)-1000,(Math.abs(z-depth(x,y))-2)/2.4)});
   b.plate(0,2022,-22,1020,12,18,steel);
   for(let j=-5;j<=5;j++)b.plate(j*96,1981,-22,8,42,6,milk);
 }

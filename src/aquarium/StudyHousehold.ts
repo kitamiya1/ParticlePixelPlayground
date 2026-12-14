@@ -1,8 +1,8 @@
 // 家の可動模型。単位 mm、正面は +z。板は直接、曲面は同じメッシュへ Surface Nets で足す。
-import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { WORLD_PER_MM } from './AquaCreatureSize';
 import { buildCrabMesh } from './AquariumBuild';
 import { sdCapsule } from '../visual/sdf/sdf';
+import { trimmedPanel } from './StudyPanel';
 import { flatBox, smoothTube } from './AquariumStandBuild';
 import type { Study } from './StudyCatalog';
 import { StudyParts, rgb, type Point } from './StudyParts';
@@ -28,7 +28,7 @@ const sides=[-1,1];
 const tau=2*Math.PI;
 
 export class Assembly extends StudyParts {
-  readonly mb=new MeshBuilder();
+  trim=true;
   readonly panels: { box: { min: Point; max: Point }; bone: number; sdf: (x:number,y:number,z:number)=>number }[]=[];
   private moving:[number,number][]=[];
   // 底面の中央、幅、高さ、奥行き。可動部はボーン1にまとめる。
@@ -36,7 +36,8 @@ export class Assembly extends StudyParts {
     const first=this.mb.vertexCount;
     const box={min:[x-w/2,y,z-d/2] as Point,max:[x+w/2,y+h,z+d/2] as Point};
     this.panels.push({box,bone:Number(moving),sdf:(u,v,w)=>sdBox(u,v,w,box)});
-    flatBox(this.mb,box,()=>rgb(color),1);
+    if(this.trim&&Math.min(w,h,d)>=3&&Math.max(w,h,d)>=35)trimmedPanel(this.mb,box.min,box.max,color,color===oak||color===teak);
+    else flatBox(this.mb,box,()=>rgb(color),1);
     if(moving)this.moving.push([first,this.mb.vertexCount]);
   }
   finish(){
@@ -97,6 +98,9 @@ function cooker(b:Assembly) {
   b.tube([0,152,0],75,21,75,steel,1);
   b.tube([0,145,0],66,14,7,coal,1);
   b.block([0,161,110],[25,9,8],5,red,1);
+  b.tube([0,188,-36],21,5,21,steel,1);
+  for(const x of [-9,-3,3,9])b.plate(x,190,-36,2,1.5,22,coal,true);
+  for(const s of sides)b.plate(-14+12*s,91,121,7,2,1,0xd5edbe);
   for(let j=-1;j<2;j++)b.rod([j*13,188,-32],[j*13,191,-2],3,3,green,1);
 }
 
@@ -208,6 +212,11 @@ function bottle(b:Assembly) {
   b.oval([0,148,0],[32,34,32],0xb9e3dc);
   b.tube([0,181,0],13,29,11,white);
   b.tube([0,198,0],15,17,15,blue);
+  b.tube([0,187,0],14,3,2,blue);
+  for(let j=0;j<26;j++){
+    const a=tau*j/26,x=15*Math.cos(a),z=15*Math.sin(a);
+    b.rod([x,191,z],[x,204,z],.48,.48,0x789dd9);
+  }
   b.tube([0,98,0],33,68,7,(_,y,z)=>y+z*.44<102?green:cream);
   b.oval([0,105,32],[17,17,2.8],sun);
   for(let j=0;j<3;j++)b.tube([0,19+j*13,0],32.6,6,6,white);
@@ -223,16 +232,20 @@ function plates(b:Assembly) {
     const y=j*17;
     b.tube([0,7+y,0],71,14,71,white);
     b.tube([0,15+y,0],83,12,16,cream);
-    b.tube([0,18+y,0],88,8,9,blue);
+    b.tube([0,18+y,0],88,8,9,(x,v,z)=>{
+      const angle=Math.atan2(x,z);
+      return v>y+20&&Math.cos(32*angle)>.4?white:v<y+16?0x384f90:blue;
+    });
   }
 }
 function mug(b:Assembly,y=0) {
   b.tube([0,y+11.5,0],38,23,38,cream);
   b.tube([0,y+42.5,0],43,65,8,(x,v)=>v<y+37.5+Math.sin(.15*x)*6?green:cream);
   b.tube([0,y+74.5,0],44,6,6,oak);
-  b.rod([41,y+62.5,0],[65,y+60.5,0],6,7,green);
-  b.rod([65,y+60.5,0],[65,y+31.5,0],7,6,green);
-  b.rod([65,y+31.5,0],[40,y+27.5,0],6,6,green);
+  const grip:Point[]=Array.from({length:17},(_,j)=>[41+25*Math.sin(j*Math.PI/16),y+45+18*Math.cos(j*Math.PI/16),0]);
+  cord(b,5.9,green,grip);
+  for(const h of [27,63])b.oval([41,y+h,0],[8,8,6.3],green);
+  b.tube([0,y+2,0],39,3,3,0xc69559);
 }
 
 function controller(b:Assembly) {
