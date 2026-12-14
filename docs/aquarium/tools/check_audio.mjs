@@ -6,6 +6,7 @@ const read = file => JSON.parse(readFileSync(new URL('src/aquarium/audio/' + fil
 const catalog = read('catalog.json'), releases = read('releases.json');
 const dir = new URL('public/audio/', root);
 const files = new Set(existsSync(dir) ? readdirSync(dir) : []);
+const byFile = new Map(Object.values(releases).flat().map(c => [c.file, c]));
 for (const [id, n] of Object.entries({shut:4, 'walk-sand':4, tank:3, daily:6})) {
   const second = releases[id]?.filter(c => c.edition === 2);
   if (second?.length !== n || second.some(c => !c.title || !c.cuts?.length) ||
@@ -14,6 +15,11 @@ for (const [id, n] of Object.entries({shut:4, 'walk-sand':4, tank:3, daily:6})) 
 for (const c of Object.values(releases).flat()) {
   if (c.role && !Object.hasOwn(catalog, c.role)) throw Error('音源の用途を確認 ' + c.role);
   if (c.edition === 3 && (!c.title || !c.cuts?.length)) throw Error('加工記録の不足 ' + c.file);
+  if (c.edition === 4 && (!c.title || !c.sources?.length || c.sources.some(file => {
+    const source = byFile.get(file);
+    return source?.model !== 'small-sfx' || source.edition === 4;
+  }))) throw Error('水音の加工元を確認 ' + c.file);
+  if (c.provisional && !c.approved && c.model !== 'small-sfx') throw Error('効果音の暫定指定を確認 ' + c.file);
 }
 let count = 0, bytes = 0;
 for (const [id, row] of Object.entries(catalog)) {

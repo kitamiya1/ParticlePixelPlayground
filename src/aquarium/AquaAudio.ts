@@ -1,7 +1,7 @@
 import { IS_APP, savePreference } from './AquaPlatform';
 import { SoundBank, type Bus, type Route, type Mix, type Voice } from '../audio/SoundBank';
 import type { CrabShape } from './crabModel';
-import { CLAW_AUDIO, clawVoice } from './audio/size';
+import { bodyVoice, CLAW_AUDIO, clawVoice } from './audio/size';
 import { labels, selected } from './audio/choices';
 
 // 採用済みの素材が未登録・未読・読込失敗なら従来の Web Audio 合成をその場で鳴らす。
@@ -198,10 +198,19 @@ export class AquaAudio {
     }
   }
 
-  cue(id: string, level = .45, pan = 0, rate = 1, bus: Route = 'sfx', spread?: number) {
+  cue(id: string, level = .45, pan = 0, rate = 1, bus: Route = 'sfx', spread?: number, panTo = pan) {
     if (bus === 'sfx' && UI_SOUNDS.has(id)) bus = 'ui';
     if (this.useClips && this.canPlay() && this.prefs.mix[bus === 'ui' || bus === 'world' ? 'sfx' : bus])
-      this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay(), spread);
+      this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay(), spread, panTo);
+  }
+
+  warm(id: string) {
+    if (this.useClips && this.canPlay() && this.prefs.mix.sfx) this.bank!.warm(id);
+  }
+
+  moltSound(id: 'molt' | 'crack' | 'shed') {
+    const v = bodyVoice(this.shape?.().radius ?? .267);
+    this.cue(id, v.level * (id === 'shed' ? .23 : .38), 0, v.pitch);
   }
 
   music(id: string, gesture = false) {
@@ -285,15 +294,16 @@ export class AquaAudio {
    * エアレーションの音（毎フレーム。AquaAir）：ポンプの小さな唸り（ダイヤフラムの約 50 Hz の倍音）と、泡のぷくぷくという水音。
    * hum / bubble = 0..1（距離で弱めた後）。両方 0 なら止める（ノードを捨てる：電源を切っている間は何も鳴らさない）
    */
-  setAir(hum: number, bubble: number) {
+  setAir(hum: number, bubble: number, pumpPan = 0, stonePan = 0, flow = .5) {
     hum *= this.equipmentVolume;
     bubble *= this.equipmentVolume;
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
     if (this.useClips && this.canPlay()) {
-      if (this.bank!.loop('pump', hum * .3)) hum = 0;
-      if (this.bank!.loop('air', bubble * .35)) bubble = 0;
+      if (!this.prefs.mix.ambience) hum = bubble = 0;
+      if (this.bank!.loop('pump', hum * .3, 'ambience', 'pump', pumpPan, false, .97 + .06 * flow)) hum = 0;
+      if (this.bank!.loop('air', bubble * .35, 'ambience', 'air', stonePan, false, .87 + .26 * flow)) bubble = 0;
     }
     if ((hum < 0.002 && bubble < 0.002) || !this.canPlay()) {
       if (this.airLoop) {
@@ -540,7 +550,8 @@ export class AquaAudio {
    */
   munch(kind: 'leaf' | 'crunch' | 'soft' | 'squish', k = 0.5) {
     if (!this.canPlay()) return;
-    if (this.hit('eat-' + kind, .28 + .25 * Math.min(1, k * 4))) return;
+    const bite = bodyVoice(this.shape?.().radius ?? .267);
+    if (this.hit('eat-' + kind, (.24 + .19 * Math.min(1, k * 4)) * bite.level, 0, bite.pitch, 0, 'sfx', .055)) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const v = 0.6 + 0.6 * Math.min(1, k * 4);
     const jit = 0.9 + Math.random() * 0.2;
@@ -721,7 +732,10 @@ export class AquaAudio {
   /** 手放した：控えめなパチッ（指が開く音と小さな水の動き） */
   clawRelease(pan = 0, held = true, side: 'L' | 'R' = 'R') {
     if (!this.canPlay()) return;
-    if (this.clawSample(side, true, .34, pan)) return;
+    if (this.clawSample(side, true, .34, pan)) {
+      if (held) this.cue('release', .13, pan);
+      return;
+    }
     if (this.hit(held ? 'release' : 'open', held ? .32 : .19, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.022, 2500, 2.4, held ? 0.08 : 0.04, out);

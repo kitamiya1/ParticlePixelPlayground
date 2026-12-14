@@ -6,7 +6,7 @@ import { legacy } from './legacy';
 
 // フィールドの材質や出来事がまだ判別できない項目も、制作台帳には残す。
 const planned = new Set([
-  'foam', 'fish', 'shrimp', 'crawl', 'furniture', 'door', 'drawer', 'paper', 'bag', 'appliance',
+  'foam', 'crawl', 'furniture', 'door', 'drawer', 'paper', 'bag', 'appliance',
   'key', 'plug', 'hose', 'cup', 'waterChange', 'fridge', 'fan', 'vacuum', 'theme', 'unknown', 'memory',
 ]);
 const connected = (id: string) => !planned.has(id) && !/-(gravel|metal|cloth)$/.test(id);
@@ -25,9 +25,11 @@ const round = new URLSearchParams(location.search).get('round');
 const second = round === '2';
 function firstTake(item: typeof items[number]) {
   if (!item.clips.length) return -1;
-  if (status.value === '標準・暫定') return Math.max(0, item.clips.findIndex(c => c.approved));
-  if (status.value === '追加素材') return Math.max(0, item.clips.findIndex(c => c.edition === 3));
-  if (!second) return Math.max(0, item.clips.findIndex(c => c.approved));
+  if (status.value === '追加素材') return Math.max(0, item.clips.findIndex(c => (c.edition ?? 1) >= 3));
+  if (!second || status.value === '標準・暫定') {
+    const standard = item.clips.findIndex(c => c.approved);
+    return standard >= 0 ? standard : Math.max(0, item.clips.findIndex(c => c.provisional));
+  }
   return Math.max(0, item.clips.findIndex(c => c.edition === 2));
 }
 const notes: Record<string, string[]> = {
@@ -184,7 +186,7 @@ function detail() {
     for (let i = current.old ? -1 : 0; i < current.clips.length; i++) {
       const btn = document.createElement('button');
       btn.textContent = i < 0 ? '従来音' : takeLabel(current.id, current.clips[i], i) +
-        (current.clips[i].approved ? current.clips[i].provisional ? '・暫定' :
+        (current.clips[i].provisional ? '・暫定' : current.clips[i].approved ?
           current.id === 'walk-sand' ? current.clips[i].role === 'walk-rock' ? '・岩の標準' : '・砂の標準' : '・標準' : '') +
         (scores[current.clips[i].file] ? '・' + scores[current.clips[i].file] : '');
       if (i >= 0 && current.clips[i].edition === 2) btn.className = 'second';
@@ -260,8 +262,8 @@ function filter() {
     if (!(i.group + i.name + i.id + labels[i.bus]).normalize('NFKC').toLowerCase().includes(q)) return false;
     switch (status.value) {
       case '代表音の比較': return pilot.includes(i.id);
-      case '追加素材': return i.clips.some(c => c.edition === 3);
-      case '標準・暫定': return i.clips.some(c => c.approved);
+      case '追加素材': return i.clips.some(c => (c.edition ?? 1) >= 3);
+      case '標準・暫定': return i.clips.some(c => c.approved || c.provisional);
       case '再生できる音': return playable(i);
       case '全項目': return true;
       case '未制作': return !playable(i);

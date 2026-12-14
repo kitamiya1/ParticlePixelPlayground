@@ -8,6 +8,8 @@ import { SUMP } from '../AquariumStand';
 import { FALL_TUNE } from '../AquaFall';
 import { distanceGain } from '../../audio/SoundBank';
 import { bodyVoice, MUSIC_AUDIO, STEP_AUDIO } from './size';
+import type { WaterMotion } from './WaterMotion';
+import { AIR_TUNE, type AirSystem } from '../AquaAir';
 
 export function waterMix(eyeY: number, waterY: number) {
   const t = Math.max(0, Math.min(1, .5 + (waterY - eyeY) / .48));
@@ -48,7 +50,7 @@ export class CrabSoundscape {
   private hands: { empty: boolean; prop?: Prop; velocity: number; distance: number }[] = [
     { empty: false, velocity: 0, distance: 0 }, { empty: false, velocity: 0, distance: 0 },
   ];
-  constructor(private audio: AquaAudio) {}
+  constructor(private audio: AquaAudio, private motion: WaterMotion, private air: AirSystem) {}
 
   // 直前に持った物だけを追い、落下中の速さと実際の接触を使う。
   hand(grab: GrabSystem, side: 0 | 1, dt: number) {
@@ -92,8 +94,15 @@ export class CrabSoundscape {
       const wet = waterMix(eye[1], w.waterLevelAt(eye[0], eye[1], eye[2]));
       b.underwater(wet);
       b.musicLevel(MUSIC_AUDIO.air + (1 - MUSIC_AUDIO.air) * wet);
+      const pump = this.air.pump, s = this.air.stone.p;
+      const pan = (x: number, z: number) => ((x-eye[0])*Math.cos(yaw) - (z-eye[2])*Math.sin(yaw)) /
+        (1 + Math.hypot(x-eye[0], z-eye[2]));
+      a.setAir(pump.vib * AIR_TUNE.hum * distanceGain(eye, pump.x, pump.y, pump.z, 5),
+        this.air.curK * AIR_TUNE.hum * distanceGain(eye, s[0], s[1], s[2], 6),
+        pan(pump.x, pump.z), pan(s[0], s[2]), Math.min(1, pump.air / Math.max(.1, AIR_TUNE.flowMax)));
       if (a.useClips) {
-        const paired = tank && !!b.library.underwater && !!b.library.tank;
+        this.motion.listen(a, w, eye, yaw, wet, b.ctx.currentTime);
+        const paired = !!a.prefs.mix.ambience && tank && !!b.library.underwater && !!b.library.tank;
         const level = hidden && b.library.hide ? .12 : .36;
         // 水際を行き来してもループの位相を保つ。2本の電力の和を一定にする。
         b.loop('tank', paired ? level * Math.sqrt(1 - wet) : 0, 'ambience', 'surface', 0, paired);
@@ -125,6 +134,8 @@ export class CrabSoundscape {
     }
     if (b.ctx.currentTime < this.next) return;
     this.next = b.ctx.currentTime + .25;
+    a.warm('shut');
+    a.warm('walk-sand');
     let nearby = 0;
     for (const {ctrl: other, rig: otherRig} of npcs.values()) {
       if (other.speed < .05 || !other.grounded || other === c) continue;
@@ -148,20 +159,22 @@ export class CrabSoundscape {
       c.region === 'stand' ? 'nook' : room ? (dark ? 'night' : 'room') : 'tank';
     const layer = b.library[bed] ? bed : tank ? 'tank' : bed;
     const paired = tank && b.library.underwater && b.library.tank;
-    b.loop(layer, paired && layer !== 'hide' ? 0 : .32, 'ambience', 'bed');
+    b.loop(layer, !a.prefs.mix.ambience || (paired && layer !== 'hide') ? 0 : .32, 'ambience', 'bed');
     const outside = clock.weather === '雨' ? 'rain' : dark ? 'insects' : clock.weather === '晴れ' ? 'birds' : 'wind';
-    b.loop(outside, room && !hidden ? .16 : 0, 'ambience', 'outside');
+    b.loop(outside, a.prefs.mix.ambience && room && !hidden ? .16 : 0, 'ambience', 'outside');
     const music = danger ? 'danger' : dark ? 'evening' : room ? 'exploreRoom' : water ? 'exploreWater' : 'daily';
     a.music(a.trial || (!danger && tank && !b.library[music]) ? 'daily' : music);
 
     // 既存の配置とポンプの減速を参照。近い発音中の設備だけ遮蔽を粗く調べる。
     const s = w.stand;
     const source = (id: string, x: number, y: number, z: number) => {
-      if (!b.library[id]) { b.loop(id, 0); return; }
+      if (!b.library[id] || !a.prefs.mix.ambience) { b.loop(id, 0); return; }
       const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
       const distance = Math.hypot(dx, dy, dz);
-      const flow = id === 'waterfall' ? Math.min(1.3, FALL_TUNE.flow) : 1;
-      let level = .42 * s.power.pumpK * flow * distanceGain(eye, x, y, z, 4.5);
+      const fall = id === 'waterfall';
+      const flow = fall ? Math.min(1.3, FALL_TUNE.flow) : 1;
+      let level = (fall ? .42 : id === 'filter' ? .25 : .19) * s.power.pumpK * flow *
+        distanceGain(eye, x, y, z, fall ? 4.5 : 3.5);
       if (distance >= 24) level = 0;
       if (level > .001 && distance > 1) {
         for (let n = 1; n <= 5; n++) {
@@ -172,7 +185,10 @@ export class CrabSoundscape {
           }
         }
       }
-      b.loop(id, level, 'ambience', id, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / (1 + distance));
+      // 遠くの微かな機械音で、手元のきしみや引きずりの枠を占有しない。
+      if (!fall) level *= Math.min(1, Math.max(0, (level - .006) / .01));
+      b.loop(id, level, 'ambience', id, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / (1 + distance),
+        false, fall ? 1 : .8 + .2*s.power.pumpK);
     };
     const fall = w.waterfall.bottom;
     source('waterfall', fall[0], fall[1], fall[2]);

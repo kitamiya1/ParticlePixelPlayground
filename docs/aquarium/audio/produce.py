@@ -296,6 +296,7 @@ def stage(args):
             for c in clips:
                 if c["file"] in scores:
                     c["approved"] = scores[c["file"]] == "採用"
+                    c.pop("provisional", None)
     for record in args.records:
         if not args.cleared:
             raise SystemExit("聴取・利用条件・公開範囲を確認した候補だけ --cleared で登録します")

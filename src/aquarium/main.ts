@@ -47,6 +47,7 @@ import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { CrabSoundscape } from './audio/CrabSoundscape';
+import { WaterMotion } from './audio/WaterMotion';
 import { distanceGain } from '../audio/SoundBank';
 import { AquaGamepad } from './AquaGamepad';
 import { LEGACY_SHAPE, scaleCrabShape, scaledLegacyShape } from './crabModel';
@@ -1016,7 +1017,7 @@ async function boot() {
   // 効果音（最初に画面に触れた・キーを押したときに鳴らせるようになる）
   const audio = new AquaAudio();
   audio.shape = () => shape;
-  const soundscape = new CrabSoundscape(audio);
+  const soundscape = new CrabSoundscape(audio, new WaterMotion(life, bottomLife, tanks), air);
   // 登れない壁へ押し続けたら、空いている鋏で壁をノックする（AquaKnock）
   const knock = new WallKnock(world, (kind, pan) => audio.clawTouch(kind, pan, 0.45));
   view.digFx.pebbleLost = (k) => decor.pebbleLost(k);
@@ -1676,7 +1677,9 @@ async function boot() {
     resistanceTime = 0;
     lifeTransport.update(undefined, null, null);
     molt.t = 0;
-    audio.cue('molt');
+    audio.warm('crack');
+    audio.warm('molt');
+    audio.warm('shed');
     molt.shed = null;
     moltBtn.style.display = 'none';
   };
@@ -1686,6 +1689,7 @@ async function boot() {
   /** 脱皮の演出を進める（脱皮の間は true：操作を止める） */
   const moltStep = (dt: number): boolean => {
     if (molt.t < 0) return false;
+    const previous = molt.t;
     molt.t += dt / Math.max(1, GROWTH_TUNE.moltTime);
     const p = Math.min(1, molt.t);
     growth.molting = p;
@@ -1693,7 +1697,7 @@ async function boot() {
     // 1. 脱皮の準備：身を低くして、体と脚をわずかに揺する（強い震えではなく、ゆっくりした力み）
     if (p < 0.36) crab.landImpact = Math.max(crab.landImpact, smoothstep(0, 0.12, p) * (0.3 + 0.07 * Math.sin(tw * 9) + 0.04 * Math.sin(tw * 23)));
     if (p >= 0.16 && !molt.shed) {
-      audio.cue('crack');
+      audio.moltSound('crack');
       // 2. 古い殻：いまの体の形・姿勢・色を写して、その場に置く（脱皮の間は動かさない）。中の新しい体は白っぽく柔らかい
       //    （殻と同じ形の体は殻の内側に隠れて見える：殻を手前に描く。AquariumRenderer の抜け殻の描画）
       const scale = molt.from * baseScale();
@@ -1730,6 +1734,7 @@ async function boot() {
     // 3. 甲羅と腹の境目が後ろから開き、甲羅が前を軸に持ち上がる
     if (molt.shed) view.setShedOpen(molt.shed, GROWTH_TUNE.moltOpen * smoothstep(0.18, 0.4, p));
     // 4〜6. 後ろへ少しずつ抜け出す（moltBackOut）。抜けている間は体を低く保って踏ん張る
+    if (previous < .34 && p >= .34) audio.moltSound('molt');
     if (p > 0.34 && p < 0.84) crab.landImpact = Math.max(crab.landImpact, 0.22 + 0.06 * Math.sin(tw * 6));
     // 7. 抜け出してから、新しい体が大きくなる（形の作り直しは 0.02 刻み）
     const k = smoothstep(0.84, 1, p);
@@ -1740,7 +1745,7 @@ async function boot() {
       growth.molting = -1;
       if (molt.shed && sheds.includes(molt.shed)) {
         settlingSheds.add(molt.shed);
-        audio.cue('shed', .25);
+        audio.moltSound('shed');
       }
       audio.cue('growth', .32, 0, 1, 'music');
       molt.shed = null;
@@ -2594,8 +2599,11 @@ async function boot() {
           vibrate([8, 24, 8]);
         } else if (e.kind === 'grab') {
           const gripLevel = G.focus ? Math.max(0.4, G.gripNow) : 0.8;
-          if (!audio.clawSample(G === grab ? 'R' : 'L', false, .25 + gripLevel * .16, pan))
-            audio.clawTouch(G.touchSound(), pan, gripLevel, e.prop?.mass);
+          const kind = G.touchSound();
+          if (audio.clawSample(G === grab ? 'R' : 'L', false, .25 + gripLevel * .16, pan)) {
+            const mass = e.prop?.mass ?? .2, weight = mass/(mass+.3);
+            audio.cue('touch-' + kind, .08 + .1*gripLevel + .08*weight, pan, 1 + .08*gripLevel - .18*weight);
+          } else audio.clawTouch(kind, pan, gripLevel, e.prop?.mass);
           vibrate(12);
         } else if (e.kind === 'release') {
           audio.clawRelease(pan, true, G === grab ? 'R' : 'L');
@@ -4471,6 +4479,7 @@ async function boot() {
       crab.digRight = limbs.has('clawR') && !grab.held;
       crab.digLeft = limbs.has('clawL') && !grabL.held;
       const working = !moltOn && !inFocus && digNow;
+      if (working) audio.warm(crab.tool === 'fill' ? 'fill' : 'dig');
       rig.displayTarget = shape.articulate && !moltOn && !working && !inFocus && !grabHeld && !grabHeldL
         && !grab.busy && !grabL.busy && (input.isDown('KeyY') || touchUi?.displayHeld) ? 1 : 0;
       const handsBusy = moltOn || working || inFocus || grabHeld || grabHeldL || grab.busy || grabL.busy || eat.feedW > .01;
@@ -4534,6 +4543,7 @@ async function boot() {
         world.dig.radiusScale = growth.juv > 0 ? Math.pow(growth.size, JUV_TUNE.holePow) : 1;
         const canGrow = canGrowMolt();
         const can = canGrow || canRegenMolt();
+        if (can && molt.t < 0) audio.warm('crack');
         moltBtn.style.display = can && molt.t < 0 ? '' : 'none';
         const moltText = canGrow ? '脱皮する' : '再生の脱皮';
         if (moltBtn.textContent !== moltText) moltBtn.textContent = moltText;
@@ -4644,18 +4654,16 @@ async function boot() {
         saver.markDirty();
       }
       airView?.update(dt);
-      {
-        const P = air.pump, s = air.stone.p;
-        const eye = camera.pose.pos;
-        audio.setAir(P.vib * AIR_TUNE.hum * distanceGain(eye, P.x, P.y, P.z, 5),
-          air.curK * AIR_TUNE.hum * distanceGain(eye, s[0], s[1], s[2], 6));
-      }
       fxLoad.sand += (AquaSandMod.SAND_STATS.flowMs - fxLoad.prevSand - fxLoad.sand) * 0.05;
       fxLoad.prevSand = AquaSandMod.SAND_STATS.flowMs;
       fxLoad.silt += (AquaStirMod.STIR_STATS.lastMs - fxLoad.silt) * 0.05;
       // 食べる：挟んだまま「食べる」を押している間（根の付いた水草を挟んでいる・抜いた直後の押し下げを除く）。
       // 口元へ運ぶ・噛み取る・ちぎる・確かめて押し戻す（AquaEat）。食べ終えた物は鋏を空にして世界から消える
       eat.update(dt, !moltOn && eatNow && !twistLatch, eatClaws(), GROWTH_MUL);
+      if (eat.eating && eat.food) {
+        audio.warm('eat-' + FOOD_KIND[eat.food.kind].sound);
+        audio.warm('gulp');
+      }
       onEatEvents();
       algae.update(dt);
       Object.assign(rig.grip, grab.rigGrip());

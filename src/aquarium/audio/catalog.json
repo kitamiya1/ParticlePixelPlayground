@@ -89,7 +89,7 @@
   "hatch": ["食事と成長","孵化","sfx","a soft scattering of minute bubbles and ripples",2,""],
   "frog": ["生き物","トウキョウダルマガエル・雄","sfx","one short distant natural male Japanese pond frog croak",3,""],
   "visitor": ["生き物","飼い主の足音","sfx","four soft distant human steps on wooden flooring through a wall",2,""],
-  "fish": ["生き物","魚の方向転換","sfx","a short underwater fish tail flick",3,""],
+  "fish": ["生き物","魚が水を切る音","sfx","a short underwater fish tail flick",3,""],
   "shrimp": ["生き物","エビの後退","sfx","very small sharp underwater tail flick",3,""],
   "crawl": ["生き物","小動物の移動","sfx","tiny irregular scuttling of an insect",3,""],
   "resist": ["生き物","捕獲時の抵抗","sfx","wet frantic short wriggle of a small caught fish",3,""],
