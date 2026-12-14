@@ -373,6 +373,11 @@ html.aqua-pinned body.aqua { position: fixed; left: 0; top: 0; width: 100%; heig
   display: none; z-index: 5; background: rgba(10, 22, 28, 0.94); border: 1px solid rgba(160, 220, 210, 0.3); border-radius: 8px; padding: 8px 12px 10px;
   color: #e8fff8; font-size: 14px; line-height: 1.6; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 #audio-panel.show { display: block; }
+#sound-trial select { flex:1; min-width:0; max-width:75%; margin-left:auto; font:inherit; font-size:16px; color:#e8fff8; background:#173f3b; padding:6px; border:1px solid #69978b; border-radius:6px; }
+#sound-trial output { width:3.4em; text-align:right; font-variant-numeric:tabular-nums; }
+#sound-trial input { min-width:0; }
+#sound-trial a { color:#b5f0df; font-size:13px; }
+#sound-trial button { padding:8px; font-size:13px; background:#28594c; color:inherit; border:1px solid #69978b; border-radius:6px; }
 #audio-panel .head { display: flex; justify-content: space-between; align-items: center; }
 #audio-panel .close { min-width: 40px; min-height: 36px; background: transparent; border: 0; color: #e8fff8; font-size: 20px; }
 #audio-panel .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
