@@ -21,11 +21,21 @@ const playable = (item: typeof items[number]) => item.old || item.clips.length >
 const scores = reviews();
 const group = $<HTMLSelectElement>('group');
 const status = $<HTMLSelectElement>('status');
+const pilot = ['shut', 'walk-sand', 'tank', 'daily'];
+const notes: Record<string, string[]> = {
+  shut: ['短く乾いた二つの音', '殻が触れ合う硬い響き', '小さく開いて強く閉じる'],
+  'walk-sand': ['少し沈む踏み込み', '細かな砂粒のこすれ', '表面をさっと払う軽い一歩'],
+  tank: ['一粒ずつ弾ける泡', 'よく動く水と細かな飛沫', '穏やかな流れと泡の重なり'],
+  daily: ['余韻の長いピアノと弦', '澄んだ笛とピアノ', '木管と弦のやわらかな揺れ'],
+};
+const requested = new URLSearchParams(location.search).get('pilot');
+status.value = requested !== null ? '代表音の比較' : '再生できる音';
 const query = input('query'), loop = input('loop'), auto = input('auto');
 const canvas = document.querySelector('canvas')!, pen = canvas.getContext('2d')!;
 const mix: Mix = { sfx: .72, ambience: .58, music: .5 };
 const voices = new Map<Bus, Voice & { id: string; index: number }>();
-let current = items[0], take = -1, shown = items.filter(playable);
+let current = items.find(i => i.id === requested && pilot.includes(i.id)) ?? items[0];
+let take = current.clips.length ? 0 : -1, shown = items.filter(playable);
 let bank: SoundBank | undefined, analyser: AnalyserNode | undefined, frame = 0;
 const wave = new Uint8Array(512);
 let saved = true;
@@ -105,7 +115,13 @@ function preview() {
     if (error) { $('message').textContent = error; return; }
     if (item !== current || index !== take) return;
     if (loop.checked) preview();
-    else if (auto.checked) move(1, true);
+    else if (auto.checked) {
+      if (status.value === '代表音の比較' && take + 1 < item.clips.length) {
+        take++;
+        detail();
+        preview();
+      } else move(1, true);
+    }
   };
   let voice: Voice;
   if (index < 0) {
@@ -121,6 +137,14 @@ function preview() {
     };
     voice = { stop: () => { cancelled = true; clearTimeout(timeout); synth?.stopPreview(); } };
     void ctx.resume().then(start, () => { if (!cancelled) end('再生をもう一度押してください'); });
+  } else if (item.clips[index].seconds < .6 && (loop.checked || auto.checked)) {
+    // ごく短い音は一歩ずつ聞き取れる間隔を空ける。待ち時間も「停止」で取り消せる。
+    let timer = 0;
+    const playing = b.play(item.clips[index], bus, false, error => {
+      if (error) end(error);
+      else timer = window.setTimeout(end, 360);
+    });
+    voice = { stop: () => { clearTimeout(timer); playing.stop(); } };
   } else voice = b.play(item.clips[index], bus, loop.checked, end);
   voices.set(bus, { ...voice, id: item.id, index });
   state();
@@ -132,6 +156,8 @@ function detail() {
   $('category').textContent = labels[current.bus] + '　/　' + current.group;
   $('position').textContent = String(shown.indexOf(current) + 1).padStart(2, '0') + ' / ' + shown.length;
   $('name').textContent = shown.length ? current.name : '該当する音がありません';
+  $('tone').textContent = shown.length ? notes[current.id]?.[take] ??
+    (current.id === 'shut' && old ? '従来音は閉じる音のみ' : '') : '';
   $('takes').replaceChildren();
   if (shown.length) {
     for (let i = current.old ? -1 : 0; i < current.clips.length; i++) {
@@ -192,6 +218,7 @@ function filter() {
     if (group.value && i.group !== group.value) return false;
     if (!(i.group + i.name + i.id + labels[i.bus]).normalize('NFKC').toLowerCase().includes(q)) return false;
     switch (status.value) {
+      case '代表音の比較': return pilot.includes(i.id);
       case '再生できる音': return playable(i);
       case '全項目': return true;
       case '未制作': return !playable(i);
@@ -221,10 +248,14 @@ function filter() {
 }
 query.oninput = filter;
 group.onchange = () => {
+  if (status.value === '代表音の比較' && group.value) status.value = '全項目';
   if (status.value === '再生できる音' && group.value && !items.some(i => i.group === group.value && playable(i))) status.value = '全項目';
   filter();
 };
-status.onchange = filter;
+status.onchange = () => {
+  if (status.value === '代表音の比較') { query.value = ''; group.value = ''; }
+  filter();
+};
 button('play').onclick = () => {
   if (voices.get(current.bus)?.id === current.id && voices.get(current.bus)?.index === take) stop(current.bus);
   else preview();

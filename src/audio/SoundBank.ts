@@ -1,5 +1,6 @@
 export type Bus = 'sfx' | 'ambience' | 'music';
-export type Clip = { file: string; seconds: number; bytes: number; model: string; seed: number; approved?: boolean };
+export type Clip = { file: string; seconds: number; bytes: number; model: string; seed: number;
+  approved?: boolean; closeAt?: number; start?: number; end?: number };
 export type Library = Record<string, Clip[]>;
 export type Mix = Record<Bus, number>;
 export type Voice = { stop: () => void };
@@ -126,7 +127,9 @@ export class SoundBank {
     this.route(src, bus, volume, pan);
     this.count++;
     src.onended = () => { this.count--; src.disconnect(); };
-    src.start(now);
+    const clip = pool[index], startAt = clip.start ?? 0;
+    if (clip.end) src.start(now, startAt, clip.end - startAt);
+    else src.start(now, startAt);
     return true;
   }
 

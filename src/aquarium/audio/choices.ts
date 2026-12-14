@@ -18,5 +18,11 @@ export function selected() {
     const accepted = clips.filter(c => scores[c.file] ? scores[c.file] === '採用' : c.approved);
     if (accepted.length) active[id] = accepted;
   }
+  // 試聴時は開閉を一組で聴く。操作時は同じバッファの該当区間だけを鳴らす。
+  const pairs = active.shut?.filter(c => c.closeAt && c.closeAt < c.seconds);
+  if (pairs?.length) {
+    active.shut = active.shut.map(c => c.closeAt ? { ...c, start: c.closeAt } : c);
+    active.open ??= pairs.map(c => ({ ...c, end: c.closeAt }));
+  }
   return active;
 }

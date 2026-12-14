@@ -85,10 +85,12 @@ export class CrabSoundscape {
     const pipe = c.region === 'drain' || c.region === 'return';
     const bed = hidden ? 'hide' : pipe ? 'pipe' : water ? 'underwater' :
       c.region === 'stand' ? 'nook' : room ? (dark ? 'night' : 'room') : 'tank';
-    b.loop(bed, .32, 'ambience', 'bed');
+    const tank = c.region === 'tank' && !hidden && !pipe;
+    b.loop(b.library[bed] ? bed : tank ? 'tank' : bed, .32, 'ambience', 'bed');
     const outside = clock.weather === '雨' ? 'rain' : dark ? 'insects' : clock.weather === '晴れ' ? 'birds' : 'wind';
     b.loop(outside, room && !hidden ? .16 : 0, 'ambience', 'outside');
-    a.music(danger ? 'danger' : dark ? 'evening' : room ? 'exploreRoom' : water ? 'exploreWater' : 'daily');
+    const music = danger ? 'danger' : dark ? 'evening' : room ? 'exploreRoom' : water ? 'exploreWater' : 'daily';
+    a.music(!danger && tank && !b.library[music] ? 'daily' : music);
 
     // 既存の配置とポンプの減速を参照。近い発音中の設備だけ遮蔽を粗く調べる。
     const s = w.stand;

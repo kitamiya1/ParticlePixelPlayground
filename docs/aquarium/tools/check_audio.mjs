@@ -21,6 +21,7 @@ for (const [id, clips] of Object.entries(releases)) {
         !name.startsWith(id + '-') || !files.delete(name) || !name.endsWith(music ? '.mp3' : '.flac') ||
         !['medium', music ? 'small-music' : 'small-sfx'].includes(c.model) ||
         !Number.isInteger(c.seed) || !(c.seconds > 0) || !c.revision || !c.license ||
+        (c.closeAt !== undefined && (id !== 'shut' || !(c.closeAt > 0 && c.closeAt < c.seconds))) ||
         typeof c.approved !== 'boolean') throw Error('公開記録を確認 ' + id);
     const buffer = readFileSync(new URL(name, dir));
     if (c.bytes !== buffer.length || c.sha256 !== createHash('sha256').update(buffer).digest('hex'))

@@ -24,6 +24,30 @@ PILOT = {"shut", "walk-sand", "tank", "daily"}
 CODE = "4007b6f2987bcb760626c2b4ae3e3541753984e9"
 LICENSE = "https://stability.ai/community-license-agreement"
 
+# 各候補の質感を変え、同じ種だけで似た音を量産しない。
+TAKES = {
+    "shut": [
+        "Foley, a small crab opening and closing its pincers, a few separate delicate hard shell clicks, close mic, dry quiet studio",
+        "Two small hard seashells tapping together gently, distinct irregular light clacks, isolated close up foley with silence between taps",
+        "Foley, several tiny dry snapping sounds of a lobster claw opening and closing, crisp chitin ticks, very close and detailed",
+    ],
+    "walk-sand": [
+        "Close up foley of small quick footsteps on fine dry beach sand, short granular scuffs, quiet isolated steps, dry recording",
+        "Tiny crab scurrying on damp sand, soft sand grains crunch and brush in little bursts under its feet, close microphone, no background",
+        "Foley, soft gentle fingertip presses and scrapes on fine sand, little individual sandy crunches, detailed and dry",
+    ],
+    "tank": [
+        "Natural stereo field recording, gentle steady trickle of water from an aquarium filter, tiny bubbles surfacing at irregular intervals in a quiet room",
+        "Close up aquarium ambience, very soft flowing water lapping, intermittent small air bubbles and quiet underwater fizz, calm continuous natural recording",
+        "Quiet small freshwater aquarium in a peaceful apartment, a thin stream of water falling into still water, soft ripples and gentle bubbling, stereo ambience",
+    ],
+    "daily": [
+        "Instrumental, warm intimate acoustic felt piano, sparse delicate notes with lots of space, soft chamber strings far in the background, slow peaceful everyday life by an aquarium, reflective and light",
+        "Instrumental chamber music, breathy wooden flute and gentle acoustic piano, quiet curious and tender, unhurried delicate phrasing with pauses, serene miniature underwater world, natural recording",
+        "Instrumental, quiet acoustic ensemble, soft pizzicato strings, mellow clarinet and warm piano, delicate and spacious, calm slow life with a touch of nostalgia, subtle shifting textures, restrained dynamics",
+    ],
+}
+
 
 def save(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
@@ -148,7 +172,12 @@ def generate(args):
         raise SystemExit("ディスクの空きが不足しています")
     repo = "stabilityai/stable-audio-3-" + args.model
     cfg = Path(hf_hub_download(repo, "model_config.json"))
+    loading = time.monotonic()
     model = StableAudioModel.from_pretrained(args.model, device=device, model_half=device == "cuda")
+    cuda = device == "cuda"
+    if cuda:
+        torch.cuda.synchronize()
+    setup = round(time.monotonic() - loading, 2)
     folder = TRIAL / datetime.now().strftime("回_%Y%m%d_%H%M%S")
     folder.mkdir()
     (folder / "masters").mkdir()
@@ -156,13 +185,23 @@ def generate(args):
     print(folder)
     sr = model.model.sample_rate
     for spec, index in jobs:
+        if spec["id"] in TAKES:
+            key = spec["id"]
+            spec = dict(spec, prompt=TAKES[key][index % len(TAKES[key])],
+                        duration={"shut": 4, "walk-sand": 4, "tank": 22, "daily": 75}[key])
+        if cuda:
+            torch.cuda.reset_peak_memory_stats()
         start = time.monotonic()
         seed = args.seed + index
         stem = f'{spec["id"]}-{args.model}-{seed}'
         raw = model.generate(prompt=spec["prompt"], duration=spec["duration"], steps=8, seed=seed,
                              batch_size=1, chunked_decode=True)[0].detach().cpu().float().numpy().T
+        infer = round(time.monotonic() - start, 3)
+        memory = dict(peakMiB=round(torch.cuda.max_memory_allocated() / 2**20),
+                      reservedMiB=round(torch.cuda.max_memory_reserved() / 2**20)) if cuda else {}
         sf.write(folder / "masters" / (stem + ".wav"), raw, sr, subtype="FLOAT")
         entry = dict(**spec, model=args.model, seed=seed, steps=8, device=device, sourceRate=sr,
+                     **memory, inferenceSeconds=infer, loadingSeconds=setup,
                      code=CODE, repo=repo, revision=cfg.parent.name, license=LICENSE, review="未試聴")
         try:
             entry.update(process(raw, sr, spec, folder / "game", stem))
@@ -170,7 +209,7 @@ def generate(args):
             entry["flags"] = [str(error)]
         entry["elapsed"] = round(time.monotonic() - start, 2)
         save(folder / (stem + ".json"), entry)
-        print(stem, entry["elapsed"], "s", entry["flags"])
+        print(stem, infer, "s", memory, entry["flags"], flush=True)
 
 
 def stage(args):
@@ -205,7 +244,8 @@ def stage(args):
         clips = data.setdefault(key, [])
         if not any(c["file"] == url for c in clips):
             clips.append(dict(file=url, approved=False, **{k: entry[k] for k in (
-                "seconds", "bytes", "model", "seed", "revision", "steps", "sha256", "code", "license")}))
+                "seconds", "bytes", "model", "seed", "revision", "steps", "sha256", "code", "license",
+                "closeAt", "inferenceSeconds", "peakMiB", "reservedMiB") if k in entry}))
     save(path, data)
 
 
