@@ -58,7 +58,7 @@ export function checkPlayable(a = window.__aqua) {
 }
 
 // 専用検証場の左壁・登攀壁。メッシュの姿勢に使う実際の節端を測る。
-// 比較室から取り込んだ7種またはリアルサワガニで実行し、終了後は再読み込みする。
+// 比較室から取り込んだ追加8種またはリアルサワガニで実行し、終了後は再読み込みする。
 export function checkWalkingSpace(a=window.__aqua) {
   const {world,crab,rig,input,view}=a, art=rig.articulation;
   if (!world.stand.lab || !a.save.saver.suspended || !art) throw Error('保存なしの可動モデル検証専用');
