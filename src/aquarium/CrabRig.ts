@@ -373,6 +373,9 @@ export class CrabRig {
     if (previous) this.articulation?.gait?.resume(previous);
     this.feet?.reset();
     this.hOff.fill(0);
+    this.evade.fill(0);
+    for (const v of this.legPull) v.setScalar(0);
+    this.escapeCost.fill(Infinity);
     this.fitOk.fill(-1);
     this.braceWeight = 0;
     this.braceR = this.braceL = false;
@@ -505,6 +508,7 @@ export class CrabRig {
 
     // 体：歩行の上下・左右の揺れ、呼吸、着地の沈み込み、遊泳の前傾
     const gait = this.articulation?.gait;
+    if (this.world) gait?.beginPose(dt,c.positionRevision);
     gait?.advance(dt, c);
     const ph = gait?.phase ?? c.stridePhase;
     const stream = this.shape.streamGait;
@@ -534,7 +538,7 @@ export class CrabRig {
       ? -.036 * this.shape.bodyHeight * Math.sin(ph - .16) * move * this.dirX
       : stream ? -.006 * Math.sin(ph) * move * this.dirX : 0;
     const raisedHeight = this.shape.bodyHeight * (1 + .29 * this.rise);
-    this.body.makeTranslation(shift, raisedHeight + bob - squat + 0.03 * W.air + 0.06 * tumble, 0).multiply(this.m1.makeRotationZ(roll)).multiply(this.m2.makeRotationX(pitch - .115 * this.rise + (gait?.pitch ?? 0)));
+    this.body.makeTranslation(shift, raisedHeight + bob - squat + 0.03 * W.air + 0.06 * tumble, 0).multiply(this.m1.makeRotationZ(roll)).multiply(this.m2.makeRotationX(pitch - .115 * this.rise + (gait?.pitch ?? 0) + (this.shape.travel?.restPitch ?? 0)));
     this.bones[CRAB_BONE.body].copy(this.body);
 
     // 接地 IK：足場を探して足先を置く（根の補正の前の向きで探す）→ 胴体の高さ・傾きの補正を根に掛ける
@@ -608,7 +612,7 @@ export class CrabRig {
         if (step) { fx = step.x; fy = step.y; fz = step.z; }
         // 待機：踏み直し
         const tp = this.tap[(sx === 1 ? 0 : 4) + i];
-        fy += Math.sin((tp / 0.35) * Math.PI) * 0.035 * W.idle * (tp > 0 ? 1 : 0);
+        if (!this.feet?.feet[(sx === 1 ? 0 : 4) + i].valid) fy += Math.sin((tp / 0.35) * Math.PI) * 0.035 * W.idle * (tp > 0 ? 1 : 0);
         fx = fx * (1 - W.air - W.swim - W.sink) + W.air * sx * L.rest.out * 0.9 + W.sink * sx * L.rest.out * 1.06;
         fz = fz * (1 - W.air - W.swim - W.sink) + W.air * L.rest.fwd * 0.85 + W.sink * L.rest.fwd * 1.05;
         fy = fy * (1 - W.air - W.swim - W.sink) + W.air * -0.07 + W.sink * (0.0 + 0.02 * Math.sin(t * 2.2 + i));
@@ -1316,6 +1320,8 @@ export class CrabRig {
   private readonly legJoints = Array.from({length: 7}, () => new THREE.Vector3());
   private readonly legPull = Array.from({length: 8}, () => new THREE.Vector3());
   private readonly evade = new Float32Array(8);
+  private readonly escapeCost = new Float32Array(8).fill(Infinity);
+  private readonly escapeTarget = Array.from({length:8}, () => new THREE.Vector3());
   private readonly probeJoint = new THREE.Vector3();
 
   /** 接地面を保ったまま同じ IK で候補を解く。骨行列の伸縮や胴体の補正はしない。 */
@@ -1335,11 +1341,17 @@ export class CrabRig {
     };
     const clear = distance(hip);
     const relax=Math.exp(-dt*10);
-    offset.multiplyScalar(relax);
-    this.evade[index] *= relax;
-    if (this.evade[index]<.001) this.evade[index]=0;
-    if (offset.lengthSq() < 1e-8) offset.setScalar(0);
-    if (clear > reach*1.12) return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
+    const settle = () => {
+      offset.multiplyScalar(relax);
+      this.evade[index] *= relax;
+      if (this.evade[index]<.001) this.evade[index]=0;
+      if (offset.lengthSq()<1e-8) offset.setScalar(0);
+    };
+    if (clear > reach*1.12) {
+      this.escapeCost[index]=Infinity;
+      settle();
+      return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
+    }
 
     // 節の両端の距離で棄却し、薄い板をまたぐ区間だけを内側から細分する。
     const check = (dx:number,dy:number,dz:number,fold:number) => {
@@ -1375,9 +1387,28 @@ export class CrabRig {
       }
       return penalty;
     };
-    let bx=offset.x, by=offset.y, bz=offset.z;
-    let fold=this.evade[index], best=check(bx,by,bz,fold);
-    if (best<=0) return;
+    // 直前の解を先に検査。呼吸で変わるわずかな隙間では回避を解除しない。
+    const last=this.escapeTarget[index], target=this.probeJoint.set(x,y,z).applyMatrix4(this.root);
+    const moved=target.distanceToSquared(last) > (reach*.025)**2;
+    const tx=target.x, ty=target.y, tz=target.z;
+    const active=offset.lengthSq()>0 || this.evade[index]>0;
+    const margin=Math.min(.003,reach*.004);
+    let best=check(offset.x,offset.y,offset.z,this.evade[index]);
+    if (best<=margin) {
+      this.escapeCost[index]=Infinity;
+      if (!active || (!moved && !this.feet?.feet[index].swing)) return;
+      // 離れた時も、次の一歩分の復帰が可能なときだけ戻す。
+      if (check(offset.x*relax,offset.y*relax,offset.z*relax,this.evade[index]*relax)<=0) {
+        settle();
+        return;
+      }
+      last.set(tx,ty,tz);
+      return this.solveLeg(side,row,x+offset.x,y+offset.y,z+offset.z,planted,undefined,this.evade[index]);
+    }
+    // 支点自体が壁に近く全候補が接触する時も、状況の変わらない全探索を繰り返さない。
+    if (!moved && Math.abs(best-this.escapeCost[index])<=margin) return;
+    last.set(tx,ty,tz);
+    let bx=offset.x, by=offset.y, bz=offset.z, fold=this.evade[index];
     const ux=side*(x-hx), uz=z-hz, span=Math.hypot(ux,uz);
     const rest=Math.atan2(leg.rest.fwd-leg.hip[2],leg.rest.out-leg.hip[0]);
     const yaw=Math.atan2(uz,ux), sign=rest<0?-1:1;
@@ -1396,6 +1427,7 @@ export class CrabRig {
         if (cost<=0) break;
       }
     }
+    this.escapeCost[index]=best;
     offset.set(bx,by,bz);
     this.evade[index]=fold;
     this.solveLeg(side,row,x+bx,y+by,z+bz,planted,undefined,fold);

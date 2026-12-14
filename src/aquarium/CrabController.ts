@@ -147,6 +147,8 @@ function fillable(m: DigMaterial): boolean {
 export interface CrabInput {
   move: { x: number; y: number };
   run: boolean;
+  burst?: boolean;
+  blockBurst?: boolean;
   jumpHeld: boolean;
   cameraYaw: number;
   /** 掘るボタン（F キー / 画面の「掘る」）を押しているか */
@@ -204,7 +206,7 @@ const AUDIT_MS = 1.2;
  * gAir / gWater：空気中・水中で落ちる加速度（m/秒²。泳ぎ・ジャンプの後の落ち方）
  */
 export const CLING_TUNE = { on: true, angle: 110, duration: 2, speed: 0.5, recovery: 0.5, legs: 1, claws: 1 };
-export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, digInterval: 0.17, climb: 0.75, gAir: 24, gWater: 5.2 };
+export const CRAB_TUNE = { walk: 2.3, run: 4.4, accel: 14, stop: 12, turn: 7, burst: 1.6, digInterval: 0.17, climb: 0.75, gAir: 24, gWater: 5.2 };
 /**
  * 従来の足運び（A）の歩幅と足の持ち上げ（開発用設定ボード「カニの脚・歩行」）。歩く速さ ↔ 走る速さの間は速さでなめらかに変える
  * （以前は速さ 3.2 m/秒を境に歩幅と歩行の位相の進み方が跳び、壁沿いを斜めに走ると脚の動きが細かく切り替わっていた）。
@@ -355,7 +357,7 @@ export class CrabController {
   }
   /** 泳げる時間（秒。初期能力の制限：従来 2.6 → GROWTH_TUNE.swimTime） */
   get swimDuration(): number {
-    return Math.max(0.3, GROWTH_TUNE.swimTime * (this.bodyGrowth.swimTime ?? 1));
+    return Math.max(0.3, GROWTH_TUNE.swimTime * (this.bodyGrowth.swimTime ?? 1) * (this.shape.travel?.endurance ?? 1));
   }
   readonly events: CrabEvent[] = [];
   /** 穴掘り：照準・かき出しの位相（1 回で π 進む。左右の鋏が交互にかく）・掘る向きの仰角・かき出した回数 */
@@ -560,6 +562,7 @@ export class CrabController {
   positionRevision = 0;
   teleport(x: number, z: number, y?: number) {
     this.positionRevision++;
+    this.burstT = this.burstWait = 0;
     this.x = x;
     this.z = z;
     this.y = y ?? this.world.contactSurfaceBelow(x, TANK.topY, z) + 0.02;
@@ -622,6 +625,16 @@ export class CrabController {
     if (this.climbing) this.releaseClimb('drops');
   }
 
+  /** 通常操作の二度押し。入力は開始時に固定し、後半で走行速度まで戻す。 */
+  private burstT = 0;
+  private burstWait = 0;
+  private burstYaw = 0;
+  private burstMove = { x: 0, y: 0 };
+  private get burstGain() {
+    if (!this.burstT) return 1;
+    return 1 + (CRAB_TUNE.burst - 1) * smoothstep(0, .14, this.burstT);
+  }
+
   /** 短距離ダッシュ（集中モード）：残り時間・水平の速度 */
   dashT = 0;
   private dashV: [number, number] = [0, 0];
@@ -651,6 +664,30 @@ export class CrabController {
       this.tumbleT = Math.max(0, this.tumbleT - dt);
       inp = { ...inp, move: { x: 0, y: 0 }, run: false, jumpHeld: false, dig: false };
     }
+    // 集中の専用ダッシュと分離。通常の移動入力に戻して支持・荷重・壁・スタミナの制限を通す。
+    this.burstWait = Math.max(0,this.burstWait-dt);
+    const blocked = inp.blockBurst || inp.dig || inp.pull || this.tumbleT>0 || this.dashT>0 ||
+      this.state==='ride' || this.xfer || this.mantle;
+    if (blocked) this.burstT=0;
+    else if (inp.burst && !this.burstWait && (this.grounded || this.climbing || this.swimming)) {
+      let {x,y}=inp.move;
+      if (Math.hypot(x,y)<.05) {
+        if (this.climbing) {
+          const F=this.bodyF;
+          x=F[0]*this.moveR[0]+F[1]*this.moveR[1]+F[2]*this.moveR[2];
+          y=F[0]*this.moveF[0]+F[1]*this.moveF[1]+F[2]*this.moveF[2];
+        } else {
+          x=Math.sin(this.heading-inp.cameraYaw);
+          y=-Math.cos(this.heading-inp.cameraYaw);
+        }
+      }
+      const len=Math.hypot(x,y)||1;
+      this.burstMove={x:x/len,y:y/len};
+      this.burstYaw=inp.cameraYaw;
+      this.burstT=.28;
+      this.burstWait=.65;
+    }
+    if (this.burstT>0) inp={...inp, move:this.burstMove, cameraYaw:this.burstYaw, run:true};
     // 大きな時間差は分割して当たり判定のすり抜けを防ぐ
     const steps = Math.max(1, Math.ceil(dt / (1 / 90)));
     const h = dt / steps;
@@ -660,6 +697,7 @@ export class CrabController {
     this.xferCool = Math.max(0, this.xferCool - dt);
     if (inp.lead) this.updateSurf(inp.support ?? null, dt);
     for (let i = 0; i < steps; i++) this.step(h, inp, i === 0);
+    this.burstT = Math.max(0,this.burstT-dt);
     this.trackBlocked(dt);
     if (!this.hintSeen) this.faceHint = null;
     else if (this.faceHint) this.faceHint.t += dt;
@@ -1157,7 +1195,7 @@ export class CrabController {
     } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming) {
       // 水中では浮力で、陸上よりゆっくり高く跳ぶ（初速は小さいが重力も小さい）
       // 低い段差のための地上ジャンプ。体格に対する高さの変動は小さく抑える。
-      this.vy = s > 0.5 ? 5.3 * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : (GROWTH_TUNE.landJumpBase + (ABILITY.landJump ? GROWTH_TUNE.landJumpBoost : 0)) * Math.sqrt(clamp(this.radius / LEGACY_SHAPE.radius, 0.7, 1.3));
+      this.vy = s > 0.5 ? 5.3 * (this.shape.travel?.jump ?? 1) * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : (GROWTH_TUNE.landJumpBase + (ABILITY.landJump ? GROWTH_TUNE.landJumpBoost : 0)) * Math.sqrt(clamp(this.radius / LEGACY_SHAPE.radius, 0.7, 1.3));
       this.grounded = false;
       this.coyote = 0;
       this.holdT = 0;
@@ -1170,15 +1208,15 @@ export class CrabController {
       // 水中で押し直すと、遊泳できる状態ならすぐ推進を再開。
       this.holdT = 0.3;
     }
-    // 水中でジャンプを長押し → 短い遊泳
+    // 水中でジャンプを長押し → 遊泳可能な個体だけ推進する。
     if ((!this.shape.travel || this.shape.travel.swim) && !ride && !this.swimming && inWater && inp.jumpHeld && this.holdT > 0.22 && !this.swimExhausted && this.swimStamina > 0 && !this.grounded) {
       this.swimming = true;
       this.sinking = false;
       this.events.push({ kind: 'swimStart', x: this.x, y: this.y, z: this.z, power: 1 });
     }
-    const propelling = this.swimming && inp.jumpHeld && s >= 0.3;
+    const propelling = this.swimming && inp.jumpHeld && s >= 0.3 && (this.shape.travel?.swim ?? true);
     if (this.swimming) {
-      if (propelling) this.swimStamina = Math.max(0, this.swimStamina - dt / this.swimDuration);
+      if (propelling) this.swimStamina = Math.max(0, this.swimStamina - dt * this.burstGain / this.swimDuration);
       if (this.swimStamina === 0) this.swimExhausted = true;
       if (!propelling || this.swimExhausted) {
         this.swimming = false;
@@ -1202,7 +1240,7 @@ export class CrabController {
       let accel = this.grounded ? CRAB_TUNE.accel * this.bodyGrowth.legStrength / this.bodyGrowth.bulk : lerp(3.0, 4.0, s);
       if (this.swimming) {
         maxSpeed = (inp.run ? 4.2 : 3.3) * GROWTH_TUNE.swimSpeed * this.bodyGrowth.speed * this.bodyGrowth.swim * this.localSpeed;
-        accel = 5.5;
+        accel = this.shape.travel ? 9 : 5.5;
       }
       if (ride) {
         maxSpeed = 0.8;
@@ -1217,7 +1255,14 @@ export class CrabController {
       }
       if (this.shape.travel && !ride && !digging && hasInput) {
         const c = Math.cos(this.heading), h = Math.sin(this.heading);
-        maxSpeed *= this.shape.travel.speed(dx*c-dz*h, dx*h+dz*c, inp.run, this.swimming);
+        const travel=this.shape.travel;
+        const guide=this.burstT>0 && !travel.lock;
+        maxSpeed *= guide ? travel.speed(travel.forward?0:1,travel.forward?1:0,true,this.swimming)
+          : travel.speed(dx*c-dz*h, dx*h+dz*c, inp.run, this.swimming);
+      }
+      if (this.burstT>0 && !ride && !digging) {
+        maxSpeed *= this.burstGain;
+        accel *= 1.55;
       }
       // 挟んでいる物が重いほど遅く歩く
       if (inp.tow) maxSpeed *= inp.tow.slow;
@@ -1307,8 +1352,9 @@ export class CrabController {
       if (this.swimming) {
         // 押している間はゆっくり浮き上がる。水面の直下では浮上を止める（水面から飛び出さない）
         const top = level - this.radius - 0.12;
-        const targetVy = cy > top ? -0.4 : 1.7;
-        this.vy += (targetVy - this.vy) * (1 - Math.exp(-4 * dt));
+        const travel=this.shape.travel;
+        const targetVy = travel ? clamp(4*(top-cy),-1,travel.ascent) : cy > top ? -0.4 : 1.7;
+        this.vy += (targetVy - this.vy) * (1 - Math.exp(-(travel ? 8 : 4) * dt));
         this.swimPhase += dt * 11;
         this.strokeT -= dt;
         if (this.strokeT <= 0) {
@@ -1322,7 +1368,7 @@ export class CrabController {
         if (!this.grounded) this.vy += g * dt;
         // 水の抵抗（上りは弱く、沈むときは強い = ふわっと高く上がり、ゆっくり沈む）
         this.vy *= Math.exp(-dt * s * (this.sinking ? 2.6 : this.vy > 0 ? 0.45 : 1.5));
-        if (s > 0.5) this.vy = Math.max(this.vy, this.sinking ? -1.5 : -3.2);
+        if (s > 0.5) this.vy = Math.max(this.vy, this.sinking ? (this.shape.travel?.swim ? -2.5 : -1.5) : -3.2);
         this.swimPhase += dt * (this.sinking ? 3 : 0);
       }
 
@@ -1478,8 +1524,7 @@ export class CrabController {
           py -= t;
           this.md.snap += t;
           this.grounded = true;
-          const n = w.contactNormal(px, py - this.radius * 0.5, pz);
-          if (n[1] > floorNY) this.groundN.splice(0, 3, ...n);
+          this.groundN.splice(0, 3, ...nf);
         }
       }
       // 接地主導（第 8 段階）：床と壁の隅に押し付けている（中心の押し戻しの向きが床と壁の間になって接地にならない）：足元のすぐ下が
@@ -1688,16 +1733,21 @@ export class CrabController {
         }
         const cl = Math.hypot(cx, cyy, cz) || 1;
         cx /= cl; cyy /= cl; cz /= cl;
-        if (cx * F[0] + cyy * F[1] + cz * F[2] < 0) { cx = -cx; cyy = -cyy; cz = -cz; }
+        if (!(this.burstT && this.shape.travel?.forward) && cx * F[0] + cyy * F[1] + cz * F[2] < 0) { cx = -cx; cyy = -cyy; cz = -cz; }
         const sinA = (F[1] * cz - F[2] * cyy) * n[0] + (F[2] * cx - F[0] * cz) * n[1] + (F[0] * cyy - F[1] * cx) * n[2];
         const cosA = F[0] * cx + F[1] * cyy + F[2] * cz;
-        const angle = Math.atan2(sinA, cosA) * (1 - Math.exp(-6 * dt));
-        const limit = this.shape.travel?.turn;
+        const angle = Math.atan2(sinA, cosA) * (1 - Math.exp(-(this.burstT ? 18 : 6) * dt));
+        const limit = this.burstT ? (inp.tow ? 6 : 16) : this.shape.travel?.turn;
         rotateAbout(F, n, limit ? clamp(angle,-limit*dt,limit*dt) : angle);
       }
       this.headingFromFrame();
     } else if (this.frameMode) {
       // 起き上がっている途中：heading は rightUp が bodyF から決める
+    } else if (this.burstT>0 && !this.shape.travel?.lock && !ride) {
+      const rel=wrap(Math.atan2(dx,dz)-this.heading);
+      const angle=this.shape.travel?.forward ? rel : rel-(rel<0?-1:1)*Math.PI/2;
+      const limit=(inp.tow ? 6 : 18)*dt;
+      this.heading=wrap(this.heading+clamp(angle*(1-Math.exp(-22*dt)),-limit,limit));
     } else if (this.shape.travel) {
       const profile = this.shape.travel;
       if (hasInput && !profile.lock && !digging && !ride) {
@@ -1938,7 +1988,7 @@ export class CrabController {
     }
     // （縁が見えていない間は 3 フレームに 1 回：ダッシュでも 3 フレームで 0.22 しか進まず、探る範囲 0.48 の中）
     if (first && hasInput && (!L || !L.committed) && (L || ++this.ledgeScanN % 3 === 0)) {
-      const r = scanLedge(w, px, footY, pz, ux, uz);
+      const r = scanLedge(w, px, footY, pz, ux, uz, this.radius);
       if (!r || r.e[0] * ux + r.e[2] * uz < 0.2) {
         this.ledge = null;
         return;
@@ -2703,7 +2753,7 @@ export class CrabController {
       const across = Dx*(n[1]*f[2]-n[2]*f[1])+Dy*(n[2]*f[0]-n[0]*f[2])+Dz*(n[0]*f[1]-n[1]*f[0]);
       pace = this.shape.travel.speed(across,along,inp.run,false);
     }
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * pace * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1)
+    const sp = this.burstGain * (inp.run ? this.runSpeed : this.walkSpeed) * pace * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1)
       // 挟んでいる物が重いほど遅く登る（地面の歩きと同じ。2026-12-14：以前は壁の上では効かなかった）
       * (inp.tow ? inp.tow.slow : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);

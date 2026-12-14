@@ -157,7 +157,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     lampFade: { label: '水槽灯の点灯・消灯にかかる時間', cat: light, group: '全器具共通', min: .02, max: 2, step: .01, unit: '秒' },
   });
   P.bind(LIGHT_TUNE, 'lighting', {
-    ambient: { label: '環境光の強さ', cat: light, group: '環境光', min: 0, max: .4, step: .005 },
+    ambient: { label: '環境光の強さ', cat: light, group: '環境光', min: 0, max: Math.max(.4,LIGHT_TUNE.ambient), step: .005 },
     ambientColor: { label: '環境光の色', cat: light, group: '環境光', kind: 'color' },
     ambientRange: { label: '環境光が届く距離', cat: light, group: '環境光', min: .5, max: 10, step: .1, unit: 'm', desc: '住戸の中央から周辺に向けて弱まる。最大は全域。' },
     tankAngle: { label: '照射角度', cat: light, group: '器具の既定値', min: 20, max: 170, step: 1, unit: '度', desc: '直射光の全角。外縁に向かってなめらかに弱まる' },
@@ -179,6 +179,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   P.bind(CRAB_TUNE, 'crab', {
     walk: { label: '歩く速さ', cat: MV, min: 0.8, max: 4.5, unit: 'm/秒', desc: 'スティックを倒しきったときの地上の速さ' },
     run: { label: '走る速さ', cat: MV, min: 1.5, max: 7, unit: 'm/秒' },
+    burst: { label: '走行2回の加速倍率', cat: MV, min: 1, max: 2, step: .05, unit: '倍' },
     accel: { label: '加速', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '目標の速さへ寄る速さ（大きいほどすぐ速くなる）' },
     stop: { label: '減速（地面の摩擦）', cat: MV, min: 3, max: 40, unit: '1/秒', desc: '入力を離したときに止まる速さ' },
     turn: { label: '向きを変える速さ', cat: MV, min: 2, max: 20, unit: '1/秒', desc: '横歩きで体の向きを移動の向きへ合わせる速さ' },

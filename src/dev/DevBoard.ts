@@ -222,7 +222,9 @@ export class DevBoard {
     if (this.perfT < 0.25) return;
     this.perfT = 0;
     if (this.state === 'min') {
-      this.pill.textContent = `DEV ${this.perf.summary(2).fps.toFixed(0)}fps`;
+      const ms = this.perf.frameAverage(2,1);
+      const label = `DEV ${ms ? Math.round(1000/ms) : 0}fps`;
+      if (this.pill.textContent !== label) this.pill.textContent = label;
       return;
     }
     if (this.tab === 'tune') this.updateTuneActions();

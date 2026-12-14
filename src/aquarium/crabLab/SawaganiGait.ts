@@ -4,6 +4,29 @@ import { runBlend, type CrabController } from '../CrabController';
 
 // 実物由来の長い脚用。足場探索と同じ2組を、進行側から少しずつずらして運ぶ。
 export class SawaganiGait {
+  // 同一フレーム中の全回避候補は必ず同じ前回の最終姿勢から評価する。
+  // 比較室や初期配置では補間しない。回転の上限だけを掛け、節長は変えない。
+  private readonly previous = new Float64Array(8*6).fill(NaN);
+  private readonly current = new Float64Array(8*6).fill(NaN);
+  private revision = -1;
+  private limit = Infinity;
+
+  beginPose(dt:number, revision:number) {
+    this.limit=revision===this.revision ? dt*15 : Infinity;
+    this.revision=revision;
+    this.previous.set(this.current);
+  }
+
+  joint(row:number, index:number, value:number) {
+    const key=row*6+index, before=this.previous[key];
+    if (Number.isFinite(before) && Math.abs(value-before)>this.limit) {
+      const delta=Math.atan2(Math.sin(value-before),Math.cos(value-before));
+      value=before+clamp(delta,-this.limit,this.limit);
+    }
+    this.current[key]=value;
+    return value;
+  }
+
   pitch = 0;
   phase = 0;
   stride = 0;
