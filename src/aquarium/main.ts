@@ -47,6 +47,7 @@ import { EatSystem, FOOD_KIND, foodNutrition, type EatClaw, type EatTarget, type
 import type { Fish, Shrimp } from './AquaLife';
 import { AquaAudio, AudioMenu } from './AquaAudio';
 import { CrabSoundscape } from './audio/CrabSoundscape';
+import { distanceGain } from '../audio/SoundBank';
 import { AquaGamepad } from './AquaGamepad';
 import { LEGACY_SHAPE, scaleCrabShape, scaledLegacyShape } from './crabModel';
 import { buildSawaganiMesh, sawaganiSettings, sawaganiShape } from './SawaganiModel';
@@ -358,8 +359,7 @@ async function boot() {
   const population = labTrial ? createTankPopulation('lab','fresh',true) : createTankPopulation(HOME_TANK, HABITATS[Math.round(attrOf(MAIN_TANK_FIELD_ID, 'habitat', 0 as number))]);
   const life = new AquaLife(world, population);
   const frogs = new FrogLife(world, event => view.swimmerSurface(event), f => {
-    const distance=Math.hypot(crab.x-f.x,crab.y-f.y,crab.z-f.z);
-    audio.frogCall(FROG_TUNE.voice / (1 + .3*distance), f.marking);
+    audio.frogCall(FROG_TUNE.voice * distanceGain(camera.pose.pos, f.x, f.y, f.z), f.marking);
   }, population);
   const newts = new NewtLife(world, lighting.sample, population);
   const bottomLife = new BottomFishLife(world, lighting.sample, population);
@@ -1015,6 +1015,7 @@ async function boot() {
   const eatG = () => (eat.side === 'R' ? grab : eat.side === 'L' ? grabL : null);
   // 効果音（最初に画面に触れた・キーを押したときに鳴らせるようになる）
   const audio = new AquaAudio();
+  audio.shape = () => shape;
   const soundscape = new CrabSoundscape(audio);
   // 登れない壁へ押し続けたら、空いている鋏で壁をノックする（AquaKnock）
   const knock = new WallKnock(world, (kind, pan) => audio.clawTouch(kind, pan, 0.45));
@@ -1545,8 +1546,8 @@ async function boot() {
     }
     if (visitDue(before, playTime)) {
       const bag = equip.bag;
-      const dx = bag.px - crab.x, dz = bag.pz - crab.z;
-      const distance = Math.hypot(dx, bag.y0 - crab.y, dz);
+      const eye = camera.pose.pos, dx = bag.px - eye[0], dz = bag.pz - eye[2];
+      const distance = Math.hypot(dx, bag.y0 - eye[1], dz);
       audio.visitorSteps(.42 / (1 + distance * .04), (dx * Math.cos(camera.yaw) - dz * Math.sin(camera.yaw)) / (1 + distance));
       const filled = refillBag(bag, EQUIP_TUNE.pellets);
       if (filled) saver.markImportant();
@@ -2594,16 +2595,16 @@ async function boot() {
           vibrate([8, 24, 8]);
         } else if (e.kind === 'grab') {
           const gripLevel = G.focus ? Math.max(0.4, G.gripNow) : 0.8;
-          if (!soundTrial || !audio.hit('shut', .25 + gripLevel * .16, pan))
+          if (!audio.clawSample(G === grab ? 'R' : 'L', false, .25 + gripLevel * .16, pan))
             audio.clawTouch(G.touchSound(), pan, gripLevel, e.prop?.mass);
           vibrate(12);
         } else if (e.kind === 'release') {
-          audio.clawRelease(pan, true);
+          audio.clawRelease(pan, true, G === grab ? 'R' : 'L');
           vibrate(5);
         } else if (e.kind === 'miss' && !G.focus && G.close >= .97) {
           // 通常操作で閉じきって空振りした場合は既に close=1 で、次の刻みに shut が来ない。
           if (soundTrial) audio.clawShut(pan, G === grab);
-          else audio.hit(G === grab ? 'shut' : 'shutSmall', G === grab ? .46 : .36, pan);
+          else audio.clawSample(G === grab ? 'R' : 'L', false, .46, pan);
         } else if (e.kind === 'shut') {
           audio.clawShut(pan, G === grab);
           vibrate(6);
@@ -4645,9 +4646,9 @@ async function boot() {
       airView?.update(dt);
       {
         const P = air.pump, s = air.stone.p;
-        const dp = Math.hypot(P.x - crab.x, P.y - crab.y, P.z - crab.z), ds = Math.hypot(s[0] - crab.x, s[1] - crab.y, s[2] - crab.z);
-        const near = (d: number, r: number) => Math.max(0, 1 - d / r) ** 1.5;
-        audio.setAir(P.vib * AIR_TUNE.hum * (0.25 + 0.75 * near(dp, 14)), air.curK * AIR_TUNE.hum * near(ds, 16) * (crab.submerged > 0.5 ? 1 : 0.5));
+        const eye = camera.pose.pos;
+        audio.setAir(P.vib * AIR_TUNE.hum * distanceGain(eye, P.x, P.y, P.z, 5),
+          air.curK * AIR_TUNE.hum * distanceGain(eye, s[0], s[1], s[2], 6));
       }
       fxLoad.sand += (AquaSandMod.SAND_STATS.flowMs - fxLoad.prevSand - fxLoad.sand) * 0.05;
       fxLoad.prevSand = AquaSandMod.SAND_STATS.flowMs;
@@ -4828,10 +4829,10 @@ async function boot() {
       lighting.refresh();
       roomLightsView.update();
     }
-    if (dt > 0 && !labTrial && audio.useClips) {
+    if (dt > 0 && !labTrial && audio.ready) {
       soundscape.hand(grab, 0, dt);
       soundscape.hand(grabL, 1, dt);
-      soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw);
+      soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw, camera.pose.pos, lineage.npcs);
     }
     followLab?.();
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);

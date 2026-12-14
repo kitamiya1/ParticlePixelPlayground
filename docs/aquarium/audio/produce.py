@@ -190,9 +190,34 @@ def process(samples, sr, spec, folder, stem):
                 trimMs=round(trim * 1000 / rate, 2), crossfadeFrames=cross, seam=seam, flags=flags)
 
 
+def collection(model):
+    jobs = []
+    sand = ["a few fine sand grains sliding off a dry leaf", "a pointed shell tip whispering across wet sand",
+            "fine grains rolling over a damp pebble"]
+    for n, key in enumerate(CAT):
+        s = specs(key)
+        if s["primary"] != model or key in ("daily", "shut", "tank"):
+            continue
+        frequent = key.startswith(("walk-", "run-", "climb-", "land-", "touch-", "eat-")) or key in {
+            "dig","scoop","fill","sandFall","bubble","drip","stroke","splash","select","drop","release","tear","cut"}
+        for i in range(3 if key == "walk-sand" else 2 if frequent else 1):
+            if key.startswith(("walk-", "run-", "climb-", "land-")):
+                action, material = key.split("-")
+                sound = {"walk":"a tiny shell tapping", "run":"two fine claw tips pattering lightly on",
+                         "climb":"a fingernail scratching lightly on", "land":"a little seashell settling onto"}[action]
+                surface = dict(sand="loose fine sand",gravel="fine gravel",rock="wet stone",glass="thick glass",
+                               wood="dry wood",metal="thin metal",cloth="cotton fabric",plastic="hard plastic",floor="wood flooring")
+                subject = sand[i] if key == "walk-sand" else sound + " " + surface[material]
+                s = dict(s, prompt="Delicate macro foley of " + subject + ", a tiny short contact, dry isolated texture")
+            if s["bus"] == "music":
+                s = dict(s, duration=7 if s["duration"] == 6 else 60)
+            jobs.append((dict(s, edition=3, title=s["label"] + ("・" + str(i+1) if frequent else "")), 10*n+i))
+    return jobs
+
+
 def generate(args):
     items = [specs(key) for key in dict.fromkeys(args.ids)]
-    if any(s["id"] not in PILOT for s in items) and not args.pilot_checked:
+    if (args.collection or any(s["id"] not in PILOT for s in items)) and not args.pilot_checked:
         raise SystemExit("まず代表音を試聴し、確認後に --pilot-checked を付けてください")
     if any(args.model not in (s["primary"], "medium") for s in items):
         raise SystemExit("Small の用途と素材が一致しません")
@@ -203,7 +228,9 @@ def generate(args):
                 for s in items for i, p in enumerate(SECOND[s["id"]])]
         if args.takes:
             jobs = [(s, i) for s, i in jobs if i + 1 in args.takes]
-    if len(jobs) > 24:
+    if args.collection:
+        jobs = collection(args.model)
+    elif len(jobs) > 24:
         raise SystemExit("1回の上限は24候補です")
     from huggingface_hub import get_token, hf_hub_download
     if not get_token():
@@ -233,7 +260,7 @@ def generate(args):
     print(folder)
     sr = model.model.sample_rate
     for spec, index in jobs:
-        if not args.second and spec["id"] in TAKES:
+        if not args.second and not args.collection and spec["id"] in TAKES:
             key = spec["id"]
             spec = dict(spec, prompt=TAKES[key][index % len(TAKES[key])],
                         duration={"shut": 4, "walk-sand": 4, "tank": 22, "daily": 75}[key])
@@ -305,6 +332,7 @@ def main():
     g.add_argument("model", choices=["small-sfx", "small-music", "medium"])
     g.add_argument("ids", nargs="+", choices=list(CAT))
     g.add_argument("--count", type=int, choices=range(1, 5), default=2)
+    g.add_argument("--collection", action="store_true", help="台帳の未収録用途と砂の比較用をモデルごとに処理")
     g.add_argument("--second", action="store_true", help="第2回の4種類を指定した候補数で一括生成")
     g.add_argument("--takes", type=int, nargs="+", help="第2回の再選別対象の番号（1から）")
     g.add_argument("--seed", type=int, default=261214)

@@ -4,6 +4,14 @@ import type { AquariumWorld } from '../AquariumWorld';
 import type { GrabSystem, Prop } from '../AquaGrab';
 import { houseClock } from '../AquaHomeTime';
 import { SUMP } from '../AquariumStand';
+import { FALL_TUNE } from '../AquaFall';
+import { distanceGain } from '../../audio/SoundBank';
+import { bodyVoice } from './size';
+
+export function waterMix(eyeY: number, waterY: number) {
+  const t = Math.max(0, Math.min(1, .5 + (waterY - eyeY) / .48));
+  return t * t * (3 - 2 * t);
+}
 
 function surface(c: CrabController, w: AquariumWorld) {
   const m = w.surfaceMaterial(c.x, c.y, c.z);
@@ -21,6 +29,8 @@ export class CrabSoundscape {
   private phase = 0;
   private elapsed = 0;
   private next = 0;
+  private nextListen = 0;
+  private readonly npcSteps = new WeakMap<CrabController, number>();
   private material = '';
   private hands: { empty: boolean; prop?: Prop; velocity: number; distance: number }[] = [
     { empty: false, velocity: 0, distance: 0 }, { empty: false, velocity: 0, distance: 0 },
@@ -32,7 +42,7 @@ export class CrabSoundscape {
     const a = this.audio;
     if (!a.useClips || !a.ready || a.prefs.muted || !a.prefs.volume) return;
     const hand = this.hands[side], pan = side ? -.28 : .28;
-    if (hand.empty && grab.state === 'idle') a.cue('open', .18, pan);
+    if (hand.empty && grab.state === 'idle') a.clawSample(side ? 'L' : 'R', true, .31, pan);
     hand.empty = grab.state === 'empty';
     const held = grab.holding;
     if (held) {
@@ -48,7 +58,8 @@ export class CrabSoundscape {
       if (!held) {
         hand.distance += Math.hypot(...p.v) * dt;
         if (p.contact && !p.held && hand.velocity > .25 && hand.distance > .01)
-          a.cue('drop', (.16 + .32 * weight) * Math.min(1, hand.velocity), pan, 1.12 - .27 * weight);
+          a.cue('drop', (.16 + .32 * weight) * Math.min(1, hand.velocity), pan,
+            bodyVoice(a.shape?.().radius ?? .267, p.mass).pitch);
         if (p.contact || p.held || hand.distance > 8 || !p.awake) hand.prop = undefined;
         hand.velocity = -p.v[1];
       }
@@ -56,12 +67,27 @@ export class CrabSoundscape {
     a.bank!.loop('drag', drag, 'sfx', side ? 'dragL' : 'dragR', pan);
   }
 
-  update(c: CrabController, w: AquariumWorld, time: number, hidden: boolean, danger: boolean, yaw: number) {
+  update(c: CrabController, w: AquariumWorld, time: number, hidden: boolean, danger: boolean, yaw: number,
+         eye: readonly number[], npcs: ReadonlyMap<unknown, { ctrl: CrabController }>) {
     const a = this.audio;
-    if (!a.useClips || !a.ready || a.prefs.muted || !a.prefs.volume) return;
+    if (!a.ready || a.prefs.muted || !a.prefs.volume) return;
     const b = a.bank!;
-    const size = Math.min(1.7, Math.max(.55, c.radius / .18));
-    const rate = 1 / Math.pow(size, .25);
+    const tank = c.region === 'tank';
+    if (b.ctx.currentTime >= this.nextListen) {
+      this.nextListen = b.ctx.currentTime + .05;
+      b.follow(distanceGain(eye, c.x, c.y + c.radius, c.z));
+      const wet = waterMix(eye[1], w.waterLevelAt(eye[0], eye[1], eye[2]));
+      b.underwater(wet);
+      if (a.useClips) {
+        const paired = tank && !!b.library.underwater && !!b.library.tank;
+        const level = hidden && b.library.hide ? .12 : .36;
+        // 水際を行き来してもループの位相を保つ。2本の電力の和を一定にする。
+        b.loop('tank', paired ? level * Math.sqrt(1 - wet) : 0, 'ambience', 'surface', 0, paired);
+        b.loop('underwater', paired ? level * Math.sqrt(wet) : 0, 'ambience', 'submerged', 0, paired);
+      }
+    }
+    if (!a.useClips) return;
+    const { level: size, pitch: rate } = bodyVoice(c.radius);
     // 多脚の一群をまとめる。回数を変更しても、静止中に位相が飛んで発音しない。
     this.elapsed += Math.max(0, c.stridePhase - this.phase) * a.stepFrequency;
     this.phase = c.stridePhase;
@@ -85,17 +111,30 @@ export class CrabSoundscape {
     }
     if (b.ctx.currentTime < this.next) return;
     this.next = b.ctx.currentTime + .25;
-    b.underwater(c.submerged);
+    let nearby = 0;
+    for (const {ctrl: other} of npcs.values()) {
+      if (other.speed < .05 || !other.grounded || other === c) continue;
+      const v = distanceGain(eye, other.x, other.y + other.radius, other.z);
+      if (v < .15) continue;
+      const phase = Math.floor(other.stridePhase / Math.PI);
+      if (phase !== this.npcSteps.get(other)) {
+        this.npcSteps.set(other, phase);
+        const voice = bodyVoice(other.radius);
+        a.cue('walk-' + surface(other, w), v * .16 * voice.level,
+          ((other.x-eye[0])*Math.cos(yaw)-(other.z-eye[2])*Math.sin(yaw))/6, voice.pitch, 'world');
+      }
+      if (++nearby === 3) break;
+    }
     const clock = houseClock(time);
     const dark = clock.minute < 360 || clock.minute > 1110;
     const room = c.region === 'room';
-    const water = c.submerged > .5;
+    const water = eye[1] < w.waterLevelAt(eye[0], eye[1], eye[2]);
     const pipe = c.region === 'drain' || c.region === 'return';
     const bed = hidden ? 'hide' : pipe ? 'pipe' : water ? 'underwater' :
       c.region === 'stand' ? 'nook' : room ? (dark ? 'night' : 'room') : 'tank';
-    const tank = c.region === 'tank' && !hidden && !pipe;
     const layer = b.library[bed] ? bed : tank ? 'tank' : bed;
-    b.loop(layer, layer === 'tank' ? .32 * (1 - .45 * c.submerged) : .32, 'ambience', 'bed');
+    const paired = tank && b.library.underwater && b.library.tank;
+    b.loop(layer, paired && layer !== 'hide' ? 0 : .32, 'ambience', 'bed');
     const outside = clock.weather === '雨' ? 'rain' : dark ? 'insects' : clock.weather === '晴れ' ? 'birds' : 'wind';
     b.loop(outside, room && !hidden ? .16 : 0, 'ambience', 'outside');
     const music = danger ? 'danger' : dark ? 'evening' : room ? 'exploreRoom' : water ? 'exploreWater' : 'daily';
@@ -104,14 +143,16 @@ export class CrabSoundscape {
     // 既存の配置とポンプの減速を参照。近い発音中の設備だけ遮蔽を粗く調べる。
     const s = w.stand;
     const source = (id: string, x: number, y: number, z: number) => {
-      if (!b.library[id]) return;
-      const dx = x - c.x, dy = y - c.y - c.radius, dz = z - c.z;
+      if (!b.library[id]) { b.loop(id, 0); return; }
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
       const distance = Math.hypot(dx, dy, dz);
-      let level = .4 * s.power.pumpK * Math.max(0, 1 - distance / 16) ** 2;
+      const flow = id === 'waterfall' ? Math.min(1.3, FALL_TUNE.flow) : 1;
+      let level = .42 * s.power.pumpK * flow * distanceGain(eye, x, y, z, 4.5);
+      if (distance >= 24) level = 0;
       if (level > .001 && distance > 1) {
         for (let n = 1; n <= 5; n++) {
           const u = n / 6;
-          if (w.contactSolid(c.x + dx * u, c.y + c.radius + dy * u, c.z + dz * u) < 0) {
+          if (w.contactSolid(eye[0] + dx * u, eye[1] + dy * u, eye[2] + dz * u) < 0) {
             level *= .38;
             break;
           }
@@ -119,10 +160,8 @@ export class CrabSoundscape {
       }
       b.loop(id, level, 'ambience', id, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / (1 + distance));
     };
-    const drain = s.drain.pts[s.drain.pts.length - 1];
-    if (b.library.flow) source('flow', s.outlet[0], s.outlet[1], s.outlet[2]);
-    else b.loop('flow', 0);
-    if (drain) source('waterfall', drain[0], drain[1], drain[2]);
+    const fall = w.waterfall.bottom;
+    source('waterfall', fall[0], fall[1], fall[2]);
     const filter = SUMP.chambers[2];
     source('filter', (filter.x0 + filter.x1) / 2, filter.level, (SUMP.minZ + SUMP.maxZ) / 2);
     const pump = s.pumpHousing;

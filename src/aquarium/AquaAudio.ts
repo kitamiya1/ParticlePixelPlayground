@@ -1,5 +1,7 @@
 import { IS_APP, savePreference } from './AquaPlatform';
-import { SoundBank, type Bus, type Mix, type Voice } from '../audio/SoundBank';
+import { SoundBank, type Bus, type Route, type Mix, type Voice } from '../audio/SoundBank';
+import type { CrabShape } from './crabModel';
+import { CLAW_AUDIO, clawVoice } from './audio/size';
 import { labels, selected } from './audio/choices';
 
 // 採用済みの素材が未登録・未読・読込失敗なら従来の Web Audio 合成をその場で鳴らす。
@@ -79,7 +81,7 @@ export class AquaAudio {
         this.output.connect(this.ctx.destination);
         this.bank = new SoundBank(this.ctx, this.output, this.library);
         this.bank.pitchSpread = this.pitchSpread;
-        if (this.trial) this.bank.warm('walk-sand');
+        if (!this.prefs.legacy && !this.prefs.muted) this.bank.warm('walk-sand');
         this.master = this.bank.bus.sfx;
         this.applyVolume();
         if (this.useClips && !this.prefs.muted) this.bank.warm('shut');
@@ -153,8 +155,8 @@ export class AquaAudio {
   get useClips() { return !!this.bank && !this.prefs.legacy && this.hasClips; }
   private hasClips = Object.keys(this.library).length > 0;
 
-  hit(id: string, level = .5, pan = 0, rate = 1, when = 0, bus: Bus = 'sfx') {
-    if (!this.useClips || !this.canPlay() || !this.bank!.hit(id, level, pan, rate, when, bus)) return false;
+  hit(id: string, level = .5, pan = 0, rate = 1, when = 0, bus: Route = 'sfx', spread?: number) {
+    if (!this.useClips || !this.canPlay() || !this.bank!.hit(id, level, pan, rate, when, bus, spread)) return false;
     this.stats.plays++;
     return true;
   }
@@ -167,6 +169,13 @@ export class AquaAudio {
 
   private retryMusic = '';
   trial = false;
+  shape?: () => CrabShape;
+  clawSample(side: 'L' | 'R', open: boolean, level: number, pan: number) {
+    if (!this.shape || !this.useClips) return false;
+    const voice = clawVoice(this.shape(), side);
+    return this.hit(open ? 'open' : side === 'R' ? 'shut' : 'shutSmall',
+      level * voice.level, pan, voice.pitch, 0, 'sfx', this.trial ? this.pitchSpread : CLAW_AUDIO.spread);
+  }
   pitchSpread = .02;
   stepFrequency = 1;
   equipmentVolume = 1;
@@ -190,8 +199,9 @@ export class AquaAudio {
     }
   }
 
-  cue(id: string, level = .45, pan = 0, rate = 1, bus: Bus = 'sfx') {
-    if (this.useClips && this.canPlay() && this.prefs.mix[bus])
+  cue(id: string, level = .45, pan = 0, rate = 1, bus: Route = 'sfx') {
+    if (bus === 'sfx' && UI_SOUNDS.has(id)) bus = 'ui';
+    if (this.useClips && this.canPlay() && this.prefs.mix[bus === 'ui' || bus === 'world' ? 'sfx' : bus])
       this.bank!.cue(id, level, pan, rate, bus, () => this.useClips && this.canPlay());
   }
 
@@ -243,8 +253,8 @@ export class AquaAudio {
 
   visitorSteps(volume: number, pan: number) {
     if (!this.canPlay() || volume <= .002) return;
-    if (this.hit('visitor', volume, pan)) return;
-    const now = this.ctx!.currentTime, out = this.outAt(pan);
+    if (this.hit('visitor', volume, pan, 1, 0, 'world')) return;
+    const now = this.ctx!.currentTime, out = this.outAt(pan, this.bank?.bus.world);
     for (let i = 0; i < 4; ++i) {
       const t = now + i * .46, v = volume * (.55 + i * .15);
       this.noiseBurst(t, .16, i % 2 ? 132 : 115, 1.25, v, out);
@@ -255,11 +265,11 @@ export class AquaAudio {
 
   frogCall(volume: number, marking: number) {
     if (volume < .002 || !this.canPlay()) return;
-    if (this.hit('frog', volume, 0, .95 + marking * .1)) return;
+    if (this.hit('frog', volume, 0, .95 + marking * .1, 0, 'world')) return;
     const ctx = this.ctx!, now = ctx.currentTime;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass'; filter.frequency.value = 880 + marking*240; filter.Q.value = 1.25;
-    filter.connect(this.master!);
+    filter.connect(this.bank?.bus.world ?? this.master!);
     for (let i=0; i<5; i++) {
       const start=now+i*.065, osc=ctx.createOscillator();
       osc.type='sawtooth';
@@ -627,19 +637,19 @@ export class AquaAudio {
   // ---------------- 鋏の音（2026-11-29：空振り・接触・滑り・解放。左右の鋏で音の位置を変える） ----------------
 
   /** 音の位置（−1 = 左 … 1 = 右）の出口。StereoPanner が無い環境はそのまま */
-  private outAt(pan: number): AudioNode {
+  private outAt(pan: number, target = this.master!): AudioNode {
     const ctx = this.ctx!;
-    if (typeof ctx.createStereoPanner !== 'function') return this.master!;
+    if (typeof ctx.createStereoPanner !== 'function') return target;
     const p = ctx.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
-    p.connect(this.master!);
+    p.connect(target);
     return p;
   }
 
   /** 何も挟まずに閉じきった：硬いカチッ（2 つの短い破裂） */
   clawShut(pan = 0, big = true) {
     if (!this.canPlay()) return;
-    if (this.hit(big ? 'shut' : 'shutSmall', big ? .46 : .36, pan)) return;
+    if (this.clawSample(big ? 'R' : 'L', false, .46, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.016, big ? 3600 : 4300, 5, 0.16, out);
     const o = ctx.createOscillator();
@@ -710,9 +720,9 @@ export class AquaAudio {
   }
 
   /** 手放した：控えめなパチッ（指が開く音と小さな水の動き） */
-  clawRelease(pan = 0, held = true) {
+  clawRelease(pan = 0, held = true, side: 'L' | 'R' = 'R') {
     if (!this.canPlay()) return;
-    if (this.trial && this.hit('open', .29, pan)) return;
+    if (this.clawSample(side, true, .34, pan)) return;
     if (this.hit(held ? 'release' : 'open', held ? .32 : .19, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.022, 2500, 2.4, held ? 0.08 : 0.04, out);
@@ -795,6 +805,8 @@ export class AquaAudio {
     s.stop(now + len + 0.02);
   }
 }
+
+const UI_SOUNDS = new Set(['select','confirm','cancel','save','record','photo','discover']);
 
 function readPrefs(): AudioPrefs {
   try {

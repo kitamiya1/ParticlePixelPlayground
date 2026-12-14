@@ -1,7 +1,7 @@
 import { SoundBank, type Bus, type Voice, type Mix } from '../../audio/SoundBank';
 import { AquaAudio } from '../AquaAudio';
 import catalog from './catalog.json';
-import { library, labels, reviewKey, reviews, pilotIds as pilot, takeLabel, type Reviews } from './choices';
+import { library, labels, reviewKey, reviews, pilotIds as pilot, takeLabel, musicOptions, type Reviews } from './choices';
 import { legacy } from './legacy';
 
 // フィールドの材質や出来事がまだ判別できない項目も、制作台帳には残す。
@@ -21,10 +21,14 @@ const playable = (item: typeof items[number]) => item.old || item.clips.length >
 const scores = reviews();
 const group = $<HTMLSelectElement>('group');
 const status = $<HTMLSelectElement>('status');
-const second = new URLSearchParams(location.search).get('round') === '2';
+const round = new URLSearchParams(location.search).get('round');
+const second = round === '2';
 function firstTake(item: typeof items[number]) {
   if (!item.clips.length) return -1;
-  return second ? Math.max(0, item.clips.findIndex(c => c.edition === 2)) : 0;
+  if (status.value === '標準・暫定') return Math.max(0, item.clips.findIndex(c => c.approved));
+  if (status.value === '追加素材') return Math.max(0, item.clips.findIndex(c => c.edition === 3));
+  if (!second) return Math.max(0, item.clips.findIndex(c => c.approved));
+  return Math.max(0, item.clips.findIndex(c => c.edition === 2));
 }
 const notes: Record<string, string[]> = {
   shut: ['短く乾いた二つの音', '殻が触れ合う硬い響き', '小さく開いて強く閉じる'],
@@ -33,7 +37,7 @@ const notes: Record<string, string[]> = {
   daily: ['余韻の長いピアノと弦', '澄んだ笛とピアノ', '木管と弦のやわらかな揺れ'],
 };
 const requested = new URLSearchParams(location.search).get('pilot');
-status.value = requested !== null || second ? '代表音の比較' : '再生できる音';
+status.value = round === '3' ? '追加素材' : requested !== null || second ? '代表音の比較' : '再生できる音';
 const query = input('query'), loop = input('loop'), auto = input('auto');
 const canvas = document.querySelector('canvas')!, pen = canvas.getContext('2d')!;
 const mix: Mix = { sfx: .72, ambience: .58, music: .5 };
@@ -46,8 +50,8 @@ let saved = true;
 
 for (const name of new Set(items.map(i => i.group))) group.add(new Option(name));
 const clips = items.flatMap(i => i.clips);
-const newCount = clips.filter(c => c.edition === 2).length;
-$('summary').textContent = '第2回 ' + newCount + ' 点　前回 ' + (clips.length - newCount) + ' 点　全 ' + items.length + ' 項目';
+const newCount = clips.filter(c => c.edition === 3).length;
+$('summary').textContent = '追加 ' + newCount + ' 点　収録 ' + clips.length + ' 点　全 ' + items.length + ' 項目';
 
 function graph() {
   if (!bank) {
@@ -91,7 +95,11 @@ for (const bus of Object.keys(labels) as Bus[]) {
 function state() {
   const params = new URLSearchParams();
   for (const v of voices.values()) if (v.index >= 0) params.set(v.id, String(v.index));
-  if (current.clips[take]) params.set(current.id, String(take));
+  if (current.clips[take]) {
+    if (current.bus === 'music' && current.id !== 'daily' && current.clips[take].seconds > 10)
+      params.set('daily', current.id + '/' + take);
+    else params.set(current.id, String(take));
+  }
   $<HTMLAnchorElement>('trial').href = './aquarium.html?nosave&soundtrial&' + params;
   const playing = voices.get(current.bus);
   button('play').textContent = playing?.id === current.id && playing.index === take ? '■　停止' : '▶　再生';
@@ -172,10 +180,27 @@ function detail() {
     for (let i = current.old ? -1 : 0; i < current.clips.length; i++) {
       const btn = document.createElement('button');
       btn.textContent = i < 0 ? '従来音' : takeLabel(current.id, current.clips[i], i) +
+        (current.clips[i].approved ? current.clips[i].provisional ? '・暫定' : '・標準' : '') +
         (scores[current.clips[i].file] ? '・' + scores[current.clips[i].file] : '');
       if (i >= 0 && current.clips[i].edition === 2) btn.className = 'second';
       btn.setAttribute('aria-pressed', String(i === take));
       btn.onclick = () => { take = i; detail(); preview(); };
+      $('takes').append(btn);
+    }
+    const alt = musicOptions[current.id];
+    if (alt) {
+      const btn = document.createElement('button');
+      btn.textContent = '日常 ' + alt + ' と比較';
+      btn.onclick = () => {
+        status.value = '再生できる音';
+        group.value = '音楽';
+        query.value = '';
+        filter();
+        select(items.find(i => i.id === 'daily')!);
+        take = 3 + 'ABCDEF'.indexOf(alt);
+        detail();
+        preview();
+      };
       $('takes').append(btn);
     }
   }
@@ -230,6 +255,8 @@ function filter() {
     if (!(i.group + i.name + i.id + labels[i.bus]).normalize('NFKC').toLowerCase().includes(q)) return false;
     switch (status.value) {
       case '代表音の比較': return pilot.includes(i.id);
+      case '追加素材': return i.clips.some(c => c.edition === 3);
+      case '標準・暫定': return i.clips.some(c => c.approved);
       case '再生できる音': return playable(i);
       case '全項目': return true;
       case '未制作': return !playable(i);
@@ -265,6 +292,10 @@ group.onchange = () => {
 };
 status.onchange = () => {
   if (status.value === '代表音の比較') { query.value = ''; group.value = ''; }
+  if (status.value === '標準・暫定' || status.value === '追加素材') {
+    stopAll();
+    take = firstTake(current);
+  }
   filter();
 };
 button('play').onclick = () => {

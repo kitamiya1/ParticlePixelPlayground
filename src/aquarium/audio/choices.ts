@@ -2,10 +2,14 @@ import type { Clip, Library } from '../../audio/SoundBank';
 import files from './releases.json';
 
 export const library: Library = files;
+export const musicOptions: Record<string, string> = {
+  exploreWater: 'C', exploreRoom: 'B', evening: 'A', unknown: 'F', memory: 'E', theme: 'D',
+};
 export const pilotIds = ['shut', 'walk-sand', 'tank', 'daily'];
 export function takeLabel(id: string, c: Clip, index: number) {
+  if (c.edition === 3) return '追加 ' + (1 + library[id].slice(0, index).filter(x => x.edition === 3).length);
   if (c.edition !== 2) return '前回 ' + (index + 1);
-  const i = index - library[id].filter(x => x.edition !== 2).length;
+  const i = library[id].slice(0, index).filter(x => x.edition === 2).length;
   return '第2回 ' + (id === 'daily' ? 'ABCDEF'[i] : i + 1);
 }
 export const reviewKey = 'ppp-aquarium:audio-review-v1';
@@ -20,10 +24,13 @@ export function reviews(): Reviews {
 export function selected() {
   const scores = reviews();
   const active: Library = {};
-  for (const [id, clips] of Object.entries(library)) {
-    const accepted = clips.filter(c => scores[c.file] ? scores[c.file] === '採用' : c.approved);
-    if (accepted.length) active[id] = accepted;
+  const defaults: Library = {};
+  for (const [id, clips] of Object.entries(library)) for (const c of clips) {
+    const key = c.role ?? id;
+    if (scores[c.file] === '採用') (active[key] ??= []).push(c);
+    else if (c.approved && !scores[c.file]) (defaults[key] ??= []).push(c);
   }
+  for (const [key, pool] of Object.entries(defaults)) active[key] ??= pool;
   return playable(active);
 }
 

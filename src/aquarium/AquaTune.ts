@@ -34,6 +34,7 @@ import { FALL_TUNE } from './AquaFall';
 import { EQUIP_TUNE } from './AquaEquip';
 import { LIGHT_TUNE } from './AquaLighting';
 import { AIR_TUNE } from './AquaAir';
+import { CLAW_AUDIO } from './audio/size';
 import { GAIT as FEET_GAIT } from './CrabFeet';
 import { ARM_TUNE, CYCLE_FIT, LEG_OFFSET, LEG_TUNE, RIG_TUNE } from './CrabRig';
 import type { SawaganiSettings } from './SawaganiModel';
@@ -149,6 +150,13 @@ export interface TuneHooks {
 }
 
 export function registerAquaTunables(P: DevParams, h: TuneHooks) {
+  const sound = '音響・鋏';
+  P.bind(CLAW_AUDIO, 'clawAudio', {
+    pitch: { label: '基準音程', cat: sound, min: .85, max: 1.22, step: .01, unit: '倍' },
+    size: { label: '体格・左右の鋏の補正', cat: sound, min: 0, max: 1.5, step: .05 },
+    spread: { label: '再生ごとの音程の揺れ', cat: sound, min: 0, max: .08, step: .002 },
+    level: { label: '鋏の音量', cat: sound, min: 0, max: 1.5, step: .05, unit: '倍' },
+  });
   const light = '照明';
   P.bind(EQUIP_TUNE, 'equip', {
     lightPower: { label: '水槽灯の強さ', cat: light, group: '器具の既定値', min: 0, max: 5, step: .01 },

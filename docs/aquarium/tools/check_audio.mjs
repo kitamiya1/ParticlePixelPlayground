@@ -11,6 +11,10 @@ for (const [id, n] of Object.entries({shut:4, 'walk-sand':4, tank:3, daily:6})) 
   if (second?.length !== n || second.some(c => !c.title || !c.cuts?.length) ||
       releases[id].slice(0, 3).some(c => c.edition === 2)) throw Error('比較用音源の不足 ' + id);
 }
+for (const c of Object.values(releases).flat()) {
+  if (c.role && !Object.hasOwn(catalog, c.role)) throw Error('音源の用途を確認 ' + c.role);
+  if (c.edition === 3 && (!c.title || !c.cuts?.length)) throw Error('加工記録の不足 ' + c.file);
+}
 let count = 0, bytes = 0;
 for (const [id, row] of Object.entries(catalog)) {
   if (!/^[A-Za-z0-9-]+$/.test(id) || row.length !== 6 || !row[0] || !row[1] || !row[3] ||

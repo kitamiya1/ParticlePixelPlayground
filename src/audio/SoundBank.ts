@@ -1,14 +1,22 @@
 export type Bus = 'sfx' | 'ambience' | 'music';
+export type Route = Bus | 'ui' | 'world';
 export type Clip = { file: string; seconds: number; bytes: number; model: string; seed: number;
-  approved?: boolean; closeAt?: number; start?: number; end?: number; edition?: number; title?: string };
+  approved?: boolean; closeAt?: number; start?: number; end?: number; edition?: number; title?: string;
+  role?: string; provisional?: boolean };
 export type Library = Record<string, Clip[]>;
 export type Mix = Record<Bus, number>;
 export type Voice = { stop: () => void };
 const clamp = (v: number, limit = 1) => Math.max(0, Math.min(limit, v));
 
+/** 音源から視点までの距離。近距離は等倍以下に保ち、遠方では滑らかに0へ寄せる。 */
+export function distanceGain(eye: readonly number[], x: number, y: number, z: number, scale = 6) {
+  const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+  return 1 / (1 + (dx * dx + dy * dy + dz * dz) / (scale * scale));
+}
+
 // 1ページ1個の AudioContext に接続。長い曲はストリーム、短音の復号済みデータは容量で制限する。
 export class SoundBank {
-  readonly bus: Record<Bus, GainNode>;
+  readonly bus: Record<Route, GainNode>;
   private readonly cache = new Map<string, AudioBuffer>();
   private readonly loading = new Map<string, Promise<AudioBuffer>>();
   private readonly failed = new Map<string, number>();
@@ -25,15 +33,24 @@ export class SoundBank {
     this.filter.frequency.value = 20000;
     this.filter.Q.value = -3;
     this.filter.connect(output);
-    this.bus = { sfx: ctx.createGain(), ambience: ctx.createGain(), music: ctx.createGain() };
-    this.bus.sfx.connect(this.filter);
+    this.bus = { sfx: ctx.createGain(), ambience: ctx.createGain(), music: ctx.createGain(),
+      ui: ctx.createGain(), world: ctx.createGain() };
+    this.bus.sfx.connect(this.bus.world);
+    this.bus.world.connect(this.filter);
+    this.bus.ui.connect(output);
     this.bus.ambience.connect(this.filter);
     this.bus.music.connect(output);
   }
 
   mix(values: Mix) {
-    for (const bus of Object.keys(this.bus) as Bus[])
+    for (const bus of ['ambience', 'music'] as const)
       this.bus[bus].gain.setTargetAtTime(clamp(values[bus]) ** 2, this.ctx.currentTime, .015);
+    for (const bus of ['world','ui'] as const)
+      this.bus[bus].gain.setTargetAtTime(clamp(values.sfx) ** 2, this.ctx.currentTime, .015);
+  }
+
+  follow(level: number) {
+    this.bus.sfx.gain.setTargetAtTime(clamp(level), this.ctx.currentTime, .085);
   }
 
   underwater(depth: number) {
@@ -85,7 +102,7 @@ export class SoundBank {
   }
 
   // 従来音のない単発イベントだけ、短い初回読み込みを許す。
-  cue(id: string, level: number, pan: number, rate: number, bus: Bus, enabled: () => boolean) {
+  cue(id: string, level: number, pan: number, rate: number, bus: Route, enabled: () => boolean) {
     if (this.hit(id, level, pan, rate, 0, bus)) return;
     const file = this.library[id]?.[0]?.file;
     if (!file) return;
@@ -95,7 +112,7 @@ export class SoundBank {
     }).catch(() => {});
   }
 
-  private route(src: AudioBufferSourceNode, bus: Bus, volume: number, pan: number) {
+  private route(src: AudioBufferSourceNode, bus: Route, volume: number, pan: number) {
     const g = this.ctx.createGain();
     g.gain.value = clamp(volume);
     src.connect(g);
@@ -107,7 +124,7 @@ export class SoundBank {
     return g;
   }
 
-  hit(id: string, volume = .6, pan = 0, rate = 1, when = 0, bus: Bus = 'sfx') {
+  hit(id: string, volume = .6, pan = 0, rate = 1, when = 0, bus: Route = 'sfx', spread = this.pitchSpread) {
     const pool = this.library[id];
     if (!pool?.length) return false;
     const now = Math.max(this.ctx.currentTime, when);
@@ -124,7 +141,7 @@ export class SoundBank {
     this.last.set(id, { index, time: now });
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = Math.max(.72, clamp(rate * (1 + (Math.random() * 2 - 1) * this.pitchSpread), 1.3));
+    src.playbackRate.value = Math.max(.75, clamp(rate * (1 + (Math.random() * 2 - 1) * spread), 1.3));
     this.route(src, bus, volume, pan);
     this.count++;
     src.onended = () => { this.count--; src.disconnect(); };
@@ -134,16 +151,16 @@ export class SoundBank {
     return true;
   }
 
-  loop(id: string, volume: number, bus: Bus = 'ambience', key = id, pan = 0) {
+  loop(id: string, volume: number, bus: Bus = 'ambience', key = id, pan = 0, keep = false) {
     const file = this.library[id]?.[0]?.file;
     const old = this.loops.get(key);
     const now = this.ctx.currentTime;
-    if (old && (volume <= .001 || file !== old.file)) {
+    if (old && ((!keep && volume <= .001) || file !== old.file)) {
       old.gain.gain.setTargetAtTime(0, now, .06);
       old.src.stop(now + .35);
       this.loops.delete(key);
     }
-    if (!file || volume <= .001) return false;
+    if (!file || (!keep && volume <= .001)) return false;
     let voice = this.loops.get(key);
     if (!voice) {
       if (this.loops.size >= 9) return false;
@@ -155,7 +172,7 @@ export class SoundBank {
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
       src.connect(gain);
-      const panner = pan && this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : undefined;
+      const panner = (pan || key === 'waterfall') && this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : undefined;
       if (panner) gain.connect(panner).connect(this.bus[bus]);
       else gain.connect(this.bus[bus]);
       src.start();
