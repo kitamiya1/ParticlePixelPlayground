@@ -82,6 +82,8 @@ export interface LimbSave {
 export class Limbs {
   constructor(readonly mul = limbMultipliers(), readonly tune = LIMB_TUNE) {}
 
+  /** 後方の背負い脚・遊泳脚は接地と地上の欠損補正から除く。 */
+  supportRows = 4;
   private readonly lostSet = new Set<LimbId>();
   /** 傷み（0..1。1 で取れる） */
   readonly stress: Record<LimbId, number> = Object.fromEntries(LIMB_IDS.map((id) => [id, 0])) as Record<LimbId, number>;
@@ -103,12 +105,12 @@ export class Limbs {
   /** 残っている歩脚の数（全体・左・右） */
   legs(): { n: number; L: number; R: number } {
     let L = 0, R = 0;
-    for (const id of LEG_IDS) if (this.has(id)) id[0] === 'L' ? L++ : R++;
+    for (const id of LEG_IDS) if (footIndex(id) % 4 < this.supportRows && this.has(id)) id[0] === 'L' ? L++ : R++;
     return { n: L + R, L, R };
   }
   /** CrabFeet の順（左 0〜3・右 4〜7）の欠損 */
   footMissing(out: boolean[]): boolean[] {
-    for (const id of LEG_IDS) out[footIndex(id)] = !this.has(id);
+    for (const id of LEG_IDS) out[footIndex(id)] = footIndex(id) % 4 >= this.supportRows || !this.has(id);
     return out;
   }
 
@@ -176,11 +178,12 @@ export class Limbs {
   /** 欠損による倍率を LIMB_MUL へ書く */
   applyMul() {
     const T = this.tune, M = this.mul;
-    const g = this.legs(), lostLegs = 8 - g.n;
-    const side = (g.L <= 2 ? 1 : 0) + (g.R <= 2 ? 1 : 0);
-    M.speed = Math.max(T.minSpeed, 1 - T.legSpeed * lostLegs - T.sideSpeed * side * (g.n < 8 ? 1 : 0));
+    const g = this.legs(), lostLegs = this.supportRows * 2 - g.n;
+    const side = +(g.L <= this.supportRows / 2) + +(g.R <= this.supportRows / 2);
+    M.speed = Math.max(T.minSpeed, 1 - T.legSpeed * lostLegs - T.sideSpeed * side * (lostLegs ? 1 : 0));
     M.step = Math.max(0.4, 1 - T.legStep * lostLegs);
-    M.canClimb = g.L >= T.climbSide && g.R >= T.climbSide;
+    const need = Math.min(this.supportRows, T.climbSide);
+    M.canClimb = g.L >= need && g.R >= need;
     M.climb = Math.max(0.3, 1 - T.climbPerLeg * lostLegs);
     // 脚の少ない側へ傾く（+ = 左が下がる：左の脚が少ない）
     M.tilt = (g.R - g.L) * T.tilt;

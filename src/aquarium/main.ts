@@ -213,6 +213,7 @@ async function boot() {
   const meshUi = document.body.hasAttribute('data-mesh-ui') || params.has('meshui');
   // 生き物検証場（?trial=lab。AquaCreatureLab）：本編の主水槽と標準の配置のまま、保存・生活記録・配置の下書き・調整値を通常のプレイと分ける
   const labTrial = FIELD_TRIAL === 'lab' && !meshUi && !IS_APP;
+  const play = labTrial && params.has('play') ? await (await import('./crabLab/Playable')).playable(params) : null;
   const trial = FIELD_TRIAL && FIELD_TRIAL !== 'lab' && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
   const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial');
   const noSave = !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
@@ -223,7 +224,7 @@ async function boot() {
   const diagMode = params.has('diag');
   const uiPrefs = new UiPrefStore(diagMode ? { guides: true } : {}, !noSave);
   const skins = new SawaganiSkins();
-  const selectable = !meshUi && (!FIELD_TRIAL || labTrial);
+  const selectable = !play && !meshUi && (!FIELD_TRIAL || labTrial);
   if (crabTrial) uiPrefs.prefs.crabSkin = 'legacy';
   let selected: CrabSkin = selectable ? uiPrefs.prefs.crabSkin : 'legacy';
   const skinFailed = selected !== 'legacy' && !await skins.load();
@@ -253,7 +254,7 @@ async function boot() {
     growthScale = v;
     modelDirty = true;
   };
-  const baseScale = () => model.legacyScale * (trial?.scale ?? 1);
+  const baseScale = () => play?.scale ?? model.legacyScale * (trial?.scale ?? 1);
   const effScale = () => baseScale() * growthScale;
   let visualDevelopment: CrabDevelopment | undefined;
   const dimensions = () => {
@@ -263,7 +264,7 @@ async function boot() {
   const lowPolyScale = () => dimensions().size ?? 1;
   // 開発用のローポリ比較と配置試作には通常プレイの選択を重ねない。
   const playerSkin = (): CrabSkin => model.kind === 1 ? 'legacy' : selected;
-  const readShape = () => playerSkin() !== 'legacy' ? skins.real!.shape(effScale(), dimensions()) : bodyClawShape(
+  const readShape = () => play ? play.shape(effScale(), dimensions()) : playerSkin() !== 'legacy' ? skins.real!.shape(effScale(), dimensions()) : bodyClawShape(
     model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
     dimensions(),
   );
@@ -289,10 +290,12 @@ async function boot() {
   });
   const modelTris = () => {
     const n = (v: number) => v.toLocaleString('ja-JP');
+    if (play) return `操作比較・${play.name}　${n(play.mesh().triCount)} 三角形`;
     if (playerSkin() !== 'legacy') return `${CRAB_SKINS[selected]} ${n(skins.real!.mesh(false).triCount)} 三角形`;
     return `従来モデル（標準） ${n(readLegacyMesh().triCount)} ／ ローポリ サワガニ（比較用） ${n(readSawaganiMesh().triCount)}${model.kind === 1 ? '・表示中：ローポリ' : '・表示中：従来'}`;
   };
   const meshForModel = () => {
+    if (play) return play.mesh();
     const skin = playerSkin();
     if (skin !== 'legacy') return skins.real!.mesh(skin === 'blue');
     return model.kind === 1
@@ -587,7 +590,7 @@ async function boot() {
   plantGrabR.partner = plantGrabL;
   plantGrabL.partner = plantGrabR;
   // 挟めるかは獲物の部位の太さと指の開きで決まる（AquaCatch.LifeGrab）。カニの甲幅は、口元へ運べる獲物の重さの基準
-  const crabMm = () => CREATURE_SCALE.sawagani.mm * growthScale;
+  const crabMm = () => (play?.mm ?? CREATURE_SCALE.sawagani.mm) * growthScale;
   const lifeGrabR = new LifeGrab(life, world, crabMm), lifeGrabL = new LifeGrab(life, world, crabMm);
   // 同じ魚を両方の鋏で挟める（2 本目の力は 1 本目へ渡す）
   lifeGrabR.partner = lifeGrabL;
@@ -677,6 +680,11 @@ async function boot() {
     ...finds.map((f) => ({ x: f.pos[0], z: f.pos[2], r: 0.9 })),
   ], population);
   const limbs = enemy.limbs;
+  if (play) {
+    limbs.supportRows = play.support;
+    limbs.applyMul();
+    enemy.applyLimbs();
+  }
   // ---------------- 繁殖・複数の個体（AquaLineage） ----------------
   // 操作していない個体は、正式採用の従来モデルを体の大きさに縮めて描く（大きさごとに 1 つの形）
   const npcTris = new Map<string, ReturnType<typeof buildCrabMesh>>();
@@ -1476,7 +1484,7 @@ async function boot() {
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast });
-  if (meshUi || crabTrial) {
+  if (meshUi || crabTrial || play) {
     saver.suspended = true;
     saveMenu.button.style.display = 'none';
   }
@@ -1572,7 +1580,7 @@ async function boot() {
   /** 再生のための脱皮（部位が欠けていて、大きくなる脱皮はまだ・もうできない）ができるか */
   const canRegenMolt = () => limbs.canRegen(eat.nutrition.total) && growth.soft <= 0 && growth.molting < 0;
   const growthSnapshot = (g: GrowthSave, l: ReturnType<typeof limbs.toSave>, size: number): MoltChange['before'] => ({
-    size, dimensions: { ...g.development?.dimensions }, effective: statusMultipliers(g, l, size), lost: [...l.lost],
+    size, dimensions: { ...g.development?.dimensions }, effective: statusMultipliers(g, l, size, play?.support), lost: [...l.lost],
   });
   const regenCost = () => limbs.anyLost ? LIMB_TUNE.regenNutrition : 0;
   const moltPlan = (allocate = true) => planMolt(lineage.activeId, growth, lineage.active.life, regenCost(), allocate);
@@ -1752,7 +1760,8 @@ async function boot() {
     input.releaseAll();
     pad.clear();
   }, noSave || devOn || FIELD.test, () => tracker.visited.size >= 3);
-  const crabAppearance = (size: number, active: boolean): CrabAppearance => active && model.kind === 1
+  const crabAppearance = (size: number, active: boolean): CrabAppearance => active && play
+    ? { model: 'legacy', carapaceMm: play.mm * size } : active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: active ? playerSkin() : 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale * (active && trial ? trial.mm / CREATURE_SCALE.sawagani.mm : 1) };
   const toggleStatus = () => {
@@ -1771,7 +1780,7 @@ async function boot() {
       const size = active ? growth.size : bodySize(g);
       const row = statusIndividual(r, active ? 'active' : 'alive', {
         size, lost: l.lost, abilities: g.abilities, juvenile: (g.juv ?? 0) > 0, development: g.development,
-        appearance: crabAppearance(active ? growthScale : size, active), attributes: statusMultipliers(g, l, size),
+        appearance: crabAppearance(active ? growthScale : size, active), attributes: statusMultipliers(g, l, size, active ? play?.support : undefined),
       }, lineage.colorOf(g.abilities));
       if (!active || molt.t < 0) {
         const plan = planMolt(r.id, g, r.life, l.lost.length ? LIMB_TUNE.regenNutrition : 0);
@@ -1786,6 +1795,10 @@ async function boot() {
             after: growthSnapshot(next, { ...l, lost: [] }, growthSize(next)), reasons: plan.reasons, regenerated: [...l.lost] } };
       }
       row.heredity = heredityRows(r, g.development, g.abilities, id => lineage.nameOf(id));
+      if (play && active) {
+        row.profile[0] = ['操作比較', play.name];
+        row.profile[1] = ['体色', play.color];
+      }
       if (trial && active && model.kind !== 1) row.profile[0] = ['比較中の体型', trial.label];
       return row;
     });
@@ -2004,7 +2017,7 @@ async function boot() {
     const g = growth.toSave([]);
     death.info = {
       size: growthScale, lost: [...limbs.lost], abilities: g.abilities, appearance: crabAppearance(growthScale, true),
-      development: visualDevelopment ?? g.development, attributes: statusMultipliers(g, limbs.toSave(), growth.size),
+      development: visualDevelopment ?? g.development, attributes: statusMultipliers(g, limbs.toSave(), growth.size, play?.support),
     };
     audio.bubble(undefined, 0.5);
     vibrate([120, 60, 200]);
@@ -4117,7 +4130,7 @@ async function boot() {
       })
     : null;
   if (labTrial && board) {
-    board.openTab('creatures');
+    if (!play) board.openTab('creatures');
     lighting.set('fish', true);
     LIGHT_TUNE.ambient = Math.max(.6, LIGHT_TUNE.ambient);
   }
@@ -4173,6 +4186,7 @@ async function boot() {
       modelDirty = true;
     }
     if (modelDirty) {
+      if (play) model.kind = 0;
       modelDirty = false;
       const key = meshKey();
       if (activeModel !== model.kind || modelKey !== key) {
@@ -4392,11 +4406,13 @@ async function boot() {
       const working = !moltOn && !inFocus && digNow;
       rig.displayTarget = shape.articulate && !moltOn && !working && !inFocus && !grabHeld && !grabHeldL
         && !grab.busy && !grabL.busy && (input.isDown('KeyY') || touchUi?.displayHeld) ? 1 : 0;
+      const handsBusy = moltOn || working || inFocus || grabHeld || grabHeldL || grab.busy || grabL.busy || eat.feedW > .01;
+      const swim = play?.prepare(dt, crab, rig, limbs, world, handsBusy, !!rig.displayTarget, Math.hypot(mv.x,mv.y)>.05);
       rig.lifting = working && !!grab.held && !!grabL.held;
       rig.liftStrain = Math.max(grab.strain, grabL.strain);
       rig.workBlocked = working && !rig.lifting && !crab.digRight && !crab.digLeft;
       view.shedCapture = molt.t < 0;
-      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && input.isJumpHeld(), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      crab.update(dt, { move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && (input.isJumpHeld() || !!swim), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       enemy.after(dt);
       if (enemy.tug.force <= 0) resistanceTime = 0;
       const fighting = activeLife();
@@ -4572,6 +4588,7 @@ async function boot() {
         rig.update(0, crab);
         props.skipHeld = false;
       } else rig.reaimGrip();
+      play?.finish(dt, crab, rig, handsBusy || grab.busy || grabL.busy);
       buddy.placeInBurrow();
       // 物理の物になった景色の小石・貝殻の頂点を動かす・遠くで止まった物を景色へ戻す
       decor.update({ x: crab.x, y: crab.y + crab.radius, z: crab.z });
@@ -4935,7 +4952,17 @@ async function boot() {
     toast,
   );
   // 別タブからの「移動」は生成ログが使う時刻と描画の初期化が済んでから、最初のフレームの前に実行する。
-  if (labTrial) creatureLab?.start(params);
+  if (labTrial && !play) creatureLab?.start(params);
+  if (play) {
+    view.lowLightFloor = 1.06;
+    creatureLab!.start(new URLSearchParams({ water: play.id==='soldier'?'brackish':'marine' }));
+    play.start(world, crab, creatureLab!, () => {
+      setView('tps');
+      camera.frameSubject(crab, clamp((innerWidth < innerHeight ? 3.6 : 2.35)*effScale(), 1.55, 9.6), .96);
+      hud.setOpen(false, false);
+      board?.setState('min');
+    });
+  }
   loading.remove();
   /** 起動から最初のフレームまで（生成 + 保存データの読み込み・復元） */
   const bootMs = performance.now() - t0;

@@ -1171,7 +1171,7 @@ export class CrabController {
       this.holdT = 0.3;
     }
     // 水中でジャンプを長押し → 短い遊泳
-    if (!ride && !this.swimming && inWater && inp.jumpHeld && this.holdT > 0.22 && !this.swimExhausted && this.swimStamina > 0 && !this.grounded) {
+    if ((!this.shape.travel || this.shape.travel.swim) && !ride && !this.swimming && inWater && inp.jumpHeld && this.holdT > 0.22 && !this.swimExhausted && this.swimStamina > 0 && !this.grounded) {
       this.swimming = true;
       this.sinking = false;
       this.events.push({ kind: 'swimStart', x: this.x, y: this.y, z: this.z, power: 1 });
@@ -1214,6 +1214,10 @@ export class CrabController {
       if (digging) {
         maxSpeed = DIG_MOVE_SPEED;
         accel = 10;
+      }
+      if (this.shape.travel && !ride && !digging && hasInput) {
+        const c = Math.cos(this.heading), h = Math.sin(this.heading);
+        maxSpeed *= this.shape.travel.speed(dx*c-dz*h, dx*h+dz*c, inp.run, this.swimming);
       }
       // 挟んでいる物が重いほど遅く歩く
       if (inp.tow) maxSpeed *= inp.tow.slow;
@@ -1671,23 +1675,41 @@ export class CrabController {
       const h = Math.atan2(fx - this.x, fz - this.z);
       this.heading = wrap(this.heading + wrap(h - this.heading) * (1 - Math.exp(-(this.pulling ? 12 : 8) * dt)));
     } else if (this.climbing) {
-      // 面に沿って進む向きに対して横歩きになるよう、体の前（bodyF）を面の法線のまわりに回す（逆さでも同じ式）。
+      // 登る面の法線まわりに体軸を合わせる。前歩き種だけは速度の接線成分を前後軸にする。
       // heading は面を床に起こした向きの方位（床へ戻ったとき・壁で使う。真逆さの近くでは決まらないので更新しない）
       const n = this.climbN, F = this.bodyF;
       const v = Math.hypot(this.vx, this.vy, this.vz);
-      if (hasInput && v > 0.2) {
+      if (hasInput && v > 0.2 && !this.shape.travel?.lock) {
         // 進む向きに垂直な面の向き 2 つ（n × v と その逆）のうち、いまの体の前に近い方
         let cx = n[1] * this.vz - n[2] * this.vy, cyy = n[2] * this.vx - n[0] * this.vz, cz = n[0] * this.vy - n[1] * this.vx;
+        if (this.shape.travel?.forward) {
+          const normal = n[0]*this.vx + n[1]*this.vy + n[2]*this.vz;
+          cx = this.vx-normal*n[0]; cyy = this.vy-normal*n[1]; cz = this.vz-normal*n[2];
+        }
         const cl = Math.hypot(cx, cyy, cz) || 1;
         cx /= cl; cyy /= cl; cz /= cl;
         if (cx * F[0] + cyy * F[1] + cz * F[2] < 0) { cx = -cx; cyy = -cyy; cz = -cz; }
         const sinA = (F[1] * cz - F[2] * cyy) * n[0] + (F[2] * cx - F[0] * cz) * n[1] + (F[0] * cyy - F[1] * cx) * n[2];
         const cosA = F[0] * cx + F[1] * cyy + F[2] * cz;
-        rotateAbout(F, n, Math.atan2(sinA, cosA) * (1 - Math.exp(-6 * dt)));
+        const angle = Math.atan2(sinA, cosA) * (1 - Math.exp(-6 * dt));
+        const limit = this.shape.travel?.turn;
+        rotateAbout(F, n, limit ? clamp(angle,-limit*dt,limit*dt) : angle);
       }
       this.headingFromFrame();
     } else if (this.frameMode) {
       // 起き上がっている途中：heading は rightUp が bodyF から決める
+    } else if (this.shape.travel) {
+      const profile = this.shape.travel;
+      if (hasInput && !profile.lock && !digging && !ride) {
+        const rel = wrap(Math.atan2(dx, dz) - this.heading);
+        // 前歩き種は後方への入力で振り向かずに後退。横歩き種は従来の低速位置合わせを残す。
+        let angle = Math.abs(rel) > Math.PI / 2 ? wrap(rel + Math.PI) : rel;
+        if (this.slowWalk) {
+          if (Math.abs(rel) > SLOW_TUNE.front && Math.abs(rel) < Math.PI - SLOW_TUNE.back) angle = 0;
+        } else if (!profile.forward) angle = rel - (rel < 0 ? -1 : 1) * Math.PI / 2;
+        const limit = profile.turn * dt * (inp.tow ? .35 : 1);
+        this.heading = wrap(this.heading + clamp(angle * (1 - Math.exp(-CRAB_TUNE.turn * dt)), -limit, limit));
+      }
     } else if (this.slowWalk && Math.hypot(this.vx, this.vz) > 0.03) {
       // 低速：体の前の範囲へ進む = 前歩き（向きを進む向きへ）、後ろの範囲 = 向きを保って後退、その間 = 向きを変えずに横へ位置合わせ。
       // 向きを変える速さは turnMax で頭打ち（横歩きから切り替えた瞬間に急に回らない・鋏の狙いが大きくずれない）
@@ -1742,9 +1764,12 @@ export class CrabController {
       // （一瞬だけ浮いた：歩き・走りのまま。でこぼこ・壁際で 歩き ↔ 跳ぶ が細かく切り替わらない）
       // 歩き ↔ 走り・待機 ↔ 歩きは、いまの状態からすき間（ヒステリシス）を空けて切り替える（壁沿いを斜めに走ると、壁へ向かう分の
       // 速さが削られて境目の前後を行き来し、状態が細かく切り替わっていた）
-      const mid = (this.walkSpeed + this.runSpeed) * 0.5 * lerp(1, 0.72, s), hy = GAIT_TUNE.runHys;
+      const travel = this.shape.travel;
+      const walk = this.walkSpeed * (travel?.speed(this.localVX,this.localVZ,false,false) ?? 1);
+      const run = this.runSpeed * (travel?.speed(this.localVX,this.localVZ,true,false) ?? 1);
+      const mid = (walk + run) * 0.5 * lerp(1, 0.72, s), hy = GAIT_TUNE.runHys;
       const prev = this.state;
-      const idleV = prev === 'walk' || prev === 'run' ? 0.18 : 0.25;
+      const idleV = (prev === 'walk' || prev === 'run' ? 0.18 : 0.25) * (travel ? Math.min(1,walk) : 1);
       const runV = prev === 'run' ? mid * (1 - hy) : prev === 'walk' ? mid * (1 + hy * 0.5) : mid;
       this.state = this.speed < idleV ? 'idle' : this.speed < runV ? 'walk' : 'run';
     }
@@ -2670,7 +2695,14 @@ export class CrabController {
     const Dl = Math.hypot(Dx, Dy, Dz);
     if (Dl > 1) { Dx /= Dl; Dy /= Dl; Dz /= Dl; }
     if (!hasInput) Dx = Dy = Dz = 0;
-    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1)
+    let pace = 1;
+    if (this.shape.travel) {
+      const f = this.bodyF;
+      const along = Dx*f[0]+Dy*f[1]+Dz*f[2];
+      const across = Dx*(n[1]*f[2]-n[2]*f[1])+Dy*(n[2]*f[0]-n[0]*f[2])+Dz*(n[0]*f[1]-n[1]*f[0]);
+      pace = this.shape.travel.speed(across,along,inp.run,false);
+    }
+    const sp = (inp.run ? this.runSpeed : this.walkSpeed) * pace * CRAB_TUNE.climb * (this.clinging ? CLING_TUNE.speed : 1) * this.limbGrowth.climb * this.bodyGrowth.climb * lerp(1, 0.85, s) * (inp.support ? Math.max(0.5, inp.support.speed) : 1) * (inp.lead ? this.lagK : 1)
       // 挟んでいる物が重いほど遅く登る（地面の歩きと同じ。2026-12-14：以前は壁の上では効かなかった）
       * (inp.tow ? inp.tow.slow : 1);
     const k = 1 - Math.exp(-(hasInput ? 12 : 18) * dt);

@@ -1,0 +1,23 @@
+#crab-play {
+  position:fixed; z-index:18; top:calc(env(safe-area-inset-top) + 8px); left:50%;
+  transform:translateX(-50%); max-width:96vw; background:#082a30ed; color:#effffb;
+  border:1px solid #b3e9dd44; border-radius:16px; padding:5px;
+  font:600 13px/1.45 system-ui,sans-serif; box-shadow:0 4px 16px #00161635;
+  touch-action:manipulation; pointer-events:auto;
+}
+#crab-play .cp-line { display:flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap }
+#crab-play button,#crab-play select {
+  font:inherit; color:inherit; background:#255258; padding:6px 10px; min-height:34px;
+  border:0; border-radius:11px; cursor:pointer;
+}
+#crab-play button[aria-pressed=true],#crab-play button[aria-expanded=true] { background:#a3eed2;color:#0d3436 }
+#crab-play .cp-small { font-size:11px; padding:3px 4px 0; gap:12px }
+#crab-play b { color:#f8da93 }
+#crab-play .cp-options { width:min(294px,89vw); padding:6px; max-height:55dvh; overflow:auto; touch-action:pan-y }
+#crab-play label { display:flex; align-items:center; justify-content:space-between; margin:6px 0 }
+#crab-play p { margin:7px 0; font-weight:400; font-size:12px }
+#crab-play a { color:#a5eddc }
+@media(max-width:640px) {
+  #crab-play { font-size:12px; top:calc(env(safe-area-inset-top) + 48px) }
+  #crab-play button { padding:6px 8px }
+}

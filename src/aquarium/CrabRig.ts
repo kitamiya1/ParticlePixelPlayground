@@ -867,7 +867,8 @@ export class CrabRig {
   private limitT(prev: [number, number, number] | null, t: readonly number[], dt: number, sx: 1 | -1, k: number, ik: number[], c: number, hold: boolean): [number, number, number] {
     if (hold) return [t[0], t[1], t[2]];
     const p = prev ?? this.clawTipS(sx, k, ik[0], ik[1], ik[2], c, [0, 0, 0]);
-    const dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2], l = Math.hypot(dx, dy, dz), m = RIG_TUNE.ikSpeed * Math.max(dt, 1e-3);
+    const dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2], l = Math.hypot(dx, dy, dz), m = RIG_TUNE.ikSpeed * Math.max(dt, 1e-3)
+      * (this.shape.travel ? clamp(clawReach(this.shape,sx===1?'L':'R')/clawReach(LEGACY_SHAPE,'R'),.65,4) : 1);
     if (l <= m) return [t[0], t[1], t[2]];
     return [p[0] + (dx * m) / l, p[1] + (dy * m) / l, p[2] + (dz * m) / l];
   }
