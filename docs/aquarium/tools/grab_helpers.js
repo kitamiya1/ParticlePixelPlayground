@@ -10,6 +10,10 @@
 //   jitter(sec)                … 挟んだまま止まって、物の位置のぶれ（1 フレームの移動の最大・標準偏差）を返す
 //   clearance(pr)              … 物の楕円体の最も奥の点の、地形・ガラスまでの距離（負 = めり込み）
 //   view(dyaw, zoom, pitch)    … 冒険カメラをカニの向きから dyaw ずらした所へ（撮影用）
+//   toward(p, heading, o)      … カニを heading へ向け、構えた鋏の先（o.side 'R' / 'L'）が点 p の水平の位置から o.back だけ手前に来る所へ置く。
+//                                体の大きさ・腕の長さ・置き場の座標に依存しない（固定の距離で離して置かない）。鋏の先と p の離れを返す。
+//                                p は点を返す関数でもよい（逃げる生き物。o.frames = 合わせ直しの間に進めるフレーム）
+//   faceAt(from, heading)      … from（ワールド）から heading の向きへ水平に進み、初めて固体（地形・岩・流木・ガラス）に入る点（面の点）。無ければ null
 (() => {
   const a = window.__aqua, c = a.crab, w = a.world, cam = a.camera, inp = a.input, G = a.grab, P = a.props;
   const r3 = (v) => +(+v).toFixed(3);
@@ -141,6 +145,39 @@
       const m = [0, 1, 2].map((k) => xs.reduce((s, v) => s + v[k], 0) / xs.length);
       const sd = Math.sqrt(xs.reduce((s, v) => s + (v[0] - m[0]) ** 2 + (v[1] - m[1]) ** 2 + (v[2] - m[2]) ** 2, 0) / xs.length);
       return { maxStep: r3(maxStep), sd: +sd.toFixed(5) };
+    },
+    toward(at, heading, o = {}) {
+      // at：点、または点を返す関数（逃げる生き物は毎回いまの位置へ合わせる）
+      const P0 = () => (typeof at === 'function' ? at() : at);
+      let p = P0();
+      const left = o.side === 'L', back = o.back ?? 0;
+      const anc = () => (left ? a.rig.anchorL : a.rig.anchor);
+      const fx = Math.sin(heading), fz = Math.cos(heading);
+      a.hold = false; a.holdL = false;
+      // 初めは体を p から腕の長さ + 体の半径だけ手前に置き、鋏の先の実際の位置で合わせ直す（腕の長さは種と個体で違う）
+      const r0 = c.radius + (left ? a.grabL : G).armReach;
+      c.teleport(p[0] - fx * r0, p[2] - fz * r0);
+      c.heading = heading;
+      step(20);
+      for (let i = 0; i < 4; i++) {
+        const q = anc();
+        p = P0();
+        c.teleport(c.x + p[0] - fx * back - q[0], c.z + p[2] - fz * back - q[2]);
+        c.heading = heading;
+        step(o.frames ?? 15);
+      }
+      const q = anc();
+      p = P0();
+      return r3(Math.hypot(p[0] - fx * back - q[0], p[2] - fz * back - q[2]));
+    },
+    faceAt(from, heading, max = 12) {
+      const fx = Math.sin(heading), fz = Math.cos(heading), d = 0.01;
+      if (w.contactSolid(from[0], from[1], from[2]) <= 0) return null;
+      for (let s = 0; s < max; s += d) {
+        const x = from[0] + fx * s, z = from[2] + fz * s;
+        if (w.contactSolid(x, from[1], z) <= 0) return [x, from[1], z];
+      }
+      return null;
     },
     view(dyaw = -0.6, zoom = 2.4, pitch = 0.3) {
       cam.adventure.yaw = c.heading + dyaw;
