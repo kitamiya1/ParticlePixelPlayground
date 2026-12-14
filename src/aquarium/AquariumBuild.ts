@@ -11,6 +11,8 @@
 // 植物の円盤の根元（anchors）も記録し、根元の砂が無くなったものを描画側で消す。
 
 import { clamp, fbm2, hash2, hash3, hex, lerp, mixRGB, mulberry32, noise2, noise3, smoothstep, type RGB, type Rng } from '../core/math';
+import { detailPiece } from './ApartmentDetail';
+import { METRE } from './ApartmentPlan';
 import { MeshBuilder, surfaceNets, withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { SplatPointSet } from '../render/shared/PointSet';
 import { sampleSdfSurface, sdCapsule, sdEllipsoid, smin, type Box3Like, type Sdf } from '../visual/sdf/sdf';
@@ -476,7 +478,8 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
       const lx = px * rx * bump, ly = py * ry * bump, lz = pz * rz * bump;
       const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
       const nx = (px / rx) * cr - (pz / rz) * sr, nz = (px / rx) * sr + (pz / rz) * cr;
-      const shade = 0.85 + 0.15 * py;
+      const vein=Math.max(0,1-5*Math.abs(py+.37*px+.19*pz+.42*Math.sin(x+z)));
+      const shade = .84+.12*py+.16*vein+.6*(bump-1);
       vid.push(mb.vertex(wx, cy + ly, wz, nx, py / ry, nz, u8(base[0] * shade), u8(base[1] * shade), u8(base[2] * shade), sun, 0.3));
     }
     for (const [a, b, c] of ico.tris) mb.triByNormals(vid[a], vid[b], vid[c]);
@@ -534,6 +537,9 @@ function buildRocks(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
       const band = Math.sin(y * 6.5 + noise3(x * 0.6, y * 0.6, z * 0.6, r.seed) * 2.5) * 0.5 + 0.5;
       let c = mixRGB(STONE[0], STONE[1], s1);
       c = mixRGB(c, band > 0.75 ? STONE[3] : STONE[2], Math.abs(band - 0.5) * 0.6);
+      // 岩肌の割れ目と鉱物脈。共通の粗い段でも同じワールド座標を参照。
+      const fault=Math.abs(Math.sin(3.7*y+1.24*z+.81*x+2.5*s1));
+      c=mixRGB(c,STONE[3],.39*Math.max(0,1-7*fault));
       const wl = TANK.waterY;
       if (y < wl) c = mixRGB(c, ALGAE, Math.max(0, n[1]) * 0.45 + 0.1);
       else c = mixRGB(c, ROCK_MOSS, smoothstep(0.45, 0.85, n[1]) * smoothstep(-0.3, 0.3, noise3(x * 1.3, y * 1.3, z * 1.3, r.seed + 3)) * 0.7);
@@ -564,6 +570,8 @@ function buildWoods(world: AquariumWorld, light: LightGrid, groups: MeshGroups =
       const g = noise3(x * 4, y * 4, z * 4, w.seed) * 0.5 + 0.5;
       let c = mixRGB(BARK[0], BARK[1], g);
       if (g > 0.72) c = mixRGB(c, BARK[2], 0.6);
+      const groove=Math.sin(16*(y+.17*x)+3.2*z+2.3*g);
+      c=mixRGB(c,groove>0?BARK[2]:BARK[0],.36*Math.abs(groove)**4);
       if (y < TANK.waterY) c = mixRGB(c, hex('#3f4a30'), 0.25 + Math.max(0, n[1]) * 0.25);
       if (hollow) {
         const r = sdCapsule(x, y, z, hollow.a[0], hollow.a[1], hollow.a[2], hollow.b[0], hollow.b[1], hollow.b[2], 0);
@@ -656,7 +664,7 @@ function buildRoom(world: AquariumWorld, far: boolean) {
       const color = hex(p.color);
       const plane = rampPlane(p);
       if (!plane) {
-        flatBox(local, p.box, () => color, 0.75);
+        if(far||!detailPiece(local,s.id,p.box.min,p.box.max,p.color,METRE))flatBox(local, p.box, () => color, 0.75);
         continue;
       }
       const part = new MeshBuilder();
@@ -711,7 +719,7 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const woods = buildWoods(world, light, woodG);
   const fieldBodies = new Map<string, TriMesh>();
   for (const p of world.stand.props) {
-    if (!p.physics || !p.draw) continue;
+    if ((!p.physics && !p.model) || !p.draw) continue;
     const mb = new MeshBuilder();
     p.draw(mb);
     recordRange(p.fid, `body:${p.fid}`, 0, mb.indexCount);
@@ -1225,7 +1233,8 @@ export function buildFindsMesh(finds: Find[], light: LightGrid, ranges?: ({ v0: 
       sdf = (x, y, z) => {
         const d = sdEllipsoid(x, y, z, 0, 0, 0, 0.13, 0.055, 0.12);
         // 下半分を切って伏せた殻にし、付け根を少し尖らせる
-        return Math.max(d, -y - 0.005) + Math.max(0, -z - 0.06) * 0.25;
+        const rib=Math.cos(Math.atan2(x,z+.09)*24)*.0033;
+        return Math.max(d+rib,-y-.005)+Math.max(0,-z-.06)*.25;
       };
       box = { min: [-0.16, -0.03, -0.15], max: [0.16, 0.08, 0.15] };
     } else {
@@ -1242,7 +1251,8 @@ export function buildFindsMesh(finds: Find[], light: LightGrid, ranges?: ({ v0: 
     surfaceNets(sdf, box, 0.018, mb, (x, y, z, nx, ny, nz) => {
       // 二枚貝は放射状の筋、巻貝は巻きの縞
       const t = f.kind === 'shell' ? Math.sin(Math.atan2(x, z + 0.06) * 18) * 0.5 + 0.5 : Math.sin(y * 70) * 0.5 + 0.5;
-      const c = mixRGB(c0, c1, t * 0.7);
+      const growth=Math.sin(214*Math.hypot(x,z+.09)+y*19);
+      const c = mixRGB(c0,c1,.14+t*.62+.11*growth);
       const wx = px + (x * cr + z * sr) * s, wy = py + y * s, wz = pz + (-x * sr + z * cr) * s;
       return mb.vertex(wx, wy, wz, nx * cr + nz * sr, ny, -nx * sr + nz * cr, u8(c[0]), u8(c[1]), u8(c[2]), light.sample(wx, wy + 0.15, wz), 0.25);
     });
@@ -1433,19 +1443,23 @@ export function buildCaddisCaseMesh(): TriMesh {
 export function buildCaddisLarvaMesh(): TriMesh {
   const mb = new MeshBuilder();
   const sdf: Sdf = (x, y, z) => {
-    let d = sdCapsule(x, y, z, 0, 0, -0.1, 0, 0.002, 0.0, 0.02, 0.024);
+    let d = sdCapsule(x, y, z, 0, 0, -0.1, 0, 0.002, 0.0, 0.02, 0.024) + .00125*Math.cos(z*410);
     d = smin(d, sdEllipsoid(x, y, z, 0, 0.003, 0.018, 0.022, 0.02, 0.022), 0.01); // 胸
     d = smin(d, sdEllipsoid(x, y, z, 0, 0.004, 0.047, 0.019, 0.017, 0.02), 0.006); // 頭
     for (let k = 0; k < 3; k++) {
       const zz = 0.008 + k * 0.012;
-      for (const sx of [-1, 1]) d = smin(d, sdCapsule(x, y, z, sx * 0.016, -0.004, zz, sx * 0.04, -0.016, zz + 0.022, 0.0065, 0.005), 0.005);
+      for (const sx of [-1, 1]) {
+        const reach=zz+.01*(k-1);
+        d=smin(d,sdCapsule(x,y,z,sx*.016,-.004,zz,sx*.033,-.002,reach,.0059,.0046),.002);
+        d=smin(d,sdCapsule(x,y,z,sx*.033,-.002,reach,sx*.042,-.016,reach+.009,.0046,.0036),.002);
+      }
     }
     return d;
   };
   const cream = hex('#e9dfb4'), band = hex('#c9b985'), plate = hex('#5a3a1c'), head = hex('#2b1d10'), mark = hex('#8a6038'), leg = hex('#6e4a26');
   surfaceNets(sdf, { min: [-0.06, -0.035, -0.13], max: [0.06, 0.035, 0.075] }, 0.0055, mb, (x, y, z, nx, ny, nz) => {
     let c: RGB = Math.sin(z * 160) > 0.5 ? band : cream;
-    if (Math.abs(x) > 0.024 && z > 0.0) c = Math.sin(Math.hypot(x, z) * 300) > 0 ? leg : mark;
+    if (Math.abs(x) > 0.024 && z > -0.01) c = Math.sin(Math.hypot(x, z) * 300) > 0 ? leg : mark;
     else if (z > 0.028) c = y > 0.012 && Math.abs(x) < 0.006 ? mark : head;
     else if (z > 0.0 && y > 0.004) c = plate;
     return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 1, smoothstep(0.02, -0.1, z));
@@ -1467,7 +1481,11 @@ export function buildMayflyMesh(): TriMesh {
     }
     for (let k = 0; k < 3; k++) {
       const zz = 0.05 - k * 0.022;
-      for (const sx of [-1, 1]) d = smin(d, sdCapsule(x, y, z, sx * 0.028, 0.012, zz, sx * 0.078, 0.004, zz - 0.01 + k * 0.004, 0.0075, 0.0055), 0.005);
+      for (const sx of [-1, 1]) {
+        const reach=zz+.012*(1-k);
+        d=smin(d,sdCapsule(x,y,z,sx*.023,.012,zz,sx*.055,.018,reach,.0078,.0064),.003);
+        d=smin(d,sdCapsule(x,y,z,sx*.055,.018,reach,sx*.078,.005,reach-.015,.0057,.0044),.002);
+      }
     }
     for (const sx of [-1, 0, 1]) d = Math.min(d, sdCapsule(x, y, z, sx * 0.004, 0.01, -0.088, sx * 0.04, 0.012, -0.195 + Math.abs(sx) * 0.01, 0.0055, 0.0042)); // 尾
     return d;

@@ -9,17 +9,12 @@ import { Limbs } from '../AquaLimbs';
 import { CRAB_BONE_COUNT } from '../crabModel';
 import type { CrabShape } from '../crabModel';
 
+import { displayColor } from '../AquaPixel';
+export { displayColor } from '../AquaPixel';
+
 const post={palette:'aquarium55',dither:.4,ditherMatrix:4,colorLevels:6,outline:.75,outlineThresh:.35,outlineDarken:.55};
 const world=new AquariumWorld();
 export const limbs=new Limbs();
-
-// PixelPipeline が受け取る色は表示用 RGB。標準材質も画面と中間ターゲットで同じ変換を1回だけ行う。
-export function displayColor(material:THREE.MeshStandardMaterial){
-  material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',
-      'gl_FragColor = sRGBTransferOETF(gl_FragColor);');
-  };
-}
 
 // 比較用の可変長の骨格の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
 function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograph=false){

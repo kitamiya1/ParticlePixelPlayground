@@ -2,6 +2,7 @@
 import { buildCrabMesh, buildShrimpMesh } from './AquariumBuild';
 import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import type { Habitat } from './AquaPopulation';
+import { filament } from './StudySurface';
 import type { Study } from './StudyCatalog';
 import { StudyParts, bytes, type Point } from './StudyParts';
 
@@ -26,6 +27,10 @@ function amano() {
 function daphnia(b:StudyParts) {
   b.oval([-.24,-.05,0],[.68,.52,.347],(x,y)=>x<-.6?0xe7a951:y<-.2?0xe08648:0xffda8d);
   b.oval([.42,.2,0],[.42,.384,.31],cream);
+  for(const s of sides)for(let j=0;j<5;j++){
+    filament(b.mb,t=>[.21-.123*j-.14*t,-.08-.38*t,.29*s*(1-.46*t)],6,.032,.009,
+      t=>t<.31?0x925527:0xf7c677);
+  }
   b.oval([.666,.3,0],[.18,.189,.35],ink);
   b.rod([-.78,-.29,0],[-1.04,-.79,0],.074,.018,ochre);
   for(const s of sides) {
@@ -51,7 +56,8 @@ function pondSnail(b:StudyParts) {
     const r=10*.689**i, h=i===0?9.2:r*.706;
     const y=[10.7,18.5,22.27,24.63,26.5][i];
     b.oval([-i*.83,y,0],[r,h,r*.91],(x,v,z)=>{
-      const ridge=Math.sin(v*5+Math.atan2(z,x)*.97);
+      const angle=Math.atan2(z,x+i*.83);
+      const ridge=Math.sin(v*5+angle)+.32*Math.cos(32*angle+v*.8);
       return ridge>.74?0x594837:v<y-h*.53?0x433831:ridge<-.71?0xa39352:0x7a7140;
     });
   }
@@ -73,7 +79,10 @@ function isopod(b:StudyParts,amphipod:boolean) {
       const z=(amphipod ? .83:1.69)*s, dx=i>4?-.61:.47;
       const joint:Point=[x+.4*dx,y*.5,z];
       b.rod([x,y,z*.36],joint,.17,.12,ochre,bone);
-      b.rod(joint,[x+dx,-.36,z*1.44],.132,.086,0xe5b879,bone);
+      const k:Point=[x+dx*.51,y*.23,z*1.33];
+      b.rod(joint,k,.132,.095,0xc39a60,bone);
+      b.rod(k,[x+dx,-.25,z*1.46],.103,.07,0xe5b879,bone);
+      filament(b.mb,t=>[x+dx+.41*t*dx,-.25-.12*t,z*(1.46+.06*t)],3,.07,.027,()=>0x76502b,bone);
     }
   }
   for(const s of sides){
@@ -81,6 +90,7 @@ function isopod(b:StudyParts,amphipod:boolean) {
     b.oval([4.52,y,.677*s],[.243,.247,.183],ink);
     b.rod([4.76,y-.28,.33*s],[6.127,y+.57,s*.966],.137,.079,ochre);
     b.rod([6.127,y+.57,s*.966],[8.05,y-.21,s*2.115],.079,.049,cream);
+    filament(b.mb,t=>[4.58+2.29*t,y+.14+.72*t,s*(.48+.56*t)],10,.086,.026,t=>Math.sin(t*35)>.4?ochre:cream);
     b.rod([-3.73,.59,s*.38],[-5.09,.12,s*.75],.176,.069,0x836333);
   }
 }
@@ -146,7 +156,8 @@ function worms(b:StudyParts) {
     for(let i=1;i<=9;i++){
       const u=i/9;
       const end:Point=[root[0]+u*3*Math.cos(a+u*8),u*(38-j),root[2]+u*3*Math.sin(a+u*8)];
-      b.rod(last,end,.72,.69,i%2?0xb3364c:0xe5545a,j+1);
+      filament(b.mb,t=>[last[0]+(end[0]-last[0])*t,last[1]+(end[1]-last[1])*t,last[2]+(end[2]-last[2])*t],
+        10,.69,.69,t=>Math.cos(10*t*Math.PI)>.6?0xeb876e:i%2?0xb3364c:0xe5545a,j+1,8);
       last=end;
     }
   }
@@ -165,7 +176,7 @@ const rows:Row[]=[
 ];
 export const smallWaterStudies:Study[]=rows.map(([id,label,measure,feature,habitat,draw,motion])=>({
   id:'home:'+id,world:'home',group:'生き物',label,mm:STUDY_SCALE[id].mm,measure,feature,habitat,motion,scale:sizeRatio(STUDY_SCALE[id]),
-  build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts)};},
+  build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts,b.mb)};},
 }));
 smallWaterStudies.push({
   id:'home:amano',world:'home',label:'ヤマトヌマエビ',group:'生き物',measure:'体長',mm:STUDY_SCALE.amano.mm,

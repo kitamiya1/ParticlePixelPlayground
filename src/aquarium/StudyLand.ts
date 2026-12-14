@@ -1,4 +1,6 @@
 // 室内と園芸の生き物。長さの違うものでも歩脚・体節の動きを既存の単位で共有する。
+import { feeler, walkingLeg, wingPair } from './StudyInsect';
+import { sheet, blend } from './StudySurface';
 import type { Study } from './StudyCatalog';
 import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import { buildCrabMesh } from './AquariumBuild';
@@ -75,10 +77,12 @@ function millipede(b:StudyParts){
     b.oval([x,6,z],[3.9,4.84,6.5],(u,y,w)=>Math.abs(w-z)>5?0xeec17f:
       u>x+1?0x7e4736:y<4?0xb27353:0x38343c,bone);
     if(j>0&&j<19)for(const s of sides)for(const dx of j<=3?[0]:[-1.24,1.24]){
-      b.rod([x+dx,4,z+s*3.69],[x+dx-.87,.51,z+s*7.7],.94,.54,0xf1b177,bone);
+      const knee:Point=[x+dx-.56,2.87,z+s*6.97];
+      b.rod([x+dx,4,z+s*3.69],knee,.83,.58,0xe1a765,bone);
+      b.rod(knee,[x+dx-.97,.38,z+s*7.84],.59,.33,0xf1b177,bone);
     }
   }
-  for(const s of sides)b.rod([49,5,4*s],[56,5,7*s],.94,.46,brown,1);
+  for(const s of sides)feeler(b,[49,5,4*s],[53,7,6*s],[56,5,7*s],.88,1);
 }
 
 function mantid(b:StudyParts){
@@ -91,7 +95,9 @@ function mantid(b:StudyParts){
     b.rod([-34,19,s*.75],[1,29,s*3],.45,.77,stem);
     b.oval([28,46,7*s],[3.345,3.76,3.4],0xc0d86f);
     b.oval([29.9,46,9.65*s],[.8,.89,.81],ink);
-    b.rod([28,47,3*s],[41,64,12*s],.59,.28,0x749945);
+    feeler(b,[28,47,3*s],[32,54,6*s],[41,64,12*s],.52);
+    sheet(b.mb,24,8,(t,u)=>[1-44*t,27-9*t-3*u*u,s*(3+u*(.23+4*Math.sin(t*Math.PI)))],.24,
+      (t,u)=>blend(0x466327,0xb0ca60,u===0?.83:.31+.15*Math.sin(59*t-6*u)));
     const bone=s<0?1:2;
     b.rod([20,36,s*2],[35,24,s*8],2.1,1.5,stem,bone);
     b.rod([35,24,s*8],[48,40,s*10],3.2,1.6,leaf,bone);
@@ -99,9 +105,7 @@ function mantid(b:StudyParts){
     for(let k=0;k<5;k++)b.rod([37+2*k,26+2*k,9*s],[40+2*k,25+2*k,10*s],.48,.31,dark,bone);
     for(let j=0;j<2;j++){
       const a:Point=[7-j*14,17,3*s], knee:Point=[4-22*j,23,s*17], foot:Point=[10-j*33,1,23*s];
-      b.rod(a,knee,1.86,1.16,leaf,j+1);
-      b.rod(knee,foot,1.2,.64,dark,j+1);
-      b.rod(foot,[foot[0]-6,.7,foot[2]+s*2],.68,.4,stem,j+1);
+      walkingLeg(b,a,knee,foot,[foot[0]-6,.7,foot[2]+s*2],1.45,leaf,1+(j+Number(s>0))%2);
     }
   }
 }
@@ -113,22 +117,25 @@ function cricket(b:StudyParts,roach:boolean) {
   if(!roach)b.rod([22,14,-4],[22,14,4],1,1,cream);
   for(const s of sides){
     b.oval([19,12,6*s],[2.67,3.38,2.73],0x23141a);
-    b.rod([18,13,3*s],[39,roach?14:31,s*14],.91,.65,brown);
-    b.rod([39,roach?14:31,14*s],[57,roach?19:35,26*s],.66,.37,ink);
+    feeler(b,[18,13,3*s],[39,roach?14:31,s*14],[57,roach?19:35,26*s],.8);
+    sheet(b.mb,27,8,(t,u)=>[7-34*t,roach?15.85-3.3*t*t-1.6*u*u:19.4-6*t*t-1.7*u*u,
+      s*(.12+(u+1)*(.25+(roach?4.86:3.6)*Math.sin(Math.PI*t)**.51))],.2,
+      (t,u)=>blend(roach?0x251919:0x473225,0x9d6843,.17+.12*Math.sin(t*35+u*13)+.18*Math.cos(u*17)));
+    b.rod([20,8,2*s],[24,5,s*4],1.12,.77,brown);
+    b.rod([24,5,4*s],[27,6,s*6],.68,.34,0x926941);
     b.rod([-23,9,s*4],[-32,13,s*9],1.26,.45,brown);
     if(roach&&s>0)b.rod([-26,10,0],[-3,15,0],.63,.8,0x744233);
     for(let j=0;j<3;j++){
       const rear=!roach&&j===2, bone=1+(j+Number(s>0))%2;
       const hip:Point=[12-8*j,9,s*4],knee:Point=[16-13*j,rear?26:10,s*14];
       const foot:Point=[20-(rear?25:20)*j,1,20*s];
-      b.rod(hip,knee,rear?4.7:1.48,rear?2.59:1.16,brown,bone);
-      b.rod(knee,foot,1.48,.91,ink,bone);
-      b.rod(foot,[foot[0]+(j===0?5:-6),.54,23*s],.86,.55,brown,bone);
+      walkingLeg(b,hip,knee,foot,[foot[0]+(j===0?5:-6),.54,23*s],rear?1.58:1.27,brown,bone,false,rear);
     }
   }
 }
 
-function fly(b:StudyParts,mosquito:boolean) {
+function fly(b:StudyParts,mosquito:boolean,previous=false) {
+  if(!previous)wingPair(b,mosquito);
   const black=0x282531, wing=0x9ebdc0;
   const stripe=(x:number,y:number,z:number)=>Math.cos(.56*x+.36*y+.29*Math.abs(z))>.72?cream:black;
   if(mosquito){
@@ -138,7 +145,7 @@ function fly(b:StudyParts,mosquito:boolean) {
     b.rod([18,19,0],[48,9,0],.94,.46,ink);
   }else{
     b.oval([-12,15,0],[15,11,11],(x,y)=>Math.cos(.72*x+y*.13)>.79?ink:0x68604e);
-    b.oval([4,18,0],[12,13,12],(x,y,z)=>Math.sin(z*1.06)>.06?0x777d78:0x353338);
+    b.oval([4,18,0],[12,13,12],(x,y,z)=>previous?Math.sin(z*1.06)>.06?0x777d78:0x353338:Math.cos(1.18*z+.045*x)<-.2?0x282727:0x878579);
     b.oval([18,17,0],[8,9,9],ink);
     b.rod([21,15,0],[23,6,0],2,1.4,brown);
   }
@@ -148,20 +155,26 @@ function fly(b:StudyParts,mosquito:boolean) {
       b.rod([18,20,2*s],[30,23,6*s],.61,.33,ink);
       b.oval([18,20,3*s],[2.5,2.3,1.8],0x532532);
     }else{
-      b.oval([21,20,s*5.9],[7,8.4,5],0x972d29);
+      b.oval([21,20,s*5.9],[7,8.4,5],previous?0x972d29:(x,y,z)=>blend(0x5e1b18,0xc04024,.46+.23*Math.sin(2*x)*Math.cos(2*y)+.22*Math.cos(2*z)));
       b.oval([25,23,s*9],[1.21,1.59,1.19],0xf89266);
     }
+    if(previous){
     const tip=mosquito?32:40;
     b.rod([2,20,s*4],[-22,24,tip*s],1.8,mosquito?3.5:6.5,wing,bone);
     b.rod([1,21,4*s],[-19,27,tip*s],.91,.57,0xdcdabb,bone);
+    }
     for(let j=0;j<3;j++){
       const knee:Point=[17-j*16,mosquito?23:12,(mosquito?23:16)*s], foot:Point=[24-j*27,1,s*(mosquito?38:22)];
-      const paint=mosquito?stripe:ink;
+      const paint=mosquito&&previous?stripe:mosquito?(_x:number,y:number,z:number)=>Math.cos(.88*Math.abs(z)-.38*y)>.61?cream:black:ink;
       b.rod([11-j*4,13,3*s],knee,1.24,.84,paint);
       b.rod(knee,foot,.91,.68,paint);
       b.rod(foot,[foot[0]+(j===0?5:-5),0,foot[2]+s*3],.7,.41,paint);
     }
   }
+}
+
+export function previousFly(mosquito:boolean){
+  const b=new StudyParts();fly(b,mosquito,true);return buildCrabMesh(b.parts);
 }
 
 type Row=[keyof typeof STUDY_SCALE,string,string,string,(b:StudyParts)=>void,Study['motion']];
@@ -178,5 +191,5 @@ const land:Row[]=[
 ];
 export const landStudies=land.map(([id,label,measure,feature,make,motion]):Study=>({
   id:'home:'+id,world:'home',group:'生き物',label,mm:STUDY_SCALE[id].mm,measure,feature,habitat:[],motion,scale:sizeRatio(STUDY_SCALE[id]),
-  build:()=>{const b=new StudyParts();make(b);return {tri:buildCrabMesh(b.parts)};},
+  build:()=>{const b=new StudyParts();make(b);return {tri:buildCrabMesh(b.parts,b.mb)};},
 }));

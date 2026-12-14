@@ -1,0 +1,104 @@
+{
+  "elec-kbd-kit": {
+    "sha256": "4082398cc37dc3abb8901ea8ef8251f4b02cfd9783f72705042df8c57b98f15f",
+    "pieces": {
+      "KBF": -480,
+      "KBT": 0
+    }
+  },
+  "room-cleaning-tools-kit": {
+    "sha256": "50a1d2d5fd17a7de8d0268c8c4fcb1acc358e6ed0771ba83d11f71bbda652e9a",
+    "pieces": {
+      "BR": -780,
+      "DP": -360
+    }
+  },
+  "room-electric-fan-kit": {
+    "sha256": "57269e5abd983817f1a63d54a97f8cfcf0705f26de9f0e6bda1d5043c90c19e6",
+    "pieces": {
+      "FF": -250
+    }
+  },
+  "room-folded-clothes-kit": {
+    "sha256": "3cf16be829ba7705dc24727990a1143bb8cf8c06e270cb839559db902ff3ca25",
+    "pieces": {
+      "TSH": 0,
+      "TWL": -470,
+      "SWT": 470
+    }
+  },
+  "room-futon-kit": {
+    "sha256": "c04087ca3104cc50d86f54896d100a1a1b7772be0906c0445f2571466839a997",
+    "pieces": {
+      "FTL": -850,
+      "FTF": 1100
+    }
+  },
+  "room-game-console-kit": {
+    "sha256": "1e009018b50b27d4f887f1fad9a08465bebb41d7b5906cfb91f4a37c2dbf1fb0",
+    "pieces": {
+      "HH": -140,
+      "CL": 245,
+      "DK": 70
+    }
+  },
+  "room-monitor-kit": {
+    "sha256": "613e2f8f917f1eb917da99aabbade7a242be25d1cdc80648f78e5051035b0bd8",
+    "pieces": {
+      "MON": 0
+    }
+  },
+  "room-refrigerator-kit": {
+    "sha256": "07a66a36aaf052fe2fdcbba320e45b742f93552957f9c0d546de65783b38359d",
+    "pieces": {
+      "FR2": -300
+    }
+  },
+  "room-remote-control-kit": {
+    "sha256": "4e789b3d44d1ce4ac7eeb930b37472d599f057e943d6c6d3575ca0c9653e1511",
+    "pieces": {
+      "TV": -230,
+      "AC": -145
+    }
+  },
+  "room-rug-kit": {
+    "sha256": "68d9459dc3a21044f097434d1a7a79faae94cc6f9e73012b49603eba35b1e410",
+    "pieces": {
+      "RGC": 850,
+      "RGR": -900
+    }
+  },
+  "room-table-clock-kit": {
+    "sha256": "a5a0e36158be5ed3210efd7ff63a8059e8bcb2cc5eccb94e29043a86c133faef",
+    "pieces": {
+      "MC": 230
+    }
+  },
+  "room-table-kit": {
+    "sha256": "e4fc2dba57573a6cb5e890efea52461c2afa3d09bd726a86ad1abcfe144b5893",
+    "pieces": {
+      "LT": 575,
+      "CB": 3700,
+      "DT4": -3425
+    }
+  },
+  "room-tissue-box-kit": {
+    "sha256": "d3be0b896efbfb6867e818546f664ea0212146b5b8fe17f0170951fac303ecc0",
+    "pieces": {
+      "TB": -420
+    }
+  },
+  "room-vacuum-cleaner-kit": {
+    "sha256": "e14a4acac44c1eb6eeaf0f514c68012b02b0c08b953bdb1c47cb1c5b817c5a92",
+    "pieces": {
+      "RV": 850,
+      "SV": 250
+    }
+  },
+  "room-washing-machine-kit": {
+    "sha256": "261d14431a4e312bbd6956a0d404a477701a573ceabde90f341a8671b027873f",
+    "pieces": {
+      "WTO": 0
+    }
+  }
+}

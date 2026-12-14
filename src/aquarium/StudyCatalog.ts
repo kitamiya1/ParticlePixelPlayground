@@ -19,7 +19,7 @@ export type World = 'home'|'pc';
 export interface Study {
   id: string;
   world: World;
-  group: 'カニ'|'生き物'|'植物'|'家具'|'生活用品'|'飼育設備'|'特殊設備';
+  group: 'カニ'|'生き物'|'植物'|'家具'|'生活用品'|'飼育設備'|'特殊設備'|'家電'|'PC・電子機器'|'飼育用品'|'建具・内装'|'自然物';
   label: string;
   feature: string;
   measure: string;
@@ -75,9 +75,9 @@ const newLife: [keyof typeof STUDY_SCALE,string,string,string,()=>TriMesh,Habita
   ['leviathan','環灯の主','体長','装甲の隙間に光が走る仮想水槽の巨体。',leviathan,undefined,'wave'],
 ];
 export const goods:[ObjectKind,string,Study['group'],string,number,string][]=[
-  ['tower','デスクトップ PC','家具','幅',170,'光る電源ボタンとディスクトレイ。'],
-  ['mouse','有線マウス','生活用品','全長',106,'中央のホイールと前へ伸びたコード。'],
-  ['speaker','卓上スピーカー','家具','高さ',162,'木目色の箱と大小の振動板。'],
+  ['tower','デスクトップ PC','PC・電子機器','幅',170,'光る電源ボタンとディスクトレイ。'],
+  ['mouse','有線マウス','PC・電子機器','全長',106,'中央のホイールと前へ伸びたコード。'],
+  ['speaker','卓上スピーカー','PC・電子機器','高さ',162,'木目色の箱と大小の振動板。'],
   ['book','しおりのある本','生活用品','背の長さ',184,'厚い表紙の間から赤いしおりがのぞく。'],
   ['glue','スティックのり','生活用品','高さ',68,'溝のある青いふた。接着道具の候補。'],
   ['thread','糸巻き','生活用品','高さ',42,'芯に巻いた赤い糸と垂れた端。'],
@@ -85,10 +85,18 @@ export const goods:[ObjectKind,string,Study['group'],string,number,string][]=[
   ['capsule','カプセル玩具','生活用品','直径',48,'二色の半球と合わせ目。'],
   ['pot','植木鉢','植物','鉢の高さ',95,'素焼きの鉢に植えた観葉植物。'],
   ['heater','水槽ヒーター','飼育設備','本体長',116,'保護カバーと背面の吸盤。'],
-  ['bucket','水換えバケツ','飼育設備','持ち手を除く高さ',227,'内側が空いた容器とアーチ状の持ち手。'],
-  ['food','餌の容器','飼育設備','高さ',68,'橙色のキャップが目印。'],
+  ['bucket','水換えバケツ','飼育用品','持ち手を除く高さ',227,'内側が空いた容器とアーチ状の持ち手。'],
+  ['food','餌の容器','飼育用品','高さ',68,'橙色のキャップが目印。'],
   ['ruin','浮遊門','特殊設備','柱の高さ',192,'浮かぶ結晶を支える二本の柱。'],
 ];
+
+// 配置の対象も標本と同じ ID から導く。比較槽は固有の水槽登録を使う。
+export const placeableStudies=new Set([
+  'phone',...habitatStudies.map(r=>r.id.slice(5)),
+  ...householdStudies.map(r=>r.id.slice(5)),...goods.map(([id])=>id),
+]);
+placeableStudies.delete('serviceTank');
+placeableStudies.delete('ruin');
 
 export const catalog: Study[] = [
   crab('sawagani',SPECIES.sawagani.name,'共通の縮尺の基準。右の鋏が少し大きい。',SPECIES.sawagani.habitat),
@@ -114,7 +122,7 @@ export const catalog: Study[] = [
     habitat:['fresh'],mm:200,scale:200*WORLD_PER_MM,build:()=>({tri:waterPlant(false)})},
   {id:'home:duckweed',label:'アオウキクサ',world:'home',group:'植物',feature:'水面に浮かび、一枚ずつ細い根を伸ばす。',measure:'葉状体の長さ',
     habitat:['fresh'],mm:6,scale:12*WORLD_PER_MM,build:()=>({tri:waterPlant(true)})},
-  {id:'home:phone',label:'折りたたみ携帯',world:'home',group:'生活用品',feature:'赤い筐体と数字キー。蝶番で液晶側が開閉する。',measure:'閉じた長さ',
+  {id:'home:phone',label:'折りたたみ携帯（ガラケー）',world:'home',group:'PC・電子機器',feature:'赤い筐体と数字キー。蝶番で液晶側が開閉する。',measure:'閉じた長さ',
     mm:111,scale:WORLD_PER_MM,build:()=>({tri:phone()}),motion:'lid'},
   ...goods.map(([id,label,group,measure,mm,feature]):Study=>({
     id:(id==='ruin'?'pc:':'home:')+id,label,world:id==='ruin'?'pc':'home',group,measure,mm,feature,

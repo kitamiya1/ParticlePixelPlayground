@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path.home() / 'Documents/Codex/MCP-Tools'))
 from blender_bg_helpers import render_still
 
 out = Path(sys.argv[-2]) if sys.argv[-2]!='--' else Path(os.environ['BLENDER_AGENT_OUT'])
-tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic')
+tubuca = out.name not in ('swimmer','mitten','redhand','rock','mosaic','box','sponge','shore')
 origin = np.array([247,228,47] if tubuca else [250,250,0])
 sign = np.array([-1 if tubuca else 1,-1,1])
 order = slice(None,None,-1 if tubuca else 1)
@@ -33,9 +33,9 @@ for direction, strength in [((-3,-5,6), 2.2), ((4,2,3), 1.3), ((0,-3,-4), 1)]:
 
 
 def render(stage):
-    for view, direction in [('front',(0,-1,0)), ('back',(0,0,1)), ('belly',(0,0,-1))]:
+    for view, direction in [('front',(0,-1,0)), ('side',(1,0,0)), ('back',(0,0,1)), ('belly',(0,0,-1))]:
         camera.location = Vector(direction)*900
-        camera.rotation_euler = Vector(direction).to_track_quat('Z','Y').to_euler() if view=='front' else (0 if view=='back' else 3.14159265,0,0)
+        camera.rotation_euler = Vector(direction).to_track_quat('Z','Y').to_euler() if view in ('front','side') else (0 if view=='back' else 3.14159265,0,0)
         render_still(f'{stage}-{view}.png', (1080,1080), 5)
 
 
@@ -70,6 +70,8 @@ def lighten():
     coords, welded = np.unique(p[:,:3],axis=0,return_inverse=True)
     ob = surface('Specimen', coords, welded.reshape(-1)[t], p[t,6:], out/'source.png')
     render('source')
+    if sys.argv[-1]=='source':
+        return
     mesh = ob.data
     mesh.uv_layers.remove(mesh.uv_layers.active)
     dec = ob.modifiers.new('Preserve silhouette', 'DECIMATE')
@@ -94,6 +96,25 @@ def textured(name, data, ids):
     return surface(name,data['p'],data['t'],uv,out/('light.webp' if name=='Light' else 'final.webp'))
 
 
+def split_view():
+    if (out/'split.npz').exists():
+        raw = np.load(out/'split.npz')
+        mesh = bpy.data.meshes.new('Anatomy')
+        mesh.from_pydata(xyz(raw['p']).tolist(),[],raw['t'][:,order].tolist())
+        mesh.update()
+        ob = bpy.data.objects.new('Anatomy',mesh)
+        scene.collection.objects.link(ob)
+        for color in [(.11,.27,.34),(.95,.44,.14),(.98,.78,.37),(.28,.64,.57),(.26,.42,.71)]:
+            mat = bpy.data.materials.new('Region')
+            mat.use_nodes = True
+            mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (*color,1)
+            mesh.materials.append(mat)
+        keys = raw['labels']
+        mesh.polygons.foreach_set('material_index',np.where(keys==25,0,1+(keys-26)%4).astype('i'))
+        render('split')
+        bpy.data.objects.remove(ob,do_unlink=True)
+
+
 def rig():
     import json
     import struct
@@ -102,6 +123,7 @@ def rig():
         ob = textured('Light', low, np.arange(len(low['t'])))
         render('light')
         bpy.data.objects.remove(ob,do_unlink=True)
+    split_view()
     parts = np.load(out/'final.npz')
     ob = textured('Shell', parts, np.arange(len(parts['t'])))
     joints = parts['joints']
@@ -181,6 +203,8 @@ def repair():
         if len(ids)-len(f)//2!=2 or (not tubuca and len(faces)>32768):
             # S3 left palm carries a thin spur across the photographed tooth seam.
             sizes = [1.15,1.6,2.1,2.6,3.2,4.0,4.8,5.5,6.2]
+            if out.name=='box' and key in (25,60,64):
+                sizes = [1.15,1.6,2.1,2.6,3.2,3.6,4.0,4.4,4.8,5.1,5.5,5.9,6.2,6.6,7.2,8.0]
             if out.name=='redhand' and key==64:
                 sizes = sizes[3:]
             for voxel in sizes:
@@ -215,7 +239,7 @@ def repair():
                 chi = len(bm.verts)-len(bm.edges)+len(bm.faces)
                 bm.to_mesh(mesh)
                 bm.free()
-                if chi==2 or voxel==6.2:
+                if chi==2 or voxel==sizes[-1]:
                     break
                 bpy.data.objects.remove(ob,do_unlink=True)
             smooth = ob.modifiers.new('Subpixel surface','SMOOTH')
@@ -238,4 +262,4 @@ def repair():
     np.savez(out/'repaired.npz',p=pos,t=triangles,joints=skin)
 
 
-{'lighten':lighten, 'repair':repair, 'rig':rig}[sys.argv[-1]]()
+{'split':split_view, 'source':lighten, 'lighten':lighten, 'repair':repair, 'rig':rig}[sys.argv[-1]]()

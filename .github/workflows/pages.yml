@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: 実機承認済みのカニ5種を照合
+        run: python3 -B docs/aquarium/creature-model-method/making/scripts/crabs/approved.py
       - run: npm ci
       - run: npm run build
       - name: 本編・両比較ページとサワガニ原本の確認

@@ -3,6 +3,7 @@ import { buildCrabMesh } from './AquariumBuild';
 import { STUDY_SCALE, sizeRatio } from './AquaCreatureSize';
 import type { Habitat } from './AquaPopulation';
 import type { Study } from './StudyCatalog';
+import { sheet, blend, filament } from './StudySurface';
 import { StudyParts } from './StudyParts';
 
 const ink=0x192638, silver=0xf2f3cc, yellow=0xffc540, rust=0xe05635;
@@ -46,7 +47,20 @@ function fish(kind:Species) {
       case 'shellDweller':return x<.22&&Math.cos(121*x+1.8*y)>.19?0x52433e:Y<-.55?0xf6d794:body;
     }
   };
-  b.oval([.06,0,0],[disc ? .354:.37,h,w],paint);
+  // 体側の輪郭に厚みの差を付け、鱗の列を半周期ずつずらす。
+  if(guppy)b.oval([.06,0,0],[.37,h,w],paint);
+  else {
+    const length=disc?.354:.37;
+    b.solid([.06,0,0],[length,h,w],.011,(x,y,z)=>{
+      const flank=1+.075*Math.sin((x-.03)*8);
+      return (Math.hypot((x-.06)/length,y/h,z/(w*flank))-1)*w;
+    },(x,y,z)=>{
+      const row=Math.round(y*57);
+      const sheen=Math.cos(253*x+row*Math.PI+.61*Math.cos(335*y));
+      const value=paint(x,y,z);
+      return blend(value,y>0?0xe6ebe3:0xe7c995,.032+.11*Math.max(0,sheen)**3);
+    });
+  }
   b.oval([-.188,0,0],[.143,.56*h,w*.62],paint);
   const head=bottom ? .332:.308;
   b.oval([head,0,0],[bottom ? .148:.133,h*(bottom?1.02:.64),w*(bottom ? .983:.718)],paint);
@@ -68,7 +82,18 @@ function fish(kind:Species) {
       }
     }
     const end=bottom?-.94*h:-.76*h;
-    b.rod([.177,-.011,s*w*.75],[.046,end,s*w*(bottom?1.84:1.3)],.025,bottom ? .056:.035,fin);
+    if(guppy)b.rod([.177,-.011,s*w*.75],[.046,end,s*w*1.3],.025,.035,fin);
+    else {
+      const reach=bottom?1.84:1.32;
+      sheet(b.mb,20,18,(t,u)=>{
+        const edge=1-.22*u*u;
+        return [.19-t*.164*edge+.038*t*u,-.011+t*end*edge+u*(.012+.054*t),s*w*(.77+(reach-.77)*t*edge)];
+      },.0045,(t,u)=>blend(fin,body,.28+.25*Math.cos(27*u)+.25*t));
+      filament(b.mb,t=>{
+        const x=.238-.029*Math.sin(Math.PI*t),y=h*(.47-1.04*t);
+        return [x,y,s*w*1.074*Math.sqrt(Math.max(.01,1-((x-.06)/.37)**2-(y/h)**2))];
+      },22,.004,.002,t=>blend(ink,fin,t));
+    }
     if(blenny)for(const j of [-1,1])b.rod([.135,-.013,s*w*1.21],[.071+j*.017,-.065+j*.016,s*w*1.765],.009,.007,ink);
     if(betta||disc)b.rod([.194,-h*.66,s*.028],[.072,-h*1.7,s*.061],.018,.007,betta?rust:yellow);
   }
@@ -100,7 +125,7 @@ function fish(kind:Species) {
     if(oto)b.rod([.052,.083,0],[-.048,.227,0],.039,.012,fin);
   }
   if(!bottom)b.oval([-.094,-h*.85,0],[disc||betta ? .25:.136,betta ? .126:disc ? .091:.054,.02],fin);
-  return buildCrabMesh(b.parts);
+  return buildCrabMesh(b.parts,b.mb);
 }
 
 const rows: [Species,string,Habitat[],string][]=[

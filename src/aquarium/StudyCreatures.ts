@@ -1,4 +1,6 @@
 // 水域・飼育室・室内の候補。座標は mm。個体ごとに表示する時だけ形状を生成する。
+import { walkingLeg, feeler } from './StudyInsect';
+import { blend, filament, sheet } from './StudySurface';
 import type { Study } from './StudyCatalog';
 import { StudyParts, type Point } from './StudyParts';
 import { buildCrabMesh } from './AquariumBuild';
@@ -120,7 +122,8 @@ function tadpole(b:StudyParts){
   const spot=(x:number,y:number,z:number)=>Math.cos(2*x+y-2*z)>.64?0x352e27:0x6b6042;
   b.oval([0,0,0],[10,6,7],spot);
   b.rod([-5,0,0],[-39,0,0],4,.5,spot,1);
-  b.oval([-21,0,0],[19,6,.84],0xc59c6b,1);
+  sheet(b.mb,28,10,(t,u)=>[-4-35*t,u*(.34+6*Math.sin(Math.PI*t)**.66),.31*Math.sin(5*t)*u],.37,
+    (t,u)=>blend(0x865c38,0xd3b985,.23+.44*Math.abs(u)+.18*Math.cos(51*t+4*u)),1);
   for(const s of sides)b.oval([4.5,3.8,4.6*s],[1.7,1.9,1.8],(_x,y)=>y>5.3?ivory:dark);
 }
 
@@ -131,15 +134,13 @@ function bug(b:StudyParts,kind:'stag'|'beetle'|'ant'|'spider'){
   const leg=ant?0x482f29:spider?0x554342:0x48261f;
   const count=spider?4:3;
   for(let i=0;i<count;i++){
-    const x=13-i*(spider?5:8),reach=(i-(count-1)/2)*(spider?9:12);
+    const x=(ant?10:13)-i*(spider?5:ant?5:7),reach=(i-(count-1)/2)*(spider?9:12);
     for(const s of sides){
       const bone=1+(i+Number(s>0))%2;
       const h=ant?1.25:spider?2.9:1.92;
       const knee:Point=[x-reach*.72,ant?15:13,s*(spider?20:18)];
       const ankle:Point=[x-reach,1.5,26*s];
-      b.rod([x,7,s*(ant?2:8)],knee,h,h*.87,leg,bone);
-      b.rod(knee,ankle,h*.94,h*.67,hull,bone);
-      b.rod(ankle,[ankle[0]+(i===0?5:-5),0,s*29],h*.65,h*.41,spider?ivory:leg,bone);
+      walkingLeg(b,[x,8,s*(ant?2:7)],knee,ankle,[ankle[0]+(i===0?5:-5),.45,s*29],h,leg,bone,spider);
     }
   }
   if(spider){
@@ -149,17 +150,28 @@ function bug(b:StudyParts,kind:'stag'|'beetle'|'ant'|'spider'){
       for(const [x,y,z,r] of [[23,16,4.5,4.5],[20,16,10,2.5],[15,19,10,1.4],[9,20,10,1.9]]){
         b.oval([x,y,s*z],[r,r,r],(_x,v,w)=>v>y+r*.35&&Math.abs(w-s*z)<r*.27?ivory:0x121421);
       }
-      b.rod([19,8,7*s],[27,9,6*s],3.2,3.6,ivory);
+      b.rod([19,8,7*s],[27,9,6*s],2.6,3.2,ivory);
+      b.rod([20,9,2.4*s],[24,5,2.8*s],2.2,1.55,0x43302c);
+      b.rod([24,5,2.8*s],[23,3,.85*s],1.1,.19,0x231a22);
+      for(let j=0;j<32;j++){
+        const a=j*2.4,u=Math.sin(j*13.2)*.77,v=Math.sqrt(1-u*u);
+        filament(b.mb,t=>[11+14*u-1.26*t,12+(11.8+t)*v*Math.sin(a),s*(12.8+t)*v*Math.cos(a)],2,.18,.03,()=>j%4?0x817460:ivory);
+      }
     }
     return;
   }
   if(ant){
-    b.oval([-14,12,0],[11,8,8],x=>Math.cos(x*.79)>.89?0x725241:hull);
+    b.oval([-14,12,0],[11,8,8],(x,y,z)=>blend(0x17151b,0x756458,.08+.16*Math.sin(.68*x)+.54*Math.max(0,Math.cos(.96*x-y*.09+.012*z*z))**8));
     b.rod([-5,9,0],[5,9,0],2,2,leg);
+    b.oval([-3.8,10,0],[1.4,3.65,3.3],0x231c20);
     b.oval([5,9,0],[9,6,5],hull);
     b.oval([18,11,0],[7,8,7],hull);
   }else{
-    b.oval([-9,11,0],[16,11,14],(x,_y,z)=>Math.abs(z)<.5?dark:Math.cos(4*z+x*.16)>.8?0x8f5739:hull);
+    for(const s of sides){
+      b.solid([-9,11,6.8*s],[16,11,7],.69,(x,y,z)=>Math.max(.13-s*z,
+        10*(Math.hypot((x+9)/16,(y-11)/11,z/14)-1)+.19*Math.sin(z*3+.09*x)),
+        (x,y,z)=>Math.abs(z)<.58?dark:blend(hull,0xb57448,.08+.14*Math.cos(3*z+.09*x)+.17*Math.sin(x*.86)*Math.sin(y*1.9)));
+    }
     b.oval([9,11,0],[10,12,13],hull);
     b.oval([19,9,0],[6,7,10],hull);
     if(!stag) {
@@ -176,15 +188,19 @@ function bug(b:StudyParts,kind:'stag'|'beetle'|'ant'|'spider'){
   for(const s of sides){
     b.oval([20,12,(ant?6:9)*s],[2,2,1.6],dark);
     const joint:Point=[ant?30:26,ant?22:14,s*14];
-    b.rod([21,13,s*4],joint,.93,.68,leg);
-    b.rod(joint,[ant?44:30,ant?16:15,s*19],.82,ant?.64:1.6,hull);
+    feeler(b,[21,13,s*4],joint,[ant?44:30,ant?16:15,s*19],.9);
+    if(!ant)for(let k=0;k<3;k++)b.rod([28+k,14.6,s*(16+k)],[27+k,16.3,s*(18+k)],.62,.47,leg);
     if(stag){
       b.rod([21,10,s*6],[32,13,s*11],3.4,2.5,0x783a23);
       b.rod([32,13,s*11],[42,11,8*s],2.56,1.92,0x682f1d);
       b.rod([42,11,8*s],[48,7,s*2],2,.85,leg);
       for(let i=0;i<4;i++)b.rod([32+i*2.5,13-i*.5,(11-.61*i)*s],[34+i*2.5,11,(i?6:3.5)*s],1.3,.36,leg);
     }
-    if(ant)b.rod([23,9,4*s],[28,7,s],1.74,.7,leg);
+    if(ant){
+      b.rod([23,9,4*s],[27,7,2.4*s],1.74,1,leg);
+      b.rod([27,7,2.4*s],[28,7,.2*s],1,.29,0x863f25);
+      b.rod([23,7,2.8*s],[26,5,4.6*s],.46,.21,0x875333);
+    }
   }
 }
 
@@ -196,13 +212,16 @@ function centipede(b:StudyParts){
     for(const s of sides){
       const knee:Point=[x-2,3,z+9*s];
       b.rod([x,4,z+4*s],knee,1.18,1.08,0xd5792f,j+1);
-      b.rod(knee,[x-(j===20?17:7),0,z+(j===20?13:11)*s],1.1,.52,0xffbf46,j+1);
+      const rear=j===20;
+      const ankle:Point=[x-(rear?11:4.4),rear?4:1,z+(rear?12:10.7)*s];
+      b.rod(knee,ankle,1.08,.73,0xe99635,j+1);
+      b.rod(ankle,[x-(rear?17:7),rear?5:.31,z+(rear?13:11.42)*s],.73,.31,0xffbf46,j+1);
     }
   }
   b.oval([55,5,0],[6.4,4.5,7.5],0xb93722,1);
   for(const s of sides){
     b.oval([58,7,s*5.5],[1.1,1.08,.87],dark,1);
-    b.rod([59,6,3*s],[76,8,14*s],1,.59,0x913922,1);
+    feeler(b,[59,6,3*s],[66,8,7*s],[76,8,14*s],1,1);
   }
 }
 
@@ -263,6 +282,6 @@ export const creatures=animals.map(([id,label,measure,feature,habitat,draw,motio
     scale:sizeRatio(STUDY_SCALE[id]),build:()=>{
       const b=new StudyParts();draw(b);
       if(b.parts.length>90)for(const p of b.parts)p.cell*=1.28;
-      return {tri:buildCrabMesh(b.parts)};
+      return {tri:buildCrabMesh(b.parts,b.mb)};
     }};
 });

@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { householdAssets } from './householdAssets.mjs';
 import { defineConfig } from 'vite';
 
 // ブラウザ版は浮き島・水槽探検・観察窓とモデルの比較ページ・生き物の模型の比較（model-lab）・カニの比較（crab-lab）
@@ -8,6 +9,7 @@ export default defineConfig(({ mode }) => {
   const page = (p: string) => fileURLToPath(new URL(p, import.meta.url));
   return {
     base: './',
+    plugins: [householdAssets()],
     server: { port: 5173, open: false, strictPort: true },
     // Tauri の CLI が出す環境変数（TAURI_ENV_*）を import.meta.env から読めるようにする
     envPrefix: ['VITE_', 'TAURI_ENV_'],

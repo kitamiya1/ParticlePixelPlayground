@@ -22,6 +22,7 @@ import './aqua-status.css';
 import { clamp, hex, smoothstep } from '../core/math';
 import { Input } from '../game/Input';
 import { DEFAULT_SETTINGS, type RenderSettings } from '../settings';
+import { aquariumPost, aquariumPixelScale } from './AquaPixel';
 import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
 import { AquaCamera, type CamView } from './AquaCamera';
 import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
@@ -185,16 +186,11 @@ function findDecor(f: Find, r: { v0: number; vn: number }): DecorItemDef {
 
 /** 方式 F v2 の既定値を土台に、水槽用のパレット・光の段階を選ぶ */
 function gameSettings(): RenderSettings {
-  const narrow = Math.min(window.innerWidth, window.innerHeight) < 600;
   return {
     ...DEFAULT_SETTINGS,
     renderMethod: 'hybrid',
-    palette: 'aquarium55',
-    pixelScale: narrow ? 2 : 3,
-    dither: 0.4,
-    outline: 0.75,
-    outlineThresh: 0.35,
-    outlineDarken: 0.55,
+    ...aquariumPost,
+    pixelScale: aquariumPixelScale(),
     lightSteps: 4,
     ambient: 0.72,
     shadowStrength: 0.7,
@@ -4031,6 +4027,14 @@ async function boot() {
         onHover: (over) => (input.mouseBlocked = over),
       })
     : null;
+  if (params.has('editor') && board && fieldEd) {
+    board.openTab('field');
+    fieldEd.openCatalog(params.get('editor') === '1' ? '' : params.get('editor')!);
+    // 反映後のリロードは通常のプレイで開始する。
+    const url = new URL(location.href);
+    url.searchParams.delete('editor');
+    history.replaceState(history.state, '', url);
+  }
   readyToReturn = true;
   // 画面の左上を素早く 5 回たたく：開発者モードへ入る（再読み込み）/ 隠したボードを出す
   secretGesture(() => {

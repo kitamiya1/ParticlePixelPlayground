@@ -1,10 +1,12 @@
 # 標本室のモデル台帳
 
+2026-12-14 更新　[全資産の照合と制作手順](quality.md) ／ [今回の改善と全件の判定](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=quality&id=home:leaf&versions=1&pixel=0)。家具5品の材質保持方式を承認済み手順に変更。個別のユーザー承認とは区別する。
+
 [制作工程](development.md) ／ [登録データ](../../src/aquarium/StudyCatalog.ts) ／ [縮尺](../../src/aquarium/AquaCreatureSize.ts) ／ [既存種の測定と出典](creature-scale/report.md)
 
 ブラウザ版の `atlas.html` は通常セーブを開かない。標本を選んでドラッグで回し、歩行・静止・自動回転、第二の標本と実寸比、制作情報の粗い格子を比較できる。例は `atlas.html?id=home:fiddler&pair=home:mitten&scale=1`。矢印で回転、角括弧キーで切替。パッドは左スティックと左右バンパーを想定。観察窓の直接メッシュ／SDF と9ドット書体の比較は `mesh-ui.html`。一般の漢字は端末の日本語書体で表示。
 
-169点のうち新規136、既存33。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts)・[水換え用品](../../src/aquarium/StudyMaintenance.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
+住戸素材の追加時点で237点（新規204、既存33）。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts)・[水換え用品](../../src/aquarium/StudyMaintenance.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
 
 主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。2026-12-14 にタカハヤ（小魚の枠の別種の群れ 3 匹）とドジョウ（底魚の枠の形を配布の dojou に）を本編へ導入した（[共通基盤の記録](creature-intro/report.md)）。グッピー・カージナルテトラ・カクレクマノミ・マハゼはURL指定の試作（`?kitfish=<id>`。実寸で描く）。カニ以外の12種の素材・状態・承認後の置き場所は[記録](creature-batch/report.md)と[登録表](../../src/aquarium/AquaCreatureRoster.ts)。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
@@ -28,7 +30,7 @@
 | 公開情報のみの候補（共通） | 個別ページ・配布目録で確認 | 未確認 | 種別表は公開表示。取得版は未確認 | 未評価 | 未判定 |
 | 同種の候補が未発見 | 未確認 | 未取得 | 未確認 | 未評価 | 保留 |
 | [リアルサワガニ](crab-lab.md#正式採用)・[主水槽のメダカ](fish-swim/report.md#主水槽への正式採用) | 確認済み | 同梱済み | 各原本CC0 | 実機承認済み | 本編に正式採用 |
-| [六種の可動標本](crab-lab.md#六種の可動標本) | 6種確認 | Objaverse GLB 6点（ガザミは雌） | 公開表示CC0、取得版は全件CC BY 4.0 | 甲・鋏・歩脚を比較室で確認。癒着部、接地、成長時の干渉は評価中 | 比較室のみ。正式採用前 |
+| [六種の可動標本](crab-review.md) | 6種確認 | Objaverse GLB 6点（ガザミは雌） | 公開表示CC0、取得版は全件CC BY 4.0 | シオマネキ雄・ガザミ雌・カイカムリ雄を実機承認。モクズガニはシェル方式を採用。トラフカラッパは不合格を維持。[再審査の対象](crab-review.md#実機判定と保護) | 比較室のみ |
 | [アカテガニ雄 S1](crab-lab.md) | 公開ビューアで確認 | 未取得（認証が必要、HTTP 401） | 公開表示CC0 | 外観のみ確認 | リアル系の原本候補。手動取得待ち |
 | アカテガニ雌 S3 | 確認済み | Objaverse版を解析済み | 公開表示CC0、取得版CC BY 4.0 | 甲の13断面を計測。2026-12-14に雌の可動標本も制作 | AK-01の形状資料・雌S3の比較版 |
 | [アカテガニ AK-01](crab-lab.md) | 確認済み | 精細・軽量の両版を同梱 | CC BY 4.0 | クラシック系は目以外ほぼ合格、目は3案を比較中。リアル系は不採用 | 比較室のみ。歩行・把持は未実装 |
@@ -49,16 +51,16 @@
 | サワガニ（参照） | *Geothelphusa dehaani* | [ffish 高密度雄](https://sketchfab.com/3d-models/aaee9bc9d2d94b06aea231c42d8abd16) CC0 | 384,909面・最大8016² | 骨なし・動き0 | 高 | 形の照合用。既に不採用の断面転写を繰り返さない |
 | アカテガニ雄 `redhand` | *Chiromantes haematocheir* | AK-01 第1版 [原写真](https://ffish.asia/f/73086)・[S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 由来、CC BY 4.0 | 精細128,278面・2048²色と法線、軽量27,978面・1024²色 | 65骨・確認動作1（1.8秒） | 中 | [比較室に収録](crab-lab.md)。2026-12-13 クラシック系の[目3案](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&eyes)を精細・軽量で比較。歩行・指の完全閉鎖・把持と陸上の接地は別途接続 |
 | アカテガニ 雄 `redhand` | *Chiromantes haematocheir* | [ffish](https://sketchfab.com/3d-models/a12e384f84254f1dbf4bfd918e502fa3) CC0 | 422,496面・画像2 | 骨未確認・動き0 | 高 | 2026-12-13 [雄S1の原本参照](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=akategani&real)。リアル系はこの雄の原形・質感を優先し、取得後に固有の支点と軽量化を検討 |
-| アカテガニ雌 S3 `redhand` | *Chiromantes haematocheir* | [ffish S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 取得版 CC BY 4.0 | 校正物を除く478,863面、画像2枚 | 静止標本から41部位 | 高 | 2026-12-14 [比較版31,182面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=redhand&rig)。原本を再取得し、肘・左右の指を分離。実機確認待ち |
-| イワガニ `rock` | *Pachygrapsus crassipes* | [米国国立公園局](https://www.nps.gov/cabr/learn/nature/biomodel-library.htm) のSTLは形態照合のみ、個別の再配布条件未確定 | 取得版984,340面、写真なし。欠損と台座状の癒着あり | 独自造形41部位 | 高 | 2026-12-14 [比較版17,584面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=rock&rig)。[実物資料と復元範囲](crab-rig-series.md)。イソガニとは別種、実機確認待ち |
-| スベスベマンジュウガニ `mosaic` | *Atergatis floridus* | [同名モデル](https://sketchfab.com/3d-models/9798c54c0f8c46a781248a1bd15ef1b2)と[パーツ](https://sketchfab.com/3d-models/8a2be2ebbb0c4e0eb5d32b58a5059f51)は取得不可 | 再配布可能な同種原本未確認。写真は参照のみ | 独自造形41部位 | 高 | 2026-12-14 [比較版17,584面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mosaic&rig)。[実物資料と復元範囲](crab-rig-series.md)。実機確認待ち |
-| シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | 原本スキン0・動き0 | 高 | 2026-12-14 [改訂版31,400面](crab-tubuca.md)の造形・基本動作は実機承認。[招き](crab-rig-series.md)のみ再確認待ち。[不採用の第1版 34,284面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&v1)。取得GLBはCC BY 4.0。全身を鏡映し右大鋏・左小鋏・両眼柄を分離。映像に基づき掲上と手首の返し、下降と休止を調整 |
+| アカテガニ雌 S3 `redhand` | *Chiromantes haematocheir* | [ffish S3](https://sketchfab.com/3d-models/0422cebe7a454498b870e3aa83aa5586) 取得版 CC BY 4.0 | 校正物を除く478,863面、画像2枚 | 静止標本から41部位 | 高 | [非抱卵 40,166面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=redhand&rig&action=special)。リアル系。鋏の厚み・伸び上がりを改訂。旧版の腹面を抱卵時に移植（30,778面）。非抱卵雌・雄の胸板と腹節は推定。再確認待ち。[実機レビュー反映](crab-review.md) |
+| イワガニ `rock` | *Pachygrapsus crassipes* | [米国国立公園局](https://www.nps.gov/cabr/learn/nature/biomodel-library.htm) のSTLは形態照合のみ、個別の再配布条件未確定 | 取得版984,340面、写真なし。欠損と台座状の癒着あり | 独自造形41部位 | 高 | [比較版 17,584面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=rock&rig&action=special)。独自造形不合格。再配布条件と欠損、同一個体の多方向資料が未解決。再制作保留。[実機レビュー反映](crab-review.md) |
+| スベスベマンジュウガニ `mosaic` | *Atergatis floridus* | [同名モデル](https://sketchfab.com/3d-models/9798c54c0f8c46a781248a1bd15ef1b2)と[パーツ](https://sketchfab.com/3d-models/8a2be2ebbb0c4e0eb5d32b58a5059f51)は取得不可 | 再配布可能な同種原本未確認。写真は参照のみ | 独自造形41部位 | 高 | [比較版 17,584面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mosaic&rig&action=special)。クラシック系として承認・保護。造形・模様と固有動作を保持。リアル系の素材は未確定。[実機レビュー反映](crab-review.md) |
+| シオマネキ雄 `fiddler` | *Tubuca arcuata* | [ffish](https://sketchfab.com/3d-models/290ed6a2d8b74bf491662aad3ecb0465) CC0 | 920,556面・1024² JPEG 3枚、16メッシュは部位別でない | 原本スキン0・動き0 | 高 | [比較版 31,400面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig&action=special)。リアル系。造形・骨格・基本動作・固有動作（招き）を実機承認。保護対象。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&v1)。[実機レビュー反映](crab-review.md) |
 | ガザミ 雄 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/dccae23666244795b75254b8152886cd) CC0 | 519,061面・画像3 | 骨未確認・動き0 | 高 | 雄は公式取得HTTP 401、同一IDのObjaverse版なし。比較室は下記の雌を採用 |
-| ガザミ 雌 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/b0a61a9b9e654739acc43a18ac7b9129) CC0 | 1,403,494面・画像3 | 原本スキン0・動き0 | 高 | 2026-12-14 [比較版 30,348面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&rig)は再確認待ち。[旧版 34,761面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&v1)は不合格。取得GLBはCC BY 4.0。側棘込み。最後の一対は接地させず、付け根の往復と先端の返しを分離。側棘と腕の重なりを確認対象とする |
-| モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 原本スキン0・動き0 | 高 | 2026-12-14 [比較版 31,576面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&rig)は再確認待ち。[旧版 34,276面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&v1)は不合格。取得GLBはCC BY 4.0。毛束は掌に残し、指先でつまむ。左右の開きと掌の反転を確認対象とする |
-| トラフカラッパ `box` | *Calappa lophos* | [ffish](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) CC0 | 1,278,854面・画像4 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 37,020面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box)。取得GLBはCC BY 4.0。密着した甲と鋏を分離。防御時に原姿勢へ戻す。腹側の脚の境界と鋏の隙間を確認対象とする |
-| カイカムリ 雄 `sponge` | *Lauridromia dehaani* | [ffish](https://sketchfab.com/3d-models/6d53b6fe69ff4f88afa40658e022e3b2) CC0 | 1,144,002面・画像5 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 33,630面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge)。取得GLBはCC BY 4.0。前二対で歩き、後二対を背面に向ける。支持脚の左右差と前脚の接地を確認対象とする |
-| イソガニ 雌 `shore` | *Hemigrapsus sanguineus* | [ffish](https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26) CC0 | 358,675面・画像2 | 原本スキン0・動き0 | 高 | 2026-12-13 [可動版 36,713面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore)。取得GLBはCC BY 4.0。標本で欠けた左第2歩脚のみ右側を鏡映して補完。脚の縞と踏ん張り時の支持幅を確認対象とする |
+| ガザミ 雌 `swimmer` | *Portunus trituberculatus* | [ffish](https://sketchfab.com/3d-models/b0a61a9b9e654739acc43a18ac7b9129) CC0 | 1,403,494面・画像3 | 原本スキン0・動き0 | 高 | [比較版 30,348面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&rig&action=special)。リアル系。造形・骨格・基本動作・固有動作（遊泳脚）を実機承認。保護対象。側棘込み。前3対だけで接地。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&v1)。[実機レビュー反映](crab-review.md) |
+| モクズガニ 雌 `mitten` | *Eriocheir japonica* | [ffish](https://sketchfab.com/3d-models/8f689be8a2734d6c905050c1da06f0a1) CC0 | 1,273,538面・画像5 | 原本スキン0・動き0 | 高 | [非抱卵 43,368面＋毛](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&rig&action=special)。リアル系。基本造形・動作はほぼ承認。毛は4層シェルを採用。抱卵は旧版の写真面（31,576面＋毛）。非抱卵雌・雄の胸板と腹節は推定。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&v1)。[実機レビュー反映](crab-review.md) |
+| トラフカラッパ `box` | *Calappa lophos* | [ffish](https://sketchfab.com/3d-models/01ccc4a955334f30b3529555d27d71c6) CC0 | 1,278,854面・画像4 | 原本スキン0・動き0 | 高 | [比較版 30,592面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box&rig&action=special)。リアル系試作。不合格を維持。甲と鋏外面を原本から復元。内面、口器、接続と防御姿勢は推定を含む再試作。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box&v1)。[実機レビュー反映](crab-review.md) |
+| カイカムリ 雄 `sponge` | *Lauridromia dehaani* | [ffish](https://sketchfab.com/3d-models/6d53b6fe69ff4f88afa40658e022e3b2) CC0 | 1,144,002面・画像5 | 原本スキン0・動き0 | 高 | [比較版 25,456面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&rig&action=special)。リアル系。今回実機承認・保護。甲の側面を腕から分離。鋏脚・前脚の基部と背負い脚を部分再構成。後2対は接地から除外。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&v1)。[実機レビュー反映](crab-review.md) |
+| イソガニ 雌 `shore` | *Hemigrapsus sanguineus* | [ffish](https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26) CC0 | 358,675面・画像2 | 原本スキン0・動き0 | 高 | [比較版 25,644面](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore&rig&action=special)。リアル系試作。左右の鋏脚・歩脚10本の付け根を取り直し、基節を各肢へ移した。各肢の先の3節は原本から継承。再審査待ち。 取得版CC BY 4.0。[旧版不合格](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore&v1)。[実機レビュー反映](crab-review.md) |
 | キンチャクガニ `boxer` | *Lybia tessellata* | [東京都公園協会の実物資料](https://www.tokyo-park.or.jp/park/hachijo/creature/detail/0869.html)・参照のみ | 同種の許諾済み3D未確認 | 外部骨格・動き未確認 | 高 | [現試作](#標本室の比較対象)を生かす。実写・学術資料から左右の鋏とイソギンチャクを分け、共生相手の保持を表現 |
 
 **アカテガニの版に注意**　ローカルの `codex/crab-reference-akategani`、コミット `458905a` の `docs/aquarium/nachatto/akategani/model/README.md` と同階層の `result/lite.glb` を参照。PR #116で[比較室](crab-lab.md)に同一の精細版・軽量版を収録した。S3の公開表示はCC0だが、同作業で取得したGLBの記載はCC BY 4.0。AK-01は後者に従い、ffish.asia / floraZia.com の[背](https://ffish.asia/f/73086)・[正面](https://ffish.asia/f/73084)・[腹](https://ffish.asia/f/73085)・S3、部分投影・色調整・断面抽出と補間、ライセンスを明記する。雄S1の条件と混同しない。
@@ -78,7 +80,7 @@
 | アピストグラマ・カカトゥオイデス `apisto` | *Apistogramma cacatuoides* | [なちゃっと apisto](https://cda-social.github.io/aquarium/fish/v2/apisto.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 低 | 背びれの突起の変形と尾の開きを比較 |
 | オトシンクルス `oto` | *Otocinclus spp.* | [なちゃっと otocinclus](https://cda-social.github.io/aquarium/fish/v2/otocinclus.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 参照種 O. vittatus との相違を確認し、吸着中の姿勢と口の接触を追加 |
 | ウツボ `moray` | *Gymnothorax kidako* | [なちゃっと utsubo](https://cda-social.github.io/aquarium/fish/v2/utsubo.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 全身のうねりと岩穴での胴の衝突を合わせる |
-| ドジョウ `loach` | *Misgurnus anguillicaudatus* | [なちゃっと dojou](https://cda-social.github.io/aquarium/fish/v2/dojou.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 完成品と既存の底魚を比較。ひげを保ち潜砂時の接触を合わせる。2026-12-13 同梱し `?kitfish=dojou` で試作（底に腹をつけ夜行性・腸呼吸）。本編の底魚（潜砂）へつなぐのは次の段階 |
+| ドジョウ `loach` | *Misgurnus anguillicaudatus* | [なちゃっと dojou](https://cda-social.github.io/aquarium/fish/v2/dojou.glb) CC0 | 近遠GLB・頭部画像2枚 | FishActor想定・骨未確認 | 中 | 完成品と既存の底魚を比較。ひげを保ち潜砂時の接触を合わせる。2026-12-13 同梱し `?kitfish=dojou` で試作（底に腹をつけ夜行性・腸呼吸）。2026-12-14 に本編の底魚（潜砂）へ導入済み |
 | タカハヤ 雌 `takahaya` | *Rhynchocypris oxycephalus jouyi*（配布表記。[琵琶湖博物館](https://jmapps.ne.jp/biwahaku_n/det.html?data_id=191485)では *R. oxycephala jouyi*） | [ffish](https://sketchfab.com/3d-models/774e791a64d84822bc7394c9fe8587cf) CC0 | 21,920面・画像1 | 骨未確認・動き1 | 中 | 可動版を[既存の画像由来試作](#カニ以外の生物と水草)と先に比較。遊泳の速度と尾の拍を接続。2026-12-13 可動版は Objaverse に無く取得できず。既存の試作に渓流の泳ぎ方（`SWIM_STYLE.takahaya`）を足した |
 | カワヨシノボリ 雄 `rockGoby` | *Rhinogobius flumineus* | [ffish](https://sketchfab.com/3d-models/fd7718d6144848b983fc9b6d94a4d3e5) CC0 | 669,170面・画像3 | 骨未確認・動き0 | 中 | 配布キットの総称「ヨシノボリ」は種未同定。同種標本を軽量化し背びれ2枚と腹側を残す |
 | トビハゼ `mudskipper` | *Periophthalmus modestus* | [ffish](https://sketchfab.com/3d-models/3e868e81be79482c80619d93476eb663) CC0 | 314,863面・画像2 | 骨未確認・動き0 | 高 | 胸びれ・眼を分け、泥上の支持と水中の推進を切り替える |
@@ -194,6 +196,59 @@
 
 ## 家具・生活用品・設備
 
+### 現代の住戸の追加素材
+
+[分類別の標本室](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&versions=1) ／ [通常の住戸を編集](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1) ／ [タブ内だけの試作](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=household&editor=1)
+
+**配置可・品質評価待ち 65点**。下の配布モデル27点、実物資料や既存の部品から組んだ28点、既存の一体物を分けた4点、既存の植物標本6点。標本の追加は59点。実装上の標本IDは `home:<名前>`、配置原型は `prop:trial-<名前>`。新規品を部屋に自動配置しない。原本があるものは上の比較画面で配布時の状態と配置版を照合できる。冷蔵庫と洗濯機は従来の仮配置版も並ぶ。
+
+[5品の品質再審査](household/materials.md) ／ [標本室で原本・現行・移植を比較](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials)。LT・FF・FTF・AC・KBF の承認方式を17キット30品へ展開。原本の選択部品・旧頂点色・移植版を比較できる。
+
+#### 取得した原本
+
+すべて Free Game 3D Assets、[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。商用利用・改変可、クレジット不要。このライブラリは生成AIを使用した素材を含む。販売・公開時は各プラットフォームの規約に従い、生成AI利用を申告する。下表は原本の配布ページと採用部品（代表寸法は mm、概数）。
+
+| キット | GLB バイト数 | 配置版の標本と部品接頭辞 |
+| --- | ---: | --- |
+| [elec-kbd-kit](https://3d.freegameui.net/models/elec-kbd-kit) | 2,539,460 | [フルキーボード](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:keyboard&versions=1)（KBF・幅450）、[テンキーレスキーボード](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:compactKeyboard&versions=1)（KBT・幅360） |
+| [room-cleaning-tools-kit](https://3d.freegameui.net/models/room-cleaning-tools-kit) | 11,962,796 | [掃除用ほうき](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:broom&versions=1)（BR・全長1100）、[ちりとり](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:dustpan&versions=1)（DP・幅250） |
+| [room-electric-fan-kit](https://3d.freegameui.net/models/room-electric-fan-kit) | 517,764 | [リビング扇風機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:floorFan&versions=1)（FF・高さ978） |
+| [room-folded-clothes-kit](https://3d.freegameui.net/models/room-folded-clothes-kit) | 20,182,752 | [畳んだTシャツ](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:shirt&versions=1)（TSH・幅306）、[重ねたタオル](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:towels&versions=1)（TWL・幅323）、[畳んだスウェット](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:sweater&versions=1)（SWT・幅328） |
+| [room-futon-kit](https://3d.freegameui.net/models/room-futon-kit) | 6,629,984 | [敷いた布団と枕](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:futon&versions=1)（FTL・敷布団の幅1000）、[畳んだ布団と枕](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:foldedFuton&versions=1)（FTF・幅1000） |
+| [room-game-console-kit](https://3d.freegameui.net/models/room-game-console-kit) | 4,311,824 | [携帯ゲーム機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:handheld&versions=1)（HH・幅240）、[折りたたみ携帯ゲーム機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:pocketGame&versions=1)（CL・幅150）、[携帯ゲーム機のドック](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:gameDock&versions=1)（DK・幅140） |
+| [room-monitor-kit](https://3d.freegameui.net/models/room-monitor-kit) | 265,460 | [液晶モニター](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:monitor&versions=1)（MON・幅620） |
+| [room-refrigerator-kit](https://3d.freegameui.net/models/room-refrigerator-kit) | 4,554,104 | [二扉冷蔵庫](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:fridgeFine&versions=1)（FR2・幅600） |
+| [room-remote-control-kit](https://3d.freegameui.net/models/room-remote-control-kit) | 3,219,304 | [テレビのリモコン](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:tvRemote&versions=1)（TV・長さ170）、[エアコンのリモコン](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:acRemote&versions=1)（AC・長さ145） |
+| [room-rug-kit](https://3d.freegameui.net/models/room-rug-kit) | 8,017,032 | [円形ラグ](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:roundRug&versions=1)（RGC・直径1400）、[長方形カーペット](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:carpet&versions=1)（RGR・長辺1900） |
+| [room-table-clock-kit](https://3d.freegameui.net/models/room-table-clock-kit) | 1,122,260 | [置き時計](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:clock&versions=1)（MC・幅260） |
+| [room-table-kit](https://3d.freegameui.net/models/room-table-kit) | 10,711,516 | [棚付きローテーブル](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:lowTable&versions=1)（LT・幅1050）、[丸いちゃぶ台](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:teaTable&versions=1)（CB・直径800）、[四人掛け食卓](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:familyTable&versions=1)（DT4・幅1350） |
+| [room-tissue-box-kit](https://3d.freegameui.net/models/room-tissue-box-kit) | 542,444 | [ティッシュ箱](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:tissue&versions=1)（TB・奥行120） |
+| [room-vacuum-cleaner-kit](https://3d.freegameui.net/models/room-vacuum-cleaner-kit) | 734,576 | [ロボット掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:robotVacuum&versions=1)（RV・本体径340）、[スティック掃除機](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:stickVacuum&versions=1)（SV・高さ1106） |
+| [room-washing-machine-kit](https://3d.freegameui.net/models/room-washing-machine-kit) | 3,756,092 | [縦型洗濯機・内槽付き](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=modern&id=home:washerFine&versions=1)（WTO・幅560） |
+
+[取得版の SHA-256・採用部品・横原点](../../src/aquarium/home/kits.json)を照合する。[既存の変換](tools/bake_household.py)を引数なしで実行（NumPy、Pillow）。再取得は `npx -y freegame3d@1 download model/<キット名> --out src/aquarium/home --format glb --json`。各 GLB の選択部品の全三角形を入力し、部品名を保持して m を mm に変換し 0.1 mm 刻みに量子化。HH・CL・DK・TV・AC の計94面は量子化でつぶれ、描画メッシュでは除外される。UV のベース色と遮蔽を頂点に焼き、ラグ・木製天板・布団の広い面を細分。印刷・木目の細部、透過、法線マップ、粗さ、金属度の再現には限界がある。頂点色は遠景・編集中・読込待ちに使用。近景は選択した部品の材質保持版を読む。[部品別の接触](../../src/aquarium/StudyKits.ts)は箱、円筒、環などで近似し、冷蔵庫の庫内と洗濯槽は中を空けた。手が触れる扉とふたには原本の回転軸を使用。
+
+ロボット掃除機は RV の本体・バンパー・センサー帯・ブラシ・開始ボタン・測距塔・車輪が分かれている。車輪3個は同じノード。内部、開閉部、モーター、ダストボックスは原本にない。現時点の接触は外周、ブラシの回転域、車輪など。内部用の部品と侵入可能な空洞を持つ原本は保留。充電台は別の静止模型。[将来案](game-design.md#ロボット掃除機の検討案)
+
+#### 配布モデル以外の配置版
+
+製品資料は構造と寸法の参考に限定。写真・図面・ブランド意匠は取り込まない。特定製品の再現を意図せず、寸法は標本室に表示する模型用の値。採用できる個別の完成品がないものは既存の板・曲面・配線・開度の部品を組み合わせた。以下の形と素材感は未承認。
+
+| 分類と加工 | 対象・参照資料 |
+| --- | --- |
+| [家電](../../src/aquarium/StudyModern.ts) | [充電台](https://store.irobot-jp.com/client_info/FS/html/20190222_Roomba.pdf)の接点と窓、[壁掛けエアコン](https://panasonic.jp/catalog/ctlg/j_aircon/j_aircon.pdf)の吸込口と可動風向板、[加湿器](https://jp.sharp/support/air_purifier/doc/hve70_50_mn.pdf)の給水部・水位窓、スマート照明の拡散カバー。通電なし。 |
+| PC・電子機器、電源 | [スマートフォン](https://images.apple.com/jp/iphone-17/specs/)の背面レンズと充電口、[ワイヤレス充電器](https://www.ankerjapan.com/products/b2519)の滑り止め、スマートスピーカー、[見守りカメラ](https://store.google.com/product/nest_cam_indoor_wired_3rd_gen_specs?hl=en-US)の脚、USB充電器・USB-Cケーブル、元スイッチ付き延長タップ。台内の個別スイッチ式と区別。 |
+| [机と内装](../../src/aquarium/StudyInterior.ts) | [ヘッドホン](https://www.sony.jp/headphone/special/park/products_eb/tech3.html)のイヤーパッド、[マウスパッド](https://www.logicool.co.jp/ja-jp/shop/c/logi-mousepads)の縁、[3Dプリンター](https://cdn1.bambulab.com/documentation/quick-start-f507128172bdf/Quick%20start%20guide%20-%20A1%20mini-EN.pdf)の片持ち桁・造形台、A4雑誌、幅1 m丈2 mのカーテン、[25 mmのブラインド](https://www.toso.co.jp/products/aluminumblind/clear/)、高さ60 mmの巾木。布と羽根は固定。 |
+| [飼育設備と用品](../../src/aquarium/StudyCare.ts) | [上部式](https://product.gex-fp.co.jp/p_manuals/234/grande%20custom%20600.pdf)・[外掛け式](https://product.gex-fp.co.jp/fish/?cid=337&id=202&m=ProductListDetail)の濾過槽と取水口、[自動給餌器](https://product.gex-fp.co.jp/p_manuals/739/Digital_FoodClock.pdf)のドラムと固定ねじ、[飼育ケース](https://product.gex-fp.co.jp/exoterra/index.php?cid=1&did=3&m=CatalogList)の陸場と網ぶた、霧吹き、[水草用ピンセット](https://product.gex-fp.co.jp/fish/?cid=8&did=246&m=CatalogList)、吸盤付き水温計、既存の餌袋を未開封で転用。水陸ケースは上半分の透明壁・水を省略。濾過や給餌は動作しない。 |
+| その他 | プルタブ付き飲料缶、樹皮・節・切り口のある小枝。 |
+| 既存形状の再利用 | mediaBench をテレビと台、dishes を重ねた皿とマグに分離。旧IDと一体物も維持。ショートヘアーグラス、ブセファランドラ、アナアオサ、タマシダ、落ち葉、マングローブ風の根の形を登録。固定標本で成長なし。 |
+
+#### 既存のまま利用する物
+
+[3LDKの寸法表](apartment/dimensions.md)のソファ、食卓・椅子、ベッド、ドア・窓などは標準配置を維持。収納・食器棚は #129、電子レンジ・炊飯器・家庭用ゲーム機・コントローラー・PC本体・マウス・スピーカー・折りたたみ携帯・本・ペットボトル・文房具・ゴミ箱・玩具・スリッパは既存標本を使用する。大きさ・縦横比を変えられる比較水槽、キューブ枠、水槽台、外部式・スポンジ式フィルター、水槽灯、ヒーター、エアレーション、小動物用ケース、魚網、餌容器、バケツ、ろ材、水換えと掃除用品、岩と流木は既存登録を使う。キューブ枠・小動物用ケースの透明面は未実装。円筒など矩形以外の水を保持する槽は、現行の水域と底床が直方体を前提とするため保留。
+
+### 既存の棚と水換え用品
+
 - [水換えと家具の標本、取得履歴と加工条件](household/report.md#素材の出典)。保存なしの試作で外部家具2点を既存の三段収納・道具箱と併用。標本室では食器棚の扉と引き出しを個別に比較できる。下記の未接続項目は通常プレイでの状態。
 
 | 取得元・利用条件 | GLB取得・形状確認 | ゲーム内の幅×奥行×高さ（mm） | 可動部・接触・使用先 |
@@ -201,7 +256,7 @@
 | [Room Open Shelf Kit](https://3d.freegameui.net/models/room-open-shelf-kit)・CC0 1.0 | 3,106,424 B、SHA-256照合済み。縦型 OSV の7部品、660面 | 420×292×880 | 固定。棚板・側板・背板に個別の当たり。標本 `home:openShelf` と二槽の間。 |
 | [Room Cupboard Kit](https://3d.freegameui.net/models/room-cupboard-kit)・CC0 1.0 | 1,883,620 B、SHA-256照合済み。腰高 CBW の22部品、1,208面 | 1,220×503×950（引き手込み） | 左扉0～90°は `home:cupboard` とLDK、中央段0～280 mmは標本 `home:cupboardTray`。扉・引き手・中棚・レールを分離。 |
 
-原本 GLB は標本室の三者比較時だけ読み込む。形状・ハッシュを再照合し、家具の候補に限って板・金物の表現を追加。三段棚、食器棚の扉と引き出しは [未承認の比較案](household/report.md#代表例の選定)。正式配置には未採用。
+この2点は OSV・CBW を品別に抽出し、通常版3件の近景にも使用。形状・ハッシュを再照合し、家具の候補に限って板・金物の表現を追加。三段棚、食器棚の扉と引き出しは [暫定OKの比較案](household/report.md#代表例の選定)。正式配置には未採用。
 
 両キットとも商用利用・改変可、クレジット不要。[CC0](https://creativecommons.org/publicdomain/zero/1.0/)。Free Game 3D Assets には生成AIを使用した素材が含まれる。公開・販売時は各プラットフォームの規約に従って生成AIの利用を申告する。
 

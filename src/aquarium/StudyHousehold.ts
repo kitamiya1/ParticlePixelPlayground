@@ -1,12 +1,15 @@
 // 家の可動模型。単位 mm、正面は +z。板は直接、曲面は同じメッシュへ Surface Nets で足す。
-import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import { WORLD_PER_MM } from './AquaCreatureSize';
 import { buildCrabMesh } from './AquariumBuild';
-import { flatBox } from './AquariumStandBuild';
+import { sdCapsule } from '../visual/sdf/sdf';
+import { trimmedPanel } from './StudyPanel';
+import { flatBox, smoothTube } from './AquariumStandBuild';
 import type { Study } from './StudyCatalog';
 import { StudyParts, rgb, type Point } from './StudyParts';
 import { sdBox } from './aquaConst';
 import { furnitureStudies } from './HouseholdFurniture';
+import { kitStudies } from './StudyKits';
+import { modernStudies } from './StudyModern';
 import { maintenanceStudies } from './StudyMaintenance';
 
 export interface StudyJoint {
@@ -25,7 +28,7 @@ const sides=[-1,1];
 const tau=2*Math.PI;
 
 export class Assembly extends StudyParts {
-  readonly mb=new MeshBuilder();
+  trim=true;
   readonly panels: { box: { min: Point; max: Point }; bone: number; sdf: (x:number,y:number,z:number)=>number }[]=[];
   private moving:[number,number][]=[];
   // 底面の中央、幅、高さ、奥行き。可動部はボーン1にまとめる。
@@ -33,13 +36,24 @@ export class Assembly extends StudyParts {
     const first=this.mb.vertexCount;
     const box={min:[x-w/2,y,z-d/2] as Point,max:[x+w/2,y+h,z+d/2] as Point};
     this.panels.push({box,bone:Number(moving),sdf:(u,v,w)=>sdBox(u,v,w,box)});
-    flatBox(this.mb,box,()=>rgb(color),1);
+    if(this.trim&&Math.min(w,h,d)>=3&&Math.max(w,h,d)>=35)trimmedPanel(this.mb,box.min,box.max,color,color===oak||color===teak);
+    else flatBox(this.mb,box,()=>rgb(color),1);
     if(moving)this.moving.push([first,this.mb.vertexCount]);
   }
   finish(){
     const tri=buildCrabMesh(this.parts,this.mb);
     for(const [a,b] of this.moving)tri.bone!.fill(1,a,b);
     return tri;
+  }
+}
+
+export function cord(b:Assembly,r:number,color:number,pts:Point[]) {
+  smoothTube(b.mb,pts,r,()=>rgb(color),1,10);
+  for(let i=1;i<pts.length;i++) {
+    const a=pts[i-1],c=pts[i];
+    const min=a.map((v,k)=>Math.min(v,c[k])-r) as Point;
+    const max=a.map((v,k)=>Math.max(v,c[k])+r) as Point;
+    b.panels.push({box:{min,max},bone:0,sdf:(x,y,z)=>sdCapsule(x,y,z,...a,...c,r)});
   }
 }
 
@@ -84,6 +98,9 @@ function cooker(b:Assembly) {
   b.tube([0,152,0],75,21,75,steel,1);
   b.tube([0,145,0],66,14,7,coal,1);
   b.block([0,161,110],[25,9,8],5,red,1);
+  b.tube([0,188,-36],21,5,21,steel,1);
+  for(const x of [-9,-3,3,9])b.plate(x,190,-36,2,1.5,22,coal,true);
+  for(const s of sides)b.plate(-14+12*s,91,121,7,2,1,0xd5edbe);
   for(let j=-1;j<2;j++)b.rod([j*13,188,-32],[j*13,191,-2],3,3,green,1);
 }
 
@@ -167,6 +184,10 @@ function capsuleStand(b:Assembly) {
 }
 
 function mediaBench(b:Assembly) {
+  tvStand(b);
+  tv(b,338);
+}
+function tvStand(b:Assembly) {
   b.plate(0,0,-7,1050,38,374,teak);
   for(const s of sides)b.plate(s*496,38,-7,32,267,364,oak);
   b.plate(0,305,-7,1050,33,374,oak);
@@ -176,12 +197,14 @@ function mediaBench(b:Assembly) {
   b.plate(-37,224,152,293,19,10,steel);
   b.plate(186,221,152,28,23,10,mint);
   for(let i=0;i<9;i++)b.plate(-453+i*36,38,55,33,119,181,[cream,blue,red,green][i%4]);
-  b.plate(0,338,0,420,18,203,coal);
-  b.plate(0,356,0,108,90,66,steel);
-  b.plate(0,421,0,952,552,77,coal);
-  b.plate(0,451,41,899,493,10,green);
-  for(let i=-3;i<=3;i++)b.plate(0,650+i*10,48,40,4,3,0x71b7ab);
-  b.plate(401,433,41,9,6,4,red);
+}
+function tv(b:Assembly,y=0) {
+  b.plate(0,y,0,420,18,203,coal);
+  b.plate(0,y+18,0,108,90,66,steel);
+  b.plate(0,y+83,0,952,552,77,coal);
+  b.plate(0,y+113,41,899,493,10,green);
+  for(let i=-3;i<=3;i++)b.plate(0,y+312+i*10,48,40,4,3,0x71b7ab);
+  b.plate(401,y+95,41,9,6,4,red);
 }
 
 function bottle(b:Assembly) {
@@ -189,6 +212,11 @@ function bottle(b:Assembly) {
   b.oval([0,148,0],[32,34,32],0xb9e3dc);
   b.tube([0,181,0],13,29,11,white);
   b.tube([0,198,0],15,17,15,blue);
+  b.tube([0,187,0],14,3,2,blue);
+  for(let j=0;j<26;j++){
+    const a=tau*j/26,x=15*Math.cos(a),z=15*Math.sin(a);
+    b.rod([x,191,z],[x,204,z],.48,.48,0x789dd9);
+  }
   b.tube([0,98,0],33,68,7,(_,y,z)=>y+z*.44<102?green:cream);
   b.oval([0,105,32],[17,17,2.8],sun);
   for(let j=0;j<3;j++)b.tube([0,19+j*13,0],32.6,6,6,white);
@@ -196,18 +224,28 @@ function bottle(b:Assembly) {
 }
 
 function dishes(b:Assembly) {
+  plates(b);
+  mug(b,48.5);
+}
+function plates(b:Assembly) {
   for(let j=0;j<3;j++){
     const y=j*17;
     b.tube([0,7+y,0],71,14,71,white);
     b.tube([0,15+y,0],83,12,16,cream);
-    b.tube([0,18+y,0],88,8,9,blue);
+    b.tube([0,18+y,0],88,8,9,(x,v,z)=>{
+      const angle=Math.atan2(x,z);
+      return v>y+20&&Math.cos(32*angle)>.4?white:v<y+16?0x384f90:blue;
+    });
   }
-  b.tube([0,60,0],38,23,38,cream);
-  b.tube([0,91,0],43,65,8,(x,y)=>y<86+Math.sin(.15*x)*6?green:cream);
-  b.tube([0,123,0],44,6,6,oak);
-  b.rod([41,111,0],[65,109,0],6,7,green);
-  b.rod([65,109,0],[65,80,0],7,6,green);
-  b.rod([65,80,0],[40,76,0],6,6,green);
+}
+function mug(b:Assembly,y=0) {
+  b.tube([0,y+11.5,0],38,23,38,cream);
+  b.tube([0,y+42.5,0],43,65,8,(x,v)=>v<y+37.5+Math.sin(.15*x)*6?green:cream);
+  b.tube([0,y+74.5,0],44,6,6,oak);
+  const grip:Point[]=Array.from({length:17},(_,j)=>[41+25*Math.sin(j*Math.PI/16),y+45+18*Math.cos(j*Math.PI/16),0]);
+  cord(b,5.9,green,grip);
+  for(const h of [27,63])b.oval([41,y+h,0],[8,8,6.3],green);
+  b.tube([0,y+2,0],39,3,3,0xc69559);
 }
 
 function controller(b:Assembly) {
@@ -306,34 +344,41 @@ function strawHat(b:Assembly){
 
 export type HouseholdRow=[string,string,Study['group'],string,number,string,(b:Assembly)=>void,StudyJoint?];
 const rows:HouseholdRow[]=[
-  ['microwave','横開きの電子レンジ','家具','幅',488,'網のある扉の奥に丸皿。左の軸で庫内を開く。',microwave,
+  ['microwave','横開きの電子レンジ','家電','幅',488,'網のある扉の奥に丸皿。左の軸で庫内を開く。',microwave,
     {axis:'y',pivot:[-243,0,197],amount:-99,grip:[110,138,228],label:'扉'}],
-  ['cooker','三合炊きの炊飯器','生活用品','幅',220,'湯気の抜け穴と内ぶた、黒い内釜。',cooker,
+  ['cooker','三合炊きの炊飯器','家電','幅',220,'湯気の抜け穴と内ぶた、黒い内釜。',cooker,
     {axis:'x',pivot:[0,148,-105],amount:-94,grip:[0,161,110],label:'ふた'}],
   ['drawers','三段の引き出し','家具','幅',550,'布を重ねた引き出しと、奥に指がかかる取っ手。',drawers,
     {axis:'slide',pivot:[0,0,0],amount:273,grip:[0,657,228],label:'上段'}],
-  ['pedalBin','ふた付きごみ箱','生活用品','幅',240,'踏み板と後ろの軸。中は空洞。',pedalBin,
+  ['pedalBin','ふた付きゴミ箱','生活用品','幅',240,'踏み板と後ろの軸。中は空洞。',pedalBin,
     {axis:'x',pivot:[0,332,-135],amount:-96,grip:[0,340,140],label:'ふた'}],
   ['pencilTin','缶の筆箱','生活用品','幅',190,'名札のついたふた。長さの違う色鉛筆が四本。',pencilTin,
     {axis:'x',pivot:[0,25,-34],amount:-116,grip:[0,26,35],label:'ふた'}],
   ['capsuleStand','カプセル玩具機','生活用品','高さ',540,'窓越しに見える色とりどりのカプセル。つまみを手で回す形の試作。',capsuleStand,
     {axis:'z',pivot:[65,141,166],amount:-360,grip:[92,141,210],label:'つまみ'}],
   ['mediaBench','テレビとローボード','家具','台の幅',1050,'低い木の台。棚に並ぶケースと再生機。',mediaBench],
-  ['bottle','キャップ付きボトル','生活用品','直径',66,'胴のリング、青いキャップと五つに分かれた底。',bottle],
+  ['bottle','ペットボトル','生活用品','直径',66,'胴のリング、青いキャップと五つに分かれた底。',bottle],
   ['dishes','三枚の皿とマグ','生活用品','皿の直径',176,'少しずつ縁の重なる皿に、取っ手のあるカップが載る。',dishes],
-  ['controller','ゲーム用パッド','生活用品','幅',148,'両手の握り、四つの色ボタンと左右のスティック。',controller],
+  ['controller','ゲーム用コントローラー','PC・電子機器','幅',148,'両手の握り、四つの色ボタンと左右のスティック。',controller],
   ['wateringCan','ベランダのじょうろ','生活用品','胴の直径',152,'上と後ろの取っ手に長い注ぎ口。先端の穴を大きめにした。',wateringCan],
   ['toothbrushes','歯みがきコップ','生活用品','直径',74,'赤と青の歯ブラシ。ブラシの先だけ毛の色が違う。',toothbrushes],
   ['sandals','玄関のスリッパ','生活用品','全長',266,'甲の布の下は通り抜けられる形。底は二枚重ね。',sandals],
-  ['bioRings','リングろ材','飼育設備','一個の外径',16,'中心を水が抜ける素焼きの筒。',bioRings],
+  ['bioRings','リングろ材','飼育用品','一個の外径',16,'中心を水が抜ける素焼きの筒。',bioRings],
   ['nurseryBox','隔離用の小箱','飼育設備','ふたの幅',160,'仕切りと通水のすき間。背面の二つの爪で縁に掛ける。',nurseryBox,
     {axis:'x',pivot:[0,90,-47],amount:-106,grip:[0,94,37],label:'ふた'}],
   ['bow','飾りリボン','生活用品','幅',27,'左右で赤の濃さが違う小さなリボン。装着候補。',bow],
   ['strawHat','小さな麦わら帽子','生活用品','つばの直径',32,'帯に小さな貝飾りを付けた夏の帽子。装着候補。',strawHat],
   ...maintenanceStudies,
   ...furnitureStudies,
+  ['tv','液晶テレビ','家電','幅',952,'ローボードから独立した画面と脚。',b=>tv(b)],
+  ['tvStand','テレビ台','家具','幅',1050,'棚板、再生機とケース。テレビは別に配置。',tvStand],
+  ['plates','重ねた食器','生活用品','直径',176,'三段の皿をマグと別々に置ける。',plates],
+  ['mug','マグカップ','生活用品','口径（外寸）',88,'空洞の胴に、指の入る取っ手。',b=>mug(b)],
+  ...kitStudies,
+  ...modernStudies,
 ];
 
+export const modernIds = new Set([...kitStudies,...modernStudies].map(r=>r[0]));
 export function householdAssembly(id:string) {
   const row=rows.find(r=>r[0]===id);
   if(!row)throw new Error('未登録の家具 '+id);

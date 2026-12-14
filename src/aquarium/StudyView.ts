@@ -6,6 +6,10 @@ import { triGeometry } from './AquariumRenderer';
 import { CrabController } from './CrabController';
 import { CrabRig } from './CrabRig';
 import { CRAB_BONE_COUNT } from './crabModel';
+import { aquariumPixelScale, aquariumPost, displayColor } from './AquaPixel';
+import { pickLevel, SCALE } from './AquaScale';
+import { kitUrl, litVertexColors, loadMaterials, meshCost } from './StudyMaterials';
+import { kitSource } from './StudyKits';
 import type { Study } from './StudyCatalog';
 
 const post = {palette:'levels',outline:.84,outlineThresh:.072,outlineDarken:.44,dither:.25,ditherMatrix:4,colorLevels:28};
@@ -15,10 +19,12 @@ const vertexShader = `
   attribute vec2 aMisc;
   uniform mat4 pose[25];
   uniform float tail;
+  uniform float hip;
   varying vec3 color;
   void main() {
     mat4 transform = pose[int(aBone + .5)];
     vec3 p = (transform * vec4(position,1.)).xyz;
+    if(hip>0. && aBone>.5) p=mix(position,p,smoothstep(hip,hip*2.1,abs(position.z)));
     p.x += tail * aMisc.y * aMisc.y;
     vec3 n = normalize(normalMatrix * mat3(transform) * normal);
     float light = max(0.,dot(n,normalize(vec3(-.45,.85,.48))));
@@ -49,10 +55,12 @@ export function specimen(row:Study,coarse=false) {
   const rig=shape?new CrabRig(shape):null;
   const crab=shape?new CrabController(stage??=new AquariumWorld(),shape):null;
   const pose=rig?.bones??Array.from({length:CRAB_BONE_COUNT},()=>new THREE.Matrix4());
-  const uniforms={pose:{value:pose},tail:{value:0}};
+  const hip:Record<string,number>={ant:2,spider:7,beetle:7,stag:7,cricket:4,roach:4,mantid:2,
+    woodlouse:1.45,sowbug:1.45,isopod:.58,amphipod:.28};
+  const uniforms={pose:{value:pose},tail:{value:0},hip:{value:hip[row.id.slice(5)]??0}};
   const material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader});
   Object.assign(material.defaultAttributeValues,{aBone:[0]});
-  const mesh=new THREE.Mesh(triGeometry(tri),material);
+  const mesh=new THREE.Mesh<THREE.BufferGeometry,THREE.Material>(triGeometry(tri),material);
   mesh.frustumCulled=false;
   const pivot=new THREE.Group();
   pivot.add(mesh);
@@ -135,7 +143,7 @@ export function specimen(row:Study,coarse=false) {
   }
   mesh.position.copy(box.getCenter(v)).multiplyScalar(-1);
   const size=box.getSize(v), span=Math.max(size.y,Math.hypot(size.x,size.z),.001);
-  return {pivot,step,span,height:size.y,triangles:tri.triCount,dispose(){
+  return {pivot,step,span,mesh,marker,material,jointMatrix:pose[1],height:size.y,triangles:tri.triCount,dispose(){
     marker?.geometry.dispose();marker?.material.dispose();
     mesh.geometry.dispose();material.dispose();
   }};
@@ -143,15 +151,25 @@ export function specimen(row:Study,coarse=false) {
 
 /** 比較室だけで取得版 GLB を開く。元のマテリアル・UV・法線を使い、該当する一台だけ表示。 */
 async function originalFurniture(row:Study, pivot:THREE.Group) {
-  const shelf=row.id==='home:openShelf', prefix=shelf?'OSV_':'CBW_';
-  const url=shelf ? new URL('./room-open-shelf-kit.glb',import.meta.url) : new URL('./room-cupboard-kit.glb',import.meta.url);
+  const kit=kitSource(row.id)!;
+  const prefix=kit.prefix;
+  const url=new URL(kitUrl(row.id),document.baseURI);
   const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js');
   const {scene}=await new GLTFLoader().loadAsync(url.href);
   const group=new THREE.Group(), materials=new Set<THREE.Material>();
   scene.traverse(node=>{
     if(!(node instanceof THREE.Mesh))return;
-    for(const m of [node.material].flat())materials.add(m);
-    if(node.name.startsWith(prefix)) group.add(node.clone());
+    for(const m of [node.material].flat()){
+      if(m instanceof THREE.MeshStandardMaterial)displayColor(m);
+      materials.add(m);
+    }
+    // 複数材質の場合は親ノードに部品名と蝶番の位置が入る。
+    if(node.name.startsWith(prefix)||node.parent?.name.startsWith(prefix)) {
+      const mesh=node.clone();
+      node.updateWorldMatrix(true,false);
+      node.matrixWorld.decompose(mesh.position,mesh.quaternion,mesh.scale);
+      group.add(mesh);
+    }
     else node.geometry.dispose();
   });
   const destroy=()=>{
@@ -170,6 +188,15 @@ async function originalFurniture(row:Study, pivot:THREE.Group) {
   return destroy;
 }
 
+export interface MaterialReview {
+  mode:string;
+  surface:string;
+  studio:boolean;
+  side:boolean;
+  stats:(text:string)=>void;
+  status:(text:string)=>void;
+}
+
 export class StudyView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly pipeline=new PixelPipeline();
@@ -178,6 +205,8 @@ export class StudyView {
   private readonly zero=new THREE.Vector2();
   private releaseSource?: ()=>void;
   private revision=0;
+  private study?:ReturnType<StudyView['materialStudy']>;
+  private readonly key=new THREE.DirectionalLight(0xfff3de,2.1);
   private models: {row:Study; model:ReturnType<typeof specimen>}[]=[];
   private readonly floor:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
   yaw=-.47;
@@ -194,7 +223,7 @@ export class StudyView {
     this.renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'low-power'});
     this.pipeline.lowPost=true;
     this.camera.position.z=10;
-    const key=new THREE.DirectionalLight(0xfff3de,2.1);
+    const key=this.key;
     key.position.set(-.45,.85,.48);
     this.scene.add(key,new THREE.HemisphereLight(0xe2f6ff,0xdbc8ac,1.45));
     // 水底の等深線と光。比較の背景だけに使い、SDF の色は変えない。
@@ -227,36 +256,141 @@ export class StudyView {
     this.floor.renderOrder=-1;
     this.scene.add(this.floor);
   }
-  load(rows:Study[],coarse:boolean,original?: (status:string)=>void) {
+  pixel=true;
+  load(rows:Study[],coarse:boolean,original?: (status:string)=>void,review?:MaterialReview) {
+    this.study=undefined;
+    this.key.position.set(-.45,.85,.48);
     this.releaseSource?.();
     this.releaseSource=undefined;
     const revision=++this.revision;
     for(const {model} of this.models) { this.scene.remove(model.pivot);model.dispose(); }
     this.models=rows.map(row=>({row,model:specimen(row,coarse)}));
     for(const {model} of this.models) this.scene.add(model.pivot);
-    if(original) {
-      const {row,model}=this.models[1];
+    if(review){
+      this.study=this.materialStudy(this.models[0].model,rows[0],review);
+      this.releaseSource=this.study.dispose;
+    } else if(original) {
+      const {row,model}=this.models[rows.length-2];
       model.pivot.children[0].visible=false;
       original('原本を読込中…');
       originalFurniture(row,model.pivot).then(dispose=>{
         if(revision!==this.revision) return dispose();
-        this.releaseSource=dispose;
+        const release=this.releaseSource;
+        this.releaseSource=()=>{release?.();dispose();};
         original('原本 GLB');
         this.draw(0);
       }).catch(()=>{ if(revision===this.revision)original('原本の読込失敗'); });
     }
-    this.floor.material.uniforms.count.value=rows.length;
+    if(!review&&!coarse)this.usePorts(original?rows.length-2:-1);
     this.floor.material.uniforms.night.value=rows[0].world==='pc';
     this.t=0;
     return this.models.map(({model})=>model.triangles);
   }
+  private usePorts(skip:number){
+    const controller=new AbortController(),release=this.releaseSource;
+    const ports=new Map<string,Promise<Awaited<ReturnType<typeof loadMaterials>>>>();
+    const resources=new Set<Awaited<ReturnType<typeof loadMaterials>>>();
+    this.releaseSource=()=>{
+      controller.abort();
+      release?.();
+      for(const r of resources)r.dispose();
+    };
+    for(const [index,{row,model}] of this.models.entries()){
+      if(index===skip||!kitSource(row.id))continue;
+      let load=ports.get(row.id);
+      if(!load){load=loadMaterials(row.id,controller.signal,true);ports.set(row.id,load);}
+      load.then(r=>{
+        if(controller.signal.aborted){if(!resources.has(r)){resources.add(r);r.dispose();}return;}
+        resources.add(r);
+        const group=r.port.clone();
+        group.position.copy(model.mesh.position);
+        const joint=group.children[1];
+        joint.matrixAutoUpdate=false;
+        joint.matrix=model.jointMatrix;
+        model.pivot.add(group);
+        model.mesh.visible=false;
+        if(model.marker)group.add(model.marker);
+        this.draw(0);
+      }).catch(e=>{if(!controller.signal.aborted)console.warn('頂点色に切替',row.id,e);});
+    }
+  }
+  private materialStudy(model:ReturnType<typeof specimen>,row:Study,review:MaterialReview){
+    const {pivot,mesh,marker,jointMatrix}=model;
+    const lit=litVertexColors(jointMatrix);
+    const controller=new AbortController();
+    const left=new THREE.Group(),right=new THREE.Group();
+    this.scene.add(left,right);
+    const grips=marker?[marker.clone(),marker.clone()]:[];
+    const baked=meshCost(new THREE.Mesh(mesh.geometry,lit));
+    let glb:Awaited<ReturnType<typeof loadMaterials>>|undefined;
+    let level=0, last='', surface='', failed=false;
+    const count=()=>review.mode==='all'?3:1;
+    review.stats('旧版　'+baked);
+    loadMaterials(row.id,controller.signal).then(result=>{
+      if(controller.signal.aborted)return result.dispose();
+      glb=result;
+      const {original,port}=glb;
+      original.position.copy(mesh.position);
+      port.position.copy(mesh.position);
+      left.add(original);
+      right.add(port);
+      review.stats(['原本　'+meshCost(original),'旧版　'+baked,'移植　'+meshCost(port),glb.timing].join('\n'));
+      if(marker){original.add(grips[0]);port.add(grips[1]);}
+      this.draw(0);
+    }).catch(e=>{
+      if(!controller.signal.aborted){
+        failed=true;
+        console.error(e);
+        this.draw(0);
+      }
+    });
+    return {count,
+      dispose:()=>{
+        controller.abort();
+        glb?.dispose();
+        left.removeFromParent();
+        right.removeFromParent();
+        lit.dispose();
+      },
+      arrange:(aspect:number,pxPerMM:number)=>{
+        const mode=review.mode, all=mode==='all';
+        this.key.position.set(review.side?-1:-.45,review.side ? .22:.85,review.side ? .06:.48);
+        mesh.material=review.studio?model.material:lit;
+        // 画面上で代表長の 1/96 が識別できなくなったら頂点色へ。比較中は固定。
+        level=mode==='auto'&&SCALE.on?pickLevel(level,[0,row.mm/96],pxPerMM,SCALE.bodyPx*SCALE.bias):0;
+        left.visible=all||mode==='original';
+        right.visible=all||mode==='port'||(mode==='auto'&&level===0&&!!glb);
+        pivot.visible=all||mode==='current'||(mode==='auto'&&!right.visible);
+        for(const [i,group] of [left,right].entries()){
+          group.rotation.copy(pivot.rotation);
+          group.scale.copy(pivot.scale);
+          group.position.x=all?(i?1:-1)*4*aspect/3:0;
+          if(marker){
+            grips[i].position.copy(marker.position);
+            grips[i].visible=marker.visible;
+          }
+        }
+        pivot.position.x=0;
+        glb?.pose(jointMatrix);
+        if(glb&&surface!==review.surface){
+          surface=review.surface;
+          glb.surface(surface);
+        }
+        const status=failed?'GLB 読込失敗':!glb?'GLB 読込中…':mode==='auto'?
+          (level?'遠景・現行':'近景・移植'):surface==='full'?'移植':'移植・検証中';
+        if(last!==status)review.status(last=status);
+      },
+    };
+  }
+
   draw(dt:number) {
     const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
     if(!w || !h || !this.models.length) return;
-    const scale=Math.max(1,Math.round(Math.min(w,h)/(this.models.length===3?390:205)));
+    const scale=this.study?aquariumPixelScale():Math.max(1,Math.round(Math.min(w,h)/(this.models.length===3?390:205)));
     if(this.canvas.width!==w||this.canvas.height!==h) this.renderer.setSize(w,h,false);
     this.pipeline.ensureSize(w,h,scale);
-    const aspect=w/h, n=this.models.length;
+    const aspect=w/h, n=this.study?.count()??this.models.length;
+    this.floor.material.uniforms.count.value=n;
     this.floor.material.uniforms.aspect.value=aspect;
     this.camera.left=-2*aspect;this.camera.right=2*aspect;
     this.camera.updateProjectionMatrix();
@@ -270,8 +404,13 @@ export class StudyView {
       model.pivot.scale.setScalar(s);
       model.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
       model.step(this.t,dt,this.walking,this.opening,this.showGrip);
+      this.study?.arrange(aspect,s*h/4/(this.pixel?scale:1));
     });
+    if(!this.pixel) {
+      this.renderer.render(this.scene,this.camera);
+      return;
+    }
     this.pipeline.renderScene(this.renderer,this.scene,this.camera);
-    this.pipeline.composite(this.renderer,post,this.camera,this.zero);
+    this.pipeline.composite(this.renderer,this.study?aquariumPost:post,this.camera,this.zero);
   }
 }

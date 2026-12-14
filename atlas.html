@@ -14,6 +14,17 @@
     <nav><a href="./pc-tank.html?nosave">PC内で遊ぶ</a><a href="./mesh-ui.html">観察窓の比較</a></nav>
   </header>
   <div id="tabs" aria-label="分類"></div>
+  <details id="audit">
+    <summary>全モデルの品質一覧　<span id="summary"></span></summary>
+    <div class="filters">
+      <select id="outcome" aria-label="対応状況"></select>
+      <select id="category" aria-label="対象の分類"></select>
+      <input id="find" type="search" placeholder="名前・ID・方式で検索" aria-label="模型を検索">
+      <span id="count" aria-live="polite"></span>
+    </div>
+    <div id="inventory"></div>
+    <p>件数は版・フィールド登録別です。改善には部分改修を含みます。承認は明記した版だけに適用します。</p>
+  </details>
   <div class="desk">
     <div class="stage">
       <canvas aria-label="立体模型　ドラッグか矢印キーで回転" tabindex="0"></canvas>
@@ -27,21 +38,45 @@
       <h2 id="label"></h2>
       <div id="size"></div>
       <p id="feature"></p>
+      <p id="assessment"></p>
+      <button id="materialLink" hidden>原本・旧版・移植版を比較</button>
       <a id="swim" hidden>水槽で泳ぎを見る ↗</a>
       <div id="joint" hidden>
         <label for="open">可動部 <span id="stroke"></span></label>
         <input type="range" id="open" min="0" max="100" value="42">
         <label><input type="checkbox" id="grip"> 把持点の候補を表示</label>
       </div>
+      <label><input type="checkbox" id="pixel" checked> ゲームのピクセル描画</label>
+      <div id="materials" hidden>
+        <label for="viewMode">表示する模型</label>
+        <select id="viewMode">
+          <option value="all">原本・旧版・移植を並べる</option>
+          <option value="original">原本 GLB</option>
+          <option value="current">旧版の頂点色</option>
+          <option value="port">移植版</option>
+          <option value="auto">移植版 ＋ 距離別 LOD</option>
+        </select>
+        <label><input type="checkbox" id="sideLight"> 横から光を当てる</label>
+        <details><summary>材質と陰影を切り分ける</summary>
+          <label for="surface">移植版の材質</label>
+          <select id="surface">
+            <option value="full">原本どおり</option>
+            <option value="normal">法線マップなし</option>
+            <option value="orm">粗さ 1・金属度 0</option>
+            <option value="ao">遮蔽マップなし</option>
+          </select>
+          <label><input type="checkbox" id="studio"> 旧版だけ従来の標本室の陰影に戻す</label>
+        </details>
+      </div>
       <div class="actions"><button id="move" aria-pressed="false">歩く</button><button id="spin" aria-pressed="false">自動回転</button><button id="pause" aria-pressed="false">静止</button></div>
-      <div class="compare">
+      <div class="compare" id="pairs">
         <label for="other">並べてみる</label>
         <select id="other"></select>
-        <label id="versions" hidden><input type="checkbox" id="compareVersions"> 既存・原本・改善案を比較</label>
+        <label id="versions" hidden><input type="checkbox" id="compareVersions"> <span id="versionLabel">既存・原本・改善案を比較</span></label>
         <label><input type="checkbox" id="same" disabled> 同じ縮尺で比べる</label>
       </div>
       <details><summary>制作情報</summary><output id="info"></output>
-        <label><input type="checkbox" id="coarse"> 粗い格子で見る</label>
+        <label id="grid"><input type="checkbox" id="coarse"> 粗い格子で見る</label>
       </details>
     </aside>
   </div>

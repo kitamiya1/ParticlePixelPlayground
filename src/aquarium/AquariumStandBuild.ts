@@ -293,13 +293,14 @@ function standColor(p: BoxPart): ColorFn {
       const base = SPONGE[tint % SPONGE.length];
       return (x, y, z) => {
         const n = noise3(x * 9, y * 9, z * 9, 71) * 0.5 + 0.5;
-        return mixRGB(base, n > 0.62 ? SPONGE[2] : SPONGE[1], n * 0.6);
+        const pore=hash2(Math.floor(x*13+z*9),Math.floor(y*13-z*7),82);
+        return mixRGB(base,pore>.85?hex('#201f20'):n>.62?SPONGE[2]:SPONGE[1],pore>.85?.52:n*.6);
       };
     }
     case 'wool':
       return (x, y, z) => {
         const n = noise3(x * 6, y * 14, z * 6, 72) * 0.5 + 0.5;
-        return WOOL[n > 0.7 ? 1 : n < 0.3 ? 2 : 0];
+        return mixRGB(WOOL[0],WOOL[n>.5?1:2],Math.abs(n-.5)*1.5+.19*Math.sin(x*5+y*19+z)**2);
       };
     case 'basket':
       return (x, y, z, nx, ny, nz) => {
@@ -393,6 +394,16 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
     const a0 = mb.indexCount;
     if (p.look === 'basket') {
       gridBox(mb, p, 0.1, col, sun, 0.4, noBottom);
+      // 成形かごの上縁と補強リブ。かごの登録範囲に含める。
+      const [x,y,z]=p.min,[u,v,w]=p.max;
+      for(const edge of [z,w-.04]){
+        flatBox(mb,{min:[x,v-.1,edge-.014],max:[u,v,edge+.054]},()=>BASKET,sun);
+        const steps=Math.max(1,Math.floor((u-x)/.78));
+        for(let j=0;j<=steps;j++){
+          const a=x+(u-x-.043)*j/steps;
+          flatBox(mb,{min:[a,y,edge-.01],max:[a+.043,v-.09,edge+.05]},()=>BASKET,sun);
+        }
+      }
       // 上面にこぼれたリングろ材
       const rng = mulberry32(Math.round((p.min[0] + 20) * 100 + p.min[2] * 7));
       const area = (p.max[0] - p.min[0]) * (p.max[2] - p.min[2]);
@@ -463,7 +474,7 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   recordRange(S.opaque.find((q) => q.name === 'powerStrip')?.fid, 'stand', ps0, mb.indexCount);
   // 自作の置き物（AquaFieldProps）：当たり判定と同じ距離関数から三角形を作る
   for (const p of S.props) {
-    if (p.physics) continue;
+    if (p.physics || p.model) continue; // 材質を切り替える模型は個別の描画範囲へ
     const a0 = mb.indexCount, c = p.color, m = 0.08;
     if (p.draw) {
       p.draw(mb);
@@ -518,7 +529,7 @@ export function smoothTube(mb: MeshBuilder, pts: readonly (readonly number[])[],
  * 観賞魚のエサの袋：中身でふくらんだ袋（縁は薄く、真ん中が厚い）・上の熱で閉じた封（細かなギザギザの筋）・黄色の地に赤い帯と
  * 白い文字の印・白い窓に描いた魚の絵（橙色の魚と水色の水）。face = 絵の面の向き（箱の薄い向き）。当たり判定は箱のまま
  */
-export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number], opened = false) {
+export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number], opened = false, outputScale = 1) {
   const cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2;
   const alongX = Math.abs(face[2]) > 0.5;
   // 袋の座標：u = 横（幅）、v = 上、w = 絵の面の向き（厚み）
@@ -588,7 +599,7 @@ export function foodBag(mb: MeshBuilder, p: Box, face: [number, number, number],
   const m = 0.08;
   surfaceNets(sdf, { min: [p.min[0] - m, p.min[1] - m, p.min[2] - m], max: [p.max[0] + m, p.max[1] + m, p.max[2] + m] }, 0.06, mb, (x, y, z, nx, ny, nz) => {
     const c = color(x, y, z);
-    return mb.vertex(x, y, z, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 0.75, 0.15);
+    return mb.vertex(x * outputScale, y * outputScale, z * outputScale, nx, ny, nz, u8(c[0]), u8(c[1]), u8(c[2]), 0.75, 0.15);
   });
 }
 

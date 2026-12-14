@@ -40,6 +40,7 @@ h2{margin:24px 0 4px;line-height:1.35;font-size:23px}
 .actions button{padding:6px;flex:1;font-size:14px}
 #swim:not([hidden]){display:block;color:var(--mint);padding:8px 0;margin:0 0 12px;font-size:14px;text-decoration:underline;text-underline-offset:4px}
 .compare,details{margin-top:19px;padding-top:14px;border-top:1px solid var(--line)}
+label[hidden]{display:none}
 label,output{display:block;font-size:14px}
 input{accent-color:var(--gold);width:16px;height:16px;vertical-align:middle}
 .compare select{margin:8px 0}
@@ -58,3 +59,27 @@ footer b{color:var(--gold)}
   #feature{min-height:0;margin:8px 0 12px}.stamp{padding:9px 12px}.captions{font-size:11px;bottom:51px}
   .zoom{bottom:6px}.zoom button{min-height:36px}footer span{display:none}
 }
+
+#materials{margin:12px 0}
+#materials select{width:100%;margin:4px 0 8px;font-size:14px}
+#materials details{margin:10px 0;padding:8px 0 0}
+#materials summary{margin-bottom:6px}
+#materials label{margin:4px 0}
+.captions span{min-width:0}
+.captions .candidate{color:var(--gold)}
+
+#audit{margin:0 0 14px;border:1px solid var(--line);padding:10px 14px;background:var(--ink)}
+#audit summary{color:var(--gold);font-size:15px}
+#summary,#assessment,#audit p{font-size:13px;color:var(--mint)}
+#assessment{margin:8px 0}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+.filters>*{max-width:100%}
+#find{min-height:40px;padding:6px 10px;font:inherit;border:1px solid var(--line);background:#091e26}
+#inventory{max-height:40vh;overflow:auto}
+#inventory div{display:grid;grid-template-columns:minmax(180px,25%) 1fr;gap:3px 16px;border-top:1px solid var(--line);padding:9px 4px}
+#inventory small{color:var(--mint);grid-column:1/-1;overflow-wrap:anywhere}
+#inventory a{color:var(--paper);font-size:15px}
+#inventory a[href]{text-decoration:underline;text-underline-offset:4px}
+#inventory span{font-weight:400;font-size:14px}
+#materialLink{margin:6px 0;color:var(--gold)}
+@media(max-width:640px){#inventory div{grid-template-columns:1fr}#summary{display:block}}

@@ -3,14 +3,16 @@ import { STUDY_SCALE } from '../AquaCreatureSize';
 import { LIMB_IDS, LIMB_LABEL, type LimbId } from '../AquaLimbs';
 import { Studio, limbs, model } from './Studio';
 import { loadSpecimen, specimens, slot, type Specimen } from './Specimen';
-import { specimenShape } from './SpecimenRig';
+import { mittenFur, type Coat } from './MittenFur';
+import { ventral, previousS3, type Appearance } from './Ventral';
+import { specimenShape, redhandThreat } from './SpecimenRig';
 import { tubucaWave, type Wave } from './TubucaWave';
 import { realSkin } from './RealSkin';
 
 const id=new URLSearchParams(location.search).get('species') as Specimen;
 const query=new URLSearchParams(location.search);
 const reconstruction=id==='rock'||id==='mosaic';
-const firstVersion=id==='fiddler'||id==='mitten'||id==='swimmer';
+const firstVersion=!reconstruction&&id!=='redhand';
 const revised=reconstruction||id==='redhand'||(firstVersion&&!query.has('v1'));
 const [name,latin,sex,source,actionName,note]=specimens[id];
 const el=<T extends HTMLElement=HTMLElement>(key:string)=>document.getElementById(key) as T;
@@ -23,8 +25,14 @@ document.body.classList.add('specimen');
 document.title=name+' ｜ カニの形をくらべる';
 el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
-el('note').textContent=(reconstruction?'資料復元 · ':revised?'比較用 · ':'旧版 · ')+
-  (id==='fiddler'&&revised?'大鋏を起こし、頂点で手首を返してから下ろします。次の招きまで約6秒休みます。':note);
+const review={
+  fiddler:'リアル · 実機承認済み', swimmer:'リアル · 実機承認済み',
+  mitten:'リアル · シェル方式を採用', redhand:'リアル · 威嚇と腹面を再審査',
+  box:'不合格 · 鋏外面の復元試作', sponge:'リアル · 実機承認済み', shore:'リアル · 10本の基節を再構成',
+  rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
+};
+el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
+  (!revised&&id==='shore'?'左第2歩脚が欠けたと判断して補完したため、脚が重複しています。':id==='fiddler'&&revised?'歩脚で伸び上がり、大小の鋏を一緒に掲げます。拍ごとに強さと間が変わります。':note);
 document.querySelector('figure')!.hidden=true;
 el('view').innerHTML='<button value="solo">可動標本</button><button value="pair">サワガニと比較</button><button value="raw">標本の姿勢</button>'+
   (revised?'<a href="#stages">制作工程を比較 ↓</a>':'')+
@@ -60,6 +68,40 @@ tools.hidden=false;
 tools.innerHTML='<button id="freeze" aria-pressed="false">一時停止</button><button id="advance">1コマ進める</button><output id="elapsed"></output>';
 let frozen=false,advance=false;
 let focus='all';
+let previous=false,legacy:Awaited<ReturnType<typeof previousS3>>|undefined;
+let appearance:Appearance={sex:'F'},coat:Coat='shell',young=false;
+let abdomen:ReturnType<typeof ventral>,fur:ReturnType<typeof mittenFur>;
+const flow={vx:.29,vy:.07,vz:.12};
+if(revised&&(id==='mitten'||id==='redhand')){
+  const panel=document.createElement('section');
+  panel.className='tools';panel.id='appearance';
+  panel.innerHTML='<nav id="sex" aria-label="腹部と抱卵"><button value="old">以前の腹面</button><button value="male">雄</button><button value="female">雌・非抱卵</button><button value="brood">雌・抱卵中</button></nav>'+
+    (id==='mitten'?'<nav id="coat" aria-label="鋏の毛"><button value="scan">既存版</button><button value="cards">毛束</button><button value="shell">シェル</button></nav>'+
+    '<label>毛の発達<select id="age"><option>成体</option><option>若齢</option></select></label>'+
+    '<label>水流<select id="current"><option>右へ</option><option>左へ</option><option>なし</option></select></label>':'');
+  tools.before(panel);
+  bind('sex','female',v=>{
+    previous=v==='old';
+    appearance={sex:v==='male'?'M':'F',egg:v==='brood'?{carrier:id}:undefined};
+    if(view==='pair')el('view').querySelector<HTMLButtonElement>('[value="solo"]')!.click();
+    if(focus!=='body'){
+      choose('detail',focus='body');
+      input('zoom').value='100';
+      el('angles').querySelector<HTMLButtonElement>('[value="belly"]')!.click();
+    }
+    choose('action',action='pause');time=0;motion.amount=0;
+    rebuild();
+  });
+  if(id==='mitten'){
+    bind('coat',coat,v=>{coat=v as Coat;updateCoat();});
+    const age=el<HTMLSelectElement>('age'),water=el<HTMLSelectElement>('current');
+    age.onchange=()=>{young=age.selectedIndex===1;updateCoat();};
+    water.onchange=()=>{
+      const k=[1,-1,0][water.selectedIndex];
+      flow.vx=.29*k;flow.vy=.07*k;flow.vz=.12*k;change();
+    };
+  }
+}
 if(revised){
   const nav=document.createElement('nav');
   nav.id='detail';
@@ -70,21 +112,33 @@ if(revised){
     nav.querySelector('[value="right"]')!.textContent='右鋏のみ';
     nav.querySelector('[value="left"]')!.textContent='左鋏のみ';
   }
+  nav.insertAdjacentHTML('beforeend','<button value="body">胴体のみ</button>');
+  for(let i=0;i<8;i++){
+    const leg=id==='sponge'&&i%4>=2?'背負い脚'+(i%4-1):id==='swimmer'&&i%4===3?'遊泳脚':'歩脚'+(1+i%4);
+    nav.insertAdjacentHTML('beforeend','<button value="'+i+'">'+(i<4?'右':'左')+leg+'</button>');
+  }
   stage.parentElement!.after(nav);
   bind('detail',focus,v=>{focus=v;input('zoom').value='100';dirty=true;});
 }
-// 部位別に索引が連続する改訂版だけ、観察中の鋏脚の範囲を切り出す。
-const arms:{start:number,count:number}[]=[];
+// 改訂版の三角形は部位順。共通マスクと独立の可動骨を区別する。
+const ranges=new Map<number,{start:number,count:number}>();
 const centre=new Vector3(),tipPoint=new Vector3();
+function selectedPart(){
+  if(view==='pair'||focus==='all'||focus==='hips')return -1;
+  return focus==='right'?8:focus==='left'?9:focus==='body'?10:Number(focus);
+}
 function frameSpecimen(){
   if(!revised)return;
   const raw=view==='raw', mesh=current.mesh;
-  const index=view==='pair'?-1:focus==='right'?0:focus==='left'?1:-1;
-  const range=arms[index];
-  mesh.geometry.setDrawRange(range?.start??0,range?.count??Infinity);
-  for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i===index)&&limbs.has(i?'clawL':'clawR');
-  mesh.position.set(0,raw?0:id==='rock'?-.177:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
+  const index=selectedPart();
+  const range=ranges.get(index);
+  abdomen?.frame(index===-1||index===10);
+  const skip=index===-1||index===10?abdomen?.removed??0:0;
+  mesh.geometry.setDrawRange((range?.start??0)+skip,(range?.count??Infinity)-skip);
+  for(let i=0;i<2;i++)markers[i].visible=action==='hold'&&!raw&&(index<0||i+8===index)&&limbs.has(i?'clawL':'clawR');
+  mesh.position.set(0,raw?0:id==='rock'?-.177:id==='redhand'?-.21:-current.shape.bodyHeight,raw?-.04:id==='fiddler'?-.24:-.06);
   if(view==='pair'||focus==='all'){
+    if(!raw&&id==='redhand'&&action==='special'&&!baseline)mesh.position.y-=.10;
     if(!raw&&id==='fiddler')studio.zoom*=baseline?1-.18*Math.abs(Math.sin(studio.pitch)):1.28-.37*Math.abs(Math.sin(studio.pitch));
     if(!raw&&id==='fiddler'&&action==='special'&&!baseline){
       studio.zoom*=.84;
@@ -92,9 +146,16 @@ function frameSpecimen(){
     }
     return;
   }
-  if(focus==='hips'){
+  if(focus==='hips'||focus==='body'){
     centre.set(0,0,0).applyMatrix4(current.pose[25]);
-    studio.zoom=2.32*value("zoom");
+    studio.zoom=(focus==='body'?2.92:2.32)*value("zoom");
+  }else if(index>=0&&index<8){
+    const chain=sample.chains[index];
+    centre.copy(chain[0]).applyMatrix4(current.pose[slot(index)]);
+    tipPoint.copy(chain[4]).applyMatrix4(current.pose[slot(index)+3]);
+    centre.lerp(tipPoint,.5);
+    const reach=chain.slice(1).reduce((sum,p,j)=>sum+p.distanceTo(chain[j]),0);
+    studio.zoom=value('zoom')*Math.min(8,1.55/reach);
   }else{
     const i=focus==='right'?8:9, chain=sample.chains[i];
     const hand=current.pose[slot(i)+2];
@@ -118,18 +179,33 @@ el('advance').onclick=()=>{freeze(true);advance=true;};
 const ballGeometry=new SphereGeometry(1,16,12),ballMaterial=new MeshStandardMaterial({color:0xffad39});
 const markers=[0,1,2,3].map(()=>new Mesh(ballGeometry,ballMaterial));
 const status=el('counts');
+function updateCoat(){
+  if(!current)return;
+  fur?.dispose();
+  fur=mittenFur(current,sample,coat,appearance.sex==='M',young);
+  dirty=true;
+}
 function rebuild(){
   if(!sample)return;
   freeze(false);
+  fur?.dispose();abdomen?.dispose();
+  fur=undefined;abdomen=undefined;
   current?.dispose();baseline?.dispose();baseline=undefined;
   const shape=specimenShape(id,sample.chains,dims(),motion,revised);
   current=model({...sample,shape},sample.texture,limbs,-shape.bodyHeight);
+  if(view!=='raw'&&revised&&(id==='mitten'||id==='redhand')){
+    const state=previous?{sex:'F' as const,egg:{carrier:id}}:appearance;
+    abdomen=ventral(current,id==='mitten',state,sample.texture,legacy);
+    if(id==='mitten')updateCoat();
+  }
   if(view==='pair'&&reference){
     const tri=reference.mesh(false);
     baseline=model({tri,shape:reference.shape(1,dims()),uv:tri.skin!.uv},reference.texture,limbs,-.245);
   }
-  status.innerHTML=`<div>${view==='raw'?'標本の姿勢':'可動標本'}<b>${(view==='raw'?sample.sourceFaces:current.triangles).toLocaleString('ja-JP')} 三角形</b></div>
-    <div>写真<b>2,048 × 2,048</b></div><div>描画用バッファ<b>${Math.round(current.bytes/1024)} KiB</b></div>
+  if(el('appearance'))el('width').textContent=(view==='raw'?sex:previous?'以前の腹面':appearance.sex==='M'?'雄（推定）':appearance.egg?'雌・抱卵中':'雌・非抱卵')+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
+  const triangles=current.triangles+((abdomen?.added??0)-(abdomen?.removed??0))/3;
+  status.innerHTML=`<div>${view==='raw'?'標本の姿勢':'可動標本'}<b>${(view==='raw'?sample.sourceFaces:triangles).toLocaleString('ja-JP')} 三角形</b></div>
+    <div>写真<b>2,048 × 2,048</b></div><div>標本バッファ<b>${Math.round(current.bytes/1024)} KiB</b></div>
     <p>${view==='raw'?'静止形状を回転して、甲と付け根を確認できます。':view==='pair'&&!reference?'サワガニを読み込み中…':'「小球をつかむ」で左右の指先の接触を確認できます。'}</p>`;
   current.mesh.position.y=view==='raw'?0:-shape.bodyHeight;
   if(view==='raw')current.mesh.geometry.setDrawRange(0,sample.sourceFaces*3);
@@ -140,6 +216,7 @@ let pending:ReturnType<typeof realSkin>|undefined;
 bind('view',view,async v=>{
   view=v;
   if(revised)el('detail').hidden=v==='pair';
+  if(el('appearance'))el('appearance').hidden=v==='raw';
   stage.classList.toggle('pair',v==='pair');
   tools.hidden=el('controls').hidden=v==='raw';
   el('labels').innerHTML=(v==='pair'?'<span>リアルサワガニ</span>':'')+'<span>'+name+(v==='raw'?' · 標本の姿勢':'')+'</span>';
@@ -211,7 +288,7 @@ function step(m:Model,dt:number){
   const rig=m.rig;
   if(id==='rock'&&m===current)m.shape.bodyHeight=.177-(special ? .039*motion.amount : 0);
   rig.stanceOffset=value('stance');
-  rig.displayTarget=signal ? .67*motion.wave!.body : display ? .65*motion.amount :
+  rig.displayTarget=signal ? .67*motion.wave!.body : display ? 1.12*motion.amount :
     ready||hold||special ? 0 : value('display');
   if(special&&id==='mosaic')rig.stanceOffset-=.34*motion.amount;
   m.step(dt,time,action==='walk',wave||open?a:value('left'),open?1-a:value('right'),ready||hold||open,wave,action==='run',r=>{
@@ -245,7 +322,7 @@ function tick(now:number){
   requestAnimationFrame(tick);
   const dt=advance?1/60:Math.min(.05,(now-last)/1000)*(action==='run'?.25:1);
   last=now;
-  if(!dirty&&(frozen||view==='raw'||(action==='pause'&&settle<=0)))return;
+  if(!dirty&&(frozen||view==='raw'||(!fur&&action==='pause'&&settle<=0)))return;
   if(view!=='raw'&&(!frozen||advance)){
     advance=false;
     settle-=dt;
@@ -256,33 +333,43 @@ function tick(now:number){
     const manual=action==='hold'||input('ready').checked||value('display')>0||value('stance')!==0;
     motion.control+=((manual?1:0)-motion.control)*(1-Math.exp(-dt*16));
     motion.amount=action==='special'?(id==='swimmer'?1:.5-.5*Math.cos(time*2.8)):0;
+    if(action==='special'&&id==='redhand')motion.amount=redhandThreat(time);
     if(motion.wave)motion.amount=motion.wave.body;
     if(action==='special'&&id==='mosaic')motion.amount=Math.min(1,1.45*(1-Math.cos(time*1.4)));
     if(action==='spin')studio.yaw+=dt*.5;
     if(baseline)step(baseline,dt);
     step(current,dt);
-    el('poseScore').textContent=motion.wave?(time%9.55>3.28?'招きの間休み':'招き · 大鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
+    el('poseScore').textContent=motion.wave?(motion.wave.arm+motion.wave.body<.01?'招きの間休み':'招き · 両鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
   }
   studio.zoom=value('zoom')*(baseline?Math.min(fit,1.04):view==='raw'?Math.min(fit,1.12):fit);
   frameSpecimen();
+  const selected=selectedPart();
+  const hair=fur?.frame(time,selected,Math.min(canvas.clientWidth,canvas.clientHeight)*studio.zoom*(baseline ? .22 : .44),flow);
   const calls=studio.draw(baseline?[baseline,current]:[current],pixel,true);
-  el('metrics').textContent=calls+' draw calls';
+  el('metrics').textContent=calls+' draw calls'+(hair&&fur?' · 毛 '+fur.triangles.toLocaleString()+' 面 · '+Math.round(fur.bytes/1024)+' KiB':'');
   dirty=false;
 }
 el('labels').innerHTML='<span>'+name+'</span>';
 status.textContent='標本を読み込み中…';
-loadSpecimen(id,revised).then(data=>{
+Promise.all([loadSpecimen(id,revised),id==='redhand'?previousS3():undefined]).then(([data,old])=>{
+  if(old&&old.bytes!==data.bufferBytes)throw Error('S3 rig changed. Rebuild ventral patch.');
+  legacy=old;
   sample=data;
   if(revised){
     const joints=sample.tri.skin!.joints;
-    for(const i of [8,9]){
-      const start=joints.findIndex((bone,k)=>k%4===0&&bone===slot(i))/4;
-      const end=joints.findIndex((bone,k)=>k>start*4&&k%4===0&&(bone<slot(i)||bone>=slot(i+1)))/4;
-      arms.push({start,count:(end<0?sample.tri.vertexCount:end)-start});
+    for(let i=0;i<=10;i++){
+      const first=i===10?25:slot(i),last=i===10?26:slot(i+1);
+      const start=joints.findIndex((bone,k)=>k%4===0&&bone===first)/4;
+      const end=joints.findIndex((bone,k)=>k>start*4&&k%4===0&&(bone<first||bone>=last))/4;
+      if(start<0)throw Error('Missing rigid group '+i);
+      ranges.set(i,{start,count:(end<0?sample.tri.vertexCount:end)-start});
     }
   }
   rebuild();
-  if(query.get('action')==='special'){
+  const belly=query.get('belly');
+  if(belly&&['old','male','female','brood'].includes(belly)&&el('appearance')){
+    el('sex').querySelector<HTMLButtonElement>('[value="'+belly+'"]')!.click();
+  }else if(query.get('action')==='special'){
     el('angles').querySelector<HTMLButtonElement>('[value="front"]')!.click();
     el('action').querySelector<HTMLButtonElement>('[value="special"]')!.click();
   }

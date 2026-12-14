@@ -11,7 +11,9 @@ import { MeshBuilder } from '../render/pixelmesh/MeshBuild';
 import type { FieldBodyPhysics } from './AquariumWorld';
 import { clonesOf, editOf, effXf, IDENT, pivotOf, attrOf, registerField, xfBox, xfMatrix, xfSdf, type BoxLike, type FieldEntry, type FieldAttr, type FieldAttrValue, type FieldOps, type FieldXf, type V3 } from './AquaField';
 
+interface MaterialModel { id:string; origin:V3; joint:Float64Array; mm:number }
 export interface FieldPropShape {
+  model?:MaterialModel;
   /** 標準の外接箱 */
   box: BoxLike;
   /** 当たり判定と見た目の形（標準の座標） */
@@ -22,6 +24,8 @@ export interface FieldPropShape {
   solid?: boolean;
   /** 登攀でき、鋏で保持できる固定面の名前。 */
   gripName?: string;
+  /** 開度などの属性を適用した後の接続点。 */
+  anchors?: Record<string,V3>;
   /** 粗い表面では接地中の横滑りを抑える。 */
   highFriction?: boolean;
   /** 部品ごとに色や解像度を持つ模型は、同じ形を個別に描く。 */
@@ -52,6 +56,7 @@ export interface FieldPropDef {
 
 /** 組み立て済みの置き物（配置データをかけた後） */
 export interface FieldPropInst {
+  model?:MaterialModel & { placement:Float64Array };
   fid: string;
   box: { min: V3; max: V3 };
   sd: Sdf;
@@ -82,7 +87,7 @@ export function buildFieldProps(): FieldPropInst[] {
       const entry: FieldEntry = registerField({
         id, src: id === d.id ? undefined : d.id, label: id === d.id ? d.label : d.label+'（複製 '+id.split('~')[1]+'）',
         kind: 'prop', cat: d.cat ?? '置き物', adapter: 'static', box: s.box, sd: s.sd, attrs: d.attrs,
-        parent: d.parent, pivot: d.pivot, anchors: d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
+        parent: d.parent, pivot: d.pivot, anchors: s.anchors ?? d.anchors, note: d.note, catalogOnly, noContact: s.solid === false,
         preview: draw && (() => {
           const mb = new MeshBuilder();
           draw(mb, IDENT, pivotOf(entry));
@@ -93,7 +98,7 @@ export function buildFieldProps(): FieldPropInst[] {
       if (catalogOnly || editOf(id)?.deleted) continue;
       const pivot = pivotOf(entry), x = effXf(id);
       if (physics && !draw) throw new Error('可動の置き物に描画定義がありません '+id);
-      out.push({ fid: id, box: xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
+      out.push({ fid: id, model:s.model && {...s.model,placement:xfMatrix(x,pivot)}, box: xfBox(s.box, xfMatrix(x, pivot)), sd: xfSdf(s.sd, x, pivot), color: s.color, gripName: s.gripName, highFriction: s.highFriction,
         solid: s.solid !== false && !physics, physics, draw: draw && (mb => draw(mb, x, pivot)) });
     }
   }

@@ -1,3 +1,4 @@
+import { filament, blend } from './StudySurface';
 import { buildCrabMesh } from './AquariumBuild';
 import { StudyParts, type Point } from './StudyParts';
 import type { Study } from './StudyCatalog';
@@ -132,9 +133,13 @@ function axolotl(b:StudyParts) {
 function woodlouse(b:StudyParts,flat=false) {
   for(let j=0;j<11;j++) {
     const x=5-j*1.025,r=2.96*Math.sqrt(1-(x/6)**2);
-    b.oval([x,1.2,0],[1.01,r*(flat ? .42 : .73),r],(u,y,z)=>flat
+    const h=r*(flat?.42:.73);
+    b.solid([x,1.2,0],[1.16,h+.34,r+.18],.183,(u,y,z)=>{
+      const arch=Math.hypot(z/r,(y-1.2)/h);
+      return Math.max((Math.hypot((u-x-.22*arch)/1.14,arch)-1)*h,.52-y);
+    },(u,y,z)=>flat
       ? Math.abs(z)>r*.81?0xb9a48a:Math.cos(z*7+u*4)>.61?0x857866:0x5c5c5a
-      : u>x+.51?0x9398a1:y<1?0x444559:
+      : u>x+.51?blend(0x656771,0xb3ada0,.5+.32*Math.sin(9*z)):y<1?0x444559:
       Math.abs(Math.abs(z)-1.15)<.28&&j%2===1?0xe9c676:j%2?0x626476:0x505569);
   }
   for(const s of [-1,1]){
@@ -146,7 +151,9 @@ function woodlouse(b:StudyParts,flat=false) {
       const x=3.48-1.11*j;
       const bone=1+(j+(s>0?1:0))%2;
       b.rod([x,1.08,s*1.47],[x+.17,.68,s*2.72],.21,.15,0xd1b691,bone);
-      b.rod([x+.17,.68,s*2.72],[x+.5,-.58,s*2.96],.165,.092,0xb19883,bone);
+      const direction=j>3?-1:1;
+      filament(b.mb,t=>[x+.17+direction*t*.43,.68-t*.99,s*(2.72+.51*t)],4,.165,.09,()=>0xb19883,bone);
+      filament(b.mb,t=>[x+.17+direction*(.43+t*.37),-.31-.18*t,s*(3.23+.29*t)],3,.1,.046,()=>0x966c45,bone);
     }
   }
 }
@@ -169,5 +176,5 @@ export const shoreStudies=studies.map(([id,label,measure,feature,habitat,draw,mo
   const world=habitat?'home':'pc';
   return {id:world+':'+id,label,measure,mm:STUDY_SCALE[id].mm,feature,habitat,motion,world,group:'生き物',scale:sizeRatio(STUDY_SCALE[id]),
     school:id==='clown'?1:id==='tetra'?3:undefined,
-    build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts)};}};
+    build:()=>{const b=new StudyParts();draw(b);return {tri:buildCrabMesh(b.parts,b.mb)};}};
 });
