@@ -4,13 +4,13 @@ import { legBone } from '../crabModel';
 
 export const specimens = {
   fiddler: ['シオマネキ','Tubuca arcuata','雄','290ed6a2d8b74bf491662aad3ecb0465','招きと採餌','標本全体を左右反転。右の大鋏を掲げ、左の小鋏で底をつまみます。長い眼柄も別々に動きます。'],
-  swimmer: ['ガザミ','Portunus trituberculatus','雌','b0a61a9b9e654739acc43a18ac7b9129','遊泳脚でかく','側棘を含む甲幅です。前の3対で接地し、最後の一対は扁平な先端を返して水をかきます。'],
+  swimmer: ['ガザミ','Portunus trituberculatus','雌','b0a61a9b9e654739acc43a18ac7b9129','遊泳脚でかく','前3対で歩き、後ろ1対の遊泳脚で水をかきます。高速の横泳ぎでは進行側の鋏を寄せ、反対側を伸ばす試作です。'],
   mitten: ['モクズガニ','Eriocheir japonica','雌','8f689be8a2734d6c905050c1da06f0a1','毛のある鋏でつまむ','毛に覆われた掌を交互に返します。指先の接触点と毛の境目を正面から確認できます。'],
   redhand: ['アカテガニ','Chiromantes haematocheir','雌 S3','0422cebe7a454498b870e3aa83aa5586','威嚇する','歩脚で伸び上がり、肘を曲げて赤い掌を正面へ返します。腹面の雄は雌 S3 を基にした推定です。'],
   rock: ['イワガニ','Pachygrapsus crassipes','','','岩陰で踏ん張る','横すじのある扁平な甲を低くして歩脚を張ります。イソガニとは別種です。'],
   mosaic: ['スベスベマンジュウガニ','Atergatis floridus','','','鋏をしまう','体の前へ太い鋏を寄せて静止し、ゆっくり元の姿勢に戻ります。'],
   box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','原本から甲と鋏の外面を採り、鋏の内面・歩脚・口器を補いました。横歩きでも鋏を顔の前に保ちます。防御時は歩脚を引き込み、鋏を合わせます。'],
-  sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
+  sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','前後を主に前2対で歩き、後2対は背負う物のために空けます。「旧歩行と比較」で同じ標本を並べられます。'],
   shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。鋏脚と歩脚の基節を腹面から取り直しました。付け根と各脚を個別に確認できます。'],
 } as const;
 export type Specimen = keyof typeof specimens;

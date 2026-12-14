@@ -173,7 +173,7 @@ function start() {
     el('size').textContent=row.measure+' '+row.mm+' mm';
     if(!testing)el('info').textContent=rows.map((r,j)=>(j===sourceIndex?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
       (r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
-    el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
+    el('crabDirection').hidden=el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
     if(compare)same.checked=true;
     same.disabled=compare || !pair;
     view.same=compare || !!pair && same.checked;
@@ -278,6 +278,11 @@ function start() {
   el('prev').onclick=()=>change(-1);
   el('next').onclick=()=>change(1);
   el('spin').onclick=()=>{toggle('spin',view.spin=!view.spin);if(view.spin)toggle('pause',paused=false);};
+  const direction=el<HTMLSelectElement>('crabDirection');
+  direction.onchange=()=>{
+    view.direction=direction.value as typeof view.direction||undefined;
+    toggle('move',view.walking=true);toggle('pause',paused=false);
+  };
   el('move').onclick=()=>{toggle('move',view.walking=!view.walking);if(view.walking)toggle('pause',paused=false);};
   el('pause').onclick=()=>toggle('pause',paused=!paused);
   function rotate(x:number,y:number) {

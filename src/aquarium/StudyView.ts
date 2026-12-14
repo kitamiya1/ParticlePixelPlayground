@@ -4,6 +4,7 @@ import { withCellScale } from '../render/pixelmesh/MeshBuild';
 import { AquariumWorld } from './AquariumWorld';
 import { triGeometry } from './AquariumRenderer';
 import { CrabController } from './CrabController';
+import { atlasProfiles, Travel, type Direction } from './crabLab/SpeciesMotion';
 import { CrabRig } from './CrabRig';
 import { CRAB_BONE_COUNT } from './crabModel';
 import { aquariumPixelScale, aquariumPost, displayColor } from './AquaPixel';
@@ -73,7 +74,9 @@ export function specimen(row:Study,coarse=false) {
     mesh.add(marker);
   }
   const v=new THREE.Vector3();
-  function step(t:number,dt:number,walking:boolean,opening=0,mark=false) {
+  const profile=atlasProfiles[row.id.split(':')[1]];
+  const travel=crab&&profile?new Travel(profile):undefined;
+  function step(t:number,dt:number,walking:boolean,opening=0,mark=false,direction?:Direction) {
     if(joint && marker){
       const m=pose[1], value=joint.amount*opening;
       if(joint.axis==='slide')m.makeTranslation(0,0,value);
@@ -90,10 +93,16 @@ export function specimen(row:Study,coarse=false) {
       marker.position.set(...joint.grip).applyMatrix4(m);
     }
     if(crab && rig){
-      crab.heading=0;
+      if(travel){
+        travel.direction=direction??travel.profile.preferred;
+        travel.update(dt,walking?'walk':'pause',t);
+      }
+      mesh.rotation.y=crab.heading=travel?.yaw??0;
       crab.state=walking?'walk':'idle';
-      crab.stridePhase=t*5;
-      crab.localVX=crab.speed=walking ? .72 : 0;
+      crab.localVX=walking?(travel?.vx??.72):0;
+      crab.localVZ=walking?(travel?.vz??0):0;
+      crab.speed=Math.hypot(crab.localVX,crab.localVZ);
+      if(walking)crab.stridePhase+=dt*(crab.speed+.45*Math.abs(travel?.omega??0))*5/.72;
       rig.update(dt,crab);
     } else if(row.motion==='lid') pose[1].makeRotationX(1.45+1.39*Math.sin(t*1.26));
     else if(row.motion==='float') pose[1].makeTranslation(0,18*Math.sin(t*1.9),0);
@@ -214,6 +223,7 @@ export class StudyView {
   zoom=1;
   same=false;
   walking=false;
+  direction?:Direction;
   spin=false;
   opening=.42;
   showGrip=false;
@@ -403,7 +413,7 @@ export class StudyView {
       model.pivot.position.set(2*aspect*((2*i+1)/n-1),0,0);
       model.pivot.scale.setScalar(s);
       model.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
-      model.step(this.t,dt,this.walking,this.opening,this.showGrip);
+      model.step(this.t,dt,this.walking,this.opening,this.showGrip,this.direction);
       this.study?.arrange(aspect,s*h/4/(this.pixel?scale:1));
     });
     if(!this.pixel) {

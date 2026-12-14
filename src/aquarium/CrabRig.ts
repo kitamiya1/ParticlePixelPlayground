@@ -531,7 +531,7 @@ export class CrabRig {
       ? -.036 * this.shape.bodyHeight * Math.sin(ph - .16) * move * this.dirX
       : stream ? -.006 * Math.sin(ph) * move * this.dirX : 0;
     const raisedHeight = this.shape.bodyHeight * (1 + .29 * this.rise);
-    this.body.makeTranslation(shift, raisedHeight + bob - squat + 0.03 * W.air + 0.06 * tumble, 0).multiply(this.m1.makeRotationZ(roll)).multiply(this.m2.makeRotationX(pitch - .115 * this.rise));
+    this.body.makeTranslation(shift, raisedHeight + bob - squat + 0.03 * W.air + 0.06 * tumble, 0).multiply(this.m1.makeRotationZ(roll)).multiply(this.m2.makeRotationX(pitch - .115 * this.rise + (gait?.pitch ?? 0)));
     this.bones[CRAB_BONE.body].copy(this.body);
 
     // 接地 IK：足場を探して足先を置く（根の補正の前の向きで探す）→ 胴体の高さ・傾きの補正を根に掛ける

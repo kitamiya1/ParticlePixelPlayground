@@ -104,7 +104,7 @@ for(const row of CREATURE_ROSTER){
 }
 for(const [id,label,link] of [
   ['sawagani','リアルサワガニ','crab-lab.html'],['fiddler','シオマネキ雄','crab-lab.html?species=fiddler&rig&action=special'],
-  ['sponge','カイカムリ雄','crab-lab.html?species=sponge&rig&action=special'],['swimmer','ガザミ雌','crab-lab.html?species=swimmer&rig&action=special'],['medaka','主水槽のメダカ','model-lab.html?id=medaka-swim'],
+  ['sponge','カイカムリ雄','crab-lab.html?species=sponge&rig&action=special'],['swimmer','ガザミ雌','crab-lab.html?species=swimmer&rig&action=paddles'],['medaka','主水槽のメダカ','model-lab.html?id=medaka-swim'],
   ['shore','イソガニ雌','crab-lab.html?species=shore&rig&action=special'],
   ['redBee','主水槽のレッドビー','model-lab.html?id=redbee-life']]){
   extra('real:'+id,label,'承認版','維持','承認済み・維持','原形・骨格・動作を保護','./'+link);
