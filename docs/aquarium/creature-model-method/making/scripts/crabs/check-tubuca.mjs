@@ -26,7 +26,14 @@ export async function checkTubuca(id='fiddler', render=false) {
   let worst;
   const surfaces=[];
   const {tri}=sample;
-  const views=[];
+  const views=[],shorePoses=[],steps=Array.from({length:8},()=>[]);
+  const tips=steps.map(()=>[]);
+  if(id==='box'){
+    for(let v=0;v<tri.vertexCount;v++){
+      const k=tri.skin.joints[4*v]-slot(0);
+      if(k>=0&&k<32&&k%4===3)tips[k>>2].push(v);
+    }
+  }
   let studio,canvas;
   if(render){
     const {Studio}=await import('/src/aquarium/crabLab/Studio.ts');
@@ -105,6 +112,7 @@ export async function checkTubuca(id='fiddler', render=false) {
       if(frame===899)surfaces.push(tooth(8),tooth(9));
       const label=({72:'walk',153:'run',212:'special',[id==='fiddler'?298:247]:'peak',846:'open',899:'closed'})[frame];
       if(label){
+        if(id==='shore')shorePoses.push(...pose.slice(25).flatMap(m=>m.elements.map(v=>Math.round(v*1e5))));
         capture(label);
         if(frame>=810)capture(label+'-left',true);
       }
@@ -124,7 +132,19 @@ export async function checkTubuca(id='fiddler', render=false) {
         }
         if(i<8){
           if((id==='swimmer'&&i%4===3)||(id==='sponge'&&i%4>=2))continue;
-          const error=targets[i].distanceTo(point(i,4,3));
+          const toe=point(i,4,3);
+          if(id==='box'&&walk&&frame>=30){
+            const last=steps[i].at(-1);
+            if(last&&Math.abs(last.y)<1e-6&&Math.abs(toe.y)<1e-6&&Math.abs(toe.x-last.x+sample.pace.walk/60)>1e-5)
+              throw Error('Calappa stance slip '+i);
+            // Bone targets alone do not include the end cap of the rendered toe.
+            const mat=pose[slot(i)+3],v=toe.clone();
+            let low=Infinity;
+            for(const k of tips[i])low=Math.min(low,v.fromArray(tri.pos,3*k).applyMatrix4(mat).y);
+            if(low<-.001||(Math.abs(toe.y)<1e-6&&low>.001))throw Error('Calappa contact '+i+' '+low);
+            steps[i].push(toe);
+          }
+          const error=targets[i].distanceTo(toe);
           if(error>result.target){
             result.target=error;
             worst={frame,i,dist:targets[i].distanceTo(point(i,0,0))};
@@ -134,6 +154,21 @@ export async function checkTubuca(id='fiddler', render=false) {
           gap[i-8]=Math.max(gap[i-8],distance);
           if(frame>=890)result.closed=Math.max(result.closed,distance);
         }
+      }
+    }
+    if(id==='shore'){
+      const bytes=await crypto.subtle.digest('SHA-256',new Int32Array(shorePoses));
+      const digest=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+      if(digest!=='349a720e6fb094b313c5c1795315b843d101c9b10f9a8d8f0c8dc3c0229a7f17')throw Error('Shore pose change '+digest);
+    }
+    if(id==='box'){
+      for(const feet of steps){
+        const x=feet.map(p=>p.x),height=feet.map(p=>p.y);
+        const span=Math.max(...x)-Math.min(...x);
+        const rises=height.filter((h,i)=>h>.0001&&height[i-1]<=.0001).length;
+        const planted=height.filter(h=>Math.abs(h)<.0001).length;
+        if(span<.085||span>.12||Math.max(...height)<.02||rises<1||rises>3||planted<32||planted>42)
+          throw Error('Calappa gait '+JSON.stringify({span,rises,planted}));
       }
     }
     const left=surfaces[1];

@@ -75,6 +75,95 @@ def shield(mesh,scan,side,key):
     return rows[-1][16]
 
 
+def ventral_photo(out):
+    # Unlit orthographic projection in source-belly.png coordinates (2 px / unit).
+    scan = np.load(out/'source.npz')
+    p = scan['p']
+    rgb = np.asarray(Image.open(out/'source.png'))
+    canvas = np.zeros((1080,1080,3),np.uint8)
+    depth = np.full(canvas.shape[:2],np.inf)
+    xy = p[:,[0,2]]*[2,-2]+[40,1040]
+    faces = scan['t']
+    keep = (p[:,1]<0)&(p[:,2]>115)&(p[:,2]<310)
+    faces = faces[keep[faces].all(1)]
+    a,b,c = xy[faces].transpose(1,0,2)
+    x,y = (np.minimum(np.minimum(a,b),c)-.5).astype(int).T
+    w,h = (np.maximum(np.maximum(a,b),c)-.5).astype(int).T-[x,y]
+    u,v = (b-a).T
+    r,s = (c-a).T
+    det = u*s-v*r
+    for j in range(h.max()+1):
+        row = np.flatnonzero((h>=j)&(abs(det)>1e-8))
+        for i in range(w[row].max()+1):
+            k = row[w[row]>=i]
+            dx,dy = x[k]+i+.5-a[k,0],y[k]+j+.5-a[k,1]
+            t = (dx*s[k]-dy*r[k])/det[k]
+            q = (dy*u[k]-dx*v[k])/det[k]
+            hit = (t>=0)&(q>=0)&(t+q<=1)
+            if not hit.any():
+                continue
+            k = k[hit]
+            weights = np.array([1-t[hit]-q[hit],t[hit],q[hit]]).T
+            d,tx,ty = np.einsum('ij,ijk->ik',weights,p[faces[k]][:,:,[1,6,7]]).T
+            xx,yy = x[k]+i,y[k]+j
+            np.minimum.at(depth,(yy,xx),d)
+            near = depth[yy,xx]==d
+            canvas[yy[near],xx[near]] = rgb[(ty[near]*rgb.shape[0]).astype(int)%rgb.shape[0],
+                                            (tx[near]*rgb.shape[1]).astype(int)%rgb.shape[1]]
+    return canvas
+
+
+def walking_legs(out,atlas,faces,joints):
+    # Centre lines and safe half-widths on the ventral photograph, ordered
+    # merus, carpus, propodus, dactyl. Hidden areas use the same segment.
+    strips = [
+        [(348,574,308,598,9),(172,610,212,565,6),(239,545,294,486,10),(310,478,372,474,5)],
+        [(335,615,217,646,13),(182,633,245,595,10),(252,591,322,520,9),(335,516,404,501,5)],
+        [(325,687,241,689,7),(230,679,247,694,4),(248,697,291,680,5),(300,678,400,651,3)],
+        [(330,752,297,744,4),(235,711,245,731,4),(253,737,291,730,5),(301,729,408,713,3)],
+        [(650,554,713,576,9),(931,598,851,568,9),(832,560,742,519,8),(730,514,651,534,4)],
+        [(648,614,682,629,5),(844,651,835,628,5),(825,630,801,595,9),(785,585,677,605,4)],
+        [(658,684,795,695,10),(850,681,828,685,6),(808,680,771,650,6),(759,643,657,630,4)],
+        [(649,753,723,751,6),(839,724,825,734,4),(813,733,770,730,6),(755,731,664,721,4)],
+    ]
+    photo = ventral_photo(out)
+    y,x = np.indices((16,16))
+    # Plates.segment has eight rings, twelve samples per ring and two caps.
+    along = np.r_[np.repeat([0,.025,.12,.3,.6,.83,.95,1],12),0,1]
+    across = np.r_[np.tile(np.sin(np.arange(12)*np.pi/6),8),0,0]
+    for key,(ax,ay,bx,by,radius) in enumerate(np.reshape(strips,(-1,5)),26):
+        vertices = np.flatnonzero(joints==key)
+        ids = np.flatnonzero(joints[faces[:,0]]==key)
+        if len(vertices)!=98 or len(ids)!=192 or not np.all(joints[faces[ids]]==key):
+            raise ValueError('Unexpected walking leg topology')
+        dx,dy = bx-ax,by-ay
+        offset = across*radius/np.hypot(dx,dy)
+        uv = np.stack([ax+along*dx-dy*offset,ay+along*dy+dx*offset],axis=1)
+        for parity in (0,1):
+            f = ids[ids%2==parity,None]
+            mask = x+y<16-parity
+            i,j = x[mask],y[mask]
+            u,v = np.maximum(0,(np.array([i,j])-1)/11)
+            u,v = np.array([u,v])/np.maximum(1,u+v)
+            tx,ty = np.einsum('ij,fjk->kfi',np.stack([1-u-v,u,v],1),
+                              uv[faces[f[:,0]]-vertices[0]]).round().astype(int)
+            row = (f//256)*16+(15-j if parity else j)
+            col = ((f//2)%128)*16+(15-i if parity else i)
+            color = photo[ty,tx]
+            # The folded dactyls are only a few pixels across. Exclude dark
+            # inter-leg gaps, sampling the nearest clear point on this strip.
+            clear = color.mean(2)>125
+            if not clear.all():
+                valid = np.unique(np.stack([tx[clear],ty[clear]],1),axis=0)
+                if not len(valid):
+                    raise ValueError('Missing ventral sample')
+                for x0,y0 in np.unique(np.stack([tx[~clear],ty[~clear]],1),axis=0):
+                    d2 = ((valid-[x0,y0])**2).sum(1)
+                    x1,y1 = valid[d2.argmin()]
+                    color[(tx==x0)&(ty==y0)] = photo[y1,x1]
+            atlas[row,col] = color
+
+
 def lining(out,points,faces,joints):
     # Nearest-point projection across the folded parts also prints dorsal
     # spots onto the hidden lining. Retain the fine grain and shade the inside
@@ -94,6 +183,7 @@ def lining(out,points,faces,joints):
         grain = np.clip(rgb.mean(1,keepdims=True)-rgb.mean(),-24,24)
         tone = np.clip((-a[f,1]-10)/85,0,1)
         atlas[i,j] = np.array([139,105,81])+tone*np.array([53,66,61])+grain*.62
+    walking_legs(out,atlas,faces,joints)
     Image.fromarray(atlas).save(path,quality=95,method=5)
 
 

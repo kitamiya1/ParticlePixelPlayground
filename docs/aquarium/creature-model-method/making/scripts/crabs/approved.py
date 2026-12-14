@@ -3,6 +3,8 @@ import hashlib
 from pathlib import Path
 
 approved = {
+    'shore': ('63df5fc01e6b9febd46b0ee8ca7811b736456175c50ceab6f1ead7d025ba9998',
+              '9feef2dfbbf376847405ff6271a5741f0ae42b60a1ee2ebf77f47471c46794af'),
     'sawagani': ('613f33a94fe71bd3a98ad577092e1d57c623c54b80bf9c888f7ca4d84f0580af',
                  '73e17a3b310bc820737c16596db2d7aae4a5e46e0c670e684a04e8d3cb96ec29'),
     'sponge': ('38fca373e5ac8fe9a6e99251563251ca0a416c8af821c09c81e86f498849a808',

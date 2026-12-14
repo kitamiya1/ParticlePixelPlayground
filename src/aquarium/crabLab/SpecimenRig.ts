@@ -28,7 +28,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
     fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
     shore:{yaw:[.67,.19,-.38,-1.03],span:.58,stride:.51,arm:.18,fold:.16},
     sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
-    box:{yaw:[.087,.018,-.12,-.31],span:.82,stride:.14,arm:.24,fold:.12},
+    box:{yaw:[.087,.018,-.12,-.31],span:.76,stride:.36,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.63,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
@@ -152,7 +152,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           if(id==='shore')target.x+=side*(revised?.035:.058)*amount;
           if(id==='box'&&revised){
             // Draw the toes under the skirt as the shields close.
-            target.x+=(hip.x-target.x)*.20*amount;
+            target.x+=(hip.x-target.x)*.34*amount;
             target.z+=(hip.z-target.z)*.27*amount;
           }
           const [a,b,c,e]=legs[i].lengths;
@@ -162,7 +162,9 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           // リアルサワガニ同様、腕節から先の三節を合成して長節の角度を解く。
           let flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
           if(id==='box'&&revised){
-            flex=Math.min(2.22,flex*2.1);
+            // Share the swing between the merus and wrist. Avoid snapping the
+            // toe backwards when the support point passes under the skirt.
+            flex=Math.min(2.22,.52+.94*flex+.42*amount);
             // On the short proximal segments the returning toes have to fold
             // further during swing, otherwise the minimum IK radius is too large.
             const radius=(f:number)=>Math.hypot(b+c*Math.cos(.34*f)+e*Math.cos(f),c*Math.sin(.34*f)+e*Math.sin(f));
