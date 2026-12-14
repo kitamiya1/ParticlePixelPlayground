@@ -1,4 +1,4 @@
-"""Cuts in the measured projections of the three Objaverse specimens."""
+"""Cuts in the measured projections of the Objaverse specimens."""
 from collections import defaultdict
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import sys
 import numpy as np
 from fiddler_parts import adjacency, components, close_plates, normalize, pack
 from landmarks import specimens
+from fit_chela import fit_left
 from specimen import distances
 
 # S3 female. The asymmetric angle of each raised cheliped is present in the scan.
@@ -29,6 +30,37 @@ redhand = ([248,22,255,98,64,73],[
 def measures(name):
     shell,r,l,arms,_ = redhand if name=='redhand' else specimens[name]
     rows = [np.array(row,float) for row in r+l+arms]
+    if name=='shore':
+        # Two superposed left legs at z=244 are separated in height.
+        # At x=420 the lower one spans y=-5..15, the higher y=31..45.
+        rows[5] = rows[6].copy()
+        rows[5][0,:3] = [320,6,229]
+        rows[6][:,:3] = [[316,14,207],[366,39,243],[389,41,246],[423,38,245],[451,30,228]]
+        rows[7][:,:3] = [[313,8,176],[373,14,232],[413,9,244],[451,-4,236],[489,-31,213]]
+    if name=='sponge':
+        # P4/P5 lie above the long legs. The anterior left hook in the
+        # dorsal projection is over z=250, well in front of the posterior one.
+        rows[2][:,:3] = [[180,82,227],[150,93,243],[128,83,256],[105,94,261],[90,92,248]]
+        rows[3][:,:3] = [[170,29,176],[145,56,132],[118,62,143],[110,61,174],[122,60,200]]
+        rows[6][:,:3] = [[317,75,211],[345,87,221],[375,84,232],[391,84,207],[385,78,186]]
+        rows[7][:,:3] = [[307,13,177],[350,43,151],[365,66,123],[344,71,124],[320,64,139]]
+    if name=='box':
+        rows[0][:,:3] = [[193,-54,230],[76,-56,222],[94,-73,247],[113,-84,259],[134,-81,268]]
+        rows[1][:,:3] = [[193,-52,205],[81,-46,190],[87,-70,213],[123,-91,248],[185,-93,265]]
+        rows[2][:,:3] = [[193,-48,178],[125,-40,170],[101,-57,174],[136,-92,184],[189,-76,193]]
+        rows[3][:,:3] = [[193,-45,150],[139,-36,142],[108,-51,150],[131,-78,157],[188,-70,157]]
+        rows[4][:,:3] = [[309,-55,248],[426,-83,228],[406,-105,240],[367,-118,258],[317,-92,251]]
+        rows[5][:,:3] = [[309,-55,214],[404,-47,205],[398,-69,219],[365,-84,225],[318,-86,234]]
+        rows[6][:,:3] = [[309,-46,183],[382,-41,178],[397,-49,182],[365,-81,196],[318,-74,202]]
+        for i in (8,9):
+            rows[i][3:,:3] = [[154,-45,346],[222,-61,354],[196,8,374],[224,-53,356]]
+            if i==9:
+                rows[i][3:,0] = 500-rows[i][3:,0]
+    if name=='redhand':
+        # The red meri run vertically outside the branchial walls, next
+        # to the eyes. Keep the median maxillipeds on the thorax.
+        rows[8][:3,:3] = [[185,-5,301],[155,8,315],[137,66,326]]
+        rows[9][:3,:3] = [[316,-6,300],[342,8,311],[367,59,321]]
     if name=='mitten':
         # Photograph under the hair, not the outer contour of the tuft.
         rows[8][:,0:3] = [[198,2,327],[151,30,360],[154,28,377],[150,-15,388],
@@ -119,6 +151,12 @@ def separate(name,p,t,center,radius,lines):
                     jaw = (z>338)&(y+.60*x>np.interp(z,[340,360,380,397,407],[189,192,199,204,203]))
                 else:
                     jaw = (z>344)&(y-.52*x>np.interp(z,[345,365,385,405,417],[-107,-114,-123,-132,-141]))
+            elif name=='box':
+                jaw = (abs(x-250)<65)&(z>343)&(y<22)&(y>-.95*(z-350)-45)
+            elif name=='sponge':
+                jaw = (z>421)&(y>(48 if i==8 else 36)+.17*(z-430))
+            elif name=='shore':
+                jaw = (z>326)&(y>18-.96*(z-326))
             elif name=='mitten':
                 jaw = ((y<2)&(x>173+.09*y)) if i==8 else ((y<5)&(x<305+.12*y))
             else:
@@ -134,6 +172,64 @@ def separate(name,p,t,center,radius,lines):
         cost[0,(y>62)&(abs(x-251)<209)&(z>260)&(z<355)] -= 67
         for i in [8,9]:
             cost[1+i*4:5+i*4,(y>65)&(abs(x-251)<204)&(z>270)&(z<352)] += 45
+    if name=='box':
+        # The folded legs lie under a flared carapace. Protect the mouth
+        # between the two chelae, including the recessed central strip.
+        r = abs(x-250)
+        mouth = (r<np.clip(21+.15*y,11,30))&(z>300)
+        shield = (z>284+.13*y)&(y<70)&(z>338-.35*r+.39*y)&~mouth
+        cost[0,shield] += 150
+        cost[1:33,shield|(y>-20)] += 220
+        cost[33:,mouth|(y>79)|(z<241)] += 220
+        cost[0,mouth] -= 190
+        cost[0,(r>52)&(r<181)&(y<-25)&(z<280)&(z>115)] += 55
+        # In the folded specimen the returning propodi lie below their
+        # own meri. Separate those layers before assigning the joint cuts.
+        # Trace the visible underside at the two rear knees and the
+        # boundary between the forward toes and the underside of the claw.
+        knee = (r>97)&(r<160)&(z>134)&(z<191)&(y<0)&(y>-65)
+        cost[0,knee] += 125
+        cost[1:33,knee] -= 240
+        cost[9:13,knee&(z<160)] += 140
+        cost[13:17,knee&(z>161)] += 140
+        cost[3:5,(x>116)&(z>232)&(y<-91)] += 90
+        cost[7:9,(x>115)&(x<195)&(z>243)&(z<278)&(y<-90)] -= 95
+        cost[11:13,(x>115)&(x<192)&(z>170)&(z<199)&(y<-72)] -= 115
+        cost[12,z>200] += 180
+        cost[1:33,(r<50)|(z<127)] += 130
+        cost[1:33,(r>171)&(z<195)] += 90
+        cost[33:37,x>250] += 180
+        cost[37:,x<250] += 180
+        for i in (33,37):
+            cost[i:i+2,shield&(r<179)] += 140
+            cost[i+2:i+4,~shield&(z<287)] += 140
+    if name=='sponge':
+        r = abs(x-251)
+        cost[0,(r>95)&(z<258)] += 65
+        cost[0, (y>45)&(z<277)&(r>79)] += 86
+        cost[0, (y<74)&(z>193)&(r<90)] -= 95
+        cost[0,(r>104)&(z>308)] += 65
+        cost[1:, (r<66)&(z>208)] += 90
+        cost[33:,(y>48)&(z<280)] += 150
+        cost[1:9,(y>50)&(z<272)] += 72
+        cost[17:25,(y>50)&(z<272)] += 72
+        for i in (9,25):
+            cost[i:i+4,y<72] += 140
+            cost[i+4:i+8,y>=72] += 140
+            cost[i:i+8,(y<0)|(z>268)] += 90
+    if name=='shore':
+        r = abs(x-231)
+        cost[25:29,(x>362)&(y<26)] += 100
+        cost[29:33,(x>362)&(y>=26)] += 100
+        cost[0,(r>86)&(z>157)&(z<275)&(y<40)] += 44
+        cost[0,(r>64)&(z>272)&(y<39)] += 49
+        cost[1:, (r<65)&(z<311)] += 100
+    if name=='redhand':
+        outer = abs(x-250)
+        arm = (z>284)&(z<347)&(y>-11)&(y<79)&(outer>65)&(outer>74+.39*y)&(outer<132)
+        cost[0,arm] += 85
+        cost[1:33,arm] += 80
+        cost[33:, (z<282)|(outer<58)] += 85
     lab = cost.argmin(0)
     for _ in range(3):
         votes = (lab[adj][None,:,:]==np.arange(len(cost))[:,None,None]).sum(2)
@@ -150,7 +246,13 @@ def separate(name,p,t,center,radius,lines):
             found.add(part)
         if not changes:
             break
-    assert len(found)==41, set(range(25,66))-found
+    if name=='sponge':
+        # P5 hooks back toward the rear. Follow the connected surfaces from
+        # the base (38 -> 41 -> 40 -> 39), not the order in the projection.
+        lab = np.where(lab==39,41,np.where(lab==41,39,lab))
+        lines[3][:,:3] = [[170,29,176],[144,57,186],[116,59,173],[129,59,152],[138,60,124]]
+    expected = set(range(25,66))
+    assert found==expected, (name,expected-found)
     return lab,adj
 
 
@@ -159,7 +261,8 @@ def cut(name,out):
     data = np.load(out/'light.npz')
     p,t = prepare(data['p'].astype(float),data['t'])
     lab,adj = separate(name,p,t,center,radius,lines)
-    close_plates(out,p,t,lab,adj,lines,measured=True)
+    np.savez(out/'split.npz',p=p,t=t,labels=lab)
+    close_plates(out,p,t,lab,adj,lines,measured=True,species=name)
     (out/'frame.json').write_text(json.dumps([center.tolist(),int(radius[0])]))
 
 def contacts(row,palm,finger):
@@ -192,6 +295,8 @@ def export(name,out):
         if i<8:
             tip = points[joints==29+i*4]
             row[4,:3] = tip[np.argmax(tip@normalize(row[4,:3]-row[3,:3]))]
+        elif i==9 and name=='swimmer':
+            fit_left(name,points,joints,row,center,np.ones(3),.29/radius[0])
         else:
             contacts(row,points[joints==28+i*4],points[joints==29+i*4])
     pack(out,points,faces,joints,lines,center,np.ones(3),.29/radius[0])

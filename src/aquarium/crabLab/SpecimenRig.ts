@@ -13,8 +13,12 @@ const between=(a:V,b:V)=>new Quaternion().setFromUnitVectors(a.clone().normalize
 
 export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motion:{phase:number,amount:number,control:number,wave?:Wave}, revised=false):CrabShape {
   const scale=d.legLength??1;
-  const bodyHeight=revised&&id==='swimmer'?.149:height[id];
+  const bodyHeight=revised&&id==='swimmer'?.149:revised&&id==='box'?.142:revised&&id==='shore'?.164:height[id];
   const walking={
+    fiddler:{yaw:[.39,.09,-.39,-.99],span:.69,stride:.88,arm:.09,fold:.34},
+    shore:{yaw:[.89,.28,-.31,-1.01],span:.58,stride:.51,arm:.34,fold:.16},
+    sponge:{yaw:[.64,-.56,-.8,-1],span:.67,stride:.74,arm:.32,fold:.20},
+    box:{yaw:[.88,.28,-.26,-.86],span:.51,stride:.17,arm:.24,fold:.12},
     redhand:{yaw:[.86,.26,-.35,-1.02],span:.70,stride:.86,arm:.40,fold:.08},
     swimmer:{yaw:[.18,-.51,-1.19,-1.52],span:.64,stride:.45,arm:.16,fold:.02},
     mitten:{yaw:[.90,.27,-.44,-1.06],span:.71,stride:.95,arm:.24,fold:.17},
@@ -94,6 +98,25 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           if((id==='sponge'&&row>=2)||(id==='swimmer'&&row===3)){
             // 遊泳脚と背負い脚は歩行の支持点へ降ろさない。
             const swim=id==='swimmer', cycle=phase*4+side*1.15;
+            if(id==='sponge'&&revised){
+              // P4 and P5 already point dorsally in the scan. Raise from
+              // the shoulder and turn the terminal hooks towards each other.
+              const raise=amount*(row===2?.87:.88);
+              local.makeTranslation(hip.x,hip.y,hip.z)
+                .multiply(frame.makeRotationZ(side*raise))
+                .multiply(frame.makeRotationY(side*(row===2?-.36:.47)*amount))
+                .scale(factor.setScalar(scale)).multiply(origins[i][0]);
+              for(let j=0;j<4;j++){
+                if(j>=2){
+                  const p=chain[j];
+                  local.multiply(frame.makeTranslation(p.x,p.y,p.z))
+                    .multiply(frame.makeRotationX((row===2?1:-1)*amount*(j===2?.24:.44)))
+                    .multiply(origins[i][j]);
+                }
+                pose[slot(i)+j].multiplyMatrices(body,local);
+              }
+              return;
+            }
             const sweep=swim?.58*Math.sin(cycle)*amount:.08*Math.sin(cycle+row)*amount;
             const lift=swim?.19+.56*Math.cos(cycle)*amount:.48+.58*amount;
             local.makeTranslation(hip.x,hip.y,hip.z).multiply(new Matrix4().makeRotationY(side*sweep))
@@ -111,13 +134,27 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
             target.x+=side*.035*amount;
             target.z+=Math.sign(hip.z)*.025*amount;
           }
-          if(id==='shore')target.x+=side*.058*amount;
+          if(id==='shore')target.x+=side*(revised?.035:.058)*amount;
           const [a,b,c,e]=legs[i].lengths;
           const dx=target.x-hip.x, dz=target.z-hip.z, dy=target.y-hip.y;
           const span=Math.hypot(dx,dz), dist=Math.hypot(span,dy);
           axis.set(dx,0,dz).normalize();
           // リアルサワガニ同様、腕節から先の三節を合成して長節の角度を解く。
-          const flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
+          let flex=clamp((1-dist/(a+b+c+e))*3,.05,1.65);
+          if(id==='box'&&revised){
+            // On the short proximal segments the returning toes have to fold
+            // further during swing, otherwise the minimum IK radius is too large.
+            const radius=(f:number)=>Math.hypot(b+c*Math.cos(.34*f)+e*Math.cos(f),c*Math.sin(.34*f)+e*Math.sin(f));
+            if(radius(flex)>a+dist-.001){
+              let lo=flex,hi=2.55;
+              for(let k=0;k<12;k++){
+                const mid=(lo+hi)/2;
+                if(radius(mid)>a+dist-.001)lo=mid;
+                else hi=mid;
+              }
+              flex=hi;
+            }
+          }
           const u=b+c*Math.cos(.34*flex)+e*Math.cos(flex), v=c*Math.sin(.34*flex)+e*Math.sin(flex);
           const lower=Math.hypot(u,v), reach=clamp(dist,Math.abs(a-lower)+.00001,a+lower);
           const elevation=Math.atan2(dy,span);
@@ -138,6 +175,29 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           const {root,a,b,basis,closed,size,fingerSize,spec}=arms[index];
           if(id==='fiddler'&&revised&&motion.wave){
             signalTargets(pose,arm,motion.wave,root,spec.armLength,spec.fingerHinge);
+          }
+          if(id==='box'&&revised){
+            // Keep the broad palms in front of the mouth even when gripping.
+            // Rotate around successive measured pivots, then express the
+            // existing grip angle in this wrist frame for the marker and skin.
+            const palm=pose[arm+1],finger=pose[arm+2],chain=chains[i];
+            const grip=frame.copy(palm).invert().multiply(finger);
+            const unfold=1-motion.amount;
+            local.copy(body);
+            for(let j=0;j<3;j++){
+              const p=chain[j];
+              const angle=side*unfold*[-.075,.095,.32][j];
+              local.multiply(new Matrix4().makeTranslation(p.x,p.y,p.z))
+                .multiply(new Matrix4().makeRotationY(angle)).multiply(origins[i][j]);
+              if(j<2)pose[slot(i)+j].copy(local);
+            }
+            const wrist=chain[2];
+            palm.copy(local).multiply(new Matrix4().makeTranslation(wrist.x,wrist.y,wrist.z))
+              .multiply(basis.clone().invert());
+            finger.copy(palm).multiply(grip);
+            pose[slot(i)+2].copy(palm).scale(factor.setScalar(size)).multiply(basis).multiply(origins[i][2]);
+            pose[slot(i)+3].copy(finger).scale(factor.setScalar(size)).multiply(closed).multiply(origins[i][5]);
+            return;
           }
           local.copy(body).invert().multiply(pose[arm]);
           const wrist=point.set(0,0,spec.armLength).applyMatrix4(local);
@@ -169,7 +229,7 @@ export function specimenShape(id:Specimen, chains:V[][], d:CrabDimensions, motio
           for(let i=10;i<chains.length;i++){
             const p=chains[i][0];
             pose[slot(i)].copy(body).multiply(local.makeTranslation(p.x,p.y,p.z))
-              .multiply(local.makeRotationZ((i===10?1:-1)*.19*motion.amount*Math.sin(motion.phase*3+i))).multiply(origins[i][0]);
+              .multiply(local.makeRotationZ((i===10?1:-1)*(revised?.025:.19)*motion.amount*Math.sin(motion.phase*3+i))).multiply(origins[i][0]);
           }
         }
       };

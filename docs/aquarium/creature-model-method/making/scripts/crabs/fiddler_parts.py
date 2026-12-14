@@ -7,6 +7,7 @@ import sys
 
 import numpy as np
 from landmarks import specimens
+from fit_chela import fit_left, erect_eyes
 from specimen import distances
 
 center = np.array([247,47,228])
@@ -175,10 +176,11 @@ def build(out):
     data = np.load(out/'light.npz')
     p,t = clean(data['p'].astype(float), data['t'])
     lab,adj = separate(p,t)
+    np.savez(out/'split.npz',p=p,t=t,labels=lab)
     close_plates(out,p,t,lab,adj,lines)
 
 
-def close_plates(out,p,t,lab,adj,lines, *, measured=False):
+def close_plates(out,p,t,lab,adj,lines, *, measured=False, species=None):
     assert len(list(components(adj,lab))) == 41+len(lines[10:])
     points, faces, joints = [], [], []
     for key in np.unique(lab):
@@ -194,7 +196,8 @@ def close_plates(out,p,t,lab,adj,lines, *, measured=False):
             row = lines[i]
             start = 5 if i in (8,9) and j==3 else j
             parent = 25 if j==0 else key-1
-            seam = next(v for v,_,k in cuts if parent in k)
+            seam = next((v for v,_,k in cuts if parent in k),None)
+            assert seam is not None, (key,parent, np.unique(np.concatenate([k for _,_,k in cuts])))
             if measured:
                 # A single loop can follow the thorax and the elbow. Only
                 # vertices of edges shared with this parent define the pivot.
@@ -225,6 +228,11 @@ def close_plates(out,p,t,lab,adj,lines, *, measured=False):
                     arm = lines[(key-26)//4]
                     if np.linalg.norm(mid-arm[6,:3]) < .45*np.linalg.norm(arm[6,:3]-arm[5,:3]):
                         dome = False
+            if species in ('box','shore','sponge'):
+                # Do not extrude a long, fused boundary into a spike.
+                depth = min(depth, 6 if key==25 else row[start,3]*.65)
+                if np.ptp(rim,axis=0).max()>65:
+                    dome = False
             if len(v)==3:
                 faces.append([local[a] for a in v[::-1]])
                 continue
@@ -271,18 +279,20 @@ def export(out):
         if i<8:
             leg = points[joints==29+i*4]
             row[4,:3] = leg[np.argmax(leg@normalize(row[4,:3]-row[3,:3]))]
-        else:
+        elif i==8:
             # Fit contacts on the inner tooth surfaces. Move the hinge only to
             # the bisector plane so the two radii agree without scaling a finger.
-            goals = [[79.6,58.2,482.5],[77.1,62.8,472.8]] if i==8 else [[61.47,42.98,338.57],[82.62,37.68,352.13]]
+            goals = [[79.6,58.2,482.5],[77.1,62.8,472.8]]
             for j,goal in enumerate(goals):
                 finger = points[joints==28+i*4+j]
                 row[4+2*j,:3] = finger[np.linalg.norm(finger-goal,axis=1).argmin()]
             fixed,pivot,moving = row[4:7,:3]
             n = normalize(fixed-moving)
             correction = n@((fixed+moving)/2-pivot)
-            assert abs(correction)<(1 if i==8 else 6)
+            assert abs(correction)<1
             pivot += correction*n
+    fit_left('fiddler',points,joints,lines[9],center,axis,unit)
+    erect_eyes(points,joints,lines)
     pack(out,points,faces,joints,lines,center,axis,unit)
 
 

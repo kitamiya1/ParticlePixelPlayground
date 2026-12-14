@@ -1,5 +1,5 @@
 // Vite 開発サーバー上のブラウザで実行。比較室と同じメッシュと CrabRig を使う。
-export async function checkTubuca(id='fiddler') {
+export async function checkTubuca(id='fiddler', render=false) {
   const {loadSpecimen,slot}=await import('/src/aquarium/crabLab/Specimen.ts');
   const {specimenShape}=await import('/src/aquarium/crabLab/SpecimenRig.ts');
   const {model,limbs}=await import('/src/aquarium/crabLab/Studio.ts');
@@ -23,6 +23,60 @@ export async function checkTubuca(id='fiddler') {
   const point=(i,j,k)=>sample.chains[i][j].clone().applyMatrix4(pose[slot(i)+k]);
   const result={target:0,pivot:0,rigidity:0,closed:0};
   const gap=[0,0];
+  let worst;
+  const surfaces=[];
+  const {tri}=sample;
+  const views=[];
+  let studio,canvas;
+  if(render){
+    const {Studio}=await import('/src/aquarium/crabLab/Studio.ts');
+    canvas=document.createElement('canvas');
+    canvas.style.cssText='width:480px;height:360px;position:fixed;left:-500px';
+    document.body.append(canvas);
+    studio=new Studio(canvas);
+  }
+  // Evaluate the actual facing edges near closure in palm coordinates.
+  function tooth(i){
+    const palm=pose[i===8?5:2].clone().invert();
+    const z=shape.claws[i===8?'R':'L'].pinchZ;
+    const band=z*.14;
+    const edges=[2,3].map(j=>{
+      const mat=palm.clone().multiply(pose[slot(i)+j]);
+      const p=sample.chains[i][0].clone();
+      let min=Infinity,max=-Infinity,inner=-Infinity;
+      for(let v=0;v<tri.vertexCount;v++){
+        if(tri.skin.joints[4*v]!==slot(i)+j)continue;
+        p.fromArray(tri.pos,3*v).applyMatrix4(mat);
+        if(Math.abs(p.z-z)>band)continue;
+        min=Math.min(min,p.x);max=Math.max(max,p.x);
+        inner=Math.max(inner,j===2?p.y:-p.y);
+      }
+      return {min,max,inner};
+    });
+    const [a,b]=edges;
+    return {width:Math.min(a.max,b.max)-Math.max(a.min,b.min),overlap:a.inner+b.inner};
+  }
+  function capture(label,detail=false){
+    if(!studio)return;
+    const previous=m.mesh.position.clone();
+    studio.zoom=({fiddler:1.12,swimmer:1.84,redhand:1.38,mitten:1.2,box:2,sponge:1.48,shore:1.59})[id]??1.35;
+    if(id==='fiddler')m.mesh.position.set(0,-.38,-.28);
+    if(detail){
+      const joints=tri.skin.joints;
+      const start=joints.findIndex((v,i)=>i%4===0&&v===64)/4;
+      const end=joints.findIndex((v,i)=>i%4===0&&v>65)/4;
+      m.mesh.geometry.setDrawRange(start,(end<0?tri.vertexCount:end)-start);
+      const chain=sample.chains[9];
+      m.mesh.position.copy(chain[2]).lerp(chain[4],.5).applyMatrix4(pose[64]).negate();
+      studio.zoom=6;
+    }
+    for(const [yaw,pitch] of [[0,0],[-Math.PI/2,0],[Math.PI,0],[0,-Math.PI/2]]){
+      studio.yaw=yaw;studio.pitch=pitch;studio.draw([m],false,true);
+      views.push([label,canvas.toDataURL('image/jpeg',.93)]);
+    }
+    m.mesh.geometry.setDrawRange(0,Infinity);
+    m.mesh.position.copy(previous);
+  }
   try {
     for(let frame=0;frame<900;frame++){
       const time=frame/60;
@@ -39,12 +93,20 @@ export async function checkTubuca(id='fiddler') {
       }
       const open=special&&id==='mitten';
       const a=(1+Math.sin(phase*4))*.5;
-      m.step(1/60,time,walk,open?a:0,open?1-a:0,frame>=810||open,false,run,r=>{
+      const spread=frame>=810&&frame<848;
+      motion.control=frame>=810?1:0;
+      m.step(1/60,time,walk,open?a:+spread,open?1-a:+spread,frame>=810||open,false,run,r=>{
         if(open){
           r.armAimL.y=.46*a;
           r.armAim.y=.46*(1-a);
         }
       });
+      if(frame===899)surfaces.push(tooth(8),tooth(9));
+      const label=({72:'walk',153:'run',212:'special',[id==='fiddler'?298:247]:'peak',846:'open',899:'closed'})[frame];
+      if(label){
+        capture(label);
+        if(frame>=810)capture(label+'-left',true);
+      }
       for(let i=0;i<10;i++){
         for(let j=0;j<4;j++){
           const mat=pose[slot(i)+j];
@@ -60,8 +122,12 @@ export async function checkTubuca(id='fiddler') {
           result.pivot=Math.max(result.pivot,point(i,idx,j).distanceTo(parent));
         }
         if(i<8){
-          if(id==='swimmer'&&i%4===3)continue;
-          result.target=Math.max(result.target,targets[i].distanceTo(point(i,4,3)));
+          if((id==='swimmer'&&i%4===3)||(id==='sponge'&&i%4>=2))continue;
+          const error=targets[i].distanceTo(point(i,4,3));
+          if(error>result.target){
+            result.target=error;
+            worst={frame,i,dist:targets[i].distanceTo(point(i,0,0))};
+          }
         }else{
           const distance=point(i,4,2).distanceTo(point(i,6,3));
           gap[i-8]=Math.max(gap[i-8],distance);
@@ -69,11 +135,16 @@ export async function checkTubuca(id='fiddler') {
         }
       }
     }
-    if(!Object.values(result).every(x=>x<1e-5)||!gap.every(x=>x>.01)){
-      throw Error(JSON.stringify({result,gap}));
+    const left=surfaces[1];
+    if((id==='fiddler'||id==='swimmer')&&!(left.width>.004&&Math.abs(left.overlap)<.001)){
+      throw Error('Left biting edges outside measured tolerance '+JSON.stringify(left));
     }
-    return {...result,gap};
+    if(!Object.values(result).every(x=>x<1e-5)||!gap.every(x=>x>.01)){
+      throw Error(JSON.stringify({result,gap,worst}));
+    }
+    return {...result,gap,surfaces,views};
   }finally{
+    canvas?.remove();
     m.dispose();
     sample.texture.dispose();
   }

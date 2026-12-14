@@ -1,5 +1,7 @@
 # カニの形態比較と制作手順
 
+最新の[実機レビュー反映・承認区分と保留事項](crab-review.md)を参照。以下の面数・承認状況・動作は各制作時点の記録。
+
 2026-12-14　[シオマネキの招き改訂と指定5種の比較・制作記録](crab-rig-series.md) ／ [静止標本の標準手順](creature-model-method/making/README.md#静止標本から可動モデルを作る標準手順)。アカテガニ雌S3と既存の雄AK-01、イワガニとイソガニは別に選択する。
 
 ## 六種の可動標本
@@ -17,9 +19,9 @@
 | [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&v1) | 雄・35 | [920,544](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-045/290ed6a2d8b74bf491662aad3ecb0465.glb) | 2 | 34,284 | 全身を鏡映し右大鋏・左小鋏・両眼柄を分離。招きと採餌の切替、大鋏が顔を横切る位置 |
 | [ガザミ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=swimmer&v1) | 雌・150 | [1,403,482](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-154/b0a61a9b9e654739acc43a18ac7b9129.glb) | 2 | 34,761 | 側棘込み。最後の一対は接地させず、付け根の往復と先端の返しを分離。側棘と腕の重なり |
 | [モクズガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=mitten&v1) | 雌・60 | [1,273,526](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-021/8f689be8a2734d6c905050c1da06f0a1.glb) | 4 | 34,276 | 毛束は掌に残し、指先でつまむ。左右の開きと掌の反転 |
-| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box) | 性別未確認・120 | [1,278,842](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-008/01ccc4a955334f30b3529555d27d71c6.glb) | 3 | 37,020 | 密着した甲と鋏を分離。防御時に原姿勢へ戻す。腹側の脚の境界と鋏の隙間 |
-| [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge) | 雄・100 | [1,143,990](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-148/6d53b6fe69ff4f88afa40658e022e3b2.glb) | 4 | 33,630 | 前二対で歩き、後二対を背面に向ける。支持脚の左右差と前脚の接地 |
-| [イソガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore) | 雌・28 | [358,663](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-030/7fead18e47bc467a9a91f933ac807b26.glb) | 1 | 36,713 | 標本で欠けた左第2歩脚のみ右側を鏡映して補完。脚の縞と踏ん張り時の支持幅 |
+| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=box&v1) | 性別未確認・120 | [1,278,842](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-008/01ccc4a955334f30b3529555d27d71c6.glb) | 3 | 37,020 | 密着した甲と鋏を分離。防御時に原姿勢へ戻す。腹側の脚の境界と鋏の隙間 |
+| [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=sponge&v1) | 雄・100 | [1,143,990](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-148/6d53b6fe69ff4f88afa40658e022e3b2.glb) | 4 | 33,630 | 前二対で歩き、後二対を背面に向ける。支持脚の左右差と前脚の接地 |
+| [イソガニ](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=shore&v1) | 雌・28 | [358,663](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-030/7fead18e47bc467a9a91f933ac807b26.glb) | 1 | 36,713 | 標本で欠けた左第2歩脚のみ右側を鏡映して補完。脚の縞と踏ん張り時の支持幅 |
 
 [イソガニの縞](https://kamo-kurage.jp/shonaizukan/isogani/)と[モクズガニの鋏の毛](https://ioworld.jp/guide/guide-13223)は原写真を維持。固有動作の周期・角度は比較用の推定。6種ともスキン・動作クリップなし。シオマネキの眼柄を含め、各節の中心線と太さを原標本の背・腹・正面から推定した。
 

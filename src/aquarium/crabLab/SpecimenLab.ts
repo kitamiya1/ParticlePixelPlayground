@@ -10,7 +10,7 @@ import { realSkin } from './RealSkin';
 const id=new URLSearchParams(location.search).get('species') as Specimen;
 const query=new URLSearchParams(location.search);
 const reconstruction=id==='rock'||id==='mosaic';
-const firstVersion=id==='fiddler'||id==='mitten'||id==='swimmer';
+const firstVersion=!reconstruction&&id!=='redhand';
 const revised=reconstruction||id==='redhand'||(firstVersion&&!query.has('v1'));
 const [name,latin,sex,source,actionName,note]=specimens[id];
 const el=<T extends HTMLElement=HTMLElement>(key:string)=>document.getElementById(key) as T;
@@ -23,8 +23,14 @@ document.body.classList.add('specimen');
 document.title=name+' ｜ カニの形をくらべる';
 el('taxon').textContent=latin;
 el('width').textContent=sex+'　甲幅 '+STUDY_SCALE[id].mm+' mm';
-el('note').textContent=(reconstruction?'資料復元 · ':revised?'比較用 · ':'旧版 · ')+
-  (id==='fiddler'&&revised?'大鋏を起こし、頂点で手首を返してから下ろします。次の招きまで約6秒休みます。':note);
+const review={
+  fiddler:'リアル · 部分修正を再確認', swimmer:'リアル · 左鋏を再確認',
+  mitten:'リアル · 造形と動作はほぼ承認', redhand:'リアル · 鋏脚を再分離',
+  box:'リアル · 防御姿勢の試作（指の分離は保留）', sponge:'リアル · 背負い脚の試作', shore:'リアル · 8脚を再分離',
+  rock:'不合格 · 再制作保留', mosaic:'クラシック · 承認済み',
+};
+el('note').textContent=(revised?review[id]:'不合格 · 旧版')+'　'+
+  (!revised&&id==='shore'?'左第2歩脚が欠けたと判断して補完したため、脚が重複しています。':id==='fiddler'&&revised?'歩脚で伸び上がり、大小の鋏を一緒に掲げます。拍ごとに強さと間が変わります。':note);
 document.querySelector('figure')!.hidden=true;
 el('view').innerHTML='<button value="solo">可動標本</button><button value="pair">サワガニと比較</button><button value="raw">標本の姿勢</button>'+
   (revised?'<a href="#stages">制作工程を比較 ↓</a>':'')+
@@ -261,7 +267,7 @@ function tick(now:number){
     if(action==='spin')studio.yaw+=dt*.5;
     if(baseline)step(baseline,dt);
     step(current,dt);
-    el('poseScore').textContent=motion.wave?(time%9.55>3.28?'招きの間休み':'招き · 大鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
+    el('poseScore').textContent=motion.wave?(motion.wave.arm+motion.wave.body<.01?'招きの間休み':'招き · 両鋏を掲げる'):'威嚇の強さ '+Math.round(100*current.rig.display.power)+'%';
   }
   studio.zoom=value('zoom')*(baseline?Math.min(fit,1.04):view==='raw'?Math.min(fit,1.12):fit);
   frameSpecimen();

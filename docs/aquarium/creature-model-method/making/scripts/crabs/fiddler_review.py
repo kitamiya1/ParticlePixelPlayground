@@ -10,8 +10,8 @@ dest = Path('src/aquarium/crabLab/tubuca')
 dest.mkdir(exist_ok=True)
 copyfile(work/'fiddler-rig.bin',dest/'rig.bin')
 copyfile(work/'final.webp',dest/'rig.webp')
-for stage in ('source','light','parts','bind'):
+for stage in ('source','light','split','parts','bind'):
     folder = work if stage=='source' else renders
-    for view in ('front','back','belly'):
+    for view in ('front','back','belly','side'):
         name = f'{stage}-{view}'
         Image.open(folder/f'{name}.png').save(dest/f'{name}.webp',quality=92,method=5)

@@ -9,9 +9,9 @@ export const specimens = {
   redhand: ['アカテガニ','Chiromantes haematocheir','雌 S3','0422cebe7a454498b870e3aa83aa5586','鋏を持ち上げる','左右の長さに合わせて赤い鋏を掲げます。既存の雄 AK-01 とは別個体です。'],
   rock: ['イワガニ','Pachygrapsus crassipes','','','岩陰で踏ん張る','横すじのある扁平な甲を低くして歩脚を張ります。イソガニとは別種です。'],
   mosaic: ['スベスベマンジュウガニ','Atergatis floridus','','','鋏をしまう','体の前へ太い鋏を寄せて静止し、ゆっくり元の姿勢に戻ります。'],
-  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','幅広の鋏を折り畳み、顔を覆います。密着していた腕と甲の境界は推定です。'],
+  box: ['トラフカラッパ','Calappa lophos','','01ccc4a955334f30b3529555d27d71c6','鋏で顔を守る','幅広の鋏で口元を覆います。密着していた脚と甲の境界は推定です。'],
   sponge: ['カイカムリ','Lauridromia dehaani','雄','6d53b6fe69ff4f88afa40658e022e3b2','背負い脚を上げる','歩行は前の2対で行います。後ろの2対は背上の支持位置へ持ち上げます。背負う物は省いています。'],
-  shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。標本で欠けた左第2歩脚は右の同じ脚から補いました。'],
+  shore: ['イソガニ','Hemigrapsus sanguineus','雌','7fead18e47bc467a9a91f933ac807b26','脚を広げて踏ん張る','縞のある歩脚を左右に張ります。重なっていた左の歩脚は高さで分け、原本の8本を使用しています。'],
 } as const;
 export type Specimen = keyof typeof specimens;
 

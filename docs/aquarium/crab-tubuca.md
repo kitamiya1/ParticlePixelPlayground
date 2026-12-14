@@ -1,5 +1,7 @@
 # シオマネキ雄の可動標本　第2版
 
+最新の[実機レビュー反映・承認区分と保留事項](crab-review.md)を参照。以下の面数・承認状況・動作は各制作時点の記録。
+
 [動作を確認](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig) ／ [制作工程](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&rig#stages) ／ [不採用の第1版](https://kitamiya1.github.io/ParticlePixelPlayground/crab-lab.html?species=fiddler&v1)
 
 2026-12-14　実機で造形・メッシュ・付け根・関節・開閉・歩行・接地・質感を承認。制作工程を正式採用し、[招きのみを改訂](crab-rig-series.md)。以下は PR #126 時点の記録。

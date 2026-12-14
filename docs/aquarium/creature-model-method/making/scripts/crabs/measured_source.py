@@ -10,6 +10,9 @@ from specimen import read, align, pitch
 from fiddler_source import bake
 
 hashes = {
+    'box': '42146bc1d29264b80d473598c6bf2ab010d36bd6eb65fcc223f826dcb0049ffd',
+    'sponge': '5c3901a7aee76f9df68b4f7f1e7918595075a09465eb3b052d54274571d7fab7',
+    'shore': 'bb8bcc4c48e166da571d2494d6854403d4fd1243edf9e13c15f5ed1bb02547b1',
     'swimmer': 'b8972499b63a8a370e36a3751c505d762298b8edf431b6e960e55ec6ebbbe5cd',
     'mitten': '01888cfd19c751ba09724d2f3529c9b222e12950663a8d1206d95992fcb1bc6b',
     'redhand': 'faba54d92cd20d8ea46b17b9eeae3a20cdcda6acfca9fea1f7e94db8b593fbaa',
