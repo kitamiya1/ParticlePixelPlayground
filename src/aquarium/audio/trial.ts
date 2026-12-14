@@ -1,0 +1,79 @@
+import type { AquaAudio, AudioMenu } from '../AquaAudio';
+import type { Library } from '../../audio/SoundBank';
+import { library, pilotIds, playable, takeLabel } from './choices';
+
+export function mountSoundTrial(menu: AudioMenu, audio: AquaAudio, params: URLSearchParams) {
+  const block = document.createElement('section');
+  block.id = 'sound-trial';
+  block.innerHTML = `<div class="sec">第2回　音響比較（保存なし）</div>
+    <p class="sub">音を選び、×で閉じて操作します。右上の音ボタンで再度比較できます。</p>`;
+  const titles = ['鋏', '砂の足音', '水槽', 'BGM'];
+  const picks = new Map<string, HTMLSelectElement>();
+  function update(restartMusic = false) {
+    const pool: Library = {};
+    for (const [id, select] of picks) {
+      if (select.value === 'auto') {
+        const [air, flow, under] = library.tank.filter(c => c.edition === 2);
+        pool.tank = [air];
+        pool.flow = [flow];
+        pool.underwater = [under];
+      } else if (select.value !== '') pool[id] = [library[id][Number(select.value)]];
+    }
+    audio.compare(playable(pool), restartMusic);
+  }
+  pilotIds.forEach((id, i) => {
+    const row = document.createElement('label');
+    row.className = 'row';
+    row.textContent = titles[i];
+    const select = document.createElement('select');
+    select.dataset.sound = id;
+    select.add(new Option(id === 'shut' ? '従来音' : 'なし', ''));
+    if (id === 'tank') select.add(new Option('自動・陸上／流水／水中', 'auto'));
+    for (const edition of [2, 1]) {
+      const group = document.createElement('optgroup');
+      group.label = edition === 2 ? '第2回' : '前回';
+      library[id].forEach((c, n) => {
+        if ((c.edition ?? 1) !== edition) return;
+        group.append(new Option(takeLabel(id, c, n) + (c.title ? '　' + c.title : ''), String(n)));
+      });
+      select.append(group);
+    }
+    const wanted = params.get(id);
+    select.value = wanted && Array.from(select.options).some(o => o.value === wanted) ? wanted :
+      id === 'tank' ? 'auto' : String(library[id].findIndex(c => c.edition === 2));
+    picks.set(id, select);
+    select.onchange = () => { audio.unlock(); audio.setLegacy(false); update(id === 'daily'); };
+    row.append(select);
+    block.append(row);
+  });
+  const slider = (label: string, min: number, max: number, value: number, set: (v: number) => void) => {
+    const row = document.createElement('label');
+    row.className = 'row';
+    row.innerHTML = label + '<input type="range" step="1"><output></output>';
+    const range = row.querySelector('input')!;
+    Object.assign(range, { min, max, value });
+    const change = () => {
+      row.querySelector('output')!.value = range.value + '%';
+      set(Number(range.value) / 100);
+    };
+    range.oninput = change;
+    change();
+    block.append(row);
+  };
+  slider('音程の揺れ', 0, 10, 4, v => {
+    audio.pitchSpread = v;
+    if (audio.bank) audio.bank.pitchSpread = v;
+  });
+  slider('歩音の頻度', 50, 160, 100, v => { audio.stepFrequency = v; });
+  slider('ポンプ・泡', 0, 100, 30, v => { audio.equipmentVolume = v; });
+  const controls = document.createElement('div');
+  controls.className = 'row';
+  controls.innerHTML = '<button type="button">BGMを頭から</button><a href="./sound-lab.html?round=2">試聴室に戻る</a>';
+  controls.querySelector('button')!.onclick = () => { audio.unlock(); update(true); };
+  block.append(controls);
+  menu.panel.querySelector('.head')!.after(block);
+  block.addEventListener('keydown', e => e.stopPropagation());
+  audio.setLegacy(false);
+  update(true);
+  menu.toggle(true);
+}

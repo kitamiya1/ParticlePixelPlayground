@@ -1,6 +1,6 @@
 export type Bus = 'sfx' | 'ambience' | 'music';
 export type Clip = { file: string; seconds: number; bytes: number; model: string; seed: number;
-  approved?: boolean; closeAt?: number; start?: number; end?: number };
+  approved?: boolean; closeAt?: number; start?: number; end?: number; edition?: number; title?: string };
 export type Library = Record<string, Clip[]>;
 export type Mix = Record<Bus, number>;
 export type Voice = { stop: () => void };
@@ -16,6 +16,7 @@ export class SoundBank {
   private readonly last = new Map<string, { index: number; time: number }>();
   private bytes = 0;
   private count = 0;
+  pitchSpread = .02;
   private filter: BiquadFilterNode;
 
   constructor(readonly ctx: AudioContext, output: AudioNode, readonly library: Library) {
@@ -123,7 +124,7 @@ export class SoundBank {
     this.last.set(id, { index, time: now });
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = Math.max(.72, clamp(rate * (.98 + Math.random() * .04), 1.3));
+    src.playbackRate.value = Math.max(.72, clamp(rate * (1 + (Math.random() * 2 - 1) * this.pitchSpread), 1.3));
     this.route(src, bus, volume, pan);
     this.count++;
     src.onended = () => { this.count--; src.disconnect(); };

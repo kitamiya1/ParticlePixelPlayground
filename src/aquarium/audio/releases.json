@@ -47,6 +47,138 @@
       "inferenceSeconds": 1.25,
       "peakMiB": 1739,
       "reservedMiB": 2618
+    },
+    {
+      "file": "./audio/daily-small-music-646021-0305cb619424.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646021,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "0305cb61942403227191f89bcc6b89b6d702e61fee292f29c0eb309ee95aaba1",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 6.578,
+      "peakMiB": 1739,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "静かなピアノ独奏",
+      "cuts": [
+        0,
+        70
+      ]
+    },
+    {
+      "file": "./audio/daily-small-music-646022-5782c49c6005.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646022,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "5782c49c6005a76e6b1a9d35cf386302a995bc7e4915649cabc2ea7e0200699e",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 1.344,
+      "peakMiB": 1738,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "アコースティックギター",
+      "cuts": [
+        0,
+        70
+      ]
+    },
+    {
+      "file": "./audio/daily-small-music-646023-d20a8fa01076.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646023,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "d20a8fa01076d364e19b24c4b980727b39027ceb8af7cf203d23bc708251e80b",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 1.234,
+      "peakMiB": 1739,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "浮遊するシンセ",
+      "cuts": [
+        0,
+        70
+      ]
+    },
+    {
+      "file": "./audio/daily-small-music-646124-12c943194a4a.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646124,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "12c943194a4a5c0012dcdc2ed07b80239901c0739d9673985b7e09e5c79d72e3",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 6.36,
+      "peakMiB": 1739,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "木琴とカリンバ",
+      "cuts": [
+        0,
+        70
+      ]
+    },
+    {
+      "file": "./audio/daily-small-music-646025-b26c901eb337.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646025,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "b26c901eb337a287049b283fc08f9628fae3a38bb892382b9068d80f9d4610a5",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 1.204,
+      "peakMiB": 1739,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "ピアノと弦の郷愁",
+      "cuts": [
+        0,
+        70
+      ]
+    },
+    {
+      "file": "./audio/daily-small-music-646126-c27f34441bc5.mp3",
+      "approved": false,
+      "seconds": 70.0,
+      "bytes": 1401252,
+      "model": "small-music",
+      "seed": 646126,
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "steps": 8,
+      "sha256": "c27f34441bc58b777407791b03e6763cd24e1b22c485de1539a47f4ace76a633",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 1.328,
+      "peakMiB": 1738,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "不規則な電子音",
+      "cuts": [
+        0,
+        70
+      ]
     }
   ],
   "shut": [
@@ -100,6 +232,162 @@
       "inferenceSeconds": 0.687,
       "peakMiB": 1707,
       "reservedMiB": 2618
+    },
+    {
+      "file": "./audio/shut-small-sfx-646021-ef6537e3bd7f.flac",
+      "approved": false,
+      "seconds": 0.2444,
+      "bytes": 3912,
+      "model": "small-sfx",
+      "seed": 646021,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "ef6537e3bd7fb624ae10cd341f1bc9194bebd5e769bd0ed2b15e5b680c6e76ce",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "closeAt": 0.191,
+      "inferenceSeconds": 7.703,
+      "peakMiB": 1711,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "乾いた薄い甲殻",
+      "cuts": [
+        [
+          1,
+          0.367,
+          0.452,
+          4300,
+          1.14,
+          0.18,
+          0
+        ],
+        [
+          0,
+          2.532,
+          2.592,
+          5200,
+          0.95,
+          0.35,
+          0.191
+        ]
+      ]
+    },
+    {
+      "file": "./audio/shut-small-sfx-646022-1fc0063c115a.flac",
+      "approved": false,
+      "seconds": 0.2931,
+      "bytes": 6148,
+      "model": "small-sfx",
+      "seed": 646022,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "1fc0063c115a4644df300d7b93fbd7edf2f19a1b48220ba4854d870a0a9b00ab",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "closeAt": 0.221,
+      "inferenceSeconds": 0.969,
+      "peakMiB": 1714,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "貝殻の擦れ",
+      "cuts": [
+        [
+          1,
+          1.962,
+          2.081,
+          5700,
+          1.06,
+          0.21,
+          0
+        ],
+        [
+          1,
+          0.584,
+          0.668,
+          6350,
+          1.11,
+          0.33,
+          0.221
+        ]
+      ]
+    },
+    {
+      "file": "./audio/shut-small-sfx-646023-09e263dac842.flac",
+      "approved": false,
+      "seconds": 0.2201,
+      "bytes": 4273,
+      "model": "small-sfx",
+      "seed": 646023,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "09e263dac842158261b1b3c795c6416332789f48410fd0e006efb2af28f1d072",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "closeAt": 0.169,
+      "inferenceSeconds": 1.109,
+      "peakMiB": 1713,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "爪先と丸い殻",
+      "cuts": [
+        [
+          3,
+          2.81,
+          2.88,
+          3900,
+          0.93,
+          0.15,
+          0
+        ],
+        [
+          2,
+          3.697,
+          3.766,
+          4300,
+          1.13,
+          0.32,
+          0.169
+        ]
+      ]
+    },
+    {
+      "file": "./audio/shut-small-sfx-646024-a24d80f48d98.flac",
+      "approved": false,
+      "seconds": 0.2813,
+      "bytes": 5557,
+      "model": "small-sfx",
+      "seed": 646024,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "a24d80f48d98a0bae834716c49ede77076c271d6695d573a3815d696c883cbef",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "closeAt": 0.234,
+      "inferenceSeconds": 0.75,
+      "peakMiB": 1714,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "鋏の関節と小さな接触",
+      "cuts": [
+        [
+          3,
+          2.81,
+          2.964,
+          5050,
+          1.15,
+          0.19,
+          0
+        ],
+        [
+          3,
+          3.255,
+          3.314,
+          5800,
+          0.97,
+          0.32,
+          0.234
+        ]
+      ]
     }
   ],
   "tank": [
@@ -150,6 +438,81 @@
       "inferenceSeconds": 0.812,
       "peakMiB": 1724,
       "reservedMiB": 2618
+    },
+    {
+      "file": "./audio/tank-small-sfx-646021-35871767173c.flac",
+      "approved": false,
+      "seconds": 20.2,
+      "bytes": 1110378,
+      "model": "small-sfx",
+      "seed": 646021,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "35871767173cc2a37f2f81b04357ddaba77291524e90fc4e605361616cca89ad",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 1.438,
+      "peakMiB": 1726,
+      "reservedMiB": 2620,
+      "edition": 2,
+      "title": "穏やかな水槽",
+      "cuts": [
+        1.4,
+        22.25,
+        85,
+        4100,
+        1.95
+      ]
+    },
+    {
+      "file": "./audio/tank-small-sfx-646022-847ceb8579d1.flac",
+      "approved": false,
+      "seconds": 18.8,
+      "bytes": 648862,
+      "model": "small-sfx",
+      "seed": 646022,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "847ceb8579d1f0713d343b74adeff3443490138a88bb2d9f74f2664e886f3c8a",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.969,
+      "peakMiB": 1726,
+      "reservedMiB": 2620,
+      "edition": 2,
+      "title": "細い流水",
+      "cuts": [
+        2.5,
+        21.95,
+        100,
+        5150,
+        2.4
+      ]
+    },
+    {
+      "file": "./audio/tank-small-sfx-646023-a48568ee95a9.flac",
+      "approved": false,
+      "seconds": 19.65,
+      "bytes": 366413,
+      "model": "small-sfx",
+      "seed": 646023,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "a48568ee95a9f034692ee7a0a24013f290482870a23795074d21ab99d1518809",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.766,
+      "peakMiB": 1726,
+      "reservedMiB": 2620,
+      "edition": 2,
+      "title": "水中の静けさ",
+      "cuts": [
+        1.6,
+        21.9,
+        55,
+        780,
+        1.4
+      ]
     }
   ],
   "walk-sand": [
@@ -200,6 +563,146 @@
       "inferenceSeconds": 0.656,
       "peakMiB": 1707,
       "reservedMiB": 2618
+    },
+    {
+      "file": "./audio/walk-sand-small-sfx-646021-663bc4eb2fa1.flac",
+      "approved": false,
+      "seconds": 0.0792,
+      "bytes": 3550,
+      "model": "small-sfx",
+      "seed": 646021,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "663bc4eb2fa17fd81093d5b56c67b0f87cba93c758c12b4c56b90211a4e31143",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.844,
+      "peakMiB": 1714,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "細砂の摩擦",
+      "cuts": [
+        [
+          [
+            0.367,
+            0.426
+          ],
+          [
+            0.516,
+            0.56
+          ],
+          [
+            0.425,
+            0.457
+          ]
+        ],
+        1050,
+        7200
+      ]
+    },
+    {
+      "file": "./audio/walk-sand-small-sfx-646022-d3c0f623029b.flac",
+      "approved": false,
+      "seconds": 0.0687,
+      "bytes": 3097,
+      "model": "small-sfx",
+      "seed": 646022,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "d3c0f623029b1a34f0dbc41088b19dc2b51ba06aec9c29b92aa87d94fa6c82c6",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.719,
+      "peakMiB": 1713,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "細い先端の引っかき",
+      "cuts": [
+        [
+          [
+            0.112,
+            0.179
+          ],
+          [
+            0.247,
+            0.296
+          ]
+        ],
+        1350,
+        8500
+      ]
+    },
+    {
+      "file": "./audio/walk-sand-small-sfx-646023-48fa00b4c053.flac",
+      "approved": false,
+      "seconds": 0.0851,
+      "bytes": 3797,
+      "model": "small-sfx",
+      "seed": 646023,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "48fa00b4c0535b9320343721fc9ab8c7ba03be2afc2e17f3542cf7cecd84d533",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.687,
+      "peakMiB": 1714,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "転がる粒",
+      "cuts": [
+        [
+          [
+            0.801,
+            0.841
+          ],
+          [
+            1.938,
+            1.978
+          ],
+          [
+            1.145,
+            1.184
+          ]
+        ],
+        1550,
+        9700
+      ]
+    },
+    {
+      "file": "./audio/walk-sand-small-sfx-646024-f042e848a318.flac",
+      "approved": false,
+      "seconds": 0.0868,
+      "bytes": 3500,
+      "model": "small-sfx",
+      "seed": 646024,
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "steps": 8,
+      "sha256": "f042e848a31843bb46e2d412d6ef5410ea6e59259afdb4383fcf6e0c6ad40ab7",
+      "code": "4007b6f2987bcb760626c2b4ae3e3541753984e9",
+      "license": "https://stability.ai/community-license-agreement",
+      "inferenceSeconds": 0.766,
+      "peakMiB": 1714,
+      "reservedMiB": 2618,
+      "edition": 2,
+      "title": "湿った砂",
+      "cuts": [
+        [
+          [
+            0.328,
+            0.4
+          ],
+          [
+            2.429,
+            2.478
+          ],
+          [
+            0.541,
+            0.582
+          ]
+        ],
+        510,
+        4450
+      ]
     }
   ]
 }

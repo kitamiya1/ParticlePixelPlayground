@@ -37,6 +37,8 @@ svg{width:60px}
 #takes{display:flex;gap:6px;flex-wrap:wrap}
 #tone:not(:empty){font-size:13px;margin-top:10px;color:#e0f5eb}
 #takes button{flex-shrink:0}
+#takes .second{border-color:#8abb9c;color:#d4f7dc}
+#trial{color:#9b3c20;letter-spacing:0}
 .player button{border-color:#568176;background:#ffffff06}
 .player button:hover:not(:disabled){background:#2c554d}
 #takes button{font-size:13px;min-height:34px}

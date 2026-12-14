@@ -49,6 +49,48 @@ TAKES = {
 }
 
 
+SECOND = {
+    "shut": [
+        "Foley, two tiny dry pieces of crab carapace delicately touching, several separate soft brittle taps, close clear recording in silence",
+        "Small empty seashells gently brushing and tapping each other in a palm, thin natural hollow shell texture, quiet close up",
+        "Close up sound of a fingernail gently tapping a dry coconut shell, a few very light muted organic taps spaced apart, dry foley",
+        "Tiny crab pincers rubbing then softly closing, small irregular chitin crackles and delicate dry shell taps, intimate and quiet",
+    ],
+    "walk-sand": [
+        "Macro foley, a pinch of fine dry sand rubbed gently between fingertips, delicate soft granular friction in short quiet bursts",
+        "A thin stiff twig very lightly scratching fine sand, brief delicate scratchy strokes, close up isolated dry foley",
+        "A few tiny sand grains slowly rolling and scattering on a bed of sand, minute pattering grains, quiet detailed close microphone",
+        "Close up of fingertips gently displacing very fine damp sand, soft muffled grainy rustling in short subtle motions, quiet",
+    ],
+    "tank": [
+        "Peaceful aquarium room tone, soft even distant murmur of filtered water, smooth diffused continuous low flow, calm stereo ambience",
+        "Gentle steady stream of clear water flowing slowly over smooth stones, subtle constant soft rushing water, distant quiet stereo field recording",
+        "Very quiet soft underwater ambience, submerged hydrophone recording in calm shallow still freshwater, deep muffled gentle steady water movement",
+    ],
+    "daily": [
+        "Instrumental solo felt piano, warm intimate and very quiet, unhurried free rubato, sparse single notes and soft open chords separated by long moments of silence, natural room",
+        "Solo nylon string acoustic guitar instrumental, relaxed gentle fingerpicking, lilting six eight time, warm alternating bass and light syncopated upper melody, peaceful afternoon outdoors",
+        "Ethereal ambient electronic instrumental, luminous translucent floating synthesizer pads, very slow harmonic changes, airy gliding tones, expansive and weightless, beatless, tranquil",
+        "Tender slow acoustic instrumental, a delicate kalimba melody over warm rounded low marimba chords, evolving folk tune, spacious syncopation and pauses, soft thumb piano resonance, slow life in a forest garden",
+        "Nostalgic instrumental chamber music, lyrical quiet piano and legato cello with soft strings, wistful descending phrases in minor, slow three four, bittersweet restrained dynamics",
+        "Mysterious ambient instrumental, very soft distant glassy synthesizer melody meandering in irregular phrases above a quiet warm sustained synth pad, dreamy discovery under water, soft attacks, long pauses between phrases, very slow and beatless",
+    ],
+}
+
+
+def new_run():
+    # モデル読込と別素材の加工が同じ秒に終わっても、互いの成果物を共有しない。
+    name = datetime.now().strftime("回_%Y%m%d_%H%M%S")
+    for i in range(100):
+        path = TRIAL / (name if i == 0 else f"{name}_{i:02}")
+        try:
+            path.mkdir(parents=True)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(name)
+
+
 def save(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
 
@@ -114,6 +156,7 @@ def process(samples, sr, spec, folder, stem):
     if rms < 1.e-5:
         raise ValueError("実効値が小さすぎる")
     target = {"sfx": -20, "ambience": -25, "music": -23}[spec["bus"]]
+    target = spec.get("targetDb", target)
     gain = min(.78 / float(np.max(np.abs(x))), 10 ** (target / 20) / rms, 12)
     x = (x * gain).astype("float32")
     out = folder / (stem + (".mp3" if music else ".flac"))
@@ -154,6 +197,12 @@ def generate(args):
     if any(args.model not in (s["primary"], "medium") for s in items):
         raise SystemExit("Small の用途と素材が一致しません")
     jobs = [(s, i) for s in items for i in range(min(args.count, s["variants"]))]
+    if args.second:
+        jobs = [(dict(s, prompt=p, duration={"shut": 5, "walk-sand": 5, "tank": 24, "daily": 70}[s["id"]],
+                      edition=2, variants=len(SECOND[s["id"]])), i)
+                for s in items for i, p in enumerate(SECOND[s["id"]])]
+        if args.takes:
+            jobs = [(s, i) for s, i in jobs if i + 1 in args.takes]
     if len(jobs) > 24:
         raise SystemExit("1回の上限は24候補です")
     from huggingface_hub import get_token, hf_hub_download
@@ -178,14 +227,13 @@ def generate(args):
     if cuda:
         torch.cuda.synchronize()
     setup = round(time.monotonic() - loading, 2)
-    folder = TRIAL / datetime.now().strftime("回_%Y%m%d_%H%M%S")
-    folder.mkdir()
+    folder = new_run()
     (folder / "masters").mkdir()
     (folder / "game").mkdir()
     print(folder)
     sr = model.model.sample_rate
     for spec, index in jobs:
-        if spec["id"] in TAKES:
+        if not args.second and spec["id"] in TAKES:
             key = spec["id"]
             spec = dict(spec, prompt=TAKES[key][index % len(TAKES[key])],
                         duration={"shut": 4, "walk-sand": 4, "tank": 22, "daily": 75}[key])
@@ -245,7 +293,7 @@ def stage(args):
         if not any(c["file"] == url for c in clips):
             clips.append(dict(file=url, approved=False, **{k: entry[k] for k in (
                 "seconds", "bytes", "model", "seed", "revision", "steps", "sha256", "code", "license",
-                "closeAt", "inferenceSeconds", "peakMiB", "reservedMiB") if k in entry}))
+                "closeAt", "inferenceSeconds", "peakMiB", "reservedMiB", "edition", "title", "cuts") if k in entry}))
     save(path, data)
 
 
@@ -257,6 +305,8 @@ def main():
     g.add_argument("model", choices=["small-sfx", "small-music", "medium"])
     g.add_argument("ids", nargs="+", choices=list(CAT))
     g.add_argument("--count", type=int, choices=range(1, 5), default=2)
+    g.add_argument("--second", action="store_true", help="第2回の4種類を指定した候補数で一括生成")
+    g.add_argument("--takes", type=int, nargs="+", help="第2回の再選別対象の番号（1から）")
     g.add_argument("--seed", type=int, default=261214)
     g.add_argument("--cpu", action="store_true")
     g.add_argument("--pilot-checked", action="store_true")

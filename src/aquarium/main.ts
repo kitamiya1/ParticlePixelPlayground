@@ -229,7 +229,8 @@ async function boot() {
   const play = labTrial && params.has('play') ? await (await import('./crabLab/Playable')).playable(params) : null;
   const trial = FIELD_TRIAL && FIELD_TRIAL !== 'lab' && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
   const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial');
-  const noSave = FIELD.test || FIELD.local || !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
+  const soundTrial = !IS_APP && params.has('soundtrial');
+  const noSave = soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
@@ -2172,6 +2173,7 @@ async function boot() {
   let fullToastT = 0, lastFullBlocks = 0;
   // 右上の「音」（消音・音量・試し聞き）
   const audioMenu = new AudioMenu(menu, audio);
+  if (soundTrial) (await import('./audio/trial')).mountSoundTrial(audioMenu, audio, params);
   // 同じ欄に表示の設定（ボタンの大きさ・濃さ・案内）
   // 操作ボタンの配置（スマホ）：縦横 × 通常 / 集中で覚える（AquaHudLayout）。設定の欄の「操作ボタンの配置を編集」で編集する
   const hudLayout = touch ? new HudLayout() : null;
@@ -2591,11 +2593,17 @@ async function boot() {
           audio.slip();
           vibrate([8, 24, 8]);
         } else if (e.kind === 'grab') {
-          audio.clawTouch(G.touchSound(), pan, G.focus ? Math.max(0.4, G.gripNow) : 0.8, e.prop?.mass);
+          const gripLevel = G.focus ? Math.max(0.4, G.gripNow) : 0.8;
+          if (!soundTrial || !audio.hit('shut', .25 + gripLevel * .16, pan))
+            audio.clawTouch(G.touchSound(), pan, gripLevel, e.prop?.mass);
           vibrate(12);
         } else if (e.kind === 'release') {
           audio.clawRelease(pan, true);
           vibrate(5);
+        } else if (e.kind === 'miss' && !G.focus && G.close >= .97) {
+          // 通常操作で閉じきって空振りした場合は既に close=1 で、次の刻みに shut が来ない。
+          if (soundTrial) audio.clawShut(pan, G === grab);
+          else audio.hit(G === grab ? 'shut' : 'shutSmall', G === grab ? .46 : .36, pan);
         } else if (e.kind === 'shut') {
           audio.clawShut(pan, G === grab);
           vibrate(6);

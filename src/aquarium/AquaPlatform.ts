@@ -11,7 +11,7 @@ export const IS_APP = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in 
 /** 保存なしのカニ比較・生き物検証場では、HUD・端末設定の変更もタブの外へ出さない。 */
 export function savePreference(key: string, value: string) {
   const query = new URLSearchParams(globalThis.location?.search);
-  if (!IS_APP && (query.has('crabtrial') || query.get('trial') === 'lab')) return;
+  if (!IS_APP && (query.has('crabtrial') || query.has('soundtrial') || query.get('trial') === 'lab')) return;
   localStorage.setItem(key, value);
 }
 

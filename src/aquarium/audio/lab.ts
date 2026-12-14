@@ -1,7 +1,7 @@
 import { SoundBank, type Bus, type Voice, type Mix } from '../../audio/SoundBank';
 import { AquaAudio } from '../AquaAudio';
 import catalog from './catalog.json';
-import { library, labels, reviewKey, reviews, type Reviews } from './choices';
+import { library, labels, reviewKey, reviews, pilotIds as pilot, takeLabel, type Reviews } from './choices';
 import { legacy } from './legacy';
 
 // フィールドの材質や出来事がまだ判別できない項目も、制作台帳には残す。
@@ -21,7 +21,11 @@ const playable = (item: typeof items[number]) => item.old || item.clips.length >
 const scores = reviews();
 const group = $<HTMLSelectElement>('group');
 const status = $<HTMLSelectElement>('status');
-const pilot = ['shut', 'walk-sand', 'tank', 'daily'];
+const second = new URLSearchParams(location.search).get('round') === '2';
+function firstTake(item: typeof items[number]) {
+  if (!item.clips.length) return -1;
+  return second ? Math.max(0, item.clips.findIndex(c => c.edition === 2)) : 0;
+}
 const notes: Record<string, string[]> = {
   shut: ['短く乾いた二つの音', '殻が触れ合う硬い響き', '小さく開いて強く閉じる'],
   'walk-sand': ['少し沈む踏み込み', '細かな砂粒のこすれ', '表面をさっと払う軽い一歩'],
@@ -29,20 +33,21 @@ const notes: Record<string, string[]> = {
   daily: ['余韻の長いピアノと弦', '澄んだ笛とピアノ', '木管と弦のやわらかな揺れ'],
 };
 const requested = new URLSearchParams(location.search).get('pilot');
-status.value = requested !== null ? '代表音の比較' : '再生できる音';
+status.value = requested !== null || second ? '代表音の比較' : '再生できる音';
 const query = input('query'), loop = input('loop'), auto = input('auto');
 const canvas = document.querySelector('canvas')!, pen = canvas.getContext('2d')!;
 const mix: Mix = { sfx: .72, ambience: .58, music: .5 };
 const voices = new Map<Bus, Voice & { id: string; index: number }>();
 let current = items.find(i => i.id === requested && pilot.includes(i.id)) ?? items[0];
-let take = current.clips.length ? 0 : -1, shown = items.filter(playable);
+let take = firstTake(current), shown = items.filter(playable);
 let bank: SoundBank | undefined, analyser: AnalyserNode | undefined, frame = 0;
 const wave = new Uint8Array(512);
 let saved = true;
 
 for (const name of new Set(items.map(i => i.group))) group.add(new Option(name));
-$('summary').textContent = '従来音 ' + items.filter(i => i.old).length + ' 項目　新規音 ' +
-  items.reduce((n, i) => n + i.clips.length, 0) + ' 点　全 ' + items.length + ' 項目';
+const clips = items.flatMap(i => i.clips);
+const newCount = clips.filter(c => c.edition === 2).length;
+$('summary').textContent = '第2回 ' + newCount + ' 点　前回 ' + (clips.length - newCount) + ' 点　全 ' + items.length + ' 項目';
 
 function graph() {
   if (!bank) {
@@ -84,6 +89,10 @@ for (const bus of Object.keys(labels) as Bus[]) {
 }
 
 function state() {
+  const params = new URLSearchParams();
+  for (const v of voices.values()) if (v.index >= 0) params.set(v.id, String(v.index));
+  if (current.clips[take]) params.set(current.id, String(take));
+  $<HTMLAnchorElement>('trial').href = './aquarium.html?nosave&soundtrial&' + params;
   const playing = voices.get(current.bus);
   button('play').textContent = playing?.id === current.id && playing.index === take ? '■　停止' : '▶　再生';
   button('play').disabled = !playable(current) || !shown.length;
@@ -156,13 +165,15 @@ function detail() {
   $('category').textContent = labels[current.bus] + '　/　' + current.group;
   $('position').textContent = String(shown.indexOf(current) + 1).padStart(2, '0') + ' / ' + shown.length;
   $('name').textContent = shown.length ? current.name : '該当する音がありません';
-  $('tone').textContent = shown.length ? notes[current.id]?.[take] ??
+  $('tone').textContent = shown.length ? clip?.title ?? notes[current.id]?.[take] ??
     (current.id === 'shut' && old ? '従来音は閉じる音のみ' : '') : '';
   $('takes').replaceChildren();
   if (shown.length) {
     for (let i = current.old ? -1 : 0; i < current.clips.length; i++) {
       const btn = document.createElement('button');
-      btn.textContent = i < 0 ? '従来音' : '候補 ' + (i + 1) + (scores[current.clips[i].file] ? '・' + scores[current.clips[i].file] : '');
+      btn.textContent = i < 0 ? '従来音' : takeLabel(current.id, current.clips[i], i) +
+        (scores[current.clips[i].file] ? '・' + scores[current.clips[i].file] : '');
+      if (i >= 0 && current.clips[i].edition === 2) btn.className = 'second';
       btn.setAttribute('aria-pressed', String(i === take));
       btn.onclick = () => { take = i; detail(); preview(); };
       $('takes').append(btn);
@@ -193,7 +204,7 @@ function detail() {
 
 function select(item: typeof current) {
   current = item;
-  take = item.clips.length ? 0 : -1;
+  take = firstTake(item);
   detail();
   for (const btn of $('list').querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.value === item.id));
 }

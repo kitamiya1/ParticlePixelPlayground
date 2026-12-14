@@ -18,6 +18,8 @@ function surface(c: CrabController, w: AquariumWorld) {
 // 描画側が drainEvents する直前に読む。物理・移動・イベントの所有権を変えない。
 export class CrabSoundscape {
   private stride = 0;
+  private phase = 0;
+  private elapsed = 0;
   private next = 0;
   private material = '';
   private hands: { empty: boolean; prop?: Prop; velocity: number; distance: number }[] = [
@@ -60,11 +62,17 @@ export class CrabSoundscape {
     const b = a.bank!;
     const size = Math.min(1.7, Math.max(.55, c.radius / .18));
     const rate = 1 / Math.pow(size, .25);
-    const step = Math.floor(c.stridePhase / Math.PI);
+    // 多脚の一群をまとめる。回数を変更しても、静止中に位相が飛んで発音しない。
+    this.elapsed += Math.max(0, c.stridePhase - this.phase) * a.stepFrequency;
+    this.phase = c.stridePhase;
+    const step = Math.floor(this.elapsed / Math.PI);
     if (step !== this.stride && c.speed > .05 && (c.grounded || c.climbing)) {
       const action = c.climbing ? 'climb' : c.state === 'run' ? 'run' : 'walk';
       const id = action + '-' + surface(c, w);
-      a.cue(id, (.12 + Math.min(.18, c.speed * .05)) * size, step % 2 ? .14 : -.14, rate);
+      const sand = id === 'walk-sand' || id === 'run-sand';
+      const level = sand ? (.18 + Math.min(.14, c.speed * .038)) * (.80 + .32 * Math.random())
+        : .12 + Math.min(.18, c.speed * .05);
+      a.cue(id, level * size, step % 2 ? .14 : -.14, rate);
     }
     this.stride = step;
     for (const e of c.events) {
@@ -86,11 +94,12 @@ export class CrabSoundscape {
     const bed = hidden ? 'hide' : pipe ? 'pipe' : water ? 'underwater' :
       c.region === 'stand' ? 'nook' : room ? (dark ? 'night' : 'room') : 'tank';
     const tank = c.region === 'tank' && !hidden && !pipe;
-    b.loop(b.library[bed] ? bed : tank ? 'tank' : bed, .32, 'ambience', 'bed');
+    const layer = b.library[bed] ? bed : tank ? 'tank' : bed;
+    b.loop(layer, layer === 'tank' ? .32 * (1 - .45 * c.submerged) : .32, 'ambience', 'bed');
     const outside = clock.weather === '雨' ? 'rain' : dark ? 'insects' : clock.weather === '晴れ' ? 'birds' : 'wind';
     b.loop(outside, room && !hidden ? .16 : 0, 'ambience', 'outside');
     const music = danger ? 'danger' : dark ? 'evening' : room ? 'exploreRoom' : water ? 'exploreWater' : 'daily';
-    a.music(!danger && tank && !b.library[music] ? 'daily' : music);
+    a.music(a.trial || (!danger && tank && !b.library[music]) ? 'daily' : music);
 
     // 既存の配置とポンプの減速を参照。近い発音中の設備だけ遮蔽を粗く調べる。
     const s = w.stand;
@@ -111,6 +120,8 @@ export class CrabSoundscape {
       b.loop(id, level, 'ambience', id, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / (1 + distance));
     };
     const drain = s.drain.pts[s.drain.pts.length - 1];
+    if (b.library.flow) source('flow', s.outlet[0], s.outlet[1], s.outlet[2]);
+    else b.loop('flow', 0);
     if (drain) source('waterfall', drain[0], drain[1], drain[2]);
     const filter = SUMP.chambers[2];
     source('filter', (filter.x0 + filter.x1) / 2, filter.level, (SUMP.minZ + SUMP.maxZ) / 2);

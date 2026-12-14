@@ -78,6 +78,8 @@ export class AquaAudio {
         this.output = this.ctx.createGain();
         this.output.connect(this.ctx.destination);
         this.bank = new SoundBank(this.ctx, this.output, this.library);
+        this.bank.pitchSpread = this.pitchSpread;
+        if (this.trial) this.bank.warm('walk-sand');
         this.master = this.bank.bus.sfx;
         this.applyVolume();
         if (this.useClips && !this.prefs.muted) this.bank.warm('shut');
@@ -164,6 +166,29 @@ export class AquaAudio {
   }
 
   private retryMusic = '';
+  trial = false;
+  pitchSpread = .02;
+  stepFrequency = 1;
+  equipmentVolume = 1;
+
+  // 試聴専用。設定の保存と再生中の別系統を触らず、同じ出力とキャッシュを使う。
+  compare(pool: typeof this.library, restartMusic: boolean) {
+    this.trial = true;
+    if (restartMusic) {
+      this.stopMusic();
+      this.nextMusic = 0;
+    }
+    for (const id of Object.keys(this.library)) delete this.library[id];
+    Object.assign(this.library, pool);
+    this.hasClips = Object.keys(pool).length > 0;
+    if (!this.hasClips) this.bank?.stopLoops();
+    if (this.bank) {
+      this.bank.pitchSpread = this.pitchSpread;
+      this.bank.warm('shut');
+      this.bank.warm('walk-sand');
+      if (restartMusic) this.music('daily', true);
+    }
+  }
 
   cue(id: string, level = .45, pan = 0, rate = 1, bus: Bus = 'sfx') {
     if (this.useClips && this.canPlay() && this.prefs.mix[bus])
@@ -252,6 +277,8 @@ export class AquaAudio {
    * hum / bubble = 0..1（距離で弱めた後）。両方 0 なら止める（ノードを捨てる：電源を切っている間は何も鳴らさない）
    */
   setAir(hum: number, bubble: number) {
+    hum *= this.equipmentVolume;
+    bubble *= this.equipmentVolume;
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
@@ -685,6 +712,7 @@ export class AquaAudio {
   /** 手放した：控えめなパチッ（指が開く音と小さな水の動き） */
   clawRelease(pan = 0, held = true) {
     if (!this.canPlay()) return;
+    if (this.trial && this.hit('open', .29, pan)) return;
     if (this.hit(held ? 'release' : 'open', held ? .32 : .19, pan)) return;
     const ctx = this.ctx!, now = ctx.currentTime, out = this.outAt(pan);
     this.noiseBurst(now, 0.022, 2500, 2.4, held ? 0.08 : 0.04, out);
