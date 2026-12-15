@@ -3,15 +3,19 @@ import type { CrabDimensions, CrabDevelopment } from './AquaCrabBody';
 import type { GeneSource, CrabPattern } from './AquaGenetics';
 import type { AbilityKey } from './AquaGrowth';
 
-// 出会いは探索地点の肖像イベント。海の種を淡水の生体配置へ追加しない。
+// 主水槽の出会いは海の系統の形質をもつサワガニ体型。別槽では各種の原型で暮らす。
 export const STOCK = {
   sawagani: 'サワガニ', swimmer: 'ガザミ', shore: 'イソガニ',
+  fiddler:'シオマネキ', soldier:'ミナミコメツキガニ', box:'トラフカラッパ', sponge:'カイカムリ',
+  mosaic:'スベスベマンジュウガニ', giant:'タスマニアキングクラブ',
 } satisfies Partial<Record<CrabSpecies, string>>;
 export type Stock = keyof typeof STOCK;
 export const isStock = (s: unknown): s is Stock => typeof s === 'string' && Object.hasOwn(STOCK, s);
 
 export function offspringBody(a: CrabSpecies, b: CrabSpecies): Stock | undefined {
-  if (a === 'sawagani' && isStock(b) || b === 'sawagani' && isStock(a)) return 'sawagani';
+  if (a===b) return a;
+  const coastal = (s:Stock)=>s==='swimmer' || s==='shore';
+  if (a === 'sawagani' && coastal(b) || b === 'sawagani' && coastal(a)) return 'sawagani';
   return undefined;
 }
 
@@ -45,7 +49,7 @@ export const sociable = (id: string) => id === 'mate' || id.charCodeAt(id.length
 
 interface Meeting { visitor: string; by: string; spot: string }
 export interface Trail {
-  by: string; spot: string; kind: 'dug' | 'filled'; x: number; y: number; z: number;
+  by: string; spot: string; kind: 'dug' | 'filled' | 'built' | 'planted'; x: number; y: number; z: number;
   volume: number; followed: string[];
 }
 export interface Heritage {
@@ -60,8 +64,8 @@ function token() {
 export function newHeritage(): Heritage {
   return { world: token(), owner: token(), meetings: [], trails: [] };
 }
-export function meet(book: Heritage, by: string, spot: string) {
-  const guest = ENCOUNTERS.find(v => v.places.includes(spot));
+export function meet(book: Heritage, by: string, spot: string, assigned?:Encounter) {
+  const guest = assigned ?? ENCOUNTERS.find(v => v.places.includes(spot));
   if (!guest || book.meetings.some(m => m.visitor === guest.id)) return;
   book.meetings.push({ visitor: guest.id, by, spot });
   return guest;
@@ -74,7 +78,7 @@ export function markTrail(book: Heritage, by: string, spot: string, kind: Trail[
   book.trails.push({ by, spot, kind, x,y,z, volume, followed: [] });
   if (book.trails.length > 64) book.trails.shift();
 }
-export const workLabel = (t: Trail) => t.kind === 'dug' ? '掘り道' : '盛り砂';
+export const workLabel = (t: Trail) => ({dug:'掘り道',filled:'盛り砂',built:'工作',planted:'植え込み'})[t.kind];
 export function retrace(book: Heritage, id: string, ancestors: Set<string>, at: Pick<Trail,'x'|'y'|'z'>) {
   const t = book.trails.find(t => ancestors.has(t.by) && t.volume >= .015 && !t.followed.includes(id)
     && Math.hypot(t.x-at.x,t.y-at.y,t.z-at.z) < 1.15);
@@ -89,10 +93,11 @@ export function readHeritage(value: unknown, ids: Set<string>): Heritage {
   const identity = (v:unknown) => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v) ? v : token();
   const book:Heritage = { world:identity(h?.world), owner:identity(h?.owner), meetings:[], trails:[] };
   if (Array.isArray(h?.meetings)) for (const m of h.meetings.slice(0,16)) {
-    if (m && ids.has(m.by) && encounter(m.visitor)?.places.includes(m.spot)) meet(book,m.by,m.spot);
+    const v=m && encounter(m.visitor);
+    if(v && ids.has(m.by) && typeof m.spot==='string' && (v.places.includes(m.spot) || /^tank:[\w~-]{1,80}$/.test(m.spot))) meet(book,m.by,m.spot,v);
   }
   if (Array.isArray(h?.trails)) for (const t of h.trails.slice(-64)) {
-    if (!t || !ids.has(t.by) || typeof t.spot !== 'string' || (t.kind !== 'dug' && t.kind !== 'filled')
+    if (!t || !ids.has(t.by) || typeof t.spot !== 'string' || !['dug','filled','built','planted'].includes(t.kind)
       || ![t.x,t.y,t.z,t.volume].every(v => Number.isFinite(v) && Math.abs(v) < 1e6) || t.volume <= 0) continue;
     book.trails.push({ by:t.by, spot:t.spot.slice(0,64), kind:t.kind, x:t.x,y:t.y,z:t.z,volume:t.volume,
       followed:Array.isArray(t.followed) ? [...new Set(t.followed.slice(-20).filter((id:string) => ids.has(id)))] : [] });

@@ -1,3 +1,4 @@
+import { ENCOUNTERS } from './AquaHeritage';
 import type { FieldAttr, FieldLayout, V3 } from './AquaField';
 import type { Habitat } from './AquaPopulation';
 import type { PlayId } from './crabLab/Playable';
@@ -29,6 +30,9 @@ export const habitatAttrs: FieldAttr[] = [
   {key:'crop',label:'植生',kind:'enum',options:options(plants),def:0},
   {key:'snail',label:'陸上のミスジマイマイ',kind:'bool',def:false},
   {key:'souvenir',label:'底に貝殻を置く',kind:'bool',def:false},
+  {key:'adults',label:'淡水の親エビ（初期）',kind:'enum',options:options(['なし','1匹','2匹','3匹']),def:3},
+  {key:'visitor',label:'一族の出会い',kind:'enum',options:options(['なし',...ENCOUNTERS.map(v=>v.name+'・'+v.hint)]),def:0},
+  {key:'visitorAt',label:'出会いの場所（幅・奥行の比率）',kind:'vec3',def:[0,0,0],min:-1,max:1,step:.05},
   ...[1,2,3].flatMap((i):FieldAttr[]=>[
     {key:'crab'+i,label:'カニ '+i,kind:'enum',options:options(['なし',...residents.map(r=>r[1])]),def:0},
     {key:'nest'+i,label:'住みか '+i+'（幅・奥行の比率）',kind:'vec3',def:[(i-2)*.55,0,0],

@@ -1,5 +1,5 @@
 import { SAND } from './AquariumDig';
-import { FRIEND_TUNE, type AquaFriends } from './AquaFriends';
+import type { AquaFriends } from './AquaFriends';
 import { closeness } from './Friendship';
 import type { NpcCrab } from './AquaLineage';
 import './friends.css';
@@ -40,6 +40,7 @@ export class FriendPanel {
   }
 
   open(show=true) {
+    if (show) this.selected=this.f.preferred(this.selected)?.id??this.selected;
     if (show && !this.current()) {
       if (this.f.canSniff) this.f.sniff();
       return;
@@ -55,6 +56,7 @@ export class FriendPanel {
   }
 
   quick() {
+    if(this.panel.hidden)this.selected=this.f.preferred(this.selected)?.id??this.selected;
     const n=this.current(), f=this.f;
     if (!n || !f.available) return;
     if (!f.bonds.has(n.id)) f.greet(n);
@@ -68,7 +70,7 @@ export class FriendPanel {
     const f=this.f,n=this.current();
     if (!n) return this.open(false);
     this.selected=n.id;
-    const bond=f.bonds.get(n.id), close=f.near(n,FRIEND_TUNE.greet);
+    const bond=f.bonds.get(n.id), close=f.inReach(n);
     const grip=f.grip?.n===n ? f.grip : null;
     const t=f.tasks.get(n.id), cargo=f.cargo, power=f.power(n);
     const key=[n.id,this.visitor?.visiting(),this.visitor?.enabled(),...f.roster.map(c=>c.id+f.state(c)),bond && Math.floor(bond.together/60),bond?.waves,bond?.places?.at(-1),f.canSniff,
@@ -96,7 +98,7 @@ export class FriendPanel {
     };
     const select=document.createElement('select');
     select.setAttribute('aria-label','呼びかける相手');
-    for (const c of f.roster) select.add(new Option(f.name(c)+' · '+f.state(c),c.id));
+    for (const c of f.roster) select.add(new Option(f.name(c)+' · '+(f.sameTank(c)?f.state(c):f.d.world.tanks?.at(c.x,c.y+c.radius,c.z)?.placement.label??'主水槽'),c.id));
     select.value=n.id;
     select.onchange=()=>{ this.selected=select.value; this.refresh(); };
     this.panel.append(select);
@@ -106,7 +108,7 @@ export class FriendPanel {
       r.append(b);
     };
     note(f.traits(n).text);
-    if (!f.available) note('主水槽に戻って、落ち着いたら呼んでね。');
+    if (!f.available) note('同じ水槽で、落ち着いたら呼んでね。');
     if (!bond) {
       note(close?'近くで鋏を振ってみよう。気が向いた時だけ、一緒に遊べるよ。':'目印を追って近づこう。となりで鋏を振ると顔なじみに。');
       const r=row();
@@ -188,7 +190,7 @@ export class FriendPanel {
     const hidden=!n && !f.canSniff;
     if (this.toggle.hidden!==hidden) this.toggle.hidden=hidden;
     if ((!n && !trail) || (this.panel.hidden && !trail && !f.tasks.size && now>this.markUntil &&
-        (!n || f.bonds.has(n.id) || !f.near(n,FRIEND_TUNE.greet)))) {
+        (!n || f.bonds.has(n.id) || !f.inReach(n)))) {
       if (!this.panel.hidden) this.open(false);
       if (!this.tag.hidden) this.tag.hidden=true;
       if (this.toggle.classList.contains('working')) this.toggle.classList.remove('working');
@@ -200,7 +202,7 @@ export class FriendPanel {
       this.toggle.classList.toggle('working',f.tasks.size>0);
     }
     const task=n && f.tasks.get(n.id),found=task?.found;
-    if (!trail && (!n || (this.panel.hidden && !task && now>this.markUntil && (f.bonds.has(n.id) || !f.near(n,FRIEND_TUNE.greet))))) {
+    if (!trail && (!n || (this.panel.hidden && !task && now>this.markUntil && (f.bonds.has(n.id) || !f.inReach(n))))) {
       this.tag.hidden=true;
       return;
     }

@@ -419,6 +419,7 @@ IndexedDB を開けない起動は、init script で `window.indexedDB` を消�
 - [水槽めぐり](habitats.md)の配置例は `ppp-aquarium-habitats` に分離。通常の3枠、協力、検証場とはジャーナルとバックアップも分ける。既存の世界IDを引き継ぎ、未記録の場合だけ発行する。
 - `lineage.heritage.world` と `owner` が世界と所有者を識別する。`worldLife` に配置種別、持ち帰った苗（12件）、外部の個体が最後にいた場所（visitors、16件）。旧来の owner・individual・tank に任意の world・last（x、y、z、heading）を加え、照合と衝突検査を通れば再参加時に使う。家系に外部個体を加えない。貸し出しのカニは従来の player.residents、砂の総量は player.guestSand。旧版のデータでも追加項目は不要。
 - 持ち込みの控えは参加者の localStorage の `crab-return:1:<world>`に保存する。元の saveId、owner、individual と活動の累計だけを記録する。世代・識別子が一致する生存個体に限り、既存の SaveStore.save で世代を比較してから更新する。対象は操作中なら player、休んでいれば該当個体の body。再送は累計の置換。書き込み成功後に控えを消し、直後に異常終了しても次回は saveId が変わっている。別世代には移さない。
+- 任意の `worldLife.moves` は水槽間を移動したメダカと親エビの出身水槽・元番号・現在の水槽・移入番号（100〜103）・位置・向き・魚の満腹の残り秒。最大64件。同じ出身個体や移入枠の重複は採用しない。元の水槽に戻すと記録を外す。水槽の捕食記録を適用する前に、初期の群れから該当個体を移す。訪問者とは共有しない。
 - `tanks[id].garden` に照明、温度、循環流、株の種類・由来・底面座標・成長度、エビの繁殖進行・稚エビの成長と累計、陸貝の移動位相。固有の配置、底質、水位と水質はフィールド側。既存の地形、魚とエビの座標、可動物の位置・回転を併用。別槽の住みかの発見は `progress.flags` に記録する。
 - `lineage.crabs[].species` と死後の記録、殻・遺体の姿勢に操作種のID。省略時は従来どおりサワガニ。大型種用の殻の倍率も許容する。
 
@@ -431,7 +432,7 @@ IndexedDB を開けない起動は、init script で `window.indexedDB` を消�
 
 ### 版18の任意項目（2026-12-15、[世代と暮らし](breeding/lineage.md)）
 
-- `lineage.heritage` は世界IDとローカル所有枠ID（world、owner、各32桁の16進数）、出会い meetings（w2〜w5）、掘削と盛土の跡 trails（最大64地点、各地点に訪れた子孫20匹）を保存。旧記録にはIDを生成し、未観測の出会いや場所は作らない。個体は world と既存の個体IDで識別する。
+- `lineage.heritage` は世界IDとローカル所有枠ID（world、owner、各32桁の16進数）、出会い meetings（w2〜w5、同じIDで実個体も保存）、掘削・盛土・工作・植え込みの跡 trails（最大64地点、各地点に訪れた子孫20匹）を保存。旧記録にはIDを生成し、未観測の出会いや場所は作らない。個体は world と既存の個体IDで識別する。
 - 生存個体の resting は任意。操作中・抱卵中は常に起こす。genes の ancestry は系統名の配列、latent は発現前の形質一つと由来。発現後は traits に移す。既存の卵と獲得済み能力は再抽選しない。
 - life の各期間に support、身体寸法・素質に legL0〜legR3 を追加。抜け殻と遺体には遊泳脚の描画用に paddle を保存。古い版のアプリで再保存すると新項目は失われる。
 

@@ -197,6 +197,7 @@ export class LifeEnvironment {
 
 /** 一度の把持を一運搬とする。両腕で同じ物をつかんでも一度だけ数え、静止中の振動を除く。 */
 export class LifeTransport {
+  constructor(private readonly placed?:(prop:Prop)=>void) {}
   private record?: CrabLifeRecord;
   private readonly held = new Map<Prop, { x: number; y: number; z: number; carried: boolean; hands: string }>();
   private readonly grips = new Map<ClawSide, { target: object; elapsed: number; bestReach: number }>();
@@ -208,7 +209,10 @@ export class LifeTransport {
       this.grips.clear();
     }
     if (!record) return;
-    for (const prop of this.held.keys()) if (prop !== left && prop !== right) this.held.delete(prop);
+    for (const [prop,work] of this.held) if (prop !== left && prop !== right) {
+      if(work.carried && !prop.held)this.placed?.(prop);
+      this.held.delete(prop);
+    }
     if (right) this.move(record, right, left === right ? ['R', 'L'] : ['R']);
     if (left && left !== right) this.move(record, left, ['L']);
     if (grabR && grabL && crab && dt > 0) {

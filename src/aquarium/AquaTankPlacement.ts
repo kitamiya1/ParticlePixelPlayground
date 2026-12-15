@@ -1,3 +1,4 @@
+import { ENCOUNTERS } from './AquaHeritage';
 import { habitatAttrs, residents } from './HabitatPlan';
 import { apartmentPlan, APARTMENT, METRE, planPoint } from './ApartmentPlan';
 import { clamp } from '../core/math';
@@ -60,6 +61,7 @@ export interface TankPlacement {
   crop: number;
   souvenir: boolean;
   snail:boolean;
+  adults?:number; visitor?:number; visitorAt?:V3;
   nests: { index:number; species:number; at:V3 }[];
 }
 
@@ -116,6 +118,7 @@ function read(layout: FieldLayout, id: string): TankPlacement {
     land, temperature: Math.max(6,choice('temperature',32,23)), bed:choice('bed',3), crop:choice('crop',4),
     snail:attrOf<boolean>(id,'snail',false,layout)===true,
     souvenir:attrOf<boolean>(id,'souvenir',false,layout)===true,
+    adults:choice('adults',3,3),visitor:choice('visitor',ENCOUNTERS.length),visitorAt:attrOf<V3>(id,'visitorAt',[0,0,0],layout),
     nests:[1,2,3].map(index=>{
       const at=attrOf<V3>(id,'nest'+index,[(index-2)*.55,0,0],layout);
       return {index,species:choice('crab'+index,residents.length),at:Array.isArray(at) ? at : [0,0,0] as V3};
