@@ -41,7 +41,7 @@ import { AquaCamera, type CamView } from './AquaCamera';
 import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife, SHRIMP_GRIP_Y } from './AquaLife';
-import { loadCreatureModels } from './AquaModelTrial';
+import { GROUP_CAP, isKitFish, loadCreatureModels, loadKitFishModel } from './AquaModelTrial';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
 import { buildFrog } from './frogModel';
 import { STROKE_TUNE } from './FrogStroke';
@@ -530,6 +530,8 @@ async function boot() {
   const newtRig = params.get('newt') === 'old' || (population.count('newt') <= 0 && !(labTrial && params.get('species') === 'newt')) ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
   let newtRigLoading = !!newtRig;
+  // 起動後に読み込みを頼んだ配布キットの種（1 種 1 回）
+  const kitAsked = new Set<string>();
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
   life.redBee = !!redBee;
   life.fishSpecies = fishSpecies;
@@ -5373,6 +5375,14 @@ async function boot() {
       if (!newtRig && !newtRigLoading && params.get('newt') !== 'old' && newts.animals.some((f) => newts.active(f))) {
         newtRigLoading = true;
         NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).then((r) => view.attachNewtRig(r)).catch((e) => diag(`イモリの可動版を読めない：${e}`));
+      }
+      // 小魚・ドジョウも同じ：起動時に居なかった種（開発用の生成・生き物検証場の種の切り替え・後から足した水槽）は、描かれた時に配布の模型を読む
+      for (const sp of view.kitWanted) {
+        if (kitAsked.has(sp)) continue;
+        kitAsked.add(sp);
+        if (sp === 'loach') {
+          if (params.get('loach') !== 'old') void loadKitFishModel(params, diag, 'dojou', GROUP_CAP, CREATURE_SCALE.loach.model).then((m) => m && view.attachBottomKit('loach', m));
+        } else if (isKitFish(sp)) void loadKitFishModel(params, diag, sp, GROUP_CAP).then((m) => m && view.attachFishModel(sp, m));
       }
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
       bottomLife.aerated = !!equip.airOn && air.curK > 0.05;
