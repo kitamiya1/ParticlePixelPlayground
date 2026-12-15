@@ -1,3 +1,4 @@
+import { TENAGA_STATES, type TenagaSave } from './AquaTenaga';
 import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { speciesOf, visitWorld } from './HabitatPlan';
@@ -145,6 +146,8 @@ export interface TankSave {
   bottomFish: BottomSave[];
   newts: NewtSave[];
   frogs: FrogSave[];
+  /** テナガエビ（2026-12-16。省略可：無い保存はそのまま読む。版は変えない） */
+  tenaga?: TenagaSave[];
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -981,6 +984,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         props: readProps(t.props, id, local), crayfish: readCray(t.crayfish, local),
         bottomFish: readBottomFish(t.bottomFish, local), newts: readAmphibians(t.newts, local, NEWT_STATES, () => ({})),
         frogs: readAmphibians(t.frogs, local, FROG_STATES, frogFlight),
+        ...(t.tenaga === undefined ? {} : { tenaga: readAmphibians(t.tenaga, local, TENAGA_STATES, () => ({})) }),
         ...(t.sandOwed === undefined ? {} : { sandOwed: num(t.sandOwed, 'sandOwed') }),
         ...(t.residents === undefined ? {} : { residents: readResidents(t.residents, local) }),
       };

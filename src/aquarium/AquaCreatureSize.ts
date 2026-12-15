@@ -25,6 +25,9 @@ export const CREATURE_SCALE = {
   mayfly: { mm: 13, model: 0.205 },
   snail: { mm: 23, model: 0.181 },
   planaria: { mm: 22, model: 0.313 },
+  // テナガエビ（2026-12-16）：体長 70 mm の雄（額角の先から尾節の先。資料は docs/aquarium/creature-shrimp-hermit/report.md）。
+  // 模型は配布の tenaga.glb（体長 70 mm）を、体長 1 × 倍率で描く（KitShrimpHerd。AquaTenaga の体の寸法も体長 1 あたり）
+  tenaga: { mm: 70, model: 1 },
 } as const;
 
 // 候補を通常の生息数・設定・保存の列挙に混ぜない。手足や触角を除いた代表長。
@@ -102,7 +105,7 @@ export function baseCreatureSize(species: keyof typeof CREATURE_SCALE): number {
 const labels = {
   loach: 'ドジョウ', catfish: 'ナマズ', frog: 'トウキョウダルマガエル', newt: 'アカハライモリ',
   fish: '小魚', takahaya: 'タカハヤ', shrimp: 'エビ', gokai: 'ゴカイ', sunamogri: 'スナモグリ', caddis: 'トビケラの幼虫',
-  mayfly: 'カゲロウの幼虫', snail: 'カワニナ', planaria: 'プラナリア',
+  mayfly: 'カゲロウの幼虫', snail: 'カワニナ', planaria: 'プラナリア', tenaga: 'テナガエビ',
 } satisfies Record<Exclude<keyof typeof CREATURE_SCALE, 'sawagani' | 'crayfish'>, string>;
 type TunableSpecies = keyof typeof labels;
 const tunableSpecies = Object.keys(labels) as TunableSpecies[];

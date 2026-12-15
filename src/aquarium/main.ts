@@ -55,6 +55,7 @@ import { STROKE_TUNE } from './FrogStroke';
 import { FROG_TUNE, FrogGrip, FrogLife } from './AquaFrog';
 import { buildNewt } from './newtModel';
 import { NEWT_TUNE, NewtGrip, NewtLife } from './AquaNewt';
+import { TENAGA_TUNE, TenagaGrip, TenagaLife } from './AquaTenaga';
 import { buildBottomFish } from './bottomFishModel';
 import { withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
 import { keepCoarse, lodLevels, SCALE, SCALE_STATS, SIM, SIM_STATS } from './AquaScale';
@@ -451,6 +452,11 @@ async function boot() {
   };
   life.crabHit = fishHitsCrab;
   tankCrabHit.fn = fishHitsCrab;
+  // テナガエビ（標準の水槽にはいない。フィールドエディターで出現地点を置いた水槽・検証場の生成で出る）。鋏で突いたカニを引き寄せる
+  const tenagas = new TenagaLife(world, lighting.sample, population);
+  tenagas.crabHit = fishHitsCrab;
+  // 配布の骨つきの形は、居る時に 1 回だけ読む（起動を遅くしない）
+  let tenagaLoading = false;
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   if (!labTrial) world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
@@ -778,6 +784,10 @@ async function boot() {
   }
   for (const f of newts.animals) {
     const grip = new NewtGrip(newts, f);
+    grab.creatures.push(grip); grabL.creatures.push(grip);
+  }
+  for (const f of tenagas.animals) {
+    const grip = new TenagaGrip(tenagas, f);
     grab.creatures.push(grip); grabL.creatures.push(grip);
   }
   grab.creatures.push(freshGrabR);
@@ -1687,7 +1697,7 @@ async function boot() {
     enemy.applyLimbs();
     setGrowthScale(growth.size);
     if(play) syncCrabModel(true);
-    if (tank && !FIELD.test) { bottomLife.restore(tank.bottomFish); newts.restore(tank.newts); frogs.restore(tank.frogs); }
+    if (tank && !FIELD.test) { bottomLife.restore(tank.bottomFish); newts.restore(tank.newts); frogs.restore(tank.frogs); tenagas.restore(tank.tenaga); }
     if (tank) life.restoreEaten(tank.food.critters);
     // 旧セーブの自然個体は、現在の水槽にその種を配置する場合だけ引き継ぐ。
     if (tank?.crayfish) {
@@ -1799,7 +1809,7 @@ async function boot() {
   const gatherTanks = (): SaveData['tanks'] => {
     const states = Object.fromEntries([...tanks.instances].map(([id, tank]) => [id, tank.snapshot()]));
     states[HOME_TANK] = { garden:structuredClone(homeGarden), dig: { prims: world.dig.exportPrims() }, food: { critters: life.eatenList() },
-      props: [], crayfish: enemy.tankSave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot() };
+      props: [], crayfish: enemy.tankSave(), bottomFish: bottomLife.snapshot(), newts: newts.snapshot(), frogs: frogs.snapshot(), tenaga: tenagas.snapshot() };
     for (const p of [...blocksToSave([...blocks, ...fieldBodies]), ...fractures.save()]) {
       const target = tanks.at(p.x, p.y, p.z);
       states[target?.placement.id ?? HOME_TANK].props.push(target ? target.propPose(p, false) : p);
@@ -1853,7 +1863,7 @@ async function boot() {
     if(planted)journal.note('kit:'+id,'planted');
     saver.markImportant();
   });
-  const walk=journalEnabled?journalWalk(journal,{camera:view.camera,crab,world,tanks,life,bottomLife,fresh,frogs,newts,worms,
+  const walk=journalEnabled?journalWalk(journal,{camera:view.camera,crab,world,tanks,life,bottomLife,fresh,frogs,newts,tenagas,worms,
     plantField,lineage,props,tracker,homeGarden,foe:enemy.cf}):undefined;
   const friends = new AquaFriends({
     found:()=>journal.award('FRIEND'),
@@ -3814,6 +3824,7 @@ async function boot() {
       const prey = c === lifeGrabR ? lifeGrabR.held : c === lifeGrabL ? lifeGrabL.held : null;
       if (c instanceof FrogGrip && !frogs.active(c.animal)) G.release();
       if (c instanceof NewtGrip && !newts.active(c.animal)) G.release();
+      if (c instanceof TenagaGrip && !tenagas.active(c.animal)) G.release();
       if (prey && !prey.c.debug && !(prey.kind === 'fish' ? life.fishActive(prey.c) : life.shrimpOn)) G.release();
       if ((c === buddy.tug && buddy.absent) || worms.worms.some((w) => w === c && w.absent)) G.release();
     }
@@ -3847,6 +3858,17 @@ async function boot() {
     airTime: { label: 'イモリ：呼吸の間隔', cat: '淡水の生き物', min: 5, max: 120, unit: '秒' },
     struggle: { label: 'イモリ：掴んだ時の抵抗', cat: '淡水の生き物', min: 0, max: 3, unit: '倍' },
   });
+  dev.bind(TENAGA_TUNE, 'tenaga', {
+    walk: { label: 'テナガエビ：歩く速さ', cat: '淡水の生き物', min: .1, max: .8, unit: 'm/秒' },
+    forage: { label: 'テナガエビ：探餌の速さ', cat: '淡水の生き物', min: .05, max: .5, unit: 'm/秒' },
+    notice: { label: 'テナガエビ：カニに気づく距離', cat: '淡水の生き物', min: .5, max: 3, unit: '体長' },
+    reach: { label: 'テナガエビ：鋏の届く距離', cat: '淡水の生き物', min: .4, max: 1.6, unit: '体長' },
+    strikeCool: { label: 'テナガエビ：突きの間隔', cat: '淡水の生き物', min: 1, max: 15, unit: '秒' },
+    pull: { label: 'テナガエビ：突きでカニを引く強さ', cat: '淡水の生き物', min: 0, max: 1 },
+    startle: { label: 'テナガエビ：跳ねて逃げるカニの速さ', cat: '淡水の生き物', min: 1, max: 6, unit: 'm/秒' },
+    flip: { label: 'テナガエビ：尾で跳ねる速さ', cat: '淡水の生き物', min: 1, max: 10, unit: '体長/秒' },
+    struggle: { label: 'テナガエビ：挟まれた時の抵抗', cat: '淡水の生き物', min: 0, max: 3, unit: '倍' },
+  });
   // 小魚の枠の別種（タカハヤなど）の大きさを変えたら、挟んでいるその種を離す
   const heldFishKind = (g: LifeGrab) => (g.held?.kind === 'fish' ? life.fishKind(g.held.c) : undefined);
   registerCreatureSizes(dev, (species) => {
@@ -3854,7 +3876,7 @@ async function boot() {
       const c = G.creature;
       const freshHeld = c === freshGrabR ? freshGrabR.held : c === freshGrabL ? freshGrabL.held : null;
       if ((species === 'sunamogri' && c === buddy.tug) || (species === 'gokai' && worms.worms.some((w) => c === w || c === w.grip2)) ||
-        freshHeld?.kind === species || (species === 'frog' && c instanceof FrogGrip) || (species === 'newt' && c instanceof NewtGrip) ||
+        freshHeld?.kind === species || (species === 'frog' && c instanceof FrogGrip) || (species === 'newt' && c instanceof NewtGrip) || (species === 'tenaga' && c instanceof TenagaGrip) ||
         (G === grab ? lifeGrabR.held?.kind : lifeGrabL.held?.kind) === species || heldFishKind(G === grab ? lifeGrabR : lifeGrabL) === species) G.release();
     }
     if (species === 'sunamogri') buddy.resize();
@@ -3866,6 +3888,7 @@ async function boot() {
     if (species === 'loach' || species === 'catfish') bottomLife.resize(species);
     if (species === 'frog') frogs.resize();
     if (species === 'newt') newts.resize();
+    if (species === 'tenaga') tenagas.resize();
   });
   applyEnv();
   // 外敵（ザリガニの体・行動・捕獲と脱出）と部位欠損の調整（形を変えたら次のフレームでメッシュを作り直す：CrayView.sync）
@@ -3996,7 +4019,7 @@ async function boot() {
         },
       }, o, onLine);
     },
-    world, props, life, bottomLife, newts, frogs, worms, buddy, crab, cray: enemy.cf, lineage, rig, grabs: [grab, grabL], fresh,
+    world, props, life, bottomLife, newts, frogs, tenagas, worms, buddy, crab, cray: enemy.cf, lineage, rig, grabs: [grab, grabL], fresh,
     addCreature: (cr) => {
       grab.creatures.push(cr);
       grabL.creatures.push(cr);
@@ -5618,6 +5641,13 @@ async function boot() {
       }
       view.kitWanted.clear();
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
+      if (tenagas.update(dt, threat, undefined, fresh, equip.pellets, eatPellet)) saver.markMoved();
+      if (!tenagaLoading && tenagas.animals.some((f) => tenagas.active(f))) {
+        tenagaLoading = true;
+        const len = CREATURE_SIZE.tenaga;
+        void import('./KitShrimp').then(({ loadKitShrimpHerd }) => loadKitShrimpHerd(`${import.meta.env.BASE_URL}creature-kit/`, len, 2, false, 'tenaga'))
+          .then((h) => view.attachTenaga(h, tenagas, len)).catch((e) => diag(`テナガエビの形を読めない：${e}`));
+      }
       bottomLife.aerated = !!equip.airOn && air.curK > 0.05;
       if (bottomLife.update(dt, threat, undefined, equip.pellets)) saver.markMoved();
       freshGrabR.crab.x = freshGrabL.crab.x = crab.x;
@@ -6217,7 +6247,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { visits, tanks, getAbility:()=>ability, archive, computer, room, machines, machineUI, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, kitPlantView, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS,
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { visits, tanks, getAbility:()=>ability, archive, computer, room, machines, machineUI, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, tenagas, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, kitPlantView, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS,
     // 検査用：家の時計（プレイ秒）を読む・合わせる。窓の光と時刻の表示もその場で合わせる
     homeTime: { get: () => playTime, set: (t: number) => { playTime = Math.max(0, t); lastHomeMinute = -1; updateHomeTime(playTime); } } });
 }

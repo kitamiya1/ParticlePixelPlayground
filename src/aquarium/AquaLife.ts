@@ -216,7 +216,8 @@ export interface Threat {
 
 /** 大きな魚がカニに触れた（main が CrabController.stagger へつなぐ）：spit = 吸い込んで吐き出した・knock = 水面から跳んで当たった・
  *  nudge = 口先で押しのけた。(dx, dz) = 押す向き（水平の単位。水槽の座標）・power = 0..1 */
-export type CrabHitKind = 'spit' | 'knock' | 'nudge';
+/** カニへの作用：吐き出す（バス）・水へ落とす（アロワナ）・押しのける（コイ）・鋏で挟んで引き寄せる（テナガエビ） */
+export type CrabHitKind = 'spit' | 'knock' | 'nudge' | 'pinch';
 
 /**
  * 第 5 段階：気づくまでの間（秒。近くに来てもすぐには逃げない。その間にハサミが届けば捕まえられる）と、忍び寄る速さ・

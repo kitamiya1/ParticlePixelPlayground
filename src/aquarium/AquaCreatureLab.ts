@@ -51,6 +51,7 @@ const LAB_MODEL: Partial<Record<string, string>> = {
   catfish: 'ナマズ：本編の手続きの形（bottomFishModel）',
   newt: 'ffish の可動モデル newt.glb（骨 97。NewtRig。?newt=old で従来の形）',
   frog: 'トウキョウダルマガエル：本編の手続きの形（frogModel）',
+  tenaga: 'テナガエビ：Squid & Shrimp Kit の骨つき tenaga.glb＋逆運動学（殻は写真の投影）',
   gokai: 'ゴカイ：本編の体節の形（AquaWormView）',
   sunamogri: 'スナモグリ：本編の手続きの形（巣穴の触角）',
   caddis: 'トビケラの幼虫と筒巣：本編の手続きの形',

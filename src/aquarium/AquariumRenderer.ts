@@ -76,6 +76,7 @@ import { AquaSiltFx } from './AquaSiltFx';
 import { sandFlowRef } from './AquaSand';
 import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, simTier, ZONES } from './AquaScale';
 import type { NewtRig } from './NewtRig';
+import { TENAGA_BODY, type TenagaLife } from './AquaTenaga';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
 import { swimmerColor } from './crabLab/SwimmerColor';
@@ -1088,6 +1089,12 @@ export class AquariumRenderer {
   private readonly newts: NewtLife;
   private readonly newtMesh: THREE.InstancedMesh;
   private newtRig?: NewtRig;
+  /** テナガエビ（配布の骨つきの tenaga を個体ごとに。居る時に main が読んで attachTenaga で差し込む） */
+  private tenagaHerd?: KitShrimpHerd;
+  private tenagaLife?: TenagaLife;
+  private readonly tenagaList: HerdShrimp[] = [];
+  /** 群れを読んだ時の体長（世界の単位。個体の倍率 = 今の大きさ ÷ これ） */
+  private tenagaLen = 1;
   private readonly bottomLife: BottomFishLife;
   private readonly bottomMeshes = new Map<BottomKind, THREE.InstancedMesh>();
   private bubbleMat!: THREE.ShaderMaterial;
@@ -1677,6 +1684,37 @@ export class AquariumRenderer {
     (im.material as THREE.Material).dispose();
   }
 
+  /** テナガエビの群れ（配布の tenaga。殻は写真の投影 KIT_SHELL_T、本編の光の材質）を差し込む */
+  attachTenaga(herd: KitShrimpHerd, life: TenagaLife, length: number) {
+    this.tenagaLen = length;
+    if (this.tenagaHerd) return;
+    herd.setMaterials((o) => this.kitMaterial(o));
+    herd.floor = (x, z, y) => this.world.surfaceBelow(x, y, z);
+    this.meshScene.add(herd.group);
+    this.tenagaHerd = herd;
+    this.tenagaLife = life;
+  }
+
+  private drawTenaga(dt: number) {
+    const herd = this.tenagaHerd, T = this.tenagaLife;
+    if (!herd || !T) return;
+    const hl = this.tenagaList;
+    hl.length = T.animals.length;
+    T.animals.forEach((f, i) => {
+      const h = (hl[i] ??= { x: 0, y: 0, z: 0, heading: 0, state: 'idle', airborne: false, scale: 0 });
+      // 胴の中心 f.y から立ち姿の底（配布の形は胴の中心を底から体長の 0.2 上に置く）へ
+      h.x = f.x; h.y = f.y - TENAGA_BODY.clearance * f.size; h.z = f.z; h.heading = f.heading;
+      const moving = f.state === 'walk' || f.state === 'forage' || ((f.state === 'hide' || f.state === 'spar') && f.activity < 0);
+      h.state = f.held || f.state === 'flip' ? 'dart' : moving ? 'walk' : 'idle';
+      h.airborne = f.held || !f.contact.planted;
+      h.threat = f.held ? 0 : f.threat;
+      h.reach = f.held ? undefined : f.reach;
+      h.pinch = f.pinch;
+      h.scale = T.active(f) ? f.size / this.tenagaLen : 0;
+    });
+    herd.update(dt, hl);
+  }
+
   attachNewtRig(rig: NewtRig) {
     if (this.newtRig) return;
     this.newtRig = rig;
@@ -1997,6 +2035,7 @@ export class AquariumRenderer {
       herd.update(dt, hl);
       this.shrimpMesh.count = 0;
     }
+    this.drawTenaga(dt);
     const sa = this.shrimpMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     if (!herd) L.shrimp.forEach((s, i) => {
       this.e4.set(0, s.heading, 0, 'YXZ');
@@ -2937,6 +2976,7 @@ export class AquariumRenderer {
     // インスタンスの束（小さな生き物・挟める物）・ボーンで動かすメッシュ（ほかのカニなど）
     for (const il of this.instLods) on ? il.apply(v) : il.off();
     this.shrimpHerd?.applyScale(v, on);
+    this.tenagaHerd?.applyScale(v, on);
     this.fieldMaterials.updateJoints();
     this.updateBonedLods(v);
     this.fieldMaterials.draw(v, editing, hid, this.fieldMeshes.stand.visible || hid.includes(this.fieldMeshes.stand));
