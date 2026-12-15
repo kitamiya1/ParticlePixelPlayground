@@ -1,5 +1,5 @@
 import { AquaTankView } from './AquaTankView';
-import type { TankSpace } from './AquaTankSpace';
+import type { TankInstance, TankSpace } from './AquaTankSpace';
 import { ARCHIVE } from './AquaField';
 import type { FieldMeshKind } from './AquaField';
 import type { FractureStrain } from './AquaFracture';
@@ -1023,6 +1023,8 @@ export class AquariumRenderer {
    * 模型が読めなかった種は従来の形。個体の大きさは AquaLife.fishSize（種の倍率 × 個体差）
    */
   private readonly fishBatches: { species: SwimSpecies; mesh: THREE.InstancedMesh; model?: CreatureModel; n: number }[] = [];
+  /** 別の水槽（比較用水槽など）：小魚を主水槽と同じ束で描く */
+  private tankFish: readonly TankInstance[] = [];
   /** 底魚を配布キットの魚で描く種（ドジョウ）と、速さ・曲がる速さを出すための前のフレームの位置と向き */
   private readonly bottomKit = new Map<BottomKind, CreatureModel>();
   private readonly bottomPrev = new WeakMap<object, [number, number, number]>();
@@ -1256,7 +1258,7 @@ export class AquariumRenderer {
     crab: TriMesh,
     plants: SplatPointSet,
     private readonly rig: CrabRig,
-    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; fishModels?: Partial<Record<SwimSpecies, CreatureModel>>; loachModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; newtRig?: NewtRig; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
+    explore: { finds: Find[]; findsMesh: TriMesh; glowMesh: TriMesh; fishMesh: TriMesh; shrimpMesh: TriMesh; fishModel?: CreatureModel; fishModels?: Partial<Record<SwimSpecies, CreatureModel>>; loachModel?: CreatureModel; shrimpModel?: CreatureModel; life: AquaLife; tankFish?: readonly TankInstance[]; bottomLife: BottomFishLife; bottomMeshes: Record<BottomKind, TriMesh>; newts: NewtLife; newtMesh: TriMesh; newtRig?: NewtRig; frogs: FrogLife; frogMesh: TriMesh; buddy?: { sys: BuddySystem; mesh: TriMesh; burrowMesh: TriMesh }; props?: { sys: PropSystem; meshes: Record<PropKind, TriMesh> }; worms?: WormSystem; fresh?: { sys: FreshLife; meshes: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', TriMesh>; cap: Record<'case' | 'caddis' | 'mayfly' | 'snail' | 'planaria', number> } },
     dig: { light: LightGrid; plantAnchors: Float32Array; plantOwners: ReadonlyMap<number, string> },
     private readonly lighting: AquaLighting,
   ) {
@@ -1392,11 +1394,14 @@ export class AquariumRenderer {
     // （開発用設定ボードで生成する分の余裕 DEBUG_EXTRA を足して作り、描く数 count は毎フレーム今の数にする）
     {
       const L = explore.life, main = L.fishSpecies;
-      const kinds = [main, ...new Set(L.fish.map(f => L.fishKind(f)).filter(sp => sp !== main))];
+      // 別の水槽の小魚も同じ種の束へ入れる（配布キットの FishActor は束の中の番号と結び付くので、種ごとに 1 つの束）
+      this.tankFish = explore.tankFish ?? [];
+      const all = [{ L, f: L.fish }, ...this.tankFish.map(t => ({ L: t.life, f: t.life.fish }))];
+      const kinds = [main, ...new Set(all.flatMap(a => a.f.map(f => a.L.fishKind(f))).filter(sp => sp !== main))];
       if (world.stand.lab && !kinds.includes('takahaya')) kinds.push('takahaya');
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
-        const cap = L.fish.filter(f => L.fishKind(f) === sp).length + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
+        const cap = all.reduce((n, a) => n + a.f.filter(f => a.L.fishKind(f) === sp).length, 0) + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
         const mesh = this.creatureMesh(explore.fishMesh, cap, true, {}, model);
         mesh.count = 0;
         this.fishBatches.push({ species: sp, mesh, model, n: 0 });
@@ -1870,15 +1875,18 @@ export class AquariumRenderer {
     // 配布キットの魚：本編の泳ぐ体（AquaSwim）の水に対する速さ（体長あたり）・曲がる速さ・推進の強さを、個体ごとの FishActor の drive へ渡す
     // （泳ぎの拍・ひれ・体の曲がりと傾きはキットが作る。速さと推進の強さがそろうので、尾の打ち方と進み方が一致する）
     for (const b of this.fishBatches) b.n = 0;
-    for (const f of L.fish) {
-      const kind = L.fishKind(f), batch = this.fishBatches.find((b) => b.species === kind) ?? this.fishBatches[0];
+    // 別の水槽の個体は水槽の位置と向き（y 軸の回り）で世界へ移す
+    for (const [Lf, tank] of [[L, undefined] as const, ...this.tankFish.map(t => [t.life, t] as const)]) for (const f of Lf.fish) {
+      const kind = Lf.fishKind(f), batch = this.fishBatches.find((b) => b.species === kind) ?? this.fishBatches[0];
       const i = batch.n, mesh = batch.mesh;
       if (i >= mesh.instanceMatrix.count) continue;
       batch.n++;
-      const size = L.fishSize(f), school = batch.model?.school;
-      this.e4.set(-f.pitch, f.heading, f.eat ? 1.2 : 0, 'YXZ');
+      const size = Lf.fishSize(f), school = batch.model?.school;
+      this.e4.set(-f.pitch, f.heading + (tank?.placement.yaw ?? 0), f.eat ? 1.2 : 0, 'YXZ');
       this.q4.setFromEuler(this.e4);
-      this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(L.fishActive(f) ? eatScale(f.eat) * size : 0));
+      if (tank) this.v4.set(...tank.toWorld(f.x, f.y, f.z));
+      else this.v4.set(f.x, f.y, f.z);
+      this.m4.compose(this.v4, this.q4, this.s4.setScalar(Lf.fishActive(f) ? eatScale(f.eat) * size : 0));
       mesh.setMatrixAt(i, this.m4);
       const fa = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       if (school) {

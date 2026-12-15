@@ -39,8 +39,32 @@ const selections:Selection[]=[
   ['dustpan','ちりとり','生活用品','幅',250,'柄の吊り穴と受け皿の縁。','DP'],
   ['roundRug','円形ラグ','建具・内装','直径',1400,'丸い縁と厚さ18 mmの起毛。','RGC'],
   ['carpet','長方形カーペット','建具・内装','長辺',1900,'厚さ15 mm、幅1300 mmの敷物。','RGR'],
+  // 2026-12-15 机・台所の小物（room-stationery-kit・food-fruit-kit・room-cup-kit・room-vase-kit）。
+  // 文房具と果物は原本の画像が大きいので頂点色だけを収録（kits.json の glb: false。近景の材質版なし）
+  ['ballpen','ノック式ボールペン','生活用品','全長',140,'透明の軸、ノック部とクリップ。','BP'],
+  ['pencil','鉛筆','生活用品','全長',175,'六角の軸と削った木口、芯。','PC'],
+  ['marker','キャップ付きマーカー','生活用品','全長',130,'太い軸とクリップ付きのキャップ。','MK'],
+  ['stapler','ホッチキス','生活用品','長さ',140,'押し板、針の入るマガジンと台座の受け金。','ST'],
+  ['tapeDispenser','テープカッター','生活用品','長さ',100,'重い台座、テープの巻きと刃。','TD'],
+  ['penCup','丸いペン立て','生活用品','高さ',100,'底の厚い筒。中は空。','CU'],
+  ['notebook','閉じたノート','生活用品','長辺',257,'B5 の表紙と背、紙の小口。','NC'],
+  ['apple','りんご','生活用品','直径',85,'へたのくぼみと赤い果皮のむら。','FR_Apple'],
+  ['mikan','みかん','生活用品','直径',70,'油胞の粒が並ぶ扁平な果皮とへた。','FR_Mikan'],
+  ['strawberry','いちご','生活用品','長さ',52,'表面の種とがく。','FR_Strawberry'],
+  ['banana','バナナの房','生活用品','長さ',205,'房の付け根から反った三本。','FR_Banana'],
+  ['grapes','ぶどうの房','生活用品','長さ',178,'軸に付いた粒の房。','FR_Grape'],
+  ['glassCup','ガラスのコップ','生活用品','高さ',100,'厚い底と口の縁。','CG'],
+  ['mugFine','取っ手付きマグカップ','生活用品','高さ',95,'釉薬の器と輪の取っ手。','CM'],
+  ['yunomi','湯呑み','生活用品','高さ',70,'高台と口に向かって広がる胴。','CY'],
+  ['budVase','一輪挿し','生活用品','高さ',150,'細い首と丸い胴。','VB'],
+  ['cylinderVase','筒形の花瓶','生活用品','高さ',250,'まっすぐな筒。','VC'],
+  ['gourdVase','ひょうたん形の花瓶','生活用品','高さ',380,'くびれのある長い器。','VG'],
+  ['glassVase','ガラスの花瓶','生活用品','高さ',150,'口の広い透明な器（透過は未表現）。','VS'],
+  ['tokkuri','徳利形の花器','生活用品','高さ',180,'すぼまった口と膨らんだ胴。','VT'],
 ];
 
+/** 原本を収録せず頂点色だけで描くキットの標本（StudyQuality の評価に使う） */
+export const bakedOnlyIds=new Set(selections.filter(row=>Object.values(kits).some(kit=>row[6] in kit.pieces && (kit as {glb?:boolean}).glb===false)).map(row=>'home:'+row[0]));
 export const shelfIds=['home:openShelf','home:cupboard','home:cupboardTray'];
 export function kitSource(id:string) {
   if(shelfIds.includes(id)){
@@ -52,7 +76,9 @@ export function kitSource(id:string) {
   if(!row)return;
   const prefix=row[6];
   const [slug,kit]=Object.entries(kits).find(([,kit])=>prefix in kit.pieces)!;
-  const pieces:Record<string,number>=kit.pieces;
+  // 原本を収録しない（頂点色だけの）キットは材質保持の近景を持たない
+  if((kit as {glb?:boolean}).glb===false)return;
+  const pieces:Record<string,number|number[]>=kit.pieces;
   return {prefix:prefix+'_',slug,center:pieces[prefix],moving:row[7],previous:row[9] && 'home:'+row[9]};
 }
 

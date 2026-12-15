@@ -138,7 +138,9 @@ class TankDrawing {
         this.tails.push(hinge);
         this.creatures.push(m);
       }
-    } else if (tank.life.fishOn) for (const _ of tank.life.fish) this.creatures.push(new THREE.Mesh(fish, material));
+    }
+    // 遊泳比較の標本以外の小魚は本編の描画が主水槽と同じ配布キットの束で描く（AquariumRenderer.tankFish）
+    void fish;
     if (tank.life.shrimpOn) for (const _ of tank.life.shrimp) this.creatures.push(new THREE.Mesh(shrimp, material));
     for (const mesh of this.creatures) this.solid.add(mesh);
 
@@ -178,7 +180,7 @@ class TankDrawing {
     const { life } = this.tank;
     if(this.schoolBed)this.schoolBed.uniforms.clock.value=this.tank.lastStep;
     let i = 0;
-    for (const list of [life.fishOn ? life.fish : [], life.shrimpOn ? life.shrimp : []]) for (const a of list) {
+    for (const list of [this.tank.previewFish && life.fishOn ? life.fish : [], life.shrimpOn ? life.shrimp : []]) for (const a of list) {
       const m = this.creatures[i++];
       m.visible = !a.eat?.gone;
       m.position.set(a.x, a.y, a.z);

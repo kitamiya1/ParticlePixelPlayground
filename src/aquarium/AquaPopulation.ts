@@ -52,6 +52,34 @@ export interface FishGroup {
   school: readonly [number, number, number, number, number, number, number];
 }
 
+/**
+ * 別の水槽（比較用水槽と複製）に入れる小魚の種（フィールドエディターの属性「小魚の種」の選択肢。2026-12-15）。
+ * 0 は従来どおり（淡水ならメダカ 4 匹、汽水・海水は魚なし）。種の水質が水槽に合わない時は出さない（allowsFish）。
+ * 数・泳ぐ高さの中心（水深の割合）は生態から：グッピーは緩い群れの上層、カージナルテトラは中層の密な群れ、
+ * カクレクマノミは隠れ家のそばの 2 匹、マハゼは底に止まる 2 匹。保存の番号は従来の小魚（0〜23）の後ろ。
+ * 資料・寸法・承認の状態は AquaCreatureRoster.ts、理由は docs/aquarium/nature-scans/report.md
+ */
+export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; count: number; level: number; speed: number }[] = [
+  { species: null, label: '水質に合わせる（淡水はメダカ）', count: 0, level: 0, speed: 0 },
+  { species: 'guppy', label: 'グッピー（淡水）', count: 5, level: 0.7, speed: 0.7 },
+  { species: 'cardinal', label: 'カージナルテトラ（淡水）', count: 8, level: 0.45, speed: 0.6 },
+  { species: 'kakurekumanomi', label: 'カクレクマノミ（海水）', count: 2, level: 0.45, speed: 0.4 },
+  { species: 'mahaze', label: 'マハゼ（汽水・海水）', count: 2, level: 0.08, speed: 0.4 },
+  { species: null, label: '入れない', count: 0, level: 0, speed: 0 },
+];
+export const TANK_FISH_NONE = TANK_FISH.length - 1;
+
+/** 水槽の内寸・底床・水位から、選んだ種の群れの中心と広がりを決める（体が収まらない水槽には入れない） */
+export function tankFishGroup(choice: number, b: { minX: number; maxX: number; minZ: number; maxZ: number; waterY: number }, substrate: number, bodyLength: number): FishGroup | undefined {
+  const f = TANK_FISH[choice];
+  if (!f?.species || !f.count) return undefined;
+  const depth = b.waterY - substrate, w = b.maxX - b.minX, d = b.maxZ - b.minZ;
+  if (depth < bodyLength * 0.8 || Math.min(w, d) < bodyLength * 2.2) return undefined;
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+  const slots = Array.from({ length: f.count }, (_, i) => 24 + i);
+  return { species: f.species, slots, school: [cx, substrate + depth * f.level, cz, w * 0.32, d * 0.3, depth * 0.25, f.speed] };
+}
+
 type PreyKind = 'fish' | 'shrimp';
 export interface CrayRespawn {
   respawn: boolean;
@@ -138,13 +166,14 @@ const TANK_STOCK = {
   },
 } as const satisfies Record<string, TankStock>;
 
-export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false, school?: { count:1|3; radius:number }): TankPopulation {
+export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false, school?: { count:1|3; radius:number }, fish?: { group?: FishGroup; none?: boolean }): TankPopulation {
   const home: TankStock = TANK_STOCK[HOME_TANK];
   if (id === HOME_TANK) return new TankPopulation(habitat ? { ...home, habitat } : home);
   return new TankPopulation({
-    ...home, habitat: habitat ?? 'fresh', counts: {}, fishGroups: [],
+    ...home, habitat: habitat ?? 'fresh', counts: {}, fishGroups: !protectedStock && !school && fish?.group ? [fish.group] : [],
     schoolRadius: protectedStock ? undefined : school?.radius,
     preySlots: protectedStock ? {fish:[],shrimp:[]} : school ? {fish:school.count===1?[0]:[0,1,2],shrimp:[]} :
-      { fish: habitat === 'fresh' ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
+      // 「小魚の種」を選んだ水槽は、従来のメダカの枠を使わない
+      { fish: habitat === 'fresh' && !fish?.group && !fish?.none ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
   });
 }

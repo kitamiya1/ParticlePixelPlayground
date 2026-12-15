@@ -7,6 +7,7 @@ import { FieldJoint, pose } from './AquaJoint';
 import { Assembly, householdAssembly, modernIds, type StudyJoint } from './StudyHousehold';
 import { habitatObject, habitatStudies, plantAssembly } from './StudyHabitats';
 import { kitSource } from './StudyKits';
+import { NATURE_PHYSICS } from './StudyNature';
 import { phoneAssembly, itemParts } from './StudyObjects';
 
 const plants=['grass','rhizome','alga','fern','mangrove','leaf'] as const;
@@ -54,7 +55,14 @@ const portable:Record<string,number>={
   ruler:.012,book:.22,glue:.02,thread:.018,capsule:.012,food:.085,
   smartphone:.175,charger:.065,tvRemote:.11,acRemote:.09,wirelessPad:.085,handheld:.32,pocketGame:.2,
   forceps:.035,thermometer:.015,drinkCan:.35,twig:.01,mug:.28,gameDock:.12,
+  // 2026-12-15 机・台所の小物（StudyKits）。概算の実重量
+  ballpen:.01,pencil:.006,marker:.015,stapler:.16,tapeDispenser:.4,penCup:.09,notebook:.16,
+  apple:.28,mikan:.1,strawberry:.02,banana:.45,grapes:.35,glassCup:.22,mugFine:.32,yunomi:.18,budVase:.3,
+  ...Object.fromEntries(Object.entries(NATURE_PHYSICS).map(([k,v])=>[k,v.mass])),
 };
+// 全没時の浮力 / 自重：木の鉛筆・空気を含む果実は浮き、ぶどう・バナナは沈みがち。器は口から水が入る前提で沈む
+const KIT_BUOYANCY:Record<string,number>={pencil:1.6,marker:1.1,ballpen:.85,notebook:1.15,apple:1.2,mikan:1.1,strawberry:1.05,banana:.95,grapes:.92,
+  glassCup:.4,mugFine:.45,yunomi:.45,budVase:.45,penCup:.7,stapler:.25,tapeDispenser:.3};
 export function registerHousehold() {
   for(const id of placeableStudies) {
     // 比較槽は水・照明も連動する tank:comparison を使う。机の試作は既存の ID を優先。
@@ -78,7 +86,7 @@ export function registerHousehold() {
       {key:'fixed',label:'固定する',kind:'bool',def:true},
       {key:'mass',label:'質量',kind:'num',def:mass,min:.005,max:10,step:.005,unit:'kg'},
       {key:'friction',label:'摩擦係数',kind:'num',def:.55,min:0,max:2,step:.01},
-      {key:'buoyancy',label:'全没時の浮力 / 自重',kind:'num',def:['twig','ruler','capsule'].includes(id)?1.2:.6,min:0,max:3,step:.01},
+      {key:'buoyancy',label:'全没時の浮力 / 自重',kind:'num',def:NATURE_PHYSICS[id]?.buoyancy??KIT_BUOYANCY[id]??(['twig','ruler','capsule'].includes(id)?1.2:.6),min:0,max:3,step:.01},
     );
     defineFieldProp({
       id:key, label, cat:group, catalogOnly,
@@ -138,10 +146,10 @@ export function registerHousehold() {
             },(x,y,z)=>distance(x,y,z,true),()=>mesh??=b.finish()):undefined,
           model:kitSource('home:'+id)?{id:'home:'+id,origin,joint:forward,mm:length}:undefined,
           anchors:joint?{grip:toWorld(...mapPoint(forward,...joint.grip))}:undefined,
-          highFriction:id==='roundRug'||id==='carpet'||id==='siphon'||id==='mainMat'||id==='rinseMat',
+          highFriction:(NATURE_PHYSICS[id]&&!NATURE_PHYSICS[id].wood)||id==='roundRug'||id==='carpet'||id==='siphon'||id==='mainMat'||id==='rinseMat',
           gripName:id==='mainMat'||id==='rinseMat'?'ろ過マット':id.startsWith('openShelf')?'棚板':joint?joint.label:label,
-          physics:movable?{material:id==='twig'||id==='ruler'||id==='book'?'wood':'rock',mass:Number(a('mass')),friction:Number(a('friction')),
-            buoyancy:Number(a('buoyancy')),soaked:0,absorption:0}:id==='spareRing'?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
+          physics:movable?{material:id==='twig'||id==='ruler'||id==='book'||NATURE_PHYSICS[id]?.wood?'wood':'rock',mass:Number(a('mass')),friction:Number(a('friction')),
+            buoyancy:Number(a('buoyancy')),soaked:0,absorption:NATURE_PHYSICS[id]?.wood?.25:0}:id==='spareRing'?{material:'rock',mass:.18,friction:.52,buoyancy:.55,soaked:0,absorption:.1}:undefined,
           sd:distance,
           draw(mb,edit,center) {
             const tri=mesh??=b.finish(), base=mb.vertexCount;

@@ -100,5 +100,127 @@
     "pieces": {
       "WTO": 0
     }
+  },
+  "room-stationery-kit": {
+    "sha256": "d1e15ecff9482ddac5a4c0a9fb422efa441dbf5e0d57ec39c473d48fed6ff353",
+    "glb": false,
+    "pieces": {
+      "BP": [
+        -833.2,
+        4,
+        14
+      ],
+      "PC": [
+        -812,
+        4,
+        -10
+      ],
+      "MK": [
+        -850,
+        4,
+        -12
+      ],
+      "ST": [
+        -382,
+        0,
+        0
+      ],
+      "TD": [
+        -203,
+        0,
+        0
+      ],
+      "CU": [
+        -835,
+        0,
+        0
+      ],
+      "NC": [
+        509.5,
+        0,
+        0
+      ]
+    }
+  },
+  "food-fruit-kit": {
+    "sha256": "70645acd310c04105700ba73507e798d9217feee6a32744d5b2ede2bce643adf",
+    "glb": false,
+    "pieces": {
+      "FR_Apple": [
+        269.9,
+        0,
+        -130
+      ],
+      "FR_Mikan": [
+        -280,
+        0,
+        160
+      ],
+      "FR_Strawberry": [
+        -55.2,
+        0,
+        160
+      ],
+      "FR_Banana": [
+        0,
+        0,
+        -150.2
+      ],
+      "FR_Grape": [
+        -331.2,
+        0,
+        -126.5
+      ]
+    }
+  },
+  "room-cup-kit": {
+    "sha256": "26b924cbf24af7aeb4b2e3ad11aef8edc33d54d1130af4fe89cb1384e1b2a40b",
+    "pieces": {
+      "CG": [
+        155,
+        0,
+        0
+      ],
+      "CM": [
+        9.7,
+        0,
+        0
+      ],
+      "CY": [
+        -155,
+        0,
+        0
+      ]
+    }
+  },
+  "room-vase-kit": {
+    "sha256": "528e76ac65a98268ab1fcedc8bc3dff5434d0edf71cf4cc9faaccfd8efdc0653",
+    "pieces": {
+      "VB": [
+        470,
+        0,
+        0
+      ],
+      "VC": [
+        -420,
+        0,
+        0
+      ],
+      "VG": [
+        -200,
+        0,
+        0
+      ],
+      "VS": [
+        270,
+        0,
+        0
+      ],
+      "VT": [
+        40,
+        0,
+        0
+      ]
+    }
   }
 }

@@ -284,7 +284,7 @@ export class AquaLife {
   }
 
   /** layout：本編以外（比較ページ）で群れの配置を決める（省略 = 本編・別の水槽の配置） */
-  constructor(private readonly world: AquariumWorld, private readonly population: TankPopulation, layout?: readonly SchoolDef[]) {
+  constructor(private readonly world: AquariumWorld, readonly population: TankPopulation, layout?: readonly SchoolDef[]) {
     const rng = this.rng;
     const t = world.bounds;
     const wet = t.waterY > world.groundAt(0, 0) + .5;

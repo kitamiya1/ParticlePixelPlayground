@@ -285,6 +285,7 @@ async function boot() {
     (await import('./MachineParts')).registerMachineParts();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
       Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
+    await (await import('./ScanMesh')).loadNatureScans();
     (await import('./HouseholdTrial')).registerHousehold();
   }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
@@ -488,9 +489,12 @@ async function boot() {
   lodJobs.push(() => lodInst.set(newtMesh, [buildNewt(true)]));
   const bottomMeshes = { loach: buildBottomFish('loach'), catfish: buildBottomFish('catfish') };
   for (const kind of BOTTOM_KINDS) lodJobs.push(() => lodInst.set(bottomMeshes[kind], [buildBottomFish(kind, true)]));
+  // 別の水槽の小魚（比較用水槽の「小魚の種」）も同じ配布キットの模型で描く（遊泳比較 shoal の標本の群れは AquaTankView のまま）
+  const tankFish = [...tanks.instances.values()].filter(t => !t.previewFish);
+  const tankLives = tankFish.map(t => t.life);
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
   // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
-  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && params.get('species') === 'takahaya' ? ['takahaya'] : population.fishGroups.map(g => g.species), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
+  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && params.get('species') === 'takahaya' ? ['takahaya'] : [...population.fishGroups, ...tankLives.flatMap(l => l.population.fishGroups)].map(g => g.species), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
   // アカハライモリの承認済み可動モデル（NewtRig。?newt=old で従来の形）。この水槽にイモリが居るときだけ読む
   const newtRig = params.get('newt') === 'old' || (population.count('newt') <= 0 && !(labTrial && params.get('species') === 'newt')) ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
@@ -509,7 +513,7 @@ async function boot() {
     shrimpMesh,
     fishModel, fishModels, loachModel,
     shrimpModel,
-    life, bottomLife, bottomMeshes, newts, newtMesh, newtRig, frogs, frogMesh,
+    life, tankFish, bottomLife, bottomMeshes, newts, newtMesh, newtRig, frogs, frogMesh,
     buddy: { sys: buddy, mesh: buildBuddyMesh(), burrowMesh: buildBurrowMesh(world, built.light, BURROW_XZ[0], BURROW_XZ[1]) },
     props: { sys: props, meshes: propMeshes },
     worms,

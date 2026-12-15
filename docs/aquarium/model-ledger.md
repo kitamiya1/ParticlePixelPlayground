@@ -8,7 +8,7 @@
 
 住戸素材の追加時点で237点（新規204、既存33）。個別の ID・世界・計測長・形状・動きは登録データとそこから参照する [水辺](../../src/aquarium/StudyShore.ts)・[植物と設備](../../src/aquarium/StudyHabitats.ts)・[海と陸の生物](../../src/aquarium/StudyCreatures.ts)・[室内の道具と家具](../../src/aquarium/StudyHousehold.ts)・[水換え用品](../../src/aquarium/StudyMaintenance.ts) が正。標準サワガニの甲幅 25 mm を 0.58 wu とする。作画用の近似値で、飼育条件や同居の判定には使わない。図鑑や製品資料は寸法・形態を参照した。参照資料自体の再配布許諾は取得していない。
 
-主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。2026-12-14 にタカハヤ（小魚の枠の別種の群れ 3 匹）とドジョウ（底魚の枠の形を配布の dojou に）を本編へ導入した（[共通基盤の記録](creature-intro/report.md)）。グッピー・カージナルテトラ・カクレクマノミ・マハゼはURL指定の試作（`?kitfish=<id>`。実寸で描く）。カニ以外の12種の素材・状態・承認後の置き場所は[記録](creature-batch/report.md)と[登録表](../../src/aquarium/AquaCreatureRoster.ts)。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
+主水槽では[配布キットのメダカ](fish-swim/report.md)と[配布キットのレッドビー](redbee/report.md)（2026-12-13 正式採用）を標準で読む。2026-12-14 にタカハヤ（小魚の枠の別種の群れ 3 匹）とドジョウ（底魚の枠の形を配布の dojou に）を本編へ導入した（[共通基盤の記録](creature-intro/report.md)）。グッピー・カージナルテトラ・カクレクマノミ・マハゼはURL指定の試作（`?kitfish=<id>`。実寸で描く）で、2026-12-15 から比較用水槽の属性「小魚の種」でも入れられる（[記録](nature-scans/report.md#4-比較用水槽の小魚の種)。標準の水槽は変えない）。カニ以外の12種の素材・状態・承認後の置き場所は[記録](creature-batch/report.md)と[登録表](../../src/aquarium/AquaCreatureRoster.ts)。キット関連の模型・画像は `public/creature-kit/` に、配布コードは `src/vendor/creature-kit/` に置く（[制作手法とCC0の範囲](creature-model-method/report.md)）。
 
 ## 生き物の3D素材
 
@@ -273,6 +273,15 @@
 - 家具23点は [住戸の ID と寸法](apartment/dimensions.md) をそのまま参照し、箱の面を直接描画。既存の配置・衝突は本編に残す。画面の幅は各部品を含めた外接幅。
 - phone は [2012年頃の折りたたみ端末](https://www.docomo.ne.jp/support/product/p01e/spec.html) の閉時 111 × 51 mm を参考にした独自の筐体。キーを太くして蝶番で開閉。heater は [ジェックス](https://product.gex-fp.co.jp/fish/?cid=5&did=535&m=CatalogList) の本体長 116 mm を参考にカバー・吸盤・短いコードを表現。通電・加温なし。
 - tower、mouse、speaker、book、thread、ruler、glue、food、bucket、pot、capsule は汎用の独自形状。参考は [ケース](https://www.monotaro.com/g/04273519/)、[有線マウス](https://www.elecom.co.jp/photo/ps1/M-K8URBK_s1.pdf#page=3)、[のり](https://my.ebook5.net/tombow/catalog2026_2027/)、[バケツ](https://item.rakuten.co.jp/vivahome/46113217/)。製品の特定型番を再現せず、実寸は暫定。可動・収納・破壊・結束・浮力・共通登録は別判定。
+
+### 自然物の実物スキャンと机・台所の小物（2026-12-15）
+
+[記録・出典・寸法の変更理由](nature-scans/report.md) ／ [標本室：地衣の付いた川石とサワガニ](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:mossStone&pair=home:sawagani&scale=1) ／ [りんご](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?id=home:apple&pair=home:sawagani&scale=1)
+
+- **自然物 12 点**：Poly Haven（CC0）の rock_moss_set_02・namaqualand_stones_01・stone_01・dry_branches_medium_01・bark_debris_01・single_root・dead_quiver_branch_01・dead_tree_trunk・lambis_shell。頂点色へ焼き込み、当たりは楕円体の和。岩・幹は大きく縮めて形を流用（実寸の再現ではない）。標本の分類「自然物」、配置原型 `prop:trial-<ID>`。
+- **景色の小石・持てる小石と石**：上と同じスキャンの 8 形状。旧形は `aquarium.html?pebbles=old`。
+- **机・台所の小物 20 点**：Free Game 3D Assets（CC0）の room-stationery-kit・food-fruit-kit（原本は未収録、頂点色のみ）、room-cup-kit・room-vase-kit（原本も収録）。SHA-256 は [kits.json](../../src/aquarium/home/kits.json)。
+- 存在・取得・ライセンスは確認済み。造形品質はユーザー未承認（標本室の品質一覧は「改善」）。新しい物を部屋に自動配置しない。
 
 ## 次の制作候補
 
