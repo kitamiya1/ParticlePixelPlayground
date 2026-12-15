@@ -92,7 +92,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     habitat: { water: 'fresh', slot: 'fish', zone: '水草の多い止水の上層' }, status: 'approved', lab: 'guppy', game: 'aquarium.html?nosave&kitfish=guppy',
     body: '上層を絶えず泳いで緩く集まり、水面の餌をよくつつく。大きな尾びれの透けはキットの柔らかいひれのまま',
     todo: '雌と稚魚は未制作。改良品種なので自然の川には置かない',
-    place: { tank: '別の淡水槽（改良品種なので渓流の主水槽には置かない。createTankPopulation の淡水槽）', size: '全長 35 mm（小魚の枠 40 mm の 0.875 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.guppy（上層・水面の餌）', need: '種ごとの体長。水槽ごとに小魚の種を選ぶ設定（今は水槽全体で 1 種：AquaLife.fishSpecies）。雌・稚魚は未制作' },
+    place: { tank: '別の淡水槽（改良品種なので渓流の主水槽には置かない。createTankPopulation の淡水槽）', size: '全長 35 mm（小魚の枠 40 mm の 0.875 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.guppy（上層・水面の餌）', need: '2026-12-15：比較用水槽の属性「小魚の種」で入れられる（AquaPopulation.TANK_FISH。標準の水槽には未導入）。残り：種ごとの体長。水槽ごとに小魚の種を選ぶ設定（今は水槽全体で 1 種：AquaLife.fishSpecies）。雌・稚魚は未制作' },
   },
   {
     id: 'cardinal', ja: 'カージナルテトラ', sci: 'Paracheirodon axelrodi', mm: 40, measure: '全長',
@@ -100,7 +100,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     habitat: { water: 'fresh', slot: 'fish', zone: '熱帯の水草水槽の中・下層' }, status: 'approved', lab: 'cardinal', game: 'aquarium.html?nosave&kitfish=cardinal',
     body: '中・下層で密な群れ（離れる 0.7・揃える 3.5・寄る 7 体長）を作り、夜は散って低く休む',
     todo: '夜の体色の褪色は未対応。熱帯の水槽（新しい水槽の設定）が要る',
-    place: { tank: '熱帯の淡水槽（水温の区別は本編に無い。別の淡水槽として置く）', size: '全長 40 mm＝小魚の枠と同じ（倍率の変更なし）', system: 'AquaLife の小魚＋SWIM_STYLE.cardinal（密な群れ・夜は散る）', need: '水槽ごとに小魚の種を選ぶ設定。夜の体色の褪色' },
+    place: { tank: '熱帯の淡水槽（水温の区別は本編に無い。別の淡水槽として置く）', size: '全長 40 mm＝小魚の枠と同じ（倍率の変更なし）', system: 'AquaLife の小魚＋SWIM_STYLE.cardinal（密な群れ・夜は散る）', need: '2026-12-15：比較用水槽の属性「小魚の種」で入れられる（AquaPopulation.TANK_FISH。標準の水槽には未導入）。残り：水槽ごとに小魚の種を選ぶ設定。夜の体色の褪色' },
   },
   {
     id: 'kakurekumanomi', ja: 'カクレクマノミ', sci: 'Amphiprion ocellaris', mm: 100, measure: '全長（標本室の clown と同じ。キットは 7〜10 cm）',
@@ -108,7 +108,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     habitat: { water: 'marine', slot: 'new', zone: '海水槽のイソギンチャクのそば' }, status: 'approved', lab: 'kakurekumanomi', game: 'aquarium.html?nosave&kitfish=kakurekumanomi',
     body: '胸びれで漕いで小回りし（曲がる速さ 4.6 rad/s）、隠れ家のそばで留まる（定位 60%）。群れは作らない',
     todo: '海水槽とイソギンチャク（宿主）が本編に無い。淡水の主水槽には置かない',
-    place: { tank: '海水槽（水槽の水質 marine は選べるが、海の生き物の枠が無い）', size: '全長 100 mm（小魚の枠の 2.5 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.kakurekumanomi（胸びれの小回り・定位）', need: '海水の魚の枠（AquaPopulation の SPECIES・保存）。宿主のイソギンチャク（定位の中心）。種ごとの体長' },
+    place: { tank: '海水槽（水槽の水質 marine は選べるが、海の生き物の枠が無い）', size: '全長 100 mm（小魚の枠の 2.5 倍）', system: 'AquaLife の小魚＋SWIM_STYLE.kakurekumanomi（胸びれの小回り・定位）', need: '2026-12-15：比較用水槽の属性「小魚の種」で入れられる（AquaPopulation.TANK_FISH。標準の水槽には未導入）。残り：海水の魚の枠（AquaPopulation の SPECIES・保存）。宿主のイソギンチャク（定位の中心）。種ごとの体長' },
   },
   {
     id: 'mahaze', ja: 'マハゼ', sci: 'Acanthogobius flavimanus', mm: 150, measure: '全長',
@@ -116,7 +116,7 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     habitat: { water: 'brackish', slot: 'new', zone: '汽水の砂泥底' }, status: 'approved', lab: 'mahaze', game: 'aquarium.html?nosave&kitfish=mahaze',
     body: '腹びれ（吸盤）で底に止まり、短く突進しては止まる（突進と惰性 0.9）。底へ沈んで休む',
     todo: '汽水の水槽が要る。150 mm は本編のカニより大きく、捕食・被食の関係を決めてから置く',
-    place: { tank: '汽水槽（水質 brackish は選べる。ゴカイ・スナモグリと同じ水）', size: '全長 150 mm（小魚の枠の 3.75 倍・サワガニ甲幅の 6 倍）', system: 'SWIM_STYLE.mahaze（底に止まって突進）。底魚としては AquaBottomFish の方が近い', need: '汽水の魚の枠。150 mm はカニより大きい捕食者：ゴカイ・カニとの捕食・被食を決める。種ごとの体長' },
+    place: { tank: '汽水槽（水質 brackish は選べる。ゴカイ・スナモグリと同じ水）', size: '全長 150 mm（小魚の枠の 3.75 倍・サワガニ甲幅の 6 倍）', system: 'SWIM_STYLE.mahaze（底に止まって突進）。底魚としては AquaBottomFish の方が近い', need: '2026-12-15：比較用水槽の属性「小魚の種」で入れられる（AquaPopulation.TANK_FISH。標準の水槽には未導入）。残り：汽水の魚の枠。150 mm はカニより大きい捕食者：ゴカイ・カニとの捕食・被食を決める。種ごとの体長' },
   },
   // ---- その他
   {
