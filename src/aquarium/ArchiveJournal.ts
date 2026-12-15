@@ -14,6 +14,7 @@ export interface ArchivePort {
   persistent: boolean;
   previous: string|null;
   commit: (raw:string,complete:boolean)=>boolean;
+  arrived?:(gate?:number)=>void;
   leave?: ()=>boolean;
   warning?:string;
 }

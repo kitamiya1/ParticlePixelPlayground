@@ -1,6 +1,7 @@
 import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { speciesOf, visitWorld } from './HabitatPlan';
+import { readJournal as readFieldJournal, type Journal as FieldBook } from './AquaJournal';
 import { isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
@@ -69,7 +70,7 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 17：脱皮間の作業・材料・成長の前後、抜け殻と遺体の個別形状と姿勢を保存する。
 // 版 18：遺伝（個体の genes・pattern、産卵時に確定した子の遺伝情報を持つ卵 lineage.eggs）。版 17 の mate.egg は遺伝情報なしの卵として読む。
 // 版19：水槽ごとの栽培と設備、個体種、世界の所有者と持ち帰り。
-export const SAVE_VERSION = 19;
+export const SAVE_VERSION = 20;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -215,6 +216,7 @@ export interface SaveData {
   progress: {
     /** 訪れた場所の id */
     visited: string[];
+    journal?: FieldBook;
     /** イベントの進み具合（調べた等） */
     flags: Record<string, boolean>;
   };
@@ -384,6 +386,7 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 16) d = { ...d, version: 17 };
   if (d.version === 17) d = { ...d, version: 18 };
   if (d.version === 18) d = { ...d, version: 19 };
+  if (d.version === 19) d = { ...d, version: 20 };
   return d;
 }
 
@@ -1006,9 +1009,10 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
+    const journal=readFieldJournal(G.journal,new Set([...lineage.crabs,...lineage.dead??[]].map(r=>r.id)));
     const worldLife=readWorldLife(raw.worldLife,ctx,lineage.heritage?.owner);
     if (worldLife && (worldLife.layout==='habitats')!==visitWorld) fail('この記録は別の配置用です。タイトルから同じ世界を開いてください');
-    return { ok: true, warnings, data: { worldLife, format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    return { ok: true, warnings, data: { worldLife, format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags, journal }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };

@@ -15,6 +15,7 @@ import './habitat.css';
 type Context={
   tanks:TankSpace; world:AquariumWorld; crab:CrabController; lineage:Lineage; models:HabitatCrabs;
   props:PropSystem; items:Prop[]; flags:Record<string,boolean>; water:()=>Habitat;
+  observe:(key:string,action:'planted'|'harvest'|'seen'|'tended'|'visited')=>void;
   home:Garden; record:WorldLife; now:()=>number; toast:(text:string)=>void; dirty:()=>void;
   blocked:()=>string|null; allowed:()=>boolean; arrive:()=>void; release:()=>void;
   ability:()=>CrabAbility; switchTo:(id:string)=>boolean; quit:()=>Promise<boolean>;
@@ -104,6 +105,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
         const p=landing(t,r,n.at);
         if(!p) { d.toast(name+'が入る空間がありません'); continue; }
         lineage.addFounder(...p,t.placement.yaw,d.now(),{species,name});
+        d.observe('life:'+species,'seen');
         flags[key]=true;
         names.push(name);
         d.dirty();
@@ -141,6 +143,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     }
     item=undefined;
     d.arrive();
+    d.observe('tank:'+id(t),'visited');
     flags['visited:'+id(t)]=true;
     d.dirty();
     d.toast(label(t)+'　'+waterName(t));
@@ -159,7 +162,12 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     if(t && p){
       text(panel,'p',[waterName(t),g.temperature+'℃',beds[p.bed],...(p.land?[]:['流速 '+g.flow.toFixed(2)])].join('　'));
       const line=text(panel,'nav','');
-      const adjust=(fn:()=>void)=>{fn();t.adjust();d.dirty();render();previous=undefined;};
+      const adjust=(fn:()=>void)=>{fn();t.adjust();
+        d.observe('tank:'+id(t),'tended');
+        for(const kind of new Set(t.life.fish.filter(f=>!f.debug&&!f.eat&&t.life.fishActive(f)).map(f=>t.life.fishKind(f))))
+          d.observe('life:'+kind,'tended');
+        if(t.life.shrimpOn&&t.life.shrimp.some(s=>!s.eat&&!s.debug&&age(g,s)>0))d.observe('life:shrimp','tended');
+        d.dirty();render();previous=undefined;};
       button(line,g.light?'灯りを消す':'灯りをつける',()=>adjust(()=>g.light=!g.light));
       for(const diff of [-1,1])button(line,diff>0?'＋1℃':'−1℃',()=>adjust(()=>g.temperature=Math.max(6,Math.min(32,g.temperature+diff))));
       if(t.world.currents.sources.has('circulation'))button(line,'流れを変える',()=>adjust(()=>g.flow=[.15,.6,1.2,0].find(v=>v>g.flow)??0));
@@ -190,7 +198,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     if(nearest){
       const b=button(panel,plants[nearest.kind]+'を摘む　'+pc(nearest.size),()=>{
         if(record.bag.length>=12)return render('先に苗を植えてください');
-        nearest.size=.22; record.bag.push({kind:nearest.kind,water:w}); d.dirty();render();
+        d.observe('crop:'+nearest.kind,'harvest'); nearest.size=.22; record.bag.push({kind:nearest.kind,water:w}); d.dirty();render();
       });
       b.disabled=nearest.size<.65;
     } else text(panel,'p',g.patches.length?'株のそばで開くと、65%以上育った株を摘めます。':'別の水槽から苗を持ち帰って植えられます。');
@@ -202,7 +210,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
         if(!world.insideTank(x,z,.65) || !c.grounded || Math.abs(y-world.sandSurfaceBelow(x,world.bounds.topY,z))>.22 ||
           g.patches.some(a=>Math.hypot(x-a.x,z-a.z)<.65))return render('底床の空いた場所に立ってください');
         const [cut]=record.bag.splice(record.bag.findIndex(k=>k.kind===kind),1);
-        g.patches.push({...cut,x,z,size:.26}); d.dirty();render();
+        g.patches.push({...cut,x,z,size:.26}); d.observe('crop:'+cut.kind,'planted'); d.dirty();render();
       });
     }
     const routes=text(columns,'section','');

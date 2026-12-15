@@ -227,6 +227,10 @@ export class PlantField {
   }
 
   /** 押す球のまわりの植物を集める */
+  nearby(x:number,y:number,z:number,cb:(i:number)=>void) {
+    this.near({x,y,z,r:4,vx:0,vy:0,vz:0},i=>{ if(!this.removed[i])cb(i); });
+  }
+
   private near(P: Pusher, cb: (i: number) => void) {
     const R = P.r + MARGIN;
     const x0 = Math.floor((P.x - R) / CELL), x1 = Math.floor((P.x + R) / CELL);

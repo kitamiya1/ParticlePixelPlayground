@@ -15,7 +15,7 @@ import { swimmerColor } from './SwimmerColor';
 export { displayColor } from '../AquaPixel';
 
 const post={palette:'aquarium55',dither:.4,ditherMatrix:4,colorLevels:6,outline:.75,outlineThresh:.35,outlineDarken:.55};
-const world=new AquariumWorld();
+let stage:AquariumWorld|undefined;
 export const limbs=new Limbs();
 
 // 比較用の可変長の骨格の位置と法線を標準材質へ渡す。光源、金属度、粗さを原本と共有する。
@@ -56,7 +56,7 @@ function comparisonMaterial(pose:THREE.Matrix4[],atlas?:THREE.Texture, photograp
   return material;
 }
 
-export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,blue?:{value:boolean},pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number) {
+export function model(data:{tri:CrabSurface,shape:CrabShape,uv?:Float32Array,photograph?:boolean,blue?:{value:boolean},pace?:{walk:number,run:number}},atlas?:THREE.Texture,parts=limbs, floor?:number, world=stage??=new AquariumWorld()) {
   const {tri,shape}=data;
   const rig=new CrabRig(shape), crab=new CrabController(world,shape);
   rig.armAimL={x:0,y:0};

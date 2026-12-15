@@ -37,6 +37,7 @@ interface Host {
   handheld:ReturnType<typeof handheldSensors>;
   visit:()=>Visitor;
   ready:()=>boolean;
+  entered:(handheld:boolean,gate?:number)=>void;
   reward:()=>void;
   notice:(message:string)=>void;
 }
@@ -72,7 +73,9 @@ export class AquaComputer {
         const persistent=!this.noSave && !visitor.record.test;
         let previous=this.memory;
         if(persistent)try{previous=localStorage.getItem(key)}catch{previous='unavailable'}
-        screen.archivePort={visitor,persistent,previous,commit:(raw,complete)=>{
+        screen.archivePort={visitor,persistent,previous,arrived:gate=>{
+          if(panel.open&&this.panel===panel)this.host?.entered(false,gate);
+        },commit:(raw,complete)=>{
           if(persistent){
             if(localStorage.getItem(key)!==previous)return false;
             localStorage.setItem(key,raw);
@@ -93,6 +96,7 @@ export class AquaComputer {
     const receive=(e:MessageEvent)=>{
       if(!handheld || e.origin!==location.origin || e.source!==screen.contentWindow)return;
       if(e.data==='ppp-pc-exit')panel.close();
+      if(e.data==='ppp-pc-ready')this.host?.entered(true);
       if(e.data==='ppp-pc-ready' && this.clockfish())screen.contentWindow?.postMessage('ppp-pc-clockfish',location.origin);
     };
     window.addEventListener('message',receive);

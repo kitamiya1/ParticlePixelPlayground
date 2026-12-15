@@ -216,6 +216,7 @@ export class StudyView {
   private revision=0;
   private study?:ReturnType<StudyView['materialStudy']>;
   private readonly key=new THREE.DirectionalLight(0xfff3de,2.1);
+  private exhibit?:{pivot:THREE.Group;step:(dt:number,t:number)=>void;dispose:()=>void};
   private models: {row:Study; model:ReturnType<typeof specimen>}[]=[];
   private readonly floor:THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
   yaw=-.47;
@@ -266,14 +267,40 @@ export class StudyView {
     this.floor.renderOrder=-1;
     this.scene.add(this.floor);
   }
-  pixel=true;
-  load(rows:Study[],coarse:boolean,original?: (status:string)=>void,review?:MaterialReview) {
-    this.study=undefined;
-    this.key.position.set(-.45,.85,.48);
+  private clearModels(){
     this.releaseSource?.();
     this.releaseSource=undefined;
-    const revision=++this.revision;
+    this.revision++;
+    this.exhibit?.pivot.removeFromParent();
+    this.exhibit?.dispose();
+    this.exhibit=undefined;
     for(const {model} of this.models) { this.scene.remove(model.pivot);model.dispose(); }
+    this.models=[];
+  }
+  display(item?:StudyView['exhibit']){
+    this.clearModels();
+    this.t=0;
+    if(item){
+      this.key.intensity=3.1;
+      this.key.position.set(.32,.7,.95);
+      this.exhibit=item;this.scene.add(item.pivot);
+    }
+  }
+  dispose(){
+    this.clearModels();
+    this.floor.geometry.dispose();
+    this.floor.material.dispose();
+    this.pipeline.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+  pixel=true;
+  load(rows:Study[],coarse:boolean,original?: (status:string)=>void,review?:MaterialReview) {
+    this.key.intensity=2.1;
+    this.study=undefined;
+    this.key.position.set(-.45,.85,.48);
+    this.clearModels();
+    const revision=this.revision;
     this.models=rows.map(row=>({row,model:specimen(row,coarse)}));
     for(const {model} of this.models) this.scene.add(model.pivot);
     if(review){
@@ -395,17 +422,23 @@ export class StudyView {
 
   draw(dt:number) {
     const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
-    if(!w || !h || !this.models.length) return;
+    if(!w || !h || (!this.models.length&&!this.exhibit)) return;
     const scale=this.study?aquariumPixelScale():Math.max(1,Math.round(Math.min(w,h)/(this.models.length===3?390:205)));
     if(this.canvas.width!==w||this.canvas.height!==h) this.renderer.setSize(w,h,false);
     this.pipeline.ensureSize(w,h,scale);
-    const aspect=w/h, n=this.study?.count()??this.models.length;
+    const aspect=w/h, n=this.exhibit?1:this.study?.count()??this.models.length;
     this.floor.material.uniforms.count.value=n;
     this.floor.material.uniforms.aspect.value=aspect;
     this.camera.left=-2*aspect;this.camera.right=2*aspect;
     this.camera.updateProjectionMatrix();
     this.t+=dt;
     if(this.spin) this.yaw+=dt*.44;
+    if(this.exhibit){
+      const {pivot,step}=this.exhibit;
+      pivot.scale.setScalar(this.zoom*3.2*Math.min(1,aspect));
+      pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
+      step(dt,this.t);
+    }
     const limit=Math.max(...this.models.map(({row,model})=>row.scale*model.span));
     this.models.forEach(({row,model},i)=>{
       const fit = row.group==='カニ' && n===1 ? 3.94 : 3.24;
