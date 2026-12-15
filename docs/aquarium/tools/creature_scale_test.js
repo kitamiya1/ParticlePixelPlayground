@@ -1,7 +1,8 @@
 // aquarium.html?nosave&dev=1 で await (await import('/docs/aquarium/tools/creature_scale_test.js')).testCreatureScale()
 export async function testCreatureScale(A = window.__aqua) {
   const { CREATURE_SCALE, WORLD_PER_MM } = await import('/src/aquarium/AquaCreatureSize.ts');
-  const { SPECIES } = await import('/src/aquarium/AquaFresh.ts');
+  // 水槽の生き物の種の表は AquaPopulation（2026-12 に AquaFresh から移った）。小魚の枠の種は FISH_KINDS
+  const { SPECIES, FISH_KINDS } = await import('/src/aquarium/AquaPopulation.ts');
   const { BOTTOM_BODY } = await import('/src/aquarium/AquaBottomFish.ts');
   const { FrogGrip } = await import('/src/aquarium/AquaFrog.ts');
   const { TANK } = await import('/src/aquarium/AquariumWorld.ts');
@@ -12,16 +13,29 @@ export async function testCreatureScale(A = window.__aqua) {
   const B = A.bottomLife, W = A.world, L = A.newts, F = A.frogs;
   A.freeze = true;
   A.step(20);
-  check(Object.keys(SPECIES).every(id => CREATURE_SCALE[id]) && Object.keys(CREATURE_SCALE).length === 14, '全14種の登録');
+  // 水槽の全種が縮尺に登録され、縮尺の表に種の表に無い名前が混ざらない（小魚の枠の別種は FISH_KINDS の名前で登録）
+  const species = Object.keys(SPECIES);
+  check(species.every(id => CREATURE_SCALE[id]), '水槽の全種の縮尺の登録');
+  check(Object.keys(CREATURE_SCALE).every(id => SPECIES[id] || FISH_KINDS[id]), '縮尺の表に種の表に無い名前');
   check(A.dev.get('crabModel.legacyScale') === 1 && CREATURE_SCALE.sawagani.mm * WORLD_PER_MM === .58, '初期甲幅');
 
-  const cat = B.fish.find(f => f.kind === 'catfish');
+  // 2026-12（17ce2c8）に標準の主水槽はサワガニ中心の渓流へ再編され、ナマズ・イモリ・カエルは標準ではいなくなった。
+  // 判定は変えず、いない種は試験の間だけ検証用の個体（debug：水槽の生息数の外でも動く）として出し、最後に消す。
+  // 検証用の個体は保存の行に入らないので、旧セーブ・新セーブの行は個体から同じ項目で作る（BottomFish.snapshot と同じ項目）
+  const made = [];
   const loaches = B.fish.filter(f => f.kind === 'loach');
-  check(cat && loaches.length === 2 && L.animals.length === 2 && F.animals.length === 2, '標準水槽の7個体');
+  check(loaches.length === 2, '標準水槽のドジョウ 2 匹');
+  let cat = B.fish.find(f => f.kind === 'catfish');
+  if (!cat) { cat = B.spawn('catfish', -9, -7, 1, 'scale-test-catfish', 0, 'forage', true); made.push(() => B.remove(cat)); }
+  if (!L.animals.length) { const n = L.spawn(-7.5, -6.5, 1, 'scale-test-newt', 0, 'walk', true); if (n) made.push(() => L.remove(n)); }
+  if (!F.animals.length) { const fr = F.spawn(-6.5, -7.5, 1, 'scale-test-frog', 0, 'rest', true); if (fr) made.push(() => F.remove(fr)); }
+  try {
+  check(cat && L.animals.length >= 1 && F.animals.length >= 1, 'ナマズ・イモリ・カエルが水槽に収まる');
   check(loaches.every(f => f.size >= 2 && f.size <= 3), 'ドジョウの倍率と個体差');
   check(A.enemy.cf.fits(A.enemy.cf.home[0], A.enemy.cf.home[1], A.enemy.cf.home[2], A.enemy.cf.homeYaw), 'ザリガニの住処');
 
-  const old = B.snapshot(), catSave = old.find(f => f.id === cat.id);
+  const row = ({ id, kind, x, y, z, heading, state, timer, phase, tx, tz }) => ({ id, kind, x, y, z, heading, state, timer, phase, tx, tz });
+  const old = B.snapshot(), catSave = old.find(f => f.id === cat.id) ?? row(cat);
   const hut = W.landmarks.hut;
   B.restore([{ ...catSave, x: hut.x, y: W.groundAt(hut.x, hut.z) + .09, z: hut.z, state: 'rest' }]);
   check(Math.hypot(cat.x - hut.x, cat.z - hut.z) > 1.5 && B.fits(cat, ...pose(cat), cat.heading), '旧セーブでは小屋の外へ');
@@ -46,6 +60,7 @@ export async function testCreatureScale(A = window.__aqua) {
   }
   check(travel > .8 && rise > .2 && turns > 1, 'ナマズの遊泳・上昇・旋回');
   const newRows = B.snapshot(), expected = pose(cat);
+  if (!newRows.some(f => f.id === cat.id)) newRows.push(row(cat));
   B.restore(newRows);
   check(distance(expected, pose(cat)) < .001, '新セーブの座標・状態を復元');
   check(!B.place(cat, TANK.minX + .1, cat.z), 'ガラス際では全長が収まらない');
@@ -78,5 +93,8 @@ export async function testCreatureScale(A = window.__aqua) {
     A.fresh.remove(prey);
   }
   check(eaten, 'イモリが口元のカゲロウを捕食');
-  return { species: 14, fish: B.fish.length, catfish: { travel: round(travel), rise: round(rise), turns: round(turns) }, grab: true, predation: eaten, restore: true };
+  return { species: species.length, fish: B.fish.length, added: made.length, catfish: { travel: round(travel), rise: round(rise), turns: round(turns) }, grab: true, predation: eaten, restore: true };
+  } finally {
+    for (const undo of made) undo();
+  }
 }
