@@ -1,4 +1,4 @@
-import { boxCenter, FIELD_KEY, STUDIO_START, commitLayout, type V3, type FieldLayout } from './AquaField';
+import { boxCenter, FIELD_KEY, STUDIO_START, draftChangedElsewhere, type V3, type FieldLayout } from './AquaField';
 import { fieldSearch, type FieldEditor, type FObj } from './AquaFieldEditor';
 import { bindGestures } from './FieldGestures';
 import { thumbnails } from './FieldThumbnails';
@@ -46,7 +46,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   const root=document.createElement('div');
   root.id='studio';
   root.innerHTML=`<div class="surface"></div><div class="reticle"></div>
-    <header><button data-do="保存" class="brand">フィールド<small></small></button>
+    <header><button data-do="保存" class="brand">制作・保存<small></small></button>
     <button data-do="undo" aria-label="元に戻す">↶</button><button data-do="redo" aria-label="やり直す">↷</button>
     <button class="play" data-do="試遊">▶ 試遊</button></header>
     <div class="notice" role="status"></div>
@@ -85,7 +85,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       storageOk=true;
     }catch{storageOk=false;}
     get('.brand small').textContent=!state.saved?'下書き未保存':storageOk?'自動保存':'視点未保存';
-    if(!state.saved||!storageOk) message('端末に保存できません。保存メニューから JSON を書き出してください。',0);
+    if(!state.saved||!storageOk) message('下書きの競合または容量不足です。制作・保存から別名で保存してください。',0);
   }
   function restore(){
     view('水槽');
@@ -225,7 +225,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       case '検査':body=button('判定','当たり判定',api.collision())+button('計測','通り道を調べる')+
         '<p>選択枠は黄、衝突面は赤、登攀・天井の指定範囲は緑。詳細で範囲を変更できます。</p><p>床の始点と終点をタップして直線上の空きを調べます。段差や脚の動きは試遊で確認してください。</p><p>'+escape(report)+'</p>';break;
       case '保存':body=`<p>下書きはこのブラウザに自動保存します。試遊の進行は保存しません。</p>
-        ${button('確定','配置を端末に保存')}${button('出力','下書き JSON を書き出す')}${button('中断','中断してタイトルへ')}
+        ${button('制作','名前を付けて保存・履歴・共有・正式公開',true)}${button('出力','下書き JSON を書き出す')}${button('中断','中断してタイトルへ')}
         <p>タップで選択、長押しで周囲の候補。空いた場所をなぞって視点を回し、2本指で平行移動・ズーム。選択した物かパッドをなぞって調整します。</p>
         <p>PC は右ドラッグで回転、中ドラッグで平行移動。Shift で複数選択、F で注目、矢印で微調整、Ctrl / ⌘ ＋ Z・D で戻す・複製。</p>`;break;
       case '拡張':break;
@@ -296,6 +296,9 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     if(world.contactSolid(p[0],p[1]+r,p[2],r)<r*.9) return message('体が入りません。空いた床をタップしてください',0);
     persist();
     if(!state.saved||!storageOk) return;
+    try{
+      if(draftChangedElsewhere())return message('別タブで下書きが変わりました。制作・保存から今の案を残してください。',0);
+    }catch{return message('端末の下書きを確認できません');}
     try{sessionStorage.setItem(STUDIO_START,JSON.stringify({pos:[p[0],p[1]+.02,p[2]]}));}
     catch{return message('試遊地点を記録できません');}
     location.replace('?studio=play');
@@ -431,9 +434,12 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
         tool=key;probe=null;
         message(key==='試遊'?'試遊を始める足場をタップ':'通り道の始点をタップ',0);break;
       case '出力':void ctx.saveFile(JSON.stringify(api.layout(),null,2),'aqua-field.json');break;
-      case '確定':
-        try{commitLayout(api.layout());message('この端末に配置を保存しました');}
-        catch{message('配置を保存できません。JSON を書き出してください');}break;
+      case '制作':
+        show();
+        editor.openStudio(()=>command('試遊'),()=>{
+          state.saved=true;state.groups=[];select([]);render();message('下書きに復元しました');
+        });
+        return;
       case '中断':persist();if(state.saved&&storageOk)location.assign('?title');return;
     }
     show();
@@ -476,6 +482,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     }else persist();
   };
   window.addEventListener('keydown',e=>{
+    if(document.querySelector('dialog.field-studio[open]'))return;
     e.stopImmediatePropagation();
     if(e.isComposing||(e.target as HTMLElement).matches('input,select,textarea'))return;
     const ctrl=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();

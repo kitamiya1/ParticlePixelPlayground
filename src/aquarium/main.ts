@@ -270,7 +270,7 @@ async function boot() {
   const lineageTrial = !IS_APP && !ARCHIVE && !FIELD_TRIAL && !hostMode && !meshUi && !practice && !encounter &&
     !crabTrial && !FIELD.test && !FIELD.local && params.has('lineagetrial');
   const journeyTrial=visitWorld && params.has('nosave') && !hostMode && !IS_APP;
-  const noSave = STUDIO || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
+  const noSave = STUDIO || params.has('editor') || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
   const explicitTitle = location.search === '?title';
   const titleRoute = !noSave && !hostMode && (!location.search || explicitTitle) && !await selftestP;
@@ -4894,7 +4894,10 @@ async function boot() {
   }
   if (params.has('editor') && board && fieldEd) {
     board.openTab('field');
-    fieldEd.openCatalog(params.get('editor') === '1' ? '' : params.get('editor')!);
+    if (params.get('editor') === 'studio' && !FIELD_TRIAL && !visitWorld) {
+      fieldEd.setActive(true);
+      fieldEd.openStudio();
+    } else fieldEd.openCatalog(params.get('editor') === '1' ? '' : params.get('editor')!);
     // 反映後のリロードは通常のプレイで開始する。
     const url = new URL(location.href);
     url.searchParams.delete('editor');

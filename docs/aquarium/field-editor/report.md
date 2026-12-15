@@ -1,16 +1,22 @@
 # フィールドエディター（確認モード・基礎編集）— 2026-12-04
 
+[スマホ・PC 用の編集画面を直接開く](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?studio=1) ｜ [タッチ操作、試遊、拡張方法](workspace.md)
+
 設計の考え方は [../field-design.md](../field-design.md)。ここは実装・操作・制限・検証の記録です。
 **新しい物の足し方（共通登録）は [registry.md](registry.md)**（2026-12-04 の汎用化。下の「汎用化」の節）。
 
 [住戸のフィールドエディターを直接開く](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1)。物の一覧で名前・分類・IDを検索。空白で複数条件を指定でき、ひらがな・カタカナ、全角・半角を区別しない。「新規配置できる種類」を選ぶと配置元だけに絞れる。試作のリンクはタブ内の下書き、通常リンクはブラウザの下書きを使う。
 
-## 2026-12-14　ブラウザ内の保存と正式公開
+## 2026-12-15　制作履歴・端末共有・正式公開
+
+[制作画面へ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=studio) · [iPhone での初期設定と復旧](studio.md)
+
+「制作 · 保存・共有・正式公開」で名前付きの案と自動履歴を管理します。制作リンクからの起動は通常セーブを読み書きしません。
 
 1. [フィールドを開く](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1)。下書きは編集中に自動保存されます。選んだ物の「非表示」は当たり判定も外します。透過と分類単位の表示は編集補助です。
 2. 「配置を保存」で下書きを確定します。「保存時に戻す」で未保存の編集を取り消せます。「前の保存を復元」で一つ前の配置を下書きに戻せます。確定前に戻す操作も Undo できます。ファイルで残すには「配置データ（JSON）」の書き出しと読み込みを使います。
 3. 「保存配置で遊ぶ」で確定した配置を同じブラウザの次回起動にも適用します。進行や個体はメモリ上で動きます。通常のセーブを読み書きしません。「標準で遊ぶ」で通常の進行に戻ります。[標準配置だけで一度起動する](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?field=standard&dev=1)。検証場の配置はタブ内だけです。
-4. 「正式公開」で下書きをコピーし、[GitHub の配置ファイル](https://github.com/kitamiya1/ParticlePixelPlayground/edit/main/src/aquarium/fieldStandard.json)を開きます。GitHub にログインし、内容を全文置換してブランチにコミットします。差分を確認し、PR を main に統合すると Pages が更新されます。前の配置に戻す場合は GitHub の履歴から該当の変更を取り消す PR を作ります。利用者が選択した個人配置は上書きしません。
+4. 「変更を確認して公開」で差分を開き、「正式公開」で本人が依頼を確定します。Actions の検査後、正式配置だけが main に入り Pages に反映されます。過去の正式配置は履歴から下書きへ復元し、試遊と確認を経て再公開できます。利用者が選択した個人配置は上書きしません。
 
 正式配置はビルド時に取り込む `src/aquarium/fieldStandard.json` です。既定は空の差分です。ビルドの前に形式、変換、複製 ID、配管の値を検査します。開始地点、既存セーブの個体や動く物との重なり、別水槽の削除は公開前に確認してください。静的ページ内にトークンを置きません。ゲーム内から直接 PR を作る場合は、ログインの確認、対象リポジトリとファイルに書き込みを限定したサーバー側の処理が別途必要です。
 

@@ -15,7 +15,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  hiddenField, editOf, clearPreview, previewField, activateLayout, commitLayout, savedLayout, FIELD_TRIAL, baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  hiddenField, editOf, clearPreview, previewField, activateLayout, commitLayout, savedLayout, FIELD_TRIAL, FIELD_STUDIO, baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
@@ -174,6 +174,8 @@ function rayBox(o: THREE.Vector3, d: THREE.Vector3, b: BoxLike): [number, number
   }
   return t1 >= Math.max(t0, 0) ? [Math.max(t0, 0), t1] : null;
 }
+
+import { openStudio } from './FieldStudio';
 
 export class FieldEditor {
   active = false;
@@ -417,7 +419,7 @@ export class FieldEditor {
   private commit(keepInputs = false) {
     const saved=saveDraft(this.draft);
     if (this.studioState) this.studioState.saved=saved;
-    if (!saved) this.C.toast('下書きを保存できません。JSON を書き出してください');
+    if (!saved) this.C.toast('下書きの競合または容量不足です。「制作」から別名で保存してください');
     this.renderPanel(keepInputs);
   }
 
@@ -1196,6 +1198,13 @@ export class FieldEditor {
     try {
       sessionStorage.setItem(FIELD_TEST_KEY, '1');
       sessionStorage.setItem(FIELD_START_KEY, JSON.stringify(this.start));
+      if (FIELD_STUDIO) {
+        const url = new URL(location.href);
+        url.searchParams.delete('field');
+        url.searchParams.delete('nosave');
+        url.searchParams.delete('editor');
+        history.replaceState(history.state,'',url);
+      }
     } catch {
       return this.C.toast('このブラウザではテストを始められません（sessionStorage が使えません）');
     }
@@ -1598,6 +1607,7 @@ export class FieldEditor {
     let h = `<p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
       <div class="db-bar">${b('save','配置を保存','fe-main')}${b('use','保存配置で遊ぶ')}${b('normal','標準で遊ぶ')}</div>
       <div class="db-bar">${b('discard','保存時に戻す')}${b('backup','前の保存を復元')}</div>`;
+    if (FIELD_STUDIO) h += `<div class="db-bar">${b('studio','制作 · 保存・共有・正式公開','fe-main')}</div>`;
     h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">プレイ中の配置との差 ${pend} 件</span></div>`;
     if (on) {
       const c = this.cam;
@@ -1649,9 +1659,6 @@ export class FieldEditor {
       <div class="db-bar"><label>成長の段階 <select data-a="molts"><option value="">今のまま</option>${Array.from({ length: MOLT_AT.length + 1 }, (_, i) => `<option value="${i}"${st.molts === i ? ' selected' : ''}>${i}</option>`).join('')}</select></label><label><input type="checkbox" data-a="soft"${st.soft ? ' checked' : ''}> ソフトシェル（脱皮直後）</label></div>
       <div class="db-bar">${b('play', '反映してプレイ（読み込み直す）', 'fe-main')}${FIELD.test ? b('normal', '標準の配置に戻る') : ''}</div></details>`;
     h += `<details><summary>配置データ（JSON）</summary><div class="db-bar">${b('export', '書き出す')}${b('import', '読み込む')}${b('copy', 'コピー')}${b('std', 'すべて標準へ戻す')}</div><input type="file" accept=".json,application/json" class="fe-file" hidden><p class="db-note">書き出し・読み込みはバックアップ用です。</p></details>`;
-    if (!FIELD_TRIAL) h += `<details><summary>正式公開（全プレイヤー）</summary>
-      <p class="db-note">現在の下書きをコピーし、GitHub にログインして配置ファイルの全文を置き換えます。新しいブランチで変更を提案し、確認後に main へ統合すると Pages が更新されます。</p>
-      <div class="db-bar">${b('copy','公開用にコピー')}<a target="_blank" rel="noopener noreferrer" href="https://github.com/kitamiya1/ParticlePixelPlayground/edit/main/src/aquarium/fieldStandard.json">GitHub で配置を編集 ↗</a></div><p class="db-note">ブラウザ内の保存では公開されません。</p></details>`;
     if (keepInputs) {
       // change はフォーカス移動前にも起きる。欄を作り直すと入力中のキーボードや次にタップした欄を失う。
       const next = document.createElement('template');
@@ -1721,6 +1728,20 @@ export class FieldEditor {
   importText(text: string) {
     const l = migrateLayout(parseLayout(text));
     this.change(() => (this.draft = l));
+  }
+
+  /** モバイル用のツールバーからも同じ保存・公開画面を開く。 */
+  openStudio(play=()=>this.applyAndPlay(), restored?:()=>void) {
+    openStudio(()=>this.draft,(text,base)=>{
+      const next = migrateLayout(parseLayout(text));
+      if (!saveDraft(next,base)) throw Error('下書きの競合または容量不足のため復元できません');
+      this.pushUndo();
+      this.draft = next;
+      this.refreshAll();
+      this.renderPanel();
+      restored?.();
+      this.C.toast('下書きに復元しました');
+    },play);
   }
 
   private query = '';
@@ -1796,6 +1817,7 @@ export class FieldEditor {
     const a = t.dataset.a!;
     const o = this.sel;
     if (a === 'toggle') return this.setActive(!this.active);
+    if (a === 'studio') return this.openStudio();
     if (a.startsWith('v:')) return this.setView(a.slice(2) as 'free');
     if (a.startsWith('m:')) return this.setMode(a.slice(2) as 'translate');
     if (a.startsWith('sel:')) {
