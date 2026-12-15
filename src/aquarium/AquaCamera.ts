@@ -132,6 +132,10 @@ export type CamView = CamStyle | 'observe' | 'diorama';
 export const CAMERA_MODE_LABEL: Record<CameraMode, string> = { adventure: '冒険カメラ', observe: 'ガラス越し', diorama: '箱庭カメラ' };
 /** ガラス越しのカメラ：ガラスの外面からカメラまでの最小の距離と、カメラの高さの下限（底板・台の天板より上） */
 const OBSERVE_GAP = 0.35;
+/** 箱庭：水槽のある部屋の壁・床・天井の手前で止める余白（wu）と、触らずに眺めている時のゆっくりした回り込み。
+ *  delay 秒だけ視点もカニも動かさないと、speed rad/s まで ease 秒かけて回り始める。視点・カニを動かすとすぐ止まる */
+export const DIORAMA_TUNE = { wall: 2.5, delay: 20, speed: 0.045, ease: 4 };
+
 const OBSERVE_MIN_Y = DECK.top + 0.2;
 
 export interface CameraPose {
@@ -193,6 +197,9 @@ export class AquaCamera {
   /** 遮蔽で寄っているか（表示用） */
   occluded = false;
   autoRotate = false;
+  /** 箱庭：部屋の中に収まる実際の距離（平滑化）と、触らずに眺めている時の回り込みの強さ（0..1） */
+  dioramaDist = 0;
+  idleOrbit = 0;
   /** いまいる見晴らしの良い場所の眺め（無ければ null） */
   private vista: VistaView | null = null;
   /** カニが止まっている時間・視点を最後に触ってからの時間 */
@@ -445,6 +452,18 @@ export class AquaCamera {
     Object.assign(this.reaction,{t:2.55,height,x:c.x,z:c.z});
   }
 
+  /** 箱庭の注視点から向き d へ、水槽のある部屋を出る手前までの距離（最大 want）。部屋の外に置かれた水槽・住戸の無い試し場はそのまま */
+  private dioramaReach(t: V3, d: readonly number[], want: number): number {
+    const home = this.world.stand.apartment, room = home.roomAt(t[0], t[1], t[2]);
+    if (!room) return want;
+    const step = 0.5;
+    for (let s = step; s <= want + DIORAMA_TUNE.wall; s += step) {
+      if (home.roomAt(t[0] + d[0] * s, t[1] + d[1] * s, t[2] + d[2] * s) !== room)
+        return clamp(s - step - DIORAMA_TUNE.wall, Math.min(6, want), want);
+    }
+    return want;
+  }
+
   update(dt: number, input: Input, c: CrabController) {
     dt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0;
     this.sanitize(c);
@@ -455,6 +474,8 @@ export class AquaCamera {
     o.yaw -= input.dragDX * 0.006;
     o.pitch = clamp(o.pitch + input.dragDY * 0.004, o.minPitch, o.maxPitch);
     const zMax = o === this.adventure ? ZOOM_MAX[c.region] : o.maxZoom;
+    // 箱庭で壁に当たって寄っている間に引いた分は効かないので、寄せた距離から拡大・縮小を始める
+    if (input.wheel !== 0 && o === this.diorama && this.dioramaDist > 0) o.zoom = Math.min(o.zoom, this.dioramaDist);
     if (input.wheel !== 0) o.zoom = clamp(o.zoom * Math.pow(1.12, input.wheel), o.minZoom, zMax);
     if (this.autoRotate && this.mode === 'diorama') o.yaw += dt * 0.12;
     const touched = input.dragDX !== 0 || input.dragDY !== 0 || input.wheel !== 0;
@@ -537,11 +558,22 @@ export class AquaCamera {
     }
 
     if (this.mode === 'diorama') {
-      const [dx, dy, dz] = direction(o);
+      // 触らずに眺めている：カニも視点も止まって delay 秒たったら、ゆっくり回り込む
+      const idle = !touched && this.userT > DIORAMA_TUNE.delay && this.stillT > DIORAMA_TUNE.delay;
+      this.idleOrbit = idle ? Math.min(1, this.idleOrbit + dt / DIORAMA_TUNE.ease) : 0;
+      o.yaw += dt * DIORAMA_TUNE.speed * this.idleOrbit * this.idleOrbit;
+      const d = direction(o);
       // 水槽（y 0〜13）と、その真下の水槽台・濾過槽（y −12〜−1）が一度に入る高さを見る
       const t: [number, number, number] = [0, -0.5, 1.0];
+      // 住戸の中の水槽：部屋の壁・床・天井の外へ出ると壁の裏から何も見えないので、部屋の中に収める。
+      // 狭まる時はすぐ寄り、広がる時はなめらかに戻す（回しても角で跳ねない）
+      const reach = this.dioramaReach(t, d, o.zoom);
+      const k = 1 - Math.exp(-dt * (reach < this.dioramaDist ? 14 : 3));
+      this.dioramaDist = this.dioramaDist > 0 && dt > 0 ? this.dioramaDist + (reach - this.dioramaDist) * k : reach;
+      this.dioramaDist = Math.min(this.dioramaDist, reach + 0.5);
+      const dist = this.dioramaDist;
       this.pose.target = t;
-      this.pose.pos = [t[0] + dx * o.zoom, t[1] + dy * o.zoom, t[2] + dz * o.zoom];
+      this.pose.pos = [t[0] + d[0] * dist, t[1] + d[1] * dist, t[2] + d[2] * dist];
       this.pose.fov = 40;
       this.occluded = false;
       this.blendT = 0;

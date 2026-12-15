@@ -19,9 +19,23 @@ export function houseClock(seconds:number) {
   const half=[360,429,346,292][season];
   const daylight=Math.max(0,Math.cos((minute-720)*Math.PI/(2*half)));
   const gain=daylight*(weather==='晴れ' ? 1 : weather==='曇り' ? .62 : .38);
-  return {day,minute,weather,windowGain:.15+Math.round(gain*12)/12,
+  return {day,minute,weather,windowGain:.15+Math.round(gain*12)/12,windowTint:windowTint(daylight,minute<720,weather),
     label:seasons[season]+'　'+(day+1)+'日目（'+week[day%7]+'） '+pad(Math.floor(minute/60))+':'+pad(minute%60)+'　'+weather};
 }
+
+// 窓から入る光の色味（調整の窓の色に掛ける）。日中は白、朝は桃色がかった橙、夕方は琥珀色、夜は月明かりの青。
+// 曇り・雨・雪は灰色へ寄せる。段は 1/8 刻み（色が変わるたびに照度を合成し直すので、ゲーム内の毎分は変えない）
+const TINT={day:[255,255,255],dawn:[255,178,150],dusk:[255,158,96],night:[118,140,205],grey:[210,214,222]};
+export function windowTint(daylight:number,morning:boolean,weather:string){
+  const q=(v:number)=>Math.round(Math.max(0,Math.min(1,v))*8)/8;
+  const low=morning?TINT.dawn:TINT.dusk;
+  // 日の出・日の入りの前後（daylight 0〜0.45）で夜→朝焼け・夕焼け→昼
+  const dayK=q((daylight-.16)/.3);
+  const sky=daylight<=0?TINT.night:daylight<.16?mix(TINT.night,low,q(daylight/.16)):mix(low,TINT.day,dayK);
+  const c=weather==='晴れ'?sky:mix(sky,TINT.grey,weather==='曇り'?.5:.7);
+  return (Math.round(c[0])<<16)|(Math.round(c[1])<<8)|Math.round(c[2]);
+}
+function mix(a:number[],b:number[],k:number){return a.map((v,i)=>v+(b[i]-v)*k);}
 
 // 経過時間の区間境界を一回だけ通る。ロード時に過去の訪問を再生しない。
 export function visitDue(before:number,now:number){

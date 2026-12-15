@@ -66,6 +66,8 @@ export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading'
   off: [number, number, number];
   /** 逃げている強さ（0..1。尾を速く振る） */
   fear: number;
+  /** 明かりの切り替えに驚くまでの残り（秒。無し = 驚いていない） */
+  startleT?: number;
   /** カニが近くに来てからの時間（気づくまでの間。第 5 段階） */
   alertT?: number;
   /** 食べられている（AquaEat）：動かない・残り（0..1。小さくなる）・食べ終えて消えた */
@@ -180,6 +182,8 @@ export interface Threat {
 export const LIFE_TUNE = {
   noticeFish: 0.35, noticeShrimp: 0.28, sneakSpeed: 0.7, sneakFish: 0.9, sneakShrimp: 0.55, fleeFish: 1.9, fleeShrimp: 1.15,
   fishSpeed: 1, fishFear: 9, shrimpWalk: 0.32, shrimpDart: 3.2, shrimpRest: 1,
+  /** 水槽灯を急に点けた・消した瞬間に驚いて跳び出す魚の割合（残りは群れの跳び出しの伝わりで続く）と、反応の遅れの幅（秒） */
+  startleOn: 0.3, startleOff: 0.12, startleLag: 0.35,
 };
 
 export class AquaLife {
@@ -311,6 +315,8 @@ export class AquaLife {
   /** 遠くの小魚の更新を間引く距離（0 = 間引かない。画質の設定）・間引いた数（検証） */
   lodSkipped = 0;
   private frameNo = 0;
+  /** 直前の明かり（点灯・消灯の切り替わりを見る。最初の更新では驚かない） */
+  private lastNight?: boolean;
 
   /** 時刻（秒。乱れの波の位相） */
   private time = 0;
@@ -591,6 +597,13 @@ export class AquaLife {
     const radius = this.population.schoolRadius;
     const flowing = w.currents.anyFlow();
     this.frameNo++;
+    // 明かりの急な切り替え：暗さに慣れた目に急な点灯は強い刺激で、メダカなどの小魚は一斉に跳び出す（消灯でも一部が驚く）。
+    // 一部の魚だけが少しずつ遅れて驚き、残りは下の群れの跳び出しの伝わりで続く
+    if (this.lastNight !== undefined && this.lastNight !== night) {
+      const p = night ? LIFE_TUNE.startleOff : LIFE_TUNE.startleOn;
+      for (const f of this.fish) if (!f.eat && !this.caught.has(f) && rng() < p) f.startleT = rng() * LIFE_TUNE.startleLag;
+    }
+    this.lastNight = night;
     // 群れの行き先：群れの中心が着いた・時間が来たら選び直す（決まった輪は回らない）
     this.schools.forEach((s, si) => {
       s.gT -= dt;
@@ -648,6 +661,14 @@ export class AquaLife {
           f.act = 'flee'; f.actT = 1.2 + rng() * 1.5;
         }
         alarm = 1;
+      }
+      if (f.startleT !== undefined && (f.startleT -= dtF) <= 0) {
+        f.startleT = undefined;
+        if (b.escT < 0 && !this.caught.has(f) && !f.eat) {
+          startEscape(b, f.heading + (rng() - 0.5) * 2.4);
+          f.act = 'flee'; f.actT = 0.8 + rng();
+        }
+        alarm = Math.max(alarm, 0.8);
       }
       // ---- 行動
       f.actT = (f.actT ?? 0) - dtF;
