@@ -239,7 +239,8 @@ export class MeshCells {
         const k = remap.get(key) ?? key;
         const m = merged.get(k);
         if (m) for (const i of list) m.push(i);
-        else merged.set(k, list.slice());
+        // lists はこの段の構築用。先頭の配列をそのまま使い、全インデックスの複製を避ける。
+        else merged.set(k, list);
       }
       for (const [key, list] of merged) {
         let cl = map.get(key);

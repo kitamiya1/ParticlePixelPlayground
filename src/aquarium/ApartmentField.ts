@@ -75,17 +75,26 @@ function tree<T extends { box: Box }>(shapes: T[]): Branch<T> {
 function bound(b: Box, x: number, y: number, z: number) {
   return Math.max(b.min[0]-x, x-b.max[0], b.min[1]-y, y-b.max[1], b.min[2]-z, z-b.max[2]);
 }
-function nearest(n: Branch<Shape>, x: number, y: number, z: number, d: number): number {
+type Solid = { box: Box; fid?: string; sd: (x:number, y:number, z:number) => number };
+function nearest(n: Branch<Solid>, x: number, y: number, z: number, d: number, skip?: Box): number {
   if (bound(n.box, x, y, z) >= d) return d;
   if (n.shapes) {
-    for (const s of n.shapes) if (!replaced(s.fid) && bound(s.box, x, y, z) < d) d = Math.min(d, s.sd(x, y, z));
+    for (const s of n.shapes) if (s.box !== skip && !replaced(s.fid) && bound(s.box, x, y, z) < d) d = Math.min(d, s.sd(x, y, z));
     return d;
   }
   const l = n.left!, r = n.right!;
   const leftFirst = bound(l.box, x, y, z) < bound(r.box, x, y, z);
-  d = nearest(leftFirst ? l : r, x, y, z, d);
-  return nearest(leftFirst ? r : l, x, y, z, d);
+  d = nearest(leftFirst ? l : r, x, y, z, d, skip);
+  return nearest(leftFirst ? r : l, x, y, z, d, skip);
 }
+
+/** 配置確定時に構築。編集のプレビューによる置き換えは照会時に反映する。 */
+export function indexSolids(shapes: Solid[]) {
+  const root = tree(shapes);
+  return (x:number, y:number, z:number, limit:number, skip?: Box) => nearest(root, x, y, z, limit, skip);
+}
+
+export { union as unionBoxes };
 
 interface Segment {
   x: number; y: number; z: number;
