@@ -1,7 +1,7 @@
 import type { FoodKind } from './AquaEat';
 import type { CrabController } from './CrabController';
 import type { GrabSystem, Prop } from './AquaGrab';
-import type { ClawSide } from './AquaCrabBody';
+import type { ClawSide, LegBuild } from './AquaCrabBody';
 import type { Materials, MoltChange } from './AquaMoltDevelopment';
 import type { Habitat } from './AquaPopulation';
 
@@ -19,6 +19,7 @@ export const CLAW_WORK = ['carry', 'lift', 'load', 'reach', 'precision', 'sand',
 export type ClawWork = Partial<Record<typeof CLAW_WORK[number], number>> & { food?: Totals<FoodKind> };
 type LocalBand = LightBand | WaterBand;
 export interface LifePeriod {
+  support?: Totals<LegBuild>;
   claw?: Partial<Record<ClawSide, ClawWork>>;
   dietMax?: Totals<FoodKind>;
   localWork?: Totals<LocalBand>;

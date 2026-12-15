@@ -124,14 +124,14 @@ try {
     const d=a.save.gather(),ok=validateSave(d,a.save.ctx);
     if(!ok.ok)throw Error(ok.error);
     if(!await a.save.saver.flush())throw Error('flush');
-    return d.worldLife.id;
+    return d.lineage.heritage.world;
   });
   console.log('saved');
   await page.reload();
   await ready();
   const loaded=await page.evaluate(()=>{
     const a=window.__aqua, g=a.save.gather(),c=a.crab;
-    return [a.save.loaded.status,g.worldLife.id,g.lineage.crabs.length,a.getAbility().id,a.tanks.at(c.x,c.y+c.radius,c.z)?.garden.temperature,a.save.restore.playerFallback];
+    return [a.save.loaded.status,g.lineage.heritage.world,g.lineage.crabs.length,a.getAbility().id,a.tanks.at(c.x,c.y+c.radius,c.z)?.garden.temperature,a.save.restore.playerFallback];
   });
   console.log('restored',loaded);
   assert.deepEqual(loaded,['ok',token,9,'giant',23,false]);

@@ -4,6 +4,8 @@ import { speciesOf, visitWorld } from './HabitatPlan';
 import { isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
+import { LEG_BUILD } from './AquaCrabBody';
+import { readHeritage } from './AquaHeritage';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
 import type { Materials, MoltChange } from './AquaMoltDevelopment';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
@@ -548,7 +550,7 @@ function readLifePeriod(v: Record<string, unknown>): LifePeriod {
   }
   const bands = [...LIGHT_BANDS, ...WATER_BANDS];
   return {
-    claw, dietMax: lifeTotals(v.dietMax, FOOD_KINDS), localWork: lifeTotals(v.localWork, bands), localFood: lifeTotals(v.localFood, bands),
+    support: lifeTotals(v.support, LEG_BUILD), claw, dietMax: lifeTotals(v.dietMax, FOOD_KINDS), localWork: lifeTotals(v.localWork, bands), localFood: lifeTotals(v.localFood, bands),
     chewWork: lifeNumber(v.chewWork), underwaterFish: lifeNumber(v.underwaterFish), narrow: lifeNumber(v.narrow),
     ascent: lifeNumber(v.ascent), againstCurrent: lifeNumber(v.againstCurrent), resistance: lifeNumber(v.resistance),
     seconds: lifeNumber(v.seconds), food, light: lifeTotals(v.light, LIGHT_BANDS), water: lifeTotals(v.water, WATER_BANDS),
@@ -685,6 +687,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
       life: readLife(c.life, { id, parent, born }, playTime, id === active ? nutrition : body?.nutrition, id === active ? growth : body?.growth),
       ...readColors(c.colors),
       ...readHeredity(c),
+      ...(body && c.resting === true ? {resting:true} : {}),
       ...(body ? { body } : {}),
     });
   }
@@ -724,7 +727,8 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
     ? { v: Math.min(1e3, B.v as number), x: B.x as number, z: B.z as number } : null;
   const friends = readFriends(v.friends, crabs, ctx.spotIds);
   const mateSand = typeof v.mateSand === 'number' && Number.isFinite(v.mateSand) && v.mateSand > 0 && v.mateSand <= ctx.sandCap * 4 ? v.mateSand : 0;
-  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs,
+  const heritage = readHeritage(v.heritage, new Set([...crabs,...dead].map(c=>c.id)));
+  return { active, heritage, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs,
     ...(friends.length ? { friends } : {}), ...(mateSand ? { mateSand } : {}) };
 }
 
@@ -1002,7 +1006,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    const worldLife=readWorldLife(raw.worldLife,ctx);
+    const worldLife=readWorldLife(raw.worldLife,ctx,lineage.heritage?.owner);
     if (worldLife && (worldLife.layout==='habitats')!==visitWorld) fail('この記録は別の配置用です。タイトルから同じ世界を開いてください');
     return { ok: true, warnings, data: { worldLife, format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
@@ -1093,21 +1097,21 @@ function altKey(): string {
 }
 
 export function createWorldLife():WorldLife {
-  return {id:newId(),owner:newId(),visitors:[],bag:[],layout:visitWorld?'habitats':'standard'};
+  return {visitors:[],bag:[],layout:visitWorld?'habitats':'standard'};
 }
-function readWorldLife(value:unknown,ctx:SaveContext):WorldLife|undefined {
+function readWorldLife(value:unknown,ctx:SaveContext,owner?:string):WorldLife|undefined {
   if(value===undefined)return;
   const w=value as WorldLife;
   const key=(v:unknown)=>typeof v==='string' && /^[a-zA-Z0-9_-]{1,64}$/.test(v);
-  if(!w || !key(w.id) || !key(w.owner) || !['standard','habitats'].includes(w.layout)) fail('世界の識別子が不正です');
+  if(!w || !['standard','habitats'].includes(w.layout)) fail('世界の識別子が不正です');
   const visitors:WorldLife['visitors']=[];
   if(Array.isArray(w.visitors)) for(const v of w.visitors.slice(0,16)){
-    if(v && key(v.owner) && key(v.individual) && v.owner!==w.owner && ctx.tankIds.has(v.tank) &&
+    if(v && key(v.owner) && key(v.individual) && v.owner!==owner && ctx.tankIds.has(v.tank) &&
         !visitors.some(x=>x.owner===v.owner && x.individual===v.individual))
       visitors.push({owner:v.owner,individual:v.individual,tank:v.tank});
   }
   const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(({kind,water})=>({kind,water})):[];
-  return {id:w.id,owner:w.owner,layout:w.layout,visitors,bag};
+  return {layout:w.layout,visitors,bag};
 }
 function newId(): string {
   const c = globalThis.crypto;

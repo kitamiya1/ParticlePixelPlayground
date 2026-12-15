@@ -18,7 +18,7 @@ export const beds = ['砂','泥砂','砂礫','湿った土'];
 export const plants = ['植えない','水草','苔','海藻','シダ'];
 export const visitWorld = (() => {
   const q = new URLSearchParams(globalThis.location?.search);
-  return q.has('habitats') && !['archive','trial','coop','friends','crabtrial','meshui'].some(k => q.has(k));
+  return q.has('habitats') && !['archive','trial','coop','friends','crabtrial','meshui','encounter','lineagetrial','soundtrial'].some(k => q.has(k));
 })();
 const options = (a:string[]) => a.map((label,i):[number,string]=>[i,label]);
 export const habitatAttrs: FieldAttr[] = [

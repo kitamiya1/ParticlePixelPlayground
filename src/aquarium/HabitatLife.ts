@@ -17,8 +17,7 @@ export interface Garden {
   eaten:number;
 }
 export interface WorldLife {
-  id:string;
-  owner:string;
+  // 世界・所有者 ID は lineage.heritage.world / owner を参照する。
   // 参加側の個体を家系の c1 等と混ぜない。枠の発行・照合はホスト側で行う。
   visitors:{owner:string; individual:string; tank:string}[];
   bag:Cutting[];

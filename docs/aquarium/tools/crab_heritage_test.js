@@ -1,0 +1,61 @@
+import { validateSave, decodeSaveFile, encodeSaveFile } from '/src/aquarium/AquaSave.ts';
+import { GENE_TUNE, conceive, expressTrait, WILD_MATE } from '/src/aquarium/AquaGenetics.ts';
+import { encounter, markTrail, retrace, offspringBody } from '/src/aquarium/AquaHeritage.ts';
+import { newLifeRecord } from '/src/aquarium/AquaLifeRecord.ts';
+import { planMolt } from '/src/aquarium/AquaMoltDevelopment.ts';
+import { growthMultipliers } from '/src/aquarium/AquaGrowth.ts';
+
+export function testHeritage(a=window.__aqua) {
+  const check=(ok,msg)=>{if(!ok) throw new Error(msg);};
+  check(location.search.includes('nosave') && a.board,'保存しない開発入口');
+  const { lineage:l, crab, save }=a;
+  const decode=d=>{
+    const result=validateSave(decodeSaveFile(encodeSaveFile(d)),save.ctx);
+    check(result.ok,result.error);
+    return result.data.lineage;
+  };
+  const original=save.gather();
+  delete original.lineage.heritage;
+  check(!decode(original).heritage.meetings.length,'旧記録から出会いを推定しない');
+  check(!offspringBody('shore','swimmer') && !offspringBody('sawagani','giant'),'未対応の組');
+  const swim=encounter('w4');
+  const kid=conceive(WILD_MATE,swim,'test','swimLegs',{...GENE_TUNE,chosen:0,oneParent:0,rareMutation:0,mutation:0});
+  const period=newLifeRecord().sinceMolt;
+  check(kid.genes.latent && !expressTrait(kid.genes,kid.abilities,period),'使うまで眠る');
+  period.distance.swim=1;
+  check(expressTrait(kid.genes,kid.abilities,period)==='swimLegs' && !expressTrait(kid.genes,kid.abilities,period),'一度だけ発現');
+  const disabled=growthMultipliers({molts:0,soft:0},1,undefined,kid.abilities,0);
+  check(!disabled.paddle && disabled.swimTime===1,'失った遊泳脚では水をかけない');
+  const life=newLifeRecord();
+  life.sinceMolt.support={legR3:24};
+  life.sinceMolt.food.shrimp={nutrition:60,amount:1,finished:1};
+  const d=planMolt('c1',{molts:0},life).development;
+  check(d.dimensions.legR3>1 && !d.dimensions.legL3,'働いた後脚だけが発達');
+  check(growthMultipliers({molts:0,soft:0,development:d},1).legStrength>1,'支持力の反映');
+  // 開発用の地点ジャンプは記録停止になるため、探索判定を実位置で踏む。移動経路の検証ではない。
+  const spot=a.spots.find(s=>s.id==='forest');
+  const [x,y,z]=spot.c;
+  crab.teleport(x,z,y);
+  a.step(36,1/60,false);
+  check(l.heritage.meetings.some(m=>m.visitor===swim.id),'森での出会い');
+  const b={x:crab.x,y:crab.y,z:crab.z,radius:crab.radius,juv:0,molts:3,total:180,soft:0,molting:false};
+  const guest=l.contacts(b).find(p=>p.id===swim.id);
+  const egg=l.breed(b,guest,a.growth.toSave([]),'swimLegs');
+  check(egg && !l.breed(b,guest,a.growth.toSave([]),'swimLegs'),'二重産卵を防ぐ');
+  markTrail(l.heritage,l.activeId,'forest','dug',crab,.1);
+  const saved=decode(save.gather());
+  check(saved.heritage.world===l.heritage.world && saved.heritage.owner===l.heritage.owner,'所有と世界');
+  l.restore(saved);
+  check(!l.hatch(egg),'再開前の卵を再利用できない');
+  const live=l.egg, child=l.hatch(live);
+  check(child.genes.ancestry.includes('swimmer') && !l.hatch(live),'系統と二重孵化防止');
+  check(retrace(l.heritage,child.id,l.ancestors(child.id),crab) && !retrace(l.heritage,child.id,l.ancestors(child.id),crab),'親の仕事を一度だけ記録');
+  const snapshot=l.individual(child.id);
+  snapshot.growth.soft=0;
+  check(child.body.growth.soft>0,'個体参照の分離');
+  a.step(10,1/60,false);
+  check(child.body.growth.soft<.6,'NPCも硬化');
+  check(l.rest(child.id),'巣ごもり');
+  l.restore(decode(save.gather()));
+  check(!l.npcs.has(child.id) && l.rec(child.id).resting && l.heritage.trails[0].followed.includes(child.id),'再開しても巣と道を保持');
+}

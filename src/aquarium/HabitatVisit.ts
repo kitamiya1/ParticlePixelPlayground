@@ -126,7 +126,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
       return render('荷物から離れました。もう一度選んでください');
     const guest=companion ? lineage.npcs.get(companion) : undefined;
     const next=guest && landing(t,guest.radius,[-.28,0,.15],p);
-    if(guest && (!next || !nearby(guest.ctrl) || guest.assist))return render('仲間と一緒に移れる足場がありません');
+    if(guest && (!next || !nearby(guest.ctrl) || guest.assist || guest.assistingRescue))return render('仲間と一緒に移れる足場がありません');
     const cargo=item && landing(t,Math.hypot(...item.semi),[.27,0,.15],p);
     if(item && (!cargo || next && guest && Math.hypot(cargo[0]-next[0],cargo[2]-next[2])<guest.radius+Math.hypot(...item.semi)))
       return render('荷物を置く空間がありません');
@@ -180,7 +180,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     for(const [key,n] of lineage.npcs) if(tanks.at(n.x,n.y+n.radius,n.z)===t) {
       const r=lineage.rec(key)!;
       button(group,r.name+'に交代',()=>{ dialog.close();d.switchTo(key); });
-      if(nearby(n.ctrl) && !n.assist && n.mode!=='shy')
+      if(nearby(n.ctrl) && !n.assist && !n.assistingRescue && n.mode!=='shy')
         button(group,companion===key?'同行をやめる':r.name+'と行く',()=>{
           companion=companion===key?undefined:key;render();
         },companion===key?'chosen':'');

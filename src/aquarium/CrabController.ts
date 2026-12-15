@@ -1359,7 +1359,10 @@ export class CrabController {
         // 押している間はゆっくり浮き上がる。水面の直下では浮上を止める（水面から飛び出さない）
         const top = level - this.radius - 0.12;
         const travel=this.shape.travel;
-        const targetVy = travel ? clamp(4*(top-cy),-1,travel.ascent) : cy > top ? -0.4 : 1.7;
+        // 遊泳脚は水平移動中に深さを保てる。止まるかダッシュで浮上。
+        const paddle = this.bodyGrowth.paddle;
+        const rise = paddle && hasInput && !inp.run ? 0 : 1.7 + paddle * .75;
+        const targetVy = travel ? clamp(4*(top-cy),-1,travel.ascent) : cy > top ? -0.4 : rise;
         this.vy += (targetVy - this.vy) * (1 - Math.exp(-(travel ? 8 : 4) * dt));
         this.swimPhase += dt * 11;
         this.strokeT -= dt;
