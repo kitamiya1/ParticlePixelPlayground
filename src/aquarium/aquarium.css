@@ -20,6 +20,9 @@ body.aqua #loading { color: #9fc7c0; }
   body.aqua:not(.aq-field):has(#dev-board.show section[data-t="tune"].on) #view { translate: -19vw 0; }
 }
 body.aqua .aqua-computer { width: min(1140px, 97vw); height: min(850px, 96dvh); padding: 0; background: #091e26; color: #ddfff5; border: 2px solid #528a82; }
+body.aqua .aqua-computer.archive-frame { margin:0; max-width:none; max-height:none; width:100vw; height:100dvh; border:none; }
+body.aqua .archive-frame iframe { height:100%; }
+body.aqua .aqua-computer.archive-frame button { position:absolute; left:50%; transform:translateX(-50%); bottom:max(8px,env(safe-area-inset-bottom)); width:auto; height:34px; padding:0 14px; border:1px solid #75cac1; border-radius:5px; }
 body.aqua .aqua-computer::backdrop { background: #06161edb; }
 body.aqua .aqua-computer iframe { display: block; width: 100%; height: calc(100% - 44px); border: 0; }
 body.aqua .aqua-computer button { width: 100%; height: 44px; background: #173d46; border: 0; color: inherit; cursor: pointer; }

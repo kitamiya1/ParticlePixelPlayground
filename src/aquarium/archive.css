@@ -1,0 +1,22 @@
+.archive-guide {
+  position: fixed; z-index: 11; top: calc(53px + env(safe-area-inset-top)); left: max(10px,env(safe-area-inset-left));
+  max-width: min(355px, 85vw); color: #efffff; background: linear-gradient(105deg,#091938ed,#101336b3);
+  padding: 8px 12px; border-left: 3px solid #68ffe2; font: 13px/1.5 system-ui,sans-serif;
+  pointer-events: none; text-shadow: 0 1px 2px #000;
+}
+.archive-guide strong {color:#92ffe6; letter-spacing:.08em}
+.archive-guide small {margin-left:.7em;color:#ffd095}
+.archive-guide span {display:block; margin:4px 0}
+.archive-guide button {
+  font: inherit; color:#cafffa; background:#14375b; border:1px solid #64dac8; margin:3px 6px 1px 0;
+  padding:5px 10px; pointer-events:auto; cursor:pointer; border-radius:4px;
+}
+.archive-guide div {width:300px;max-width:78vw;max-height:42dvh;overflow:auto;pointer-events:auto;padding:6px 0}
+.archive-guide canvas {display:block;max-width:100%;margin-bottom:4px}
+.archive-guide button:active {background:#476280}
+.claw-focus .archive-guide {display:none}
+@media(max-height:520px),(max-width:600px) {
+  .archive-guide {font-size:11px;top:42px;padding:4px 8px}
+  .archive-guide span{margin:0}
+  .archive-guide button{padding:4px 7px}
+}
