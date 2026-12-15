@@ -15,9 +15,10 @@ function isPhoto(value:unknown):value is Photo {
     [p.crab,p.name,p.place,p.note].every(s=>typeof s==='string');
 }
 
-export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string,onPhoto?:()=>void) {
+export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string,onPhoto?:()=>void,archive=false) {
   let frames=0;
   if(shelf.persistent)try{frames=photoFrames(localStorage.getItem(pcKey('care')));}catch{/* 標準の撮影のみ */}
+  const borders=[0,...(frames?[1]:[]),...(frames===2?[2]:[]),...(archive?[3]:[])];
   let border=0;
   const root=document.createElement('dialog');
   root.id='aqua-album';
@@ -48,7 +49,7 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   const active=row.state==='active';
   get('strong').textContent=row.name+' のアルバム';
   button('compose').hidden=!active;
-  button('border').hidden=!frames;
+  button('border').hidden=borders.length===1;
   get('small').textContent=shelf.persistent?'この世界に最大'+shelf.limit+'枚。写真はこのブラウザ内に残り、セーブ書き出しには含まれません。':
     'このページを閉じると写真は消えます。';
   const urls:string[]=[];
@@ -103,8 +104,9 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
       }
     }
     if(row.life.legacy)line(sheet,'p','この個体は記録が残っている期間だけを表示しています。');
+    if(archive)line(sheet,'h3','潮汐書庫の記念品　写真枠「星潮」');
     if(frames){
-      line(sheet,'h3','PC内からの記念品');
+      line(sheet,'h3','携帯ゲーム機からの記念品');
       line(sheet,'p',frames===2?'写真枠「泡」「環灯」':'写真枠「泡」');
     }
   }
@@ -161,10 +163,15 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
     ctx.filter='none';
     if(border){
       const w=display.width,h=display.height,u=Math.max(1,Math.round(Math.min(w,h)/134));
-      ctx.fillStyle=border===1?'#75d8dc':'#ffc974';
+      ctx.fillStyle=border===3?'#ba9dff':border===1?'#75d8dc':'#ffc974';
       for(const sx of [-1,1])for(const sy of [-1,1]){
         const pixel=(i:number,j:number,dx:number,dy:number)=>ctx.fillRect(sx>0?u*i:w-u*i,sy>0?u*j:h-u*j,u*dx*sx,u*dy*sy);
         pixel(2,2,18,1);pixel(2,2,1,18);
+        if(border===3){
+          for(let i=0;i<9;i++)pixel(7+i,7+Math.abs(4-i),1,9-2*Math.abs(4-i));
+          for(const i of [7,13,19,25])pixel(i,i,2,2);
+          continue;
+        }
         for(const [ox,oy,r] of [[7,7,3],[13,6,2],[6,13,1]]){
           pixel(ox,oy-r,r,1);pixel(ox,oy+1,r,1);
           pixel(ox-1,oy-r+1,1,r);pixel(ox+r,oy-r+1,1,r);
@@ -244,8 +251,8 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   button('out').onclick=()=>changeZoom(1/1.3);
   button('fit').onclick=()=>{zoom=1;x=y=.5;draw();};
   button('border').onclick=()=>{
-    border=(border+1)%(frames+1);
-    button('border').textContent=['枠なし','泡','環灯'][border];
+    border=borders[(borders.indexOf(border)+1)%borders.length];
+    button('border').textContent=['枠なし','泡','環灯','星潮'][border];
     draw();
   };
   button('take').onclick=()=>void take();
