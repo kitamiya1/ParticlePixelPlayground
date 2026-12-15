@@ -166,3 +166,7 @@ defineFieldProp({
 ## 柔軟物
 
 [柔軟物の配置・設定](../flexible.md)。原型は `AquaFlexField.registerFlex` で登録する。追加した物の ID は `flex:材質名~番号` で、属性・初期位置は通常の `clones` を使う。ろ材・座面の軟らかい部分とエサ袋には既存 ID のまま硬さ・弾性・復元速度を追加した。
+
+## 水草の配置
+
+[Objects Kit の13点](../kit-plants/report.md)は KitPlants.registerKitPlants で分類「水草」に登録する。plant:kit-品種ID が未配置の原型。複製ごとの株元を基準に移動・回転・倍率と snap（下の面に植える）を保存する。noContact で硬い静的な壁を作らず、プレイ中の接触と把持は PlantField に渡す。

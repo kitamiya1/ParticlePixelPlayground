@@ -3,7 +3,7 @@ import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { speciesOf, visitWorld } from './HabitatPlan';
 import { readJournal as readFieldJournal, type Journal as FieldBook } from './AquaJournal';
 import { readMoves } from './HabitatFerry';
-import { isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
+import { cutting, isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
 import { LEG_BUILD } from './AquaCrabBody';
@@ -1120,7 +1120,7 @@ function readWorldLife(value:unknown,ctx:SaveContext,owner?:string):WorldLife|un
       visitors.push({owner:v.owner,individual:v.individual,tank:v.tank,world:key(v.world)?v.world:undefined,last});
     }
   }
-  const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(({kind,water})=>({kind,water})):[];
+  const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(cutting):[];
   return {layout:w.layout,visitors,bag,moves:readMoves(w.moves,ctx.tankIds)};
 }
 function newId(): string {

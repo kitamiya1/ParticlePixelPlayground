@@ -1146,6 +1146,7 @@ export class AquariumRenderer {
    * インスタンスの束の詳細度・ボーンで動かすメッシュ（ほかのカニ）の詳細度
    */
   readonly scaleView = new ScaleView();
+  plantVisibility?:(view:ScaleView,editing:boolean)=>void;
   tanks: AquaTankView | null = null;
 
   attachTanks(space: TankSpace, fish: TriMesh, shrimp: TriMesh) {
@@ -1629,8 +1630,6 @@ export class AquariumRenderer {
     return new THREE.ShaderMaterial({ uniforms, defines, vertexShader: meshVertex, fragmentShader: meshFragment, side: THREE.FrontSide });
   }
 
-  /** 配布キット・glb の骨つきの形を、本編の光（meshFragment）で描く材質（レッドビー・アカハライモリの可動版） */
-  /** イモリの可動版（NewtRig）を描く。起動の後に読み込んだ物も差し込める（イモリが現れた時に main が読む） */
   /** 後から読んだ小魚の模型を差し込む：その種の旧の形の束を外し、模型の束に置き換える（無ければ足す） */
   attachFishModel(sp: SwimSpecies, model: CreatureModel) {
     const i = this.fishBatches.findIndex((b) => b.species === sp);
@@ -1661,12 +1660,18 @@ export class AquariumRenderer {
   private dropInstMesh(im: THREE.InstancedMesh) {
     const li = this.instLods.findIndex((l) => l.base === im);
     if (li >= 0) {
-      for (const c of this.instLods[li].lods) this.meshScene.remove(c);
+      for (const c of this.instLods[li].lods) {
+        this.meshScene.remove(c);
+        c.geometry.dispose();
+        c.dispose();
+      }
       this.instLods.splice(li, 1);
     }
     const si = this.instLodSpecs.findIndex((x) => x.im === im);
     if (si >= 0) this.instLodSpecs.splice(si, 1);
     this.meshScene.remove(im);
+    im.geometry.dispose();
+    im.dispose();
     (im.material as THREE.Material).dispose();
   }
 
@@ -1930,8 +1935,17 @@ export class AquariumRenderer {
     for (const b of this.fishBatches) b.n = 0;
     // 別の水槽の個体は水槽の位置と向き（y 軸の回り）で世界へ移す
     for (const [Lf, tank] of [[L, undefined] as const, ...this.tankFish.map(t => [t.life, t] as const)]) for (const f of Lf.fish) {
-      const kind = Lf.fishKind(f), own = this.fishBatches.find((b) => b.species === kind), batch = own ?? this.fishBatches[0];
-      if (!own?.model && Lf.fishActive(f)) this.kitWanted.add(kind);
+      if (!Lf.fishActive(f)) continue;
+      const kind=Lf.fishKind(f);
+      let batch=this.fishBatches.find(b=>b.species===kind);
+      if(!batch){
+        // 読み込み中も別種の群れ（とくにメダカ）の模型・個体枠を借りない。
+        const mesh=this.creatureMesh(this.fishTri!,GROUP_CAP,true);
+        mesh.count=0;
+        batch={species:kind,mesh,n:0};
+        this.fishBatches.push(batch);
+      }
+      if (!batch.model) this.kitWanted.add(kind);
       const i = batch.n, mesh = batch.mesh;
       if (i >= mesh.instanceMatrix.count) continue;
       batch.n++;
@@ -1941,7 +1955,7 @@ export class AquariumRenderer {
       if (tank) this.v4.set(...tank.toWorld(f.x, f.y, f.z));
       else this.v4.set(f.x, f.y, f.z);
       // 膨らむ種（フグ。AquaLife.puffUp）：幅と高さだけ大きく、全長はほぼそのまま
-      const sc = Lf.fishActive(f) ? eatScale(f.eat) * size : 0, girth = f.girth ?? 1;
+      const sc = eatScale(f.eat) * size, girth = f.girth ?? 1;
       this.m4.compose(this.v4, this.q4, this.s4.set(sc * girth, sc * girth, sc * (1 + 0.06 * (girth - 1))));
       mesh.setMatrixAt(i, this.m4);
       const fa = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
@@ -2866,6 +2880,7 @@ export class AquariumRenderer {
     const hid = this.hiddenSrc;
     hid.length = 0;
     v.zonesOn = !editing && this.fieldMeshes.room.visible;
+    this.plantVisibility?.(v,editing);
     for (const cs of this.cellSets) {
       const want = cs.src.visible;
       if (cs.copy) {

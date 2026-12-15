@@ -85,7 +85,7 @@ varying vec3 vRestN;
 varying float vKitA;
 varying vec2 vKitUv;
 #ifdef KIT_CLIP
-varying float vKitClip;
+varying vec2 vKitClip;
 #endif
 #ifdef KIT_MASK
 uniform float uKitCut;
@@ -102,7 +102,7 @@ export const KIT_SHRIMP_FRAG = /* glsl */ `
 #endif
 #ifdef KIT_CLIP
     // ちぎった水草（KitPlants）：切った高さの片側だけ
-    if (vKitClip < 0.0) discard;
+    if (min(vKitClip.x,vKitClip.y) < 0.0) discard;
 #endif
 #ifdef KIT_TEX_VC
     // 配布の水草（KitPlants）：テクスチャ × 頂点色（くぼみの陰）。葉の切り抜きは配布の alphaCutoff

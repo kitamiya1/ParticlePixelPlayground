@@ -85,7 +85,20 @@ export class PlantField {
   private readonly capH: Float32Array;
   private discs: Map<number, number[]> | null = null;
 
-  constructor(readonly table: PlantTable) {
+  readonly kit = new Map<number,{id:string;name:string;radius:number}>();
+  readonly vacant:number[]=[];
+
+  // 栽培枠を末尾に確保し、既存の円盤とテクスチャ上の番号を移動させない。
+  constructor(readonly table: PlantTable, beds=0) {
+    const first=table.count;
+    if(beds){
+      const count=first+beds, root=new Float32Array(count*3), height=new Float32Array(count), kind=new Uint8Array(count);
+      root.set(table.root); height.set(table.height); kind.set(table.kind);
+      root.fill(-300,first*3);
+      height.fill(.05,first);
+      this.table=table={...table,count,root,height,kind};
+      for(let i=count-1;i>=first;i--)this.vacant.push(i);
+    }
     const n = (this.n = table.count);
     this.texH = Math.max(1, Math.ceil(n / this.texW));
     const info = new Float32Array(this.texW * this.texH * 4);
@@ -110,6 +123,7 @@ export class PlantField {
     this.fl = new Float32Array(n);
     this.touched = new Uint8Array(n);
     this.removed = new Uint8Array(n);
+    this.removed.fill(1,first);
     this.cutH = new Float32Array(table.height);
     this.capH = new Float32Array(n);
     this.boingT = new Float32Array(n);
@@ -127,7 +141,8 @@ export class PlantField {
   private readonly attachedUp = new Map<number, readonly [number, number, number]>();
 
   moveRoot(i: number, p: readonly number[], up: readonly [number, number, number]) {
-    this.attachedUp.set(i, up);
+    if(up[1]>.99999)this.attachedUp.delete(i);
+    else this.attachedUp.set(i, up);
     const root = this.table.root, off = i * 3;
     const before = this.key(Math.floor(root[off] / CELL), Math.floor(root[off + 2] / CELL));
     const after = this.key(Math.floor(p[0] / CELL), Math.floor(p[2] / CELL));
@@ -145,14 +160,22 @@ export class PlantField {
     tex.needsUpdate = true;
   }
 
+  resize(i:number,height:number,cut:number){
+    const tex=this.uniforms.uPlantInfo.value;
+    this.table.height[i]=height;
+    this.cutH[i]=height*cut;
+    tex.image.data[i*4+3]=this.table.kind[i]*100+Math.min(99,height);
+    tex.needsUpdate=true;
+  }
+
   /** 抜いた株を別の所に植え直す（移植。KitPlants）：根元を移して立て、抜いた・ちぎった印を消す */
-  replant(i: number, p: readonly number[]) {
-    this.moveRoot(i, p, [0, 1, 0]);
-    this.attachedUp.delete(i);
+  replant(i: number, p: readonly number[],up: [number,number,number]=[0,1,0]) {
+    this.moveRoot(i, p, up);
     this.removed[i] = 0;
     this.cutH[i] = this.table.height[i];
     this.clear(i);
     this.active.delete(i);
+    this.boingT[i]=this.capH[i]=0;
     this.bendTex.needsUpdate = true;
   }
 
@@ -200,7 +223,7 @@ export class PlantField {
     if (re2 <= 0) return null;
     let dx = rx - P.x, dz = rz - P.z;
     const dl = Math.hypot(dx, dz);
-    const pen = Math.sqrt(re2) + kp.thick - dl;
+    const pen = Math.sqrt(re2) + (this.kit.get(i)?.radius??kp.thick) - dl;
     if (pen <= 0) return null;
     if (dl > 1e-4) {
       dx /= dl;
@@ -445,6 +468,7 @@ export class PlantField {
 
   /** 植物 i の円盤の番号（SurfelRenderer の世界の円盤の並び） */
   discsOf(i: number): number[] {
+    if(this.kit.has(i))return [];
     if (!this.discs) {
       this.discs = new Map();
       const id = this.table.plantId;
@@ -470,7 +494,7 @@ export class PlantField {
     }
     const piece: number[] = [], remaining: number[] = [];
     for (const k of all) (pointHeight(k) > cutY ? piece : remaining).push(k);
-    this.discs!.set(i, remaining);
+    if(!this.kit.has(i))this.discs!.set(i, remaining);
     this.cutH[i] = Math.max(0.05, cutY - this.table.root[i * 3 + 1]);
     return piece;
   }
@@ -490,7 +514,7 @@ export class PlantField {
       const o = this.offsetAt(i, y);
       const p = this.stemPoint(i, y);
       for (let k = 0; k < 3; k++) p[k] += o[k];
-      const d = Math.hypot(from[0] - p[0], from[1] - p[1], from[2] - p[2]) - PLANT_PARAMS[T.kind[i]].thick * 0.5;
+      const d = Math.hypot(from[0] - p[0], from[1] - p[1], from[2] - p[2]) - (this.kit.get(i)?.radius??PLANT_PARAMS[T.kind[i]].thick) * 0.5;
       if (d > maxD || (best && d >= best.d)) return;
       best = { i, p, d: Math.max(0, d), f: (y - ry) / Math.max(0.05, T.height[i]) };
     };
