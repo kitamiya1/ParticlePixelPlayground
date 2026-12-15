@@ -251,7 +251,7 @@ export interface FieldStart {
 
 /** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
-  const eligible = (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && query.get('field') !== 'standard';
+  const eligible = (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
   const test = eligible && readSession(FIELD_TEST_KEY) === '1';
   let local: FieldLayout | null = null;
   try {

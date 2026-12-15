@@ -23,7 +23,8 @@ import { MeshBuilder, surfaceNets, type TriMesh } from '../render/pixelmesh/Mesh
 import { sdSphere } from '../visual/sdf/sdf';
 import { noise3 } from '../core/math';
 import { brightResponse, type LightSampler } from './AquaLighting';
-import { CrabController } from './CrabController';
+import { CrabController, type CrabInput } from './CrabController';
+import type { Friendship } from './Friendship';
 import { CrabRig } from './CrabRig';
 import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import type { CrabShape } from './crabModel';
@@ -167,6 +168,8 @@ export interface EggState {
 export type EggSave = Omit<EggState, 'test'>;
 
 export interface LineageSave {
+  friends?: Friendship[];
+  mateSand?: number;
   active: string;
   next: number;
   crabs: (Omit<CrabRec, 'body' | 'test'> & { body?: CrabBody })[];
@@ -245,6 +248,11 @@ export class NpcCrab {
   mode: NpcMode = 'idle';
   // 一時的な呼びかけ。野生の相手・卵・別の個体には引き継がない。
   order: CrabOrder = 'free';
+  orderVersion = 0;
+  // 指示中も同じ身体と接地を使う。外敵回避と救済が優先。
+  assist?: Pick<CrabInput, 'face' | 'tow' | 'dig'> & { move?: CrabInput['move'] };
+  practiceFloor?: number;
+  readonly holeScale: number;
   private retry = 0;
   private avoiding = 0;
   t = 1 + Math.random() * 2;
@@ -265,10 +273,15 @@ export class NpcCrab {
 
   constructor(private readonly d: LineageDeps, body: CrabBody, readonly id: string, color: { c: number; k: number }, readonly wanderK = 1, pal: PalSpec | null = null) {
     this.size = growthSize(body.growth);
+    this.holeScale = body.growth.juv ? Math.pow(this.size, JUV_TUNE.holePow) : 1;
     this.dimensions = body.growth.development?.dimensions;
     const shape = d.shapeFor(this.size, this.dimensions);
     this.ctrl = new CrabController(d.world, shape);
     this.ctrl.npc = true;
+    this.ctrl.abilities = { sandBridge: !!body.growth.abilities?.sandBridge, landJump: !!body.growth.abilities?.landJump };
+    this.ctrl.sandHeld = body.sand;
+    this.ctrl.digRight = !body.limbs.lost.includes('clawR');
+    this.ctrl.digLeft = !body.limbs.lost.includes('clawL');
     this.ctrl.bodyGrowth = growthMultipliers(body.growth, this.size);
     const limbs = new Limbs();
     limbs.restoreSave(body.limbs, body.nutrition.total);
@@ -314,9 +327,24 @@ export class NpcCrab {
   get radius() { return this.ctrl.radius; }
 
   private step(dt: number, move: { x: number; y: number }) {
-    this.ctrl.update(dt, { move, run: false, jumpHeld: false, cameraYaw: 0, lead: true, support: this.rig.feet && this.rig.ikW > 0.5 ? this.rig.feet.support : null });
+    const a = this.mode === 'shy' ? undefined : this.assist;
+    const w = this.d.world, radius = w.contactRadius, hole = w.dig.radiusScale;
+    if (a) {
+      w.contactRadius = this.radius;
+      w.dig.radiusScale = this.holeScale;
+    }
+    try {
+      this.ctrl.update(dt, { move: a?.move ?? move, face: a?.face, tow: a?.tow, dig: a?.dig,
+        run: false, jumpHeld: false, cameraYaw: 0, lead: true, support: this.rig.feet && this.rig.ikW > 0.5 ? this.rig.feet.support : null });
+    } finally {
+      if (a) { w.contactRadius = radius; w.dig.radiusScale = hole; }
+    }
     this.ctrl.drainEvents();
     this.rig.update(dt, this.ctrl);
+    this.syncPose();
+  }
+
+  syncPose() {
     const src = this.rig.bones;
     for (let i = 0; i < src.length; i++) if (this.miss & (1 << i)) this.bones[i].makeScale(0, 0, 0);
     else this.bones[i].copy(src[i]);
@@ -327,8 +355,8 @@ export class NpcCrab {
   /** 住みかへ戻す（水槽の外・管・埋まった・長く張り付いた） */
   rescue() {
     this.rescues++;
-    this.order = 'free';
-    this.ctrl.teleport(this.home[0], this.home[1]);
+    this.direct('free');
+    this.ctrl.teleport(this.home[0], this.home[1], this.practiceFloor);
     this.rig.feet?.reset();
     this.mode = 'idle';
     this.t = 2;
@@ -344,6 +372,8 @@ export class NpcCrab {
   }
 
   direct(order: CrabOrder) {
+    this.orderVersion++;
+    this.assist = undefined;
     this.order = order;
     this.retry = this.avoiding = 0;
     if (this.mode !== 'shy') this.pick('idle', this.x, this.z, 0);
@@ -382,7 +412,8 @@ export class NpcCrab {
   /** dt = 固定の刻み。cam = カメラの位置（間引き）・player = 操作しているカニ */
   update(dt: number, cam: readonly number[], player: Leader, foe: { x: number; z: number } | null, calm = false) {
     const c = this.ctrl;
-    if (!Number.isFinite(c.x + c.y + c.z) || c.region !== 'tank' || c.y < -0.5 || this.d.world.contactSolid(c.x, c.y + c.radius, c.z) < -c.radius * 0.6) {
+    const outside = this.practiceFloor === undefined ? c.region !== 'tank' || c.y < -0.5 : c.y < this.practiceFloor - 1;
+    if (!Number.isFinite(c.x + c.y + c.z) || outside || this.d.world.contactSolid(c.x, c.y + c.radius, c.z) < -c.radius * 0.6) {
       this.rescue();
       return;
     }
@@ -696,6 +727,7 @@ export class Lineage {
       r.body.y = n.y;
       r.body.z = n.z;
       r.body.heading = n.ctrl.heading;
+      r.body.sand = Math.max(0, n.ctrl.sandHeld);
     }
   }
 
@@ -966,6 +998,7 @@ export class Lineage {
       save: {
         active: active.id,
         next: this.next,
+        ...(m && m.ctrl.sandHeld > 0 ? { mateSand: m.ctrl.sandHeld } : {}),
         crabs: this.recs.filter((r) => !r.test).map((r) => {
           const { body, test: _t, ...fields } = r;
           const meta = { ...fields, life: structuredClone(fields.life), ...(fields.genes ? { genes: structuredClone(fields.genes) } : {}) };
@@ -993,6 +1026,7 @@ export class Lineage {
     this.next = s.next;
     for (const r of this.recs) if (r.body) this.spawn(r);
     this.placeMate(s.mate ?? undefined);
+    if (this.mate) this.mate.ctrl.sandHeld = s.mateSand ?? 0;
     const alive = new Set(this.recs.map((r) => r.id));
     for (const e of s.eggs ?? []) if ((e.carrier === 'mate' ? !!this.mate : alive.has(e.carrier)) && !this.eggOf(e.carrier)) this.eggs.push({ ...e, test: false });
     // 版 17 までの卵（繁殖相手の腹。遺伝情報なし）

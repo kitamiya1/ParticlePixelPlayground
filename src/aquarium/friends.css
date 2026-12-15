@@ -1,0 +1,31 @@
+#menu .friends { color:#ffeac6; border-color:#e7b67c; }
+#menu .friends.working, #menu .friends[aria-expanded=true] { background:#72432e; }
+#friend-panel, #friend-tag {
+  position:fixed; z-index:8; color:#effff9; background:#0c2b30f5;
+  border:1px solid #98dad298; box-shadow:0 5px 20px #021c2460;
+  font:600 13px/1.55 system-ui,sans-serif; letter-spacing:.02em;
+}
+#friend-panel {
+  right:calc(12px + env(safe-area-inset-right)); top:calc(60px + env(safe-area-inset-top));
+  width:min(312px, 92vw); box-sizing:border-box; border-radius:18px;
+  padding:0 12px 12px; max-height:calc(100dvh - 74px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow:auto; overscroll-behavior:contain; touch-action:pan-y;
+}
+#friend-panel header { display:flex; align-items:center; justify-content:space-between; padding:5px 0; position:sticky; top:0; background:#0c2b30; color:#ffddad; font-size:15px; }
+#friend-panel header button { flex:none; width:42px; font-size:21px; background:transparent; border:0; }
+#friend-panel p { margin:7px 1px; font-size:12px; color:#c2dedb; }
+#friend-panel div { display:flex; gap:5px; flex-wrap:wrap; margin-top:6px; }
+#friend-panel :is(button,select,a) {
+  box-sizing:border-box; flex:auto; padding:5px 8px; border:1px solid #91cbc874;
+  background:#20464b; border-radius:11px; font:inherit; color:inherit; min-height:42px;
+  cursor:pointer; touch-action:manipulation;
+}
+#friend-panel a { display:grid; place-items:center; }
+#friend-panel select { width:100%; background:#12383e; }
+#friend-panel button.choose { background:#f7ca91; color:#34230e; }
+#friend-panel :is(a,button):active { background:#79d9c1; color:#082a2c; }
+#friend-tag { left:0; top:0; border-radius:12px; padding:2px 9px; pointer-events:none; z-index:3; font-size:12px; }
+body:is(.observing,.aq-field) :is(#friend-panel,#friend-tag) { display:none; }
+@media(max-height:500px), (max-width:620px) {
+  #friend-panel { right:50%; transform:translateX(50%); top:calc(6px + env(safe-area-inset-top)); max-height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+}

@@ -1219,8 +1219,10 @@ export class PropSystem {
     holds: readonly HoldReq[],
     tips: readonly ClawTip[] = [],
     partner?: BodyContact,
+    helper?: BodyContact,
   ): HoldRes[] {
     const bodies = partner ? [crab, partner] : [crab];
+    if (helper) bodies.push(helper);
     if (this.compounds.size) {
       for (const body of this.compounds.keys()) body.holders = 0;
       for (const h of holds) {
@@ -2833,7 +2835,8 @@ export class GrabSystem {
         bestS = s;
       }
     };
-    for (const pr of this.props.props) test(pr);
+    if (this.requestedProp) test(this.requestedProp);
+    else for (const pr of this.props.props) test(pr);
     for (const pr of this.ghosts()) test(pr);
     // 巣穴の生き物：見えている部分（挟める所の球）。初心者でも狙えるよう、物より少し遠くから挟める（CREATURE_BONUS）。
     // 比べるときは足した分を引く（同じ距離なら物より生き物を選ぶ）。集中モードは足さない（鋏の口の前の物だけ）
@@ -2897,7 +2900,8 @@ export class GrabSystem {
       consider(pr, pr.p);
     };
     if (!live) {
-      for (const pr of this.props.props) scan(pr);
+      if (this.requestedProp) scan(this.requestedProp);
+      else for (const pr of this.props.props) scan(pr);
       for (const pr of this.ghosts()) scan(pr);
     }
     for (const cr of this.creatures) {
@@ -2932,7 +2936,7 @@ export class GrabSystem {
    * fresh（押した瞬間）で何も届かなければ、岩・流木の面が届くか調べる（閉じたまま歩いている間は岩をつかまない）
    */
   private beginClose(c: Picked | null, anchor: readonly number[], claw: ClawView, fresh: boolean) {
-    if (!c && fresh) {
+    if (!c && fresh && !this.requestedProp) {
       // 構えた鋏の先にいちばん近い面の点。腕が届かなければ、付け根にいちばん近い面の点（腕を伸ばしてつかむ）
       // 壁に沿った構えでは、肩の真下は近すぎて腕を畳めない。実際の鋏先も試す。
       for (const o of [anchor, claw.pinch, claw.shoulder]) {
@@ -3026,6 +3030,8 @@ export class GrabSystem {
   /** Another body can reach a different point on the same object. Keep its two hands
    * separate from "other" (the other claw on this body). */
   partners: readonly GrabSystem[] = [];
+  /** 手伝いの鋏は頼まれた物だけを狙う。別の小石などに持ち替えない。 */
+  requestedProp?: Prop;
 
   private occupied(pr: Prop, point?: V3) {
     if (!pr.held) return false;

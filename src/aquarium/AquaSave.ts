@@ -26,6 +26,7 @@ import type { Materials, MoltChange } from './AquaMoltDevelopment';
 
 import type { GrowthSave } from './AquaGrowth';
 import type { CrabBody, DeathWhy, EggSave, LineageSave } from './AquaLineage';
+import { readFriends } from './Friendship';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
 import { readMachines } from './MachineSave';
@@ -706,7 +707,10 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
   const B = v.sandBack;
   const sandBack = isObj(B) && [B.v, B.x, B.z].every((x) => typeof x === 'number' && Number.isFinite(x)) && (B.v as number) > 0 && inBox(B.x as number, (ctx.tankBox.min[1] + ctx.tankBox.max[1]) / 2, B.z as number, ctx.tankBox)
     ? { v: Math.min(1e3, B.v as number), x: B.x as number, z: B.z as number } : null;
-  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs };
+  const friends = readFriends(v.friends, crabs, ctx.spotIds);
+  const mateSand = typeof v.mateSand === 'number' && Number.isFinite(v.mateSand) && v.mateSand > 0 && v.mateSand <= ctx.sandCap * 4 ? v.mateSand : 0;
+  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs,
+    ...(friends.length ? { friends } : {}), ...(mateSand ? { mateSand } : {}) };
 }
 
 /** 動かせる物の一覧の検証（id は文字列 64 文字まで・重複は拒否・位置は水槽の中・向きは有限で長さ 0 でない。600 個まで） */

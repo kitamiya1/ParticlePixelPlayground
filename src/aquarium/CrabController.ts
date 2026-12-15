@@ -981,7 +981,7 @@ export class CrabController {
       if (!A.fillOk) {
         this.sandStats.placeFails++;
         // 手持ちの砂が無い：地形から手元にあるはずの砂を見直す（以前の持てる量の上限で捨てた砂・測り違いを戻す）
-        if (A.fillWhy === 'empty') this.auditSand();
+        if (A.fillWhy === 'empty' && !this.npc) this.auditSand();
         if (A.face && A.fillWhy !== 'empty') this.events.push({ kind: 'digBlocked', x: pr.p[0], y: pr.p[1], z: pr.p[2], power: 0.3, dir, material: pr.material });
         return;
       }
