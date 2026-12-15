@@ -27,6 +27,7 @@ import type { GrowthSave } from './AquaGrowth';
 import type { CrabBody, DeathWhy, EggSave, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
+import { readMachines } from './MachineSave';
 import type { AirSave, EquipSave } from './AquaEquip';
 import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
 import { CRAY_REMAINS_MAX } from './AquaCrayfish';
@@ -407,7 +408,6 @@ function readBottomFish(v: unknown, ctx: SaveContext): BottomSave[] {
 }
 
 /** 設備の検証（版 9。形が違う所は初期状態へ戻す：設備の状態で読み込みを失敗させない） */
-import { readMachines } from './MachineSystem';
 function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave | null {
   if (v === null || v === undefined) return null;
   const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);

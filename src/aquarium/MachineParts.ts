@@ -23,8 +23,6 @@ export function kind(id:string):Part|'material' {
   const k=id.split('~')[0].slice(9);
   return id.startsWith('prop:kit-') && Object.hasOwn(parts,k) ? k as Part : 'material';
 }
-export const size=(k:Part):V3=>[parts[k][1],parts[k][2],parts[k][3]];
-export const nameOf=(k:Part)=>parts[k][0];
 
 const steel=0xaabfc8, dark=0x263647, cream=0xffedbf, red=0xe74d36, gold=0xf2ae35, teal=0x198783;
 export function registerMachineParts(){
@@ -118,4 +116,3 @@ export function registerMachineParts(){
     });
   }
 }
-

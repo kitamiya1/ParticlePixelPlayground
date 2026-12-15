@@ -7,22 +7,7 @@ import type { FlexSystem } from './AquaFlexSystem';
 import type { Equip } from './AquaEquip';
 import { socket } from './AquaPlugs';
 
-export interface MachineSave {
-  links:[string,string][];
-  controls:[string,number][];
-  lines:[string,string,number][];
-}
-export function readMachines(v:unknown):MachineSave|undefined {
-  if(!v||typeof v!=='object')return;
-  const {links,controls,lines}=v as MachineSave;
-  const valid=(s:unknown)=>typeof s==='string'&&/^[a-z]+:[\w-]+(~\d+)?$/.test(s);
-  if(![links,controls,lines].every(a=>Array.isArray(a)&&a.length<=600))return;
-  return {
-    links:links.filter(t=>Array.isArray(t)&&valid(t[0])&&valid(t[1])),
-    controls:controls.filter(t=>Array.isArray(t)&&valid(t[0])&&[-1,0,1].includes(t[1])),
-    lines:lines.filter(t=>Array.isArray(t)&&valid(t[0])&&valid(t[1])&&Number.isFinite(t[2])&&t[2]>=.36&&t[2]<=4),
-  };
-}
+import type { MachineSave } from './MachineSave';
 
 export interface Operator { id:string; at:V3; hands:readonly (Prop|null)[]; radius:number }
 export interface MachineCommand {
@@ -114,6 +99,9 @@ export class MachineSystem {
   }
   private wind(p:Prop,l:Line,dt:number){
     const g=this.group(p),a=g?.body??p,b=this.group(l.load)?.body??l.load;
+    // 挟んで張った区間だけは既存の柔軟物ソルバーから両端へも力を返す。
+    l.rope.pins[0].body=l.rope.held?a:undefined;
+    l.rope.pins[1].body=l.rope.held?b:undefined;
     const dir=g?.direction??0,ratio=g?.reduction??1;
     const capacity=18*ratio*Math.max(1,g?.motors??0);
     const slack=dir>0 && b.mass*PROP_TUNE.gAir>capacity;
@@ -151,14 +139,13 @@ export class MachineSystem {
       const a=x-w-.06,b=z-d-.075;
       for(const v of [0,-b,b])for(const u of [0,-a,a])add('天板',[u,y+h,v],-1.2);
     }else add('上',[0,y+h,0]);
-    if(k==='beam')add('横木',[0,y+w,0],-.2,corner);
+    if(k==='beam')for(const side of [-1,1])add('横木',[side*h*.65,y+w,0],-.2,corner);
     add('下',[0,-y-h,0]);
     for(const s of [-1,1]){
       add(s<0?'左':'右',[s*(x+w),0,0]);
       add(s<0?'前':'後ろ',[0,0,s*(z+d)]);
     }
     add('縦に回す',[0,y+w,0],.3,corner);
-    // その場の角度も残せる。二本の鋏で任意の姿勢に合わせてから固定。
     return list;
   }
   private pose(p:Prop,t:Prop,i:number){
@@ -280,4 +267,3 @@ export class MachineSystem {
     }
   }
 }
-

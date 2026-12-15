@@ -647,7 +647,7 @@ export class BagSealGrip implements GrabCreature {
 // ---------------- 全体 ----------------
 
 export interface EquipSave {
-  machines?: import('./MachineSystem').MachineSave;
+  machines?: import('./MachineSave').MachineSave;
   plugs?: PlugState[];
   openings?: Record<string,number>;
   flex?: Record<string,number[]>;

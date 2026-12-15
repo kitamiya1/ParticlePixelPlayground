@@ -846,10 +846,11 @@ export class PropSystem {
   /** 近くの物が実際に接している面に、物の水中・空中の重さを掛ける。 */
   private collectSupportLoads() {
     const at: V3 = [0, 0, 0];
-    for (const pr of this.fieldBodies.values()) {
+    const surfaces = this.compounds.size ? [...this.fieldBodies.values(),...this.compounds.keys()] : this.fieldBodies.values();
+    for (const pr of surfaces) {
       if (!pr.field?.hydro || this.assembly.has(pr)) continue;
       for (const other of this.props) {
-        if (other === pr || other.fixed || other.held || other.p[1] <= pr.p[1] ||
+        if (other === pr || this.assembly.get(other) === pr || other.fixed || other.held || other.p[1] <= pr.p[1] ||
             Math.hypot(other.p[0] - pr.p[0], other.p[1] - pr.p[1], other.p[2] - pr.p[2]) > pr.rb + other.rb * 1.75 + 0.06) continue;
         const y = this.lowest(other);
         const d = surfaceDist(pr, other.p[0], y + 0.015, other.p[2]);
@@ -1217,10 +1218,13 @@ export class PropSystem {
   ): HoldRes[] {
     if (this.compounds.size) {
       for (const body of this.compounds.keys()) body.holders = 0;
+      for (const h of holds) {
+        const body = this.assembly.get(h.prop);
+        if (body) body.holders++;
+      }
       holds = holds.map(h => {
         const body = this.assembly.get(h.prop);
         if (!body) return h;
-        body.holders++;
         h.prop.anchored = !this.liftable(body);
         return {...h, prop:body, local:this.toLocal(body,this.toWorld(h.prop,h.local)), rel:null};
       });

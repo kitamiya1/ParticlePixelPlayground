@@ -1,5 +1,7 @@
 # カニの道具の試し場
 
+車輪やモーターをつなぎ、工作物に乗る遊びは別の[工作机](machines.md)で試せます。
+
 [筆箱の前から遊ぶ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=workshop) · [電源タップ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=workshop&start=plug) · [掃除スポイト](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=workshop&start=hose)
 
 試し場は通常セーブと分離している。左上の「試し場」から開始場所を選び直すと、その場の変化はリセットされる。配置の試作には DEV → フィールドを使う。通常の住戸では元の配置を維持し、既存のタップとエアチューブで同じ操作が使える。

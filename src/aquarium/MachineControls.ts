@@ -33,6 +33,7 @@ export class MachineControls {
     document.body.append(this.panel,this.dot);
     if(trial){
       const menu=document.createElement('details');
+      menu.ontoggle=()=>{this.panel.style.visibility=menu.open?'hidden':''};
       menu.className='workshop-menu';
       menu.innerHTML='<summary>工作机　場所を選ぶ</summary><p>部品を挟んで近づけ、輪の位置で固定。挟み直すと外せます。集中で両手を別々に動かせます。</p>';
       for(const [key,title] of [['car','模型車に電池を付ける'],['ride','車に乗って試運転'],['loose','ばらの部品で自由工作'],['lift','滑車で荷台を運ぶ'],['raft','水槽でいかだに乗る']]){
@@ -110,4 +111,3 @@ export class MachineControls {
   }
   private refresh=0;
 }
-

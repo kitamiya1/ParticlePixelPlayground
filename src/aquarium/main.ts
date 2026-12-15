@@ -123,8 +123,6 @@ import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { FlexBoard } from './AquaFlexBoard';
 import { FlexGrip } from './AquaFlex';
 import { fabrics } from './AquaFlexField';
-import { MachineSystem } from './MachineSystem';
-import { MachineControls } from './MachineControls';
 import { initialLinks, benchMode } from './MachineBench';
 import { FlexSystem } from './AquaFlexSystem';
 import { AirView } from './AquaAirView';
@@ -598,7 +596,7 @@ async function boot() {
   if (!labTrial) for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const airView = labTrial ? null : new AirView(view.airHost(), air);
   const flex = new FlexSystem(world, props, air, fixtures, view, grab, grabL, equip.plugs);
-  const machines=fieldBodies.some(p=>p.id.startsWith('prop:kit-')) ? new MachineSystem(props,flex,equip) : null;
+  const machines=fieldBodies.some(p=>p.id.startsWith('prop:kit-')) ? new (await import('./MachineSystem')).MachineSystem(props,flex,equip) : null;
   if(machines && FIELD_TRIAL==='machines' && !FIELD.local && !FIELD.test){
     const pulley=fieldBodies.find(p=>p.id.startsWith('prop:kit-pulley'));
     const platform=fieldBodies.filter(p=>p.id.startsWith('prop:kit-deck'))[1];
@@ -2203,7 +2201,7 @@ async function boot() {
     },
   });
   // ゲームパッド（つないだら使える。割り当ては AquaGamepad.ts の先頭）
-  const machineUI=machines && new MachineControls(machines,FIELD_TRIAL==='machines',
+  const machineUI=machines && new (await import('./MachineControls')).MachineControls(machines,FIELD_TRIAL==='machines',
     ()=>({id:'local',at:[crab.x,crab.y+crab.radius,crab.z],radius:crab.radius,hands:[grab.holding,grabL.holding]}),
     ()=>!fieldEd?.active&&!creative?.mode&&death.t<0&&molt.t<0&&!statusPanel.isOpen&&!crabPanel.isOpen&&!debug.freeze,
     at=>{

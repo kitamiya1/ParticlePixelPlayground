@@ -57,4 +57,3 @@ export function benchLayout(layout:FieldLayout){
     layout.objects['prop:trial-'+k]={t:at(x,y,z),a:{fixed:false}};
   return layout;
 }
-

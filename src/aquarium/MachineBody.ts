@@ -119,4 +119,3 @@ export class MachineBody {
     }else b.restT=0;
   }
 }
-
