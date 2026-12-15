@@ -817,7 +817,7 @@ export class Equip {
     return this.events.splice(0);
   }
 
-  private spawnPellet(at?: readonly number[], vel?: readonly number[]): Prop {
+  spawnPellet(at?: readonly number[], vel?: readonly number[]): Prop {
     const B = this.bag, T = EQUIP_TUNE;
     const s = clamp(T.pelletSize, 0.4, 2) * (0.85 + Math.random() * 0.3);
     const m = at ?? B.mouth([0, 0, 0]);

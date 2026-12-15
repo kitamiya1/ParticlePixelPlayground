@@ -17,6 +17,7 @@ export class FriendPanel {
   readonly toggle=button('仲間',()=>this.open(!!this.panel.hidden));
   private panel=document.createElement('section');
   private tag=document.createElement('div');
+  visitor?: { enabled:()=>boolean; visiting:()=>boolean; toggle:()=>void };
   private selected='mate';
   private key='';
   private markUntil=0;
@@ -70,7 +71,7 @@ export class FriendPanel {
     const bond=f.bonds.get(n.id), close=f.near(n,FRIEND_TUNE.greet);
     const grip=f.grip?.n===n ? f.grip : null;
     const t=f.tasks.get(n.id), cargo=f.cargo, power=f.power(n);
-    const key=[n.id,...f.roster.map(c=>c.id+f.state(c)),bond && Math.floor(bond.together/60),bond?.waves,bond?.places?.at(-1),f.canSniff,
+    const key=[n.id,this.visitor?.visiting(),this.visitor?.enabled(),...f.roster.map(c=>c.id+f.state(c)),bond && Math.floor(bond.together/60),bond?.waves,bond?.places?.at(-1),f.canSniff,
       bond?.scoops,bond?.carries,bond?.finds,close,f.near(n),f.available,grip?.held,grip?.brace,
       f.canWork(n),cargo?.id,power?.label,power?.command.revision,n.ctrl.sandHeld].join('|');
     if (this.key===key) return;
@@ -130,6 +131,7 @@ export class FriendPanel {
         const a=row();
         add(a,'ここへ',()=>f.ask(n,'place'));
         add(a,'見張り',()=>f.ask(n,'guard'));
+        if (f.canWork(n) && f.near(n,5)) add(a,'救助に同行',()=>f.ask(n,'rescue'));
         if(f.near(n)) add(a,'探し物',()=>f.ask(n,'seek'));
         if (!f.near(n)) note('そばに呼ぶと、運搬や探し物を頼めるよ。');
         else if (!f.canWork(n)) note('抱卵中や鋏が使えない時は力仕事はお休み。');
@@ -156,6 +158,17 @@ export class FriendPanel {
           if (spot) add(memories,spot.name,()=>{ f.trail={point:spot.c,label:spot.name,time:15}; });
         }
       }
+    }
+    if (this.visitor && this.visitor.enabled()) {
+      const v=this.visitor, r=row();
+      add(r,v.visiting()?'ザリガニを見送る':'ザリガニを呼ぶ',v.toggle);
+      const a=document.createElement('a');
+      a.textContent='稽古 · 保存なし';
+      a.href='?encounter';
+      a.target='_blank';
+      a.rel='noopener';
+      r.append(a);
+      note('呼ぶと負傷・捕食の危険あり。結果は記録され、ザリガニは今回だけ滞在。');
     }
     if (f.canSniff) add(row(),'スナモグリと巣穴探し',()=>f.sniff());
     if (!matchMedia('(pointer:coarse)').matches) note('1  仲間を開く　2  あいさつ・同行・一緒に持つ・待機');
