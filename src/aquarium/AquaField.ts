@@ -9,6 +9,7 @@ import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 // - 組み立て済みの配置を保持し、編集時は変更した ID の表示・距離関数・登攀面を差し替える。
 // - 通常は正式配置、個人配置はブラウザ保存、下書きの試行はタブ内。通常の進行は後二者から分離する。
 
+import { Landscape } from './Landscape';
 export type V3 = [number, number, number];
 
 /** 物ごとの変換（基準点まわり。回転は度で X → Y → Z の順） */
@@ -66,12 +67,13 @@ const query = new URLSearchParams(globalThis.location?.search);
 import { habitatLayout, visitWorld } from './HabitatPlan';
 import { archiveLayout } from './ArchiveMap';
 export const ARCHIVE = query.has('archive');
-const trial = ARCHIVE ? 'lab' : query.get('trial');
+export const LANDSCAPE_LAB = !ARCHIVE && query.has('landscape');
+const trial = ARCHIVE || LANDSCAPE_LAB ? 'lab' : query.get('trial');
 // 生き物とカニの検証場は同じ平地・同じ実寸を使う。
 export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'machines' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
-const suffix = visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
+const suffix = LANDSCAPE_LAB ? '.trial.landscape' : visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
@@ -171,6 +173,7 @@ export function parseLayout(text: string): FieldLayout {
       if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || typeof v === 'string') o[k] = v;
       else if (v3(v)) o[k] = v3(v)!;
     }
+    if ('landscape' in o) Landscape.read(o.landscape);
     return Object.keys(o).length ? o : undefined;
   };
   const out = emptyLayout();

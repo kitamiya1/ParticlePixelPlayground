@@ -148,6 +148,9 @@ export class AquariumDigFx {
   // ---------------- 区画の作り直し ----------------
 
   /** 区画（'snap' の版の空洞）を三角形にする。差し替えは swap でまとめて行う */
+  get bedLight(){return this.d.light;}
+  showDugMesh(on:boolean){for(const m of this.meshes.values())m.visible=on;}
+
   private build(id: number) {
     const d = this.d;
     const dig = d.world.dig;

@@ -1,0 +1,90 @@
+// NODE_PATH の Playwright と既存ブラウザを使用。devclean begin run の出力先を引数に指定する。
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import {createRequire} from 'node:module';
+import {createServer} from 'vite';
+const {chromium}=createRequire(import.meta.url)('playwright');
+assert(process.argv[2],'検証用の出力先を指定してください');
+const dir=resolve(process.argv[2]);
+process.env.TEMP=process.env.TMP=process.env.TMPDIR=dir;
+const server=await createServer({cacheDir:dir+'/cache',server:{host:'127.0.0.1',port:5758,strictPort:false,hmr:false,watch:null}});
+let browser;
+try{
+  await server.listen();
+  const url=server.resolvedUrls.local[0];
+  browser=await chromium.launch({channel:'msedge',args:['--enable-unsafe-swiftshader','--disable-background-networking']});
+  const page=await browser.newPage({viewport:{width:412,height:840},hasTouch:true,isMobile:true});
+  page.setDefaultTimeout(90000);
+  const errors=[];
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,450));});
+  const wait=f=>page.waitForFunction(f,null,{timeout:120000});
+  const shot=s=>page.screenshot({path:dir+'/'+s+'.png'});
+  const btn=s=>page.locator('.landscape-editor [data-do="'+s+'"]').tap();
+  const tap=(x,y)=>page.touchscreen.tap(x,y);
+  const drag=async (x,y,u,v)=>{
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(u,v,{steps:6});await page.mouse.up();
+  };
+  await page.goto(url+'aquarium.html?landscape=1',{waitUntil:'domcontentloaded'});
+  await wait(()=>window.__fieldEd?.landscape&&window.__aqua);
+  await page.waitForTimeout(750);
+  await drag(88,316,294,294);
+  const count=()=>page.evaluate(()=>__fieldEd.landscape.brush.bed.cells.size);
+  assert(await count()>0);
+  await btn('undo');assert.equal(await count(),0);await btn('redo');
+  const before=await count();
+  const touch=await page.context().newCDPSession(page);
+  const finger=(type,...xs)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:xs.map((x,id)=>({x,y:490,id}))});
+  await finger('touchStart',120);await finger('touchMove',210);await finger('touchStart',210,275);await finger('touchEnd');
+  assert.equal(await count(),before);
+  await btn('tab:底質');await drag(116,350,244,445);
+  await btn('tab:自然物');await tap(183,301);
+  await btn('mix:2');await tap(149,365);
+  await btn('tab:景観');await tap(157,307);
+  await btn('tool:paste');await tap(305,470);
+  await btn('tab:造成');await btn('tool:tunnel');await drag(94,478,252,505);
+  await btn('tab:自然物');await btn('tool:single');await btn('kind:ludwigia');await tap(300,234);
+  await btn('tab:確認');await btn('tool:start');await tap(222,404);
+  const draft=await page.evaluate(()=>{
+    const e=__fieldEd,b=e.landscape.brush.bed;
+    return [b.cells.size,b.cuts.length,b.details.length,e.draft.clones.length,JSON.stringify(e.draft).length,!!e.start.pos];
+  });
+  console.log('制作',draft);
+  assert(draft.every(Boolean));
+  await btn('view');await page.waitForTimeout(500);await shot('made');
+  await Promise.all([page.waitForEvent('domcontentloaded'),btn('play')]);
+  await wait(()=>window.__aqua&&__aqua.kitPlantView.stats.plants>0);
+  await page.waitForTimeout(1700);
+  const restored=await page.evaluate(()=>{
+    const {world:w,kitPlantView,crab:c,decor}=__aqua;
+    return [w.landscape.cells.size,w.dig.count,decor.stats.total,kitPlantView.stats.plants,w.dig.exportPrims().length,c.sandHeld];
+  });
+  console.log('試遊',restored);
+  assert.deepEqual(restored,[...draft.slice(0,4),0,0]);
+  await shot('walk');
+  await page.keyboard.down('w');
+  const moved=await page.evaluate(()=>{
+    const a=__aqua,c=a.crab,x=c.x,z=c.z;
+    a.step(35,1/60,false);
+    return Math.hypot(x-c.x,z-c.z);
+  });
+  await page.keyboard.up('w');
+  const result=await page.evaluate(()=>{
+    const a=__aqua,c=a.crab,w=a.world;
+    const step=n=>a.step(n,1/60,false);
+    const pl=a.kitPlantView.placed.find(p=>p.def.id==='ludwigia');
+    const [x,y,z]=pl.root;
+    c.teleport(x+.30,z+.10,y+.03);c.heading=-Math.PI/2;
+    a.camera.placeBehind(c);step(30);a.hold=true;step(30);
+    const held=a.grab.held?.name;
+    a.hold=false;step(20);
+    c.teleport(2,1,w.groundAt(2,1)+.02);c.heading=0;
+    step(20);a.dig=true;a.digAim={x:0,y:-.55};step(100);a.dig=false;a.digAim=null;step(15);
+    return {held,dug:w.dig.exportPrims().length,sand:c.sandHeld};
+  });
+  console.log('移動・把持・掘削',moved,result);
+  assert(moved>.05&&result.dug>0&&result.held);
+  await page.locator('.ls-return').tap();await wait(()=>__fieldEd.landscape);
+  await btn('close');await page.locator('[data-a=landscape]').first().tap();
+  assert.equal(await count(),draft[0]);
+  assert.deepEqual(errors,[]);
+}finally{await browser?.close();await server.close();}

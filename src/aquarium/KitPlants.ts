@@ -359,7 +359,7 @@ export class KitPlantView {
     d.bed.support=undefined;
     d.bed.sandRevision=undefined;
     if(d.placed.snap!==false||patch.y!==undefined){
-      if(surface==='sand')d.bed.sandRevision=w.dig.revision;
+      if(surface==='sand'||surface==='soil')d.bed.sandRevision=w.dig.revision;
       else if(def.epiphyte&&!tank&&(surface==='rock'||surface==='wood')){
         for(const pr of this.props.fieldBodies.values()){
           if(pr.field?.material===surface&&Math.abs(this.props.surfaceDist(pr,x,y,z))<.06){d.bed.support=pr;break;}

@@ -29,6 +29,7 @@ export interface DecorSource {
 }
 
 export interface DecorItemDef {
+  authored?:boolean;
   kind: PropKind;
   name: string;
   /** 楕円体の中心（当たり判定）と半径・向き（y 軸まわり）・重さ */
@@ -112,7 +113,7 @@ export class DecorProps {
     const touched = new Set<number>();
     for (let k = 0; k < n0; k++) {
       const it = this.items[k];
-      const keep = hash01(k) < this.density;
+      const keep = it.def.authored || hash01(k) < this.density;
       if (it.active || it.gone) {
         if (!it.gone) shown++;
         continue;

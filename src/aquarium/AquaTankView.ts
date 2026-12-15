@@ -293,6 +293,10 @@ export class AquaTankView {
     for (const d of this.drawings.values()) d.rebuild(Infinity);
   }
 
+  hideDraftTank(id?:string){
+    for(const [key,e] of this.previewEntries)e.solid.visible=e.alpha.visible=key!==id;
+  }
+
   private showDraft(l: FieldLayout, editing: boolean) {
     this.preview = editing;
     this.previewSolid.visible = this.previewAlpha.visible = editing;

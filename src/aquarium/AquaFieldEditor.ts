@@ -10,6 +10,7 @@
 //   できる操作（ops）・扱い方（adapter：static / live / pipe / group）・固有属性（attrs：入力欄を自動で作る）・親（移動の追従）は登録に従う。
 //   特殊な編集は adapter ごとの拡張（いまは配管の折れ線だけ）。登録方法：docs/aquarium/field-editor/registry.md
 
+import { LandscapeEditor } from './LandscapeEditor';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { clamp } from '../core/math';
@@ -228,6 +229,11 @@ export class FieldEditor {
     this.tc.addEventListener('mouseUp', () => { this.buildCollWire(); this.commit(); });
     this.bindPointer();
     this.bindKeys();
+    const terrain=document.createElement('button');
+    terrain.className='ls-studio';
+    terrain.textContent='地形・自然';
+    terrain.onclick=()=>this.openLandscape();
+    document.body.append(terrain);
     if (FIELD.start) this.start = { ...FIELD.start };
     // 組み立て・起動で当ててある live の値（標準、または編集テストの配置）を「前に当てた値」として覚える
     migrateLayout(FIELD.layout);
@@ -388,7 +394,11 @@ export class FieldEditor {
 
   private pushUndo() {
     this.undoS.push(JSON.stringify(this.draft));
-    if (this.undoS.length > 120) this.undoS.shift();
+    let bytes=0;
+    for(let i=this.undoS.length-1;i>=0;i--){
+      bytes+=this.undoS[i].length;
+      if(this.undoS.length-i>120||bytes>6000000&&i<this.undoS.length-1){this.undoS.splice(0,i+1);break;}
+    }
     this.redoS.length = 0;
   }
 
@@ -575,6 +585,7 @@ export class FieldEditor {
     this.drawPipes();
     this.buildCollWire();
     if (this.allBoxes) this.showAllBoxes(true);
+    this.landscape?.sync();
   }
 
   // ---------------- 選択・ギズモ ----------------
@@ -876,14 +887,55 @@ export class FieldEditor {
     this.cam.dist = clamp(size * 2.2, 2, 160);
   }
 
+  private landscape?:LandscapeEditor;
+  private beforeLandscape=false;
+
+  /** 共通の入口。通常ボードとタッチ用画面で同じ下書き・履歴を使う。 */
+  openLandscape(){
+    if(this.landscape)return;
+    this.setActive(true);
+    this.select(null);
+    this.beforeLandscape=this.tc.enabled;
+    this.tc.enabled=false;
+    this.landscape=new LandscapeEditor(this.C,{
+      draft:()=>this.draft,
+      commit:l=>this.change(()=>{this.draft=l;}),
+      undo:()=>this.undo(),redo:()=>this.redo(),
+      close:()=>this.closeLandscape(),
+      play:()=>this.applyAndPlay(),
+      start:p=>{this.start.pos=p;},
+      camera:(p,dist,top,yaw)=>{
+        this.cam.target.set(...p);
+        Object.assign(this.cam,{yaw,pitch:top?Math.PI/2-.001:.61,dist,cut:0,ortho:top});
+      }
+    });
+  }
+  closeLandscape(){
+    if(!this.landscape)return;
+    this.landscape.dispose();
+    this.landscape=undefined;
+    this.tc.enabled=this.active&&this.beforeLandscape;
+    this.setCatVis();
+    this.renderPanel();
+  }
+
   private bindPointer() {
     const cv = this.C.canvas;
     const pts = new Map<number, { x: number; y: number }>();
     let down: { x: number; y: number; t: number; btn: number; moved: boolean } | null = null;
     let pinch = 0;
+    let painting=false,gesture=false;
     cv.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
-      if (this.tc.dragging || this.tc.axis) return;
+      if (!this.landscape && (this.tc.dragging || this.tc.axis)) return;
+      if(!pts.size){
+        gesture=false;
+        painting=!!this.landscape?.painting&&e.button===0&&!e.shiftKey;
+        if(painting)this.landscape!.begin(this.ray(e.clientX,e.clientY));
+      }else{
+        if(painting)this.landscape?.cancel();
+        gesture=true;painting=false;
+      }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       down = { x: e.clientX, y: e.clientY, t: performance.now(), btn: e.button, moved: false };
       if (pts.size === 2) {
@@ -895,6 +947,7 @@ export class FieldEditor {
     });
     cv.addEventListener('pointermove', (e) => {
       if (!this.active || !pts.has(e.pointerId) || this.tc.dragging) return;
+      if(painting){this.landscape?.move(this.ray(e.clientX,e.clientY));return;}
       const p = pts.get(e.pointerId)!;
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX;
@@ -917,11 +970,15 @@ export class FieldEditor {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
       pinch = 0;
-      if (down && !down.moved && pts.size === 0 && performance.now() - down.t < 500 && down.btn === 0) this.click(e.clientX, e.clientY);
+      if(painting){
+        painting=false;
+        if(e.type==='pointerup')this.landscape?.end();else this.landscape?.cancel();
+      }else if (!this.landscape && !gesture && e.type==='pointerup' && down && !down.moved && pts.size === 0 && performance.now() - down.t < 500 && down.btn === 0) this.click(e.clientX, e.clientY);
       if (pts.size === 0) down = null;
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
+    cv.addEventListener('lostpointercapture', up);
     cv.addEventListener('wheel', (e) => {
       if (!this.active) return;
       this.cam.dist = clamp(this.cam.dist * Math.exp(e.deltaY * 0.0012), 0.5, 300);
@@ -1106,6 +1163,7 @@ export class FieldEditor {
 
   setActive(on: boolean) {
     if (on === this.active) return;
+    if(!on)this.closeLandscape();
     this.active = on;
     const V = this.C.view;
     document.body.classList.toggle('aq-field', on);
@@ -1226,6 +1284,7 @@ export class FieldEditor {
       let used = true;
       if (ctrl && k === 'z') e.shiftKey ? this.redo() : this.undo();
       else if (ctrl && k === 'y') this.redo();
+      else if(this.landscape){if(k==='escape')this.closeLandscape();else return;}
       else if (ctrl && k === 'd') this.duplicate();
       else if (ctrl) used = false;
       else if (k === 'w') this.setMode('translate');
@@ -1391,7 +1450,7 @@ export class FieldEditor {
     const pend = this.pendingCount();
     const scope = FIELD_TRIAL ? '検証場・このタブのみ' : 'このブラウザのみ';
     const current = FIELD.test ? '下書きでテスト中' : FIELD.local ? '保存配置でプレイ中' : '標準配置';
-    let h = `<p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
+    let h = `<div class="db-bar">${b('landscape','地形・自然を編集','fe-main')}<a href="?landscape=1" target="_blank" rel="noopener">専用の制作場 ↗</a></div><p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
       <div class="db-bar">${b('save','配置を保存','fe-main')}${b('use','保存配置で遊ぶ')}${b('normal','標準で遊ぶ')}</div>
       <div class="db-bar">${b('discard','保存時に戻す')}${b('backup','前の保存を復元')}</div>`;
     h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">プレイ中の配置との差 ${pend} 件</span></div>`;
@@ -1593,6 +1652,7 @@ export class FieldEditor {
     if (!t || t.tagName === 'INPUT' || t.tagName === 'SELECT') return;
     const a = t.dataset.a!;
     const o = this.sel;
+    if (a === 'landscape') return this.openLandscape();
     if (a === 'toggle') return this.setActive(!this.active);
     if (a.startsWith('v:')) return this.setView(a.slice(2) as 'free');
     if (a.startsWith('m:')) return this.setMode(a.slice(2) as 'translate');

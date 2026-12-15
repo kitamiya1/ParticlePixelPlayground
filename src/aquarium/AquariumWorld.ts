@@ -22,7 +22,8 @@ import { tankPanels, type TankPlacement } from './AquaTankPlacement';
 import type { TankSpace } from './AquaTankSpace';
 
 /** 水槽の中の局所的な流れ（AquaCurrent）に、泳いでいる・沈んでいるカニの速さを寄せる強さ（1/秒。接地中は CrabController が弱める） */
-import { ARCHIVE } from './AquaField';
+import { Landscape, BED_ID, bedEntry } from './Landscape';
+import { ARCHIVE, LANDSCAPE_LAB } from './AquaField';
 import { BED, LANDING, SHELVES } from './ArchiveMap';
 
 export const CURRENT_COUPLE = 0.9;
@@ -187,6 +188,8 @@ export class AquariumWorld {
   private readonly nx: number;
   private readonly nz: number;
   private readonly height: Float32Array;
+  readonly landscape:Landscape;
+  readonly bedId:string;
   readonly spawn = { x: -4, z: 5 };
   /**
    * 滝：崖の上の流れの始まり（source。x, z）→ 落ち口（top）→ 滝壺（bottom。水面）。
@@ -229,11 +232,19 @@ export class AquariumWorld {
     this.nz = Math.round((this.bounds.maxZ - this.bounds.minZ) / this.cell) + 1;
     this.height = new Float32Array(this.nx * this.nz);
     this.dig = new DigField(placement ? [] : this.stand.columns, this.bounds);
+    this.bedId=placement?'tank:'+placement.id:BED_ID;
+    this.landscape=Landscape.read(bedEntry(FIELD.layout,this.bedId)?.a?.landscape);
+    this.dig.setLandscape(this.validCuts(this.landscape));
     this.waterfall.bottom[1] = this.bounds.waterY;
     this.digCollision = new AquaDigCollision(this.dig);
     for (let j = 0; j < this.nz; j++) {
       for (let i = 0; i < this.nx; i++) {
-        this.height[j * this.nx + i] = this.rawHeight(this.bounds.minX + i * this.cell, this.bounds.minZ + j * this.cell);
+        const x=this.bounds.minX+i*this.cell,z=this.bounds.minZ+j*this.cell;
+        this.height[j*this.nx+i]=this.designedHeight(x,z);
+        if(placement && this.landscape.get(x,z)!==undefined){
+          for(const dx of [-.3,.3])for(const dz of [-.3,.3])
+            this.dig.dirty.add(this.dig.chunkId(this.dig.ci(x+dx),this.dig.cj(z+dz)));
+        }
       }
     }
     if (placement) {
@@ -252,6 +263,11 @@ export class AquariumWorld {
         this.spawn.x=LANDING[0];
         this.spawn.z=LANDING[2];
         this.rocks.push(...SHELVES.map(([name,min,max])=>block(name,min,max)));
+      } else if(LANDSCAPE_LAB){
+        this.buildWoods();
+        const samples=this.woods.filter(w=>w.name==='branchy'||w.name==='hollowlog');
+        this.woods.splice(0,this.woods.length,...samples);
+        this.rocks.push(makeRock('段差岩','water',[{c:[-12,1.15,8],r:[2.4,1.05,1.8]}],29,.08,[],1.93));
       } else this.rocks.push(
         block('検証壁',[-19,.7,-10],[-17,5.2,-3]),
         makeRock('段差岩','water',[{c:[-12,1.15,8],r:[2.4,1.05,1.8]}],29,.08,[],1.93),
@@ -270,7 +286,37 @@ export class AquariumWorld {
   }
 
   /** 底床の形：水中の砂地（手前が低く奥が高い）→ 曲がった汀線の緩やかな斜面 → 陸地 */
-  private rawHeight(x: number, z: number): number {
+  private validCuts(bed:Landscape){
+    const b=this.bounds;
+    const valid=(x:number,y:number,z:number)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ&&y>=b.floorY&&y<=b.topY;
+    return bed.cuts.filter(c=>valid(c[0],c[1],c[2])&&valid(c[3],c[4],c[5]));
+  }
+
+  // 編集用の高さ場・掘削だけ分離。部屋、岩・流木の形、設備は読み取り専用で共有。
+  previewBed(landscape:Landscape){
+    const dig=this.dig.previewField();
+    dig.setLandscape(this.validCuts(landscape));
+    dig.snapshot();dig.commit();
+    const preview:AquariumWorld=Object.create(this);
+    Object.assign(preview,{landscape,dig,height:new Float32Array(this.height.length)});
+    preview.updateBed(0,0,Infinity);
+    return preview;
+  }
+  updateBed(cx:number,cz:number,r:number){
+    const {minX,minZ}=this.bounds,s=this.cell;
+    for(let j=Math.max(0,Math.floor((cz-r-minZ)/s));j<this.nz&&minZ+j*s<=cz+r;j++)
+      for(let i=Math.max(0,Math.floor((cx-r-minX)/s));i<this.nx&&minX+i*s<=cx+r;i++)
+        this.height[j*this.nx+i]=this.designedHeight(minX+i*s,minZ+j*s);
+  }
+  private designedHeight(x:number,z:number){
+    const base=this.rawHeight(x,z);
+    return this.landscape.cells.size?clamp(this.landscape.height(x,z,base),this.bounds.floorY+.12,this.bounds.topY-.15):base;
+  }
+  bedMaterial(x:number,y:number,z:number):'sand'|'soil' {
+    const m=this.landscape.material(x,z);
+    return m ? (m===3||m===5?'soil':'sand') : y>this.bounds.waterY?'soil':'sand';
+  }
+  rawHeight(x: number, z: number): number {
     if (this.placement) return this.placement.substrate;
     if(ARCHIVE){
       return BED - 1.55*smoothstep(19,23,Math.abs(x)) - .45*smoothstep(10,14,z);
@@ -629,7 +675,7 @@ export class AquariumWorld {
       }
       return (y - g) * ny;
     };
-    this.dig.startAudit((x, y, z) => this.dig.cut(base(x, y, z), x, y, z, 'latest'), base, done);
+    this.dig.startAudit((x, y, z) => this.dig.cut(base(x, y, z), x, y, z, 'latest'), (x,y,z)=>this.dig.initialSand(base(x,y,z),x,y,z), done);
   }
 
   /** 直前の編集の量をすぐ測る（自動検証用） */
@@ -678,7 +724,7 @@ export class AquariumWorld {
     const q = 0.2;
     const cx = x + dir[0] * q, cy = y + dir[1] * q, cz = z + dir[2] * q;
     if (this.dig.clip(cx, cy, cz) > -0.08) return { t, p, material: this.dig.clipReason(cx, cy, cz) };
-    return { t, p, material: y > this.bounds.waterY ? 'soil' : 'sand' };
+    return { t, p, material: this.bedMaterial(x,y,z) };
   }
 
   // ---------------- 高さ場 ----------------
@@ -956,7 +1002,7 @@ export class AquariumWorld {
     const S = this.stand;
     if (this.placement) {
       const sand = this.sandSolid(x, y, z);
-      if (this.insideTank(x, z) && sand < this.panelDistance(x, y, z)) return y > this.bounds.waterY ? 'soil' : 'sand';
+      if (this.insideTank(x, z) && sand < this.panelDistance(x, y, z)) return this.bedMaterial(x,y,z);
       return this.panelDistance(x, y, z) < this.panelDistance(x, y, z, false) ? 'glass' : 'deck';
     }
     const auxiliary = this.tanks?.at(x, y, z);
@@ -973,7 +1019,7 @@ export class AquariumWorld {
     let rock = this.dyn?.fieldDist?.(x, y, z, 'rock') ?? Infinity;
     let wood = this.dyn?.fieldDist?.(x, y, z, 'wood') ?? Infinity;
     if (this.insideTank(x, z) && y > DECK.top - 0.5) {
-      parts.push([y > this.bounds.waterY ? 'soil' : 'sand', this.sandSolid(x, y, z)]);
+      parts.push([this.bedMaterial(x,y,z), this.sandSolid(x, y, z)]);
       for (const r of this.rocks) if (!replaced(r.fid) && (!this.dyn?.fieldDist || !r.physics) && boxDist(r.box, x, y, z) < 0.5) rock = Math.min(rock, r.sdf(x, y, z));
       for (const w of this.woods) if (!replaced(w.fid) && (!this.dyn?.fieldDist || !w.physics) && boxDist(w.box, x, y, z) < 0.5) wood = Math.min(wood, w.sdf(x, y, z));
     }

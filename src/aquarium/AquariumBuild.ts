@@ -11,6 +11,7 @@
 // 植物の円盤の根元（anchors）も記録し、根元の砂が無くなったものを描画側で消す。
 
 import { clamp, fbm2, hash2, hash3, hex, lerp, mixRGB, mulberry32, noise2, noise3, smoothstep, type RGB, type Rng } from '../core/math';
+import type { Detail } from './Landscape';
 import { detailPiece } from './ApartmentDetail';
 import { METRE } from './ApartmentPlan';
 import { MeshBuilder, surfaceNets, withCellScale, type TriMesh } from '../render/pixelmesh/MeshBuild';
@@ -86,6 +87,7 @@ export interface TerrainChunks {
 
 /** 小石 1 個の頂点の範囲と大きさ（掘って下の砂が無くなったら消す） */
 export interface PebbleInfo {
+  detail?:number;
   x: number;
   y: number;
   z: number;
@@ -126,11 +128,17 @@ export interface AquariumMeshes {
 const SAND = { light: hex('#dccba0'), mid: hex('#c5b085'), dark: hex('#a48f6a'), gravel: hex('#8a7b62'), wet: hex('#8c7656'), wetDark: hex('#66533e'), fresh: hex('#d8c494'), freshDry: hex('#8a6f4e') };
 const SOIL = { top: hex('#4a3a2a'), moss: hex('#3b5529'), deep: hex('#5b4431'), gravel: hex('#3a322b') };
 
+const BED_COLORS=[[],['#bfae8e','#fff1d4'],['#876445','#eac38c'],['#2d2221','#72513d'],['#494441','#b5a993'],['#354125','#82924a']].map(pair=>pair.map(hex));
 /** 地表の色（高さと場所から。水中の砂・汀線の濡れた砂・陸地の土） */
 export function groundColor(world: AquariumWorld, x: number, z: number, h: number): RGB {
   const wl = world.bounds.waterY;
   const n1 = noise2(x * 0.9, z * 0.9, 3) * 0.5 + 0.5;
   const n2 = noise2(x * 3.1, z * 3.1, 4) * 0.5 + 0.5;
+  const m=world.landscape.material(x,z);
+  if(m){
+    const colors=BED_COLORS[m];
+    return mixRGB(colors[0],colors[1],clamp(.18+n1*.28+n2*.38+noise2(x*12,z*12,44)*(m===4?.4:.14),0,1));
+  }
   let c = mixRGB(SAND.mid, SAND.light, n1 * 0.8 + n2 * 0.2);
   // 岩の根元・奥側は砂利まじりで暗め
   const near = world.solid(x, h + 0.35, z);
@@ -190,7 +198,7 @@ function buildTerrain(world: AquariumWorld, light: LightGrid): { mesh: TriMesh; 
       const sun = light.sample(x, h + 0.1, z);
       // 洞窟や岩の根元のくぼみを少し暗く（距離関数 1 回の簡易な遮蔽）
       const ao = 0.72 + 0.28 * smoothstep(0.05, 0.5, world.solid(x, h + 0.4, z));
-      const grain = h < TANK.waterY ? 0.75 : 0.5;
+      const grain = world.landscape.material(x,z)===4 ? 1 : h < TANK.waterY ? 0.75 : 0.5;
       ids[j * nx + i] = mb.vertex(x, h, z, gx, gy, gz, u8(c[0] * ao), u8(c[1] * ao), u8(c[2] * ao), sun, grain);
     }
   }
@@ -473,7 +481,7 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
   const scans = scannedPebbles(), gains = scans.map(scanGain), old = oldPebbles() ? icosphere() : null;
   const colors = ['#a29d94', '#e2ddd3', '#a2805e', '#77716a', '#c9b08a', '#bdb7ad', '#8a7058'].map(hex);
   let placed = 0;
-  for (let tries = 0; tries < 6000 && placed < 520; tries++) {
+  for (let tries = 0; !world.stand.lab && tries < 6000 && placed < 520; tries++) {
     // 岩の根元・汀線のあたりに多く
     const x = lerp(TANK.minX + 0.4, 8.5, rng()), z = lerp(TANK.minZ + 0.4, TANK.maxZ - 0.4, rng());
     const h = world.groundAt(x, z);
@@ -512,7 +520,56 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
     for (let t = 0; t < s.idx.length; t += 3) mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
     placed++;
   }
+  addDetails(mb,list,world,world.landscape.details,light);
+  for(const t of world.tanks?.instances.values()??[]){
+    addDetails(mb,list,t.world,t.world.landscape.details,{sample:t.lightSample},(x,y,z)=>t.toWorld(x,y,z),t.placement.yaw);
+  }
   return { mesh: mb.finish(), list };
+}
+
+// 乾いた葉の折り目と、節のある枝。全て同じ小石メッシュに連結し、掴むまで剛体は作らない。
+export function addDetails(mb:MeshBuilder,list:PebbleInfo[],world:AquariumWorld,items:Detail[],
+  light:Pick<LightGrid,'sample'>,toWorld:(x:number,y:number,z:number)=>RGB=(x,y,z)=>[x,y,z],yaw=0){
+  const ico=icosphere();
+  for(const [kind,u,v,w,s,a] of items){
+    const ground=world.insideTank(u,w)&&v>=world.bounds.floorY;
+    const h=ground?world.groundAt(u,w):v;
+    const [rx,ry,rz]=[[.075,.05,.065],[.21,.137,.17],[.39,.038,.165],[.53,.047,.058]][kind].map(n=>n*s);
+    const [x,y,z]=toWorld(u,h+ry*.65,w),rot=a-yaw,cs=Math.cos(rot),sn=Math.sin(rot);
+    const sun=ground?light.sample(u,h+.1,w):.8;
+    const f=noise2(4*x,4*z,71)*.5+.5;
+    const color=kind<2?mixRGB(hex('#656263'),hex('#e0c9a8'),f):
+      kind===2?mixRGB(hex('#804129'),hex('#deab47'),f):mixRGB(hex('#4c3224'),hex('#957254'),f);
+    const v0=mb.vertexCount;
+    if(kind<2){
+      oldPebble(mb,list,ico,x,z,y,rx,ry,rz,rot,color,sun);
+      list[list.length-1].detail=kind;
+      continue;
+    }
+    const leaf=kind===2,n=leaf?4:6;
+    for(let j=0;j<=6;j++){
+      const t=j/3-1;
+      const radius=leaf?.025+.975*Math.pow(Math.sin(Math.PI*j/6),.78):.82-.18*t+(j===4?.21:0);
+      for(let i=0;i<n;i++){
+        const b=i*Math.PI*2/n,side=Math.sin(b),up=Math.cos(b);
+        const dx=t*rx,dz=(side*radius+.32*Math.sin(3*t+f))*rz;
+        const dy=ry*(up*radius*(leaf?.23:1)+t*t*(leaf?1.7:.55)+(leaf?.45*Math.abs(side):0));
+        const k=(leaf&&i===0?1.22:.88)+.13*Math.sin(i*7+j);
+        mb.vertex(x+dx*cs-dz*sn,y+dy,z+dx*sn+dz*cs,-sn*side,leaf?(i===2?-1:1):up,cs*side,
+          u8(color[0]*k),u8(color[1]*k),u8(color[2]*k),sun,.32);
+        if(j){
+          const l=v0+(j-1)*n+i,r=v0+(j-1)*n+(i+1)%n;
+          mb.triByNormals(l,r,l+n);mb.triByNormals(l+n,r,r+n);
+        }
+      }
+    }
+    for(let i=1;i<n-1;i++){
+      mb.tri(v0,v0+i,v0+i+1,-cs,0,-sn);
+      const end=v0+n*6;
+      mb.tri(end,end+i,end+i+1,cs,0,sn);
+    }
+    list.push({detail:kind,x,y,z,rx,ry,rz,rot,bottom:y-ry,v0,vn:mb.vertexCount-v0});
+  }
 }
 
 /** 従来の小石 1 個（比べるための `?pebbles=old`。2026-12-15 までの標準） */
@@ -756,7 +813,7 @@ export function buildAquariumMeshes(world: AquariumWorld): { meshes: AquariumMes
   const rng = mulberry32(42);
   const { mesh: terrain, chunks: terrainChunks } = buildTerrain(world, light);
   lap('terrain');
-  const { mesh: pebbles, list: pebbleList } = world.stand.lab ? { mesh:new MeshBuilder().finish(), list:[] } : buildPebbles(world, light, rng);
+  const { mesh: pebbles, list: pebbleList } = buildPebbles(world, light, rng);
   lap('pebbles');
   // 岩・流木：物ごとの範囲と、遠くで使う粗い段（同じ SDF・色付けを格子 2 倍で。AquaScale.MeshCells）
   const rockG: MeshGroups = [], woodG: MeshGroups = [];
