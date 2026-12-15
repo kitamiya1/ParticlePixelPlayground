@@ -1118,7 +1118,6 @@ export interface WorldPreview {
   data?: SaveData;
   backup?: SaveData;
   unreadable?: boolean;
-  fallback?: boolean;
 }
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -1519,7 +1518,6 @@ export class SaveStore {
         const other = read(raw) ?? read(await local.get('backup'));
         if (other && (!result.data || other.savedAt > result.data.savedAt)) {
           result.data = other;
-          result.fallback = true;
         } else if (raw !== undefined && !other) result.unreadable = true;
         for (const key of journalKeys(this.prefix + 'journal:')) {
           const j = readJournal(key);

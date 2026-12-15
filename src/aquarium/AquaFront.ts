@@ -7,6 +7,7 @@ import { TitleWorlds, type StartGame } from './TitleWorlds';
 import { PlayerOptions } from './PlayerOptions';
 import { houseClock } from './AquaHomeTime';
 import { IS_APP } from './AquaPlatform';
+import { joinUrl, maxGuests } from './coop/Link';
 
 // 仮題とロゴ。文字は画面幅に合わせる。正式ロゴはこの SVG と差し替える。
 export const BRAND = {
@@ -24,8 +25,9 @@ type Play = {
   release: () => void;
   flush: () => Promise<boolean>;
   file: () => void;
-  more: () => void;
+  more: () => HTMLElement;
   savePanel: () => void;
+  returnHome: () => void;
   guide: () => void;
   layout?: () => void;
   hints: () => boolean;
@@ -42,6 +44,7 @@ export class AquaFront {
   private game?: Play;
   private slot = 1;
   private ready = false;
+  private syncSound?: () => void;
   get paused() { return this.ready && this.m.root.open; }
   constructor(audio: AquaAudio, ui: UiPrefStore, input: Input) {
     this.m = new PlayerMenu(audio);
@@ -58,6 +61,7 @@ export class AquaFront {
     const animate = (now: number) => {
       frame = requestAnimationFrame(animate);
       m.poll();
+      this.syncSound?.();
       const rate = this.options.ui.prefs.quality === 'power' ? 15 : 24;
       if (now - next < 1000/rate - 1 || document.hidden) return;
       const dt = Math.min(.075, (now - next)/1000);
@@ -90,31 +94,32 @@ export class AquaFront {
     const latest = shelf.latest;
     if (latest) m.button('つづきから', () => shelf.list('load'), 'play');
     m.button('はじめから', () => shelf.list('new'), latest ? 'add' : 'play');
-    if (!IS_APP) m.button('ふたりで遊ぶ', () => this.coop(), 'people');
+    if (!IS_APP) m.button('みんなで遊ぶ', () => this.coop(), 'people');
     m.button('セーブ管理', () => shelf.list('manage'), 'save');
     m.button('オプション', () => this.options.open(this.home), 'options');
     m.button('クレジット', () => this.options.credits(this.home), 'book');
     const nav = m.content;
     m.content = element(m.root, 'div','sea-tools');
     const audio = m.audio;
-    const sound = () => audio.prefs.muted || (!audio.ready && !wasReady);
+    let muted = !audio.ready || audio.prefs.muted;
+    let pressed: boolean | undefined;
     const b = m.button('', () => {
       audio.unlock();
-      audio.setMuted(wasReady && !audio.prefs.muted);
-      wasReady = true;
-      refresh();
+      audio.setMuted(!(pressed ?? muted));
+      pressed = undefined;
     });
-    let wasReady = audio.ready;
-    const refresh = () => {
-      b.innerHTML = symbol(sound() ? 'mute' : 'sound');
-      b.title = sound() ? '音を出す' : '消音';
+    b.onpointerdown = () => { pressed = muted; };
+    b.onpointercancel = () => { pressed = undefined; };
+    this.syncSound = () => {
+      if (!b.isConnected) { this.syncSound = undefined; return; }
+      const value = !audio.ready || audio.prefs.muted;
+      if (value === muted && b.title) return;
+      muted = value;
+      b.innerHTML = symbol(muted ? 'mute' : 'sound');
+      b.title = muted ? '音を出す' : '消音';
       b.setAttribute('aria-label', b.title);
-      if (audio.ready) wasReady = true;
     };
-    refresh();
-    m.root.onpointerup = e => {
-      if (b.isConnected && !b.contains(e.target as Node)) requestAnimationFrame(refresh);
-    };
+    this.syncSound();
     m.button('水槽を眺める', () => this.watch(), 'eye');
     m.content = nav;
     const time = element(m.root,'div','sea-time');
@@ -128,11 +133,12 @@ export class AquaFront {
   }
   private coop() {
     const m = this.m;
-    m.page('ふたりで遊ぶ', this.home);
-    m.note('ひとり用の記録とは別の水槽です。ふたりで棒を挟んで、息を合わせて運んでみましょう。');
+    m.page('みんなの水槽', this.home);
+    m.note('ひとり用とは別の水槽で、最大' + (maxGuests+1) + '人まで。ふたりで棒を挟んで、息を合わせて運んでみましょう。');
     m.button('友だちを招く', () => location.assign('?coop=host'), 'people');
-    m.button('招待を受けて参加', () => location.assign('?coop=join'), 'play');
-    m.note('招く人が水槽を開いたまま、招待リンクと返信リンクを交換します。');
+    m.button('招待を受けて参加', () => location.assign(joinUrl), 'play');
+    m.button('協力工作机を開く', () => location.assign('?coop=host&trial=machines&home=1'), 'add');
+    m.note('招く人は水槽を開いたまま、信頼できる友だちに招待リンクを送ります。通話は参加後に「声」から。マイクは最初はオフです。');
   }
   attach(menu: HTMLElement, game: Play) {
     this.game = game;
@@ -175,7 +181,19 @@ export class AquaFront {
       m.button('バックアップを書き出す', g.file);
       m.button('その他の保存操作', () => { resume(); g.savePanel(); });
     }, 'save');
-    m.button('詳しい操作を読む', () => { resume(); g.more(); });
+    m.button('詳しい操作を読む', () => {
+      m.page('詳しい操作', this.rest);
+      const body = g.more();
+      body.className = 'sea-guide';
+      m.content.append(body);
+      m.button('休憩に戻る', this.rest);
+    });
+    m.button('スタート地点へ戻る', () => {
+      m.page('スタート地点へ戻る', this.rest);
+      m.note('挟んだものは、その場に置いていきます。');
+      m.button('やめる', this.rest);
+      m.button('移動する', () => { resume(); g.returnHome(); });
+    });
     m.button('タイトルへ戻る', () => {
       m.page('タイトルへ戻る', this.rest);
       m.button('保存して戻る', async () => {

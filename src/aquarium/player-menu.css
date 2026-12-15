@@ -100,6 +100,10 @@ body.aqua:not(.sea-boot) #loading {
   pointer-events:none; text-align:center; font-size:15px; line-height:1.65; color:#fff6dd; background:#07272dcc;
 }
 .sea-hint.show { opacity:1; transform:translate(-50%,0) }
+body:has(dialog[open],#place-banner.show,#save-panel.show,#friend-panel:not([hidden])) .sea-hint { opacity:0 }
+ul.sea-guide { margin:0; padding:0 0 0 20px; font-size:14px; line-height:1.9 }
+.sea-guide li { margin-bottom:14px }
+.sea-guide kbd { display:inline-block; padding:0 6px; margin:0 2px; color:var(--foam); background:#041e23; border-radius:5px }
 body.sea-playing #app { animation:sea-arrive .6s ease-out }
 @keyframes sea-arrive { from { opacity:0 } }
 @keyframes sea-rise { from { opacity:.3; transform:translateY(9px) } }

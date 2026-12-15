@@ -5609,8 +5609,12 @@ async function boot() {
       release: () => { input.releaseAll(); input.consume(); pad.clear(); document.exitPointerLock?.(); },
       flush: () => store.kind === 'memory' ? Promise.resolve(false) : saver.flush(),
       file: () => saveMenu.exportFile(), savePanel: () => saveMenu.toggle(true),
-      more: () => { help?.playerControls(front.options.key); help?.toggle(); },
+      more: () => {
+        help!.playerControls(front.options.key);
+        return help!.root.querySelector('.help-full ul')!.cloneNode(true) as HTMLElement;
+      },
       layout: hudLayout ? () => hudLayout.edit(focus.on ? 'focus' : 'normal') : undefined,
+      returnHome: returnToStart,
       guide: () => hints.guide(), hints: () => hints.on, toggleHints: () => hints.toggle(),
       molt: () => startMolt(), canMolt: () => canGrowMolt(),
     });

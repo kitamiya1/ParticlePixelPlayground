@@ -47,6 +47,11 @@ try {
   await press(1);
   await p.waitForFunction(t => window.__aqua.homeTime.get() > t, before);
   console.log('pad, pause, resume OK');
+  await p.keyboard.press('h');
+  await dialog.locator('.sea-guide').waitFor({timeout:5000});
+  await p.keyboard.press('Escape');
+  await click('詳しい操作を読む');
+  assert.ok(await dialog.locator('li').count() > 4);
   await p.keyboard.press('Escape');
   await click('オプション');
   await click('キーボード');
@@ -100,8 +105,15 @@ try {
   await ready();
   assert.equal(await p.evaluate(() => !!window.__aqua.board && window.__aqua.save.store.kind==='memory'),true);
   assert.equal(await dialog.count(),0);
+  await p.goto(url+'?trial=lab');
+  await ready();
+  assert.equal(await p.evaluate(() => window.__aqua.save.store.kind),'memory');
+  assert.equal(await dialog.count(),0);
+  await p.goto(url+'?coop=join');
+  await p.locator('textarea').first().waitFor({timeout:10000});
+  assert.equal(await p.evaluate(() => !!window.__aqua),false);
   assert.deepEqual(errors,[]);
-  console.log('direct development link OK');
+  console.log('direct development, lab and guest links OK');
 } finally {
   await browser?.close();
   await server.close();

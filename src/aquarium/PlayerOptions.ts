@@ -1,6 +1,7 @@
 import { CAM_STYLE_LABEL, QUALITIES, QUALITY_LABEL, type CamStyle, type UiPrefStore } from './AquaUiPrefs';
 import { FOCUS_SCHEMES, FOCUS_SCHEME_LABEL } from './AquaClawFocus';
 import { PAD_TUNE } from './AquaPadMap';
+import { CREATURE_ROSTER } from './AquaCreatureRoster';
 import { CRAB_SKINS, type CrabSkin } from './AquaSawagani';
 import { savePreference } from './AquaPlatform';
 import type { Input } from '../game/Input';
@@ -126,8 +127,12 @@ export class PlayerOptions {
     m.note('制作　Particle Pixel Playground');
     link('なちゃっと水族館 / cda-social　Fish Kit · CC0','./creature-kit/LICENSE-fish-kit.txt');
     link('Squid & Shrimp Kit · CC0','./creature-kit/LICENSE-squid-shrimp-kit.txt');
-    m.note('ffish.asia / floraZia.com　サワガニ・アカハライモリの可動標本（CC0）。カワニナは取得版の殻を軽量化し、軟体部と接続。');
-    link('カワニナ原本 · Sketchfab','https://sketchfab.com/3d-models/5255dea89c4a4c69bdea79aa9cbda09d');
+    link('ffish.asia / floraZia.com　サワガニの可動標本 · CC0','https://sketchfab.com/3d-models/35559c2236d04c1a80ccbe08cae863c6');
+    for (const {source} of CREATURE_ROSTER) {
+      if (source.credit) link(source.credit.replace(/（https?:[^）]+）/,'') + ' · ' + source.license, source.url);
+    }
+    link('Free Game 3D Assets　家具と道具 · CC0','https://3d.freegameui.net/');
+    link('CC0 1.0','https://creativecommons.org/publicdomain/zero/1.0/deed.ja');
     link('Creative Commons 表示 4.0','https://creativecommons.org/licenses/by/4.0/deed.ja');
     link('生き物・模型の出典と改変内容',repo+'model-ledger.md');
     m.note('水音と生活音　Web Audio・Stable Audio 3 出力素材');

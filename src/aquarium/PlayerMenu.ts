@@ -134,7 +134,8 @@ export class PlayerMenu {
     }
     queueMicrotask(() => {
       const first = this.content.querySelector<HTMLElement>('button:enabled, input[type=range], a[href]');
-      (first ?? this.root.querySelector<HTMLElement>('button'))?.focus({preventScroll:true});
+      const start = this.content.firstElementChild?.matches('.sea-guide') ? this.root.querySelector<HTMLElement>('button') : first;
+      (start ?? this.root.querySelector<HTMLElement>('button'))?.focus({preventScroll:true});
     });
   }
   close() {
