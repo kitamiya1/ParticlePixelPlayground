@@ -63,6 +63,8 @@ export interface RosterEntry {
   todo: string;
   /** 造形承認後：本編へ置く準備 */
   place?: RosterPlace;
+  /** 追加した回（無し = 2026-12-13 の 12 種。比較ページのまとめて比較を回ごとに分ける） */
+  wave?: '2026-12-15';
 }
 
 const KIT = 'https://cda-social.github.io/aquarium/models-gallery.html';
@@ -166,5 +168,72 @@ export const CREATURE_ROSTER: RosterEntry[] = [
     place: { tank: '海水槽（海の生き物の枠が無い）', size: '腕の先から先 82 mm（標本の実測。STUDY_SCALE.starSpecimen）。標本室の回転体の試作 STUDY_SCALE.star は腕長 60 mm で、測る部位が違う', system: '無し（動かない標本）。這う動きは FreshLife の snail の面に沿う移動が近い', need: '海水の枠。腕の緩い曲げ（底に沿う）と管足で這う動き' },
   },
 ];
+
+// ---- 2026-12-15 出会いの種類を増やす：配布キット（Fish Kit。CC0）の魚 13 種。形・頂点シェーダー・FishActor は配布のまま、
+// 泳ぎ方と習性（砂に潜る・石にとまる・縄張り・膨らむ・巣穴）を AquaSwim の SWIM_STYLE と AquaLife に足した。
+// 比較用水槽の属性「小魚の種」（フィールドエディター）と生き物検証場で置ける。標準の水槽には入れない（正式な生息環境は他担当・ユーザー）。
+// 資料・基準個体・値の理由・未確認点は docs/aquarium/creature-roster/report.md
+const kitFish = (id: string, ja: string, sci: string, mm: number, measure: string, water: Habitat, zone: string, body: string, todo: string, place: RosterPlace): RosterEntry => ({
+  id, ja, sci, mm, measure, wave: '2026-12-15',
+  source: { kind: 'kit', label: `なちゃっと水族館 Fish Kit「${id}」`, url: KIT, license: 'CC0 1.0' },
+  habitat: { water, slot: 'fish', zone }, status: 'trial', lab: id, game: `aquarium.html?trial=lab&species=${id}`, body, todo, place,
+});
+const LAB_PLACE = (tank: string, mm: number, system: string, need = ''): RosterPlace => ({
+  tank, size: `全長 ${mm} mm（サワガニ甲幅の ${(mm / 25).toFixed(1)} 倍）`, system, need: need || '比較用水槽の属性「小魚の種」と生き物検証場で置ける。標準の水槽への導入はユーザーの判断',
+});
+CREATURE_ROSTER.push(
+  kitFish('kawamutsu', 'カワムツ', 'Nipponocypris temminckii', 100, '全長（成魚。キットは 10〜15 cm）', 'fresh', '渓流の淵の表層・木や岩の陰',
+    '淵の表層に留まって落ちてくる虫を待ち、水面をよくつつく（surfacePick 0.7）。本物の餌（餌粒・水生昆虫の幼虫）にも寄る',
+    '水面に落ちた虫（陸の生き物）を食べる仕組みが本編に無い。雄の婚姻色は配布の形のまま（季節で変えない）',
+    LAB_PLACE('渓流の淡水槽（主水槽と同じ水。サワガニと同じ川にすむ）', 100, 'AquaLife の小魚＋SWIM_STYLE.kawamutsu')),
+  kitFish('oikawa_male', 'オイカワ（雄・婚姻色）', 'Opsariichthys platypus', 130, '全長（成魚の雄。キットは 12〜15 cm）', 'fresh', '瀬の流れの速い浅い所',
+    '速く泳ぎ（体長 1.8/秒）、強い流れに頭を向けて留まる（逆らえる流れ 9 体長/秒）。緩い群れ',
+    '雌（配布の oikawa_female）は未導入。群れが全部婚姻色の雄なのは自然でない（雌と混ぜる仕組みが要る）',
+    LAB_PLACE('流れのある淡水槽（循環ポンプの流速を上げた比較用水槽）', 130, 'AquaLife の小魚＋SWIM_STYLE.oikawa_male（走流性）')),
+  kitFish('yoshinobori', 'ヨシノボリ', 'Rhinogobius sp.（属まで。配布の総称）', 60, '全長（成魚。資料は約 5 cm、大きい個体で 10 cm 前後）', 'fresh', '渓流の石の上',
+    '腹びれの吸盤で石や流木の上にとまり（perch 0.7）、石から石へ短く跳ぶ（突進と惰性 0.95）。同じ種が 2.5 体長まで来ると突進して追い払う（縄張り）',
+    '種は未同定（台帳の rockGoby は カワヨシノボリ。配布の形は総称）。雄が石の下に巣を作り卵を守る習性は未',
+    LAB_PLACE('石の多い渓流の淡水槽', 60, 'AquaLife の小魚＋SWIM_STYLE.yoshinobori（底・石にとまる・縄張り）')),
+  kitFish('kamatsuka', 'カマツカ', 'Pseudogobio esocinus', 100, '全長（若魚。成魚は 15〜20 cm）', 'fresh', '川の砂底',
+    '砂底で口を寄せて砂ごと餌を探す。驚くと砂に潜って眼だけ出し（気づいて逃げる距離 0.35 倍）、さらに近づくと砂を巻き上げて跳び出す',
+    '砂を吸って鰓から出す濾し方（口の伸び縮み）は配布の口の動きのまま。3 種（カマツカ・スナゴカマツカ・ナガレカマツカ）の区別は未',
+    LAB_PLACE('砂底の淡水槽', 100, 'AquaLife の小魚＋SWIM_STYLE.kamatsuka（底・驚くと潜る）')),
+  kitFish('shimadojou', 'シマドジョウ', 'Cobitis biwae（種群）', 90, '全長（成魚。キットは 8〜11 cm）', 'fresh', '川の砂底',
+    '昼は砂に体を埋めて頭を出して休み、夜に動く。驚いた後も砂に潜る',
+    '「体を埋めて頭を出す」は一般的な記載で、今回の調査で一次資料を確かめていない。種群の区別は未',
+    LAB_PLACE('砂底の淡水槽', 90, 'AquaLife の小魚＋SWIM_STYLE.shimadojou（底・夜行・潜る）')),
+  kitFish('donko', 'ドンコ', 'Odontobutis obscura', 100, '全長（若魚。成魚は 12〜20 cm）', 'fresh', '淵の岩陰',
+    '岩陰の底でじっと待ち（定位 80%）、近づいた獲物を大きな口で吸い込む（口に入る大きさ 体長の 0.3）。夜に動く',
+    '待ち伏せの吸い込み（口の急な開き）は配布の口の動きのまま。カニを食べる捕食は戦闘・捕食の担当と決める（今は餌粒・水生昆虫など）。夜行性は一般的な記載で未確認',
+    LAB_PLACE('岩の多い淡水槽', 100, 'AquaLife の小魚＋SWIM_STYLE.donko（底・夜行・大きな口）')),
+  kitFish('yamame', 'ヤマメ（幼魚）', 'Oncorhynchus masou masou', 120, '全長（川で暮らす幼魚・パー。成魚は 15〜22 cm 以上）', 'fresh', '渓流の流れの筋',
+    '流れに頭を向けて定位し（逆らえる流れ 12 体長/秒）、流れてくる物・水面の物に跳びつく。単独で縄張りを持ち（3 体長）、跳び出しは速い（18 体長/秒）',
+    'パーマーク（幼魚の斑）は配布の形のまま。降海型（サクラマス）・成魚は未',
+    LAB_PLACE('流れのある渓流の淡水槽', 120, 'AquaLife の小魚＋SWIM_STYLE.yamame（走流性・縄張り）')),
+  kitFish('motsugo', 'モツゴ', 'Pseudorasbora parva', 70, '全長（成魚。キットは 6〜9 cm）', 'fresh', '池・水路の中・下層',
+    '池や水路で緩く群れ、底や物の表面・水面を何でもつつく',
+    '雄の婚姻色（黒くなる）は未',
+    LAB_PLACE('池の淡水槽', 70, 'AquaLife の小魚＋SWIM_STYLE.motsugo')),
+  kitFish('kusafugu', 'クサフグ', 'Takifugu alboplumbeus', 100, '全長（成魚。資料は 10〜25 cm、最大 15 cm とする資料も）', 'brackish', '河口・干潟の砂底',
+    '胸びれでゆっくり泳ぐ。カニに挟まれる・すぐ近くまで来られると水を飲んで体の幅と高さが 1.75 倍に膨らみ（数秒保ってゆっくり戻る）、膨らむと速く泳げない。夜は砂に潜って休む（埋没習性）',
+    '膨らみは体全体の拡大で、腹だけが膨らむ形・皮の小さな棘は未。毒（食べた捕食者への影響）は未。夜に潜る時間帯は資料で未確認',
+    LAB_PLACE('汽水・海水の水槽（干潟・河口）', 100, 'AquaLife の小魚＋SWIM_STYLE.kusafugu（膨らむ・夜に潜る）')),
+  kitFish('bora', 'ボラ（幼魚）', 'Mugil cephalus', 80, '全長（河口に群れる幼魚。成魚は 40〜50 cm 以上）', 'brackish', '河口の水面近く',
+    '水面近くを密な群れで泳ぎ（揃える 3.5・寄る 7 体長）、水面をつつく',
+    '水面から跳ねる動きは未',
+    LAB_PLACE('汽水・海水の水槽（河口）', 80, 'AquaLife の小魚＋SWIM_STYLE.bora（上層の密な群れ）')),
+  kitFish('gonzui', 'ゴンズイ（幼魚）', 'Plotosus japonicus', 70, '全長（群れる幼魚。キットは 12〜15 cm）', 'marine', '磯の岩礁の底',
+    '密に寄り集まった玉（ゴンズイ玉。離れる 0.45・寄る 9 体長）のまま底の近くを動く',
+    '胸びれ・背びれの毒の棘（触ったカニへの影響）は戦闘・防御の担当と決める。ひげで底を探る動きは配布のまま',
+    LAB_PLACE('海水槽（磯）', 70, 'AquaLife の小魚＋SWIM_STYLE.gonzui（玉になる群れ）')),
+  kitFish('chinanago', 'チンアナゴ', 'Heteroconger hassi', 350, '全長（資料は 30〜40 cm。ふだん見えるのは 3 分の 1 ほど）', 'marine', '海水槽の砂底（巣穴の群れ）',
+    '砂に掘った巣穴から体の 35% を出し、流れの来る方へ頭を傾けてついばむ。カニが出ている長さの 1.6 倍まで近づくと素早く引っ込み、近くの仲間も続く。夜は巣穴の中。挟まれて離されると放された所に巣穴を掘る。砂より下は描かない',
+    '体の S 字の曲がり（傾きだけで表す）。巣穴の穴の形（砂面のくぼみ）は未。引っ込む距離の実測値は資料に無く推定',
+    LAB_PLACE('砂底の厚い海水槽', 350, 'AquaLife の小魚＋SWIM_STYLE.chinanago（garden：巣穴の出し入れ）', '比較用水槽の属性「小魚の種」と生き物検証場で置ける（出している長さで水槽の大きさを判定）。標準の水槽への導入はユーザーの判断')),
+  kitFish('kyusen', 'キュウセン', 'Parajulis poecilepterus', 150, '全長（成魚。キットは 15〜25 cm）', 'marine', '磯の砂地と岩の境',
+    '昼は胸びれで泳いで底の小動物を探し、夜は砂の中に全身を潜らせて眠る（近づかれても気づきにくい）',
+    '「夜は砂に潜って眠る」は一般的な記載で、今回の調査で一次資料を確かめていない。雌雄で色が違う（配布の形がどちらかは未確認）',
+    LAB_PLACE('海水槽（磯の砂地）', 150, 'AquaLife の小魚＋SWIM_STYLE.kyusen（夜は砂の中）')),
+);
 
 export const rosterById = (id: string) => CREATURE_ROSTER.find((r) => r.id === id);

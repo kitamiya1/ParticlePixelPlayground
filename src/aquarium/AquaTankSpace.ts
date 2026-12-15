@@ -4,6 +4,7 @@ import { AquaLife, type Threat } from './AquaLife';
 import { COMPARISON_TANK, registerTankPlacements, standBottom, tankBox, tankHardware, tankPlacements, type TankPlacement } from './AquaTankPlacement';
 import { createTankPopulation, HOME_TANK, tankFishGroup, TANK_FISH, TANK_FISH_NONE } from './AquaPopulation';
 import { CREATURE_SCALE, fishScale } from './AquaCreatureSize';
+import { SWIM_STYLE, type SwimStyle } from './AquaSwim';
 import type { Study } from './StudyCatalog';
 import { SandFlow } from './AquaSand';
 import { SimClock, simTier, SIM } from './AquaScale';
@@ -73,9 +74,12 @@ export class TankInstance {
     if(shoal && fish?.world==='home' && fish.school && fish.habitat?.includes(placement.habitat) && fits)this.previewFish=fish;
     const school=this.previewFish?.school ? { count:this.previewFish.school,radius } : undefined;
     const kind=TANK_FISH[placement.fish]?.species;
-    const group=kind ? tankFishGroup(placement.fish,b,placement.substrate,CREATURE_SCALE.fish.model*fishScale(kind)) : undefined;
+    // 砂の巣穴から体の前だけを出す魚（チンアナゴ）は、出している長さが水槽に収まればよい
+    const group=kind ? tankFishGroup(placement.fish,b,placement.substrate,CREATURE_SCALE.fish.model*fishScale(kind)*((SWIM_STYLE[kind] as SwimStyle).garden?.out ?? 1)) : undefined;
     this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,care||(shoal&&!school),school,
       { group, none: placement.fish===TANK_FISH_NONE || (!!kind && !group) }));
+    // 魚が砂を巻き上げる（潜る・跳び出す・巣穴を掘る）：水槽の座標を世界へ直す
+    this.life.stirOut = (kind, x, y, z, power) => stir(kind, ...this.toWorld(x, y, z), power);
     this.sand = new SandFlow(this.world, dirty, () => {
       const { point, radius: r } = keep();
       const [x, y, z] = this.toLocal(...point);

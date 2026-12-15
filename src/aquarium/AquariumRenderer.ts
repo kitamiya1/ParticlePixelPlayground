@@ -742,6 +742,8 @@ void main() {
   // 配布キットの魚（CreatureModel）：配布の頂点シェーダー（SWIM_BODY）をキットの座標で動かし、本編の軸へ直す。
   // iAnim.x = 1 匹ごとの値（FishActor が作る）を入れたテクスチャの行
   kitSwim(iAnim.x, p, n);
+  // iAnim.y > 0.5：体の後ろ（本編の軸の z が iAnim.y − 1 より尾の側）を描かない（砂の巣穴の魚。AquaLife.updateGarden）
+  if (iAnim.y > 0.5) kvClip = p.z - (iAnim.y - 1.0);
 #elif defined(FISH)
   // （小魚も頭から尾へ伝わる波：SOFTBODY と同じ向き）
   float sw = sin(iAnim.x + p.z * 16.0) * (0.012 + tail * 0.05) * (0.7 + iAnim.y * 0.8);
@@ -1399,6 +1401,8 @@ export class AquariumRenderer {
       const all = [{ L, f: L.fish }, ...this.tankFish.map(t => ({ L: t.life, f: t.life.fish }))];
       const kinds = [main, ...new Set(all.flatMap(a => a.f.map(f => a.L.fishKind(f))).filter(sp => sp !== main))];
       if (world.stand.lab && !kinds.includes('takahaya')) kinds.push('takahaya');
+      // 読み込んだ模型の種は、今いなくても束を作る（生き物検証場や開発用の生成で後から出る魚を旧の形で描かない）
+      for (const sp of Object.keys(explore.fishModels ?? {}) as SwimSpecies[]) if (!kinds.includes(sp)) kinds.push(sp);
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
         const cap = all.reduce((n, a) => n + a.f.filter(f => a.L.fishKind(f) === sp).length, 0) + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
@@ -1886,13 +1890,17 @@ export class AquariumRenderer {
       this.q4.setFromEuler(this.e4);
       if (tank) this.v4.set(...tank.toWorld(f.x, f.y, f.z));
       else this.v4.set(f.x, f.y, f.z);
-      this.m4.compose(this.v4, this.q4, this.s4.setScalar(Lf.fishActive(f) ? eatScale(f.eat) * size : 0));
+      // 膨らむ種（フグ。AquaLife.puffUp）：幅と高さだけ大きく、全長はほぼそのまま
+      const sc = Lf.fishActive(f) ? eatScale(f.eat) * size : 0, girth = f.girth ?? 1;
+      this.m4.compose(this.v4, this.q4, this.s4.set(sc * girth, sc * girth, sc * (1 + 0.06 * (girth - 1))));
       mesh.setMatrixAt(i, this.m4);
       const fa = mesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
       if (school) {
         const fishLen = (batch.model?.length ?? CREATURE_SCALE.fish.model) * size;
         school.drive(i, f.eat ? 0 : (f.speed ?? Math.hypot(f.vx, f.vy, f.vz)) / fishLen, f.eat ? 0 : f.turn ?? 0, f.eat ? 0.1 : f.thrust);
-        fa.setXY(i, i, 0);
+        // 砂の巣穴の魚：砂から出ている長さより尾の側を描かない（頭の先は模型の z = 長さ/2 − 0.03。KitFish の centerZ）
+        const head = (batch.model?.length ?? CREATURE_SCALE.fish.model) / 2 - 0.03;
+        fa.setXY(i, i, f.exposed !== undefined && !f.eat && size > 0 ? head - f.exposed / size + 1 : 0);
       } else fa.setXY(i, f.phase, f.fear);
     }
     for (const b of this.fishBatches) {

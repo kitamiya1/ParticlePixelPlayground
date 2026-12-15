@@ -20,6 +20,7 @@ import type { TankPopulation } from './AquaPopulation';
 
 /** 局所的な水流（AquaCurrent：エアレーション・滝の着水点）に流される割合（小魚は泳いで逆らうので弱め、エビは底を歩くので底の流れだけ） */
 import { CREATURE_SCALE, CREATURE_SIZE, fishScale } from './AquaCreatureSize';
+import type { StirKindId } from './AquaStir';
 import { newSwimBody, rheotaxis, startEscape, SWIM_STYLE, swimStep, tailHz, type SwimAct, type SwimBody, type SwimSpecies, type SwimStyle } from './AquaSwim';
 
 const DRIFT = { shrimp: 0.6 };
@@ -83,6 +84,24 @@ export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading'
   debug?: boolean;
   /** 標準配置の個体番号（捕食の保存用）。 */
   slot?: number;
+  // ---- 2026-12-15 種ごとの習性（SwimStyle の bury・perch・territory・puff・garden。保存しない）
+  /** 砂に潜っている度合い（0 = 出ている・1 = 潜り終えた）と、潜る間に砂を巻き上げる間合い（秒） */
+  burrow?: number;
+  digT?: number;
+  /** 膨らんでいる度合い（0..1）・膨らんだまま保つ残り（秒）。girth = 描く幅・高さの倍率（AquariumRenderer） */
+  puff?: number;
+  puffT?: number;
+  girth?: number;
+  /** 縄張りの追い払いの間合い（秒） */
+  chaseT?: number;
+  /** 巣穴（チンアナゴ）：巣穴の位置・出している度合い（0..1）・隠れている残り（秒）・餌をついばむ間合い（秒）・前に置いた位置 */
+  den?: [number, number];
+  out?: number;
+  hideT?: number;
+  peckT?: number;
+  placed?: [number, number, number];
+  /** 描く時に体の後ろを隠す：砂から出ている長さ（m。巣穴の魚だけ。AquariumRenderer が砂面より下を描かない） */
+  exposed?: number;
 }
 
 /** 食べられた生き物の状態（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
@@ -253,6 +272,10 @@ export class AquaLife {
   /** 魚が保つ距離を測る相手（直前の更新のカニ） */
   private wary: Threat | null = null;
   readonly stirStats = { spots: 0, joined: 0, picks: 0, ripples: 0 };
+  /** 魚が底の砂を巻き上げる（潜る・跳び出す・巣穴を掘る）。main・AquaTankSpace が水槽の座標を世界へ直して AquaStir.stir へつなぐ（無ければ出さない） */
+  stirOut?: (kind: StirKindId, x: number, y: number, z: number, power: number) => void;
+  /** 種ごとの習性が起きた回数（検査・開発用） */
+  readonly habitStats = { burrowed: 0, burst: 0, puffed: 0, chases: 0, retreats: 0, perches: 0 };
 
   /** 底が掘られた・もぐった（AquaStir.stir から）。近くの魚の行動を早めに選び直させ、寄るかどうかを決めさせる */
   stirred(kind: string, x: number, y: number, z: number, power: number) {
@@ -618,6 +641,8 @@ export class AquaLife {
     f.tgt = undefined; f.pickT = f.restT = 0; f.stir = undefined;
     // 夜に動く種は、明かりの昼と夜を入れ替えて休む・動く
     if (st.nocturnal) night = !night;
+    // 驚いた後に砂へ潜って隠れる種（カマツカ・シマドジョウ）：しばらく眼だけ出して辺りをうかがう
+    if ((f.alarm ?? 0) > 0.35 && st.bury && st.bury.when !== 'rest') { f.act = 'rest'; f.actT = 8 + r * 12; return; }
     if ((f.alarm ?? 0) > 0.35) { f.act = 'school'; f.actT = 2 + r * 2; return; }
     if (night) { [f.act, f.actT] = r < 0.85 ? ['rest', 12 + r * 18] : ['hover', 5 + r * 5]; return; }
     // 底が掘られて粒が舞った：近くの魚は寄って、掘った生き物から少し離れた所で舞った粒をつつく（底の魚は除く）
@@ -676,6 +701,13 @@ export class AquaLife {
       const lie = st.bottom !== undefined ? st.bottom * 1.5 : 0;
       // 上下は体の高さで見る（大きい魚でも浅い水で口を寄せられる。メダカは H = L で従来と同じ）
       const H = CREATURE_SCALE.fish.model * this.fishHeightSize(f);
+      // 石の上にとまる種（ヨシノボリ）：周りより高い硬い面（石・流木の上）を選ぶ。上から見下ろして探す
+      if (st.perch && k < 5 && rng() < st.perch) {
+        const top = w.surfaceBelow(x, b.waterY - 0.5 * H, z);
+        if (top - w.groundAt(x, z) < 0.6 * H || w.contactSolid(x, top + (lie + 0.5) * H, z) < 0.35 * H) continue;
+        this.habitStats.perches++;
+        return [x, top + lie * H, z];
+      }
       const y = rng() < st.surfacePick ? b.waterY - 0.55 * H : w.surfaceBelow(x, f.y, z) + (lie || 0.5) * H;
       if (y < w.groundAt(x, z) + Math.min(0.3, lie || 0.3) * H || w.contactSolid(x, y + (lie ? 0.5 * H : 0), z) < 0.35 * H) continue;
       return [x, y, z];
@@ -721,7 +753,10 @@ export class AquaLife {
         this.lodSkipped++;
         continue;
       }
-      if (this.caught.has(f) || !this.fishActive(f)) continue;
+      if (!this.fishActive(f)) continue;
+      // 挟まれている間：膨らむ種（フグ）は水を飲んで膨らんだまま
+      if (this.caught.has(f)) { f.exposed = undefined; this.puffUp(f, dtF, true); continue; }
+      this.puffUp(f, dtF, false);
       // 個体の大きさ（種の倍率 × 個体差）。全長 L・当たりの半径・壁からの余白はすべてこの大きさから
       const size = this.fishSize(f), L = this.fishLength(f), vs = this.fishHeightSize(f), H = CREATURE_SCALE.fish.model * vs;
       const clearance = radius ?? 0.22 * vs, margin = radius ?? 0.3 * size, vmargin = radius ?? 0.3 * vs;
@@ -736,21 +771,44 @@ export class AquaLife {
       const bottom = st.bottom !== undefined;
       const s = this.schools[f.school];
       const seed = (f.seed ??= rng() * 100);
+      // 砂に掘った巣穴の魚（チンアナゴ）は泳がない：巣穴から出し入れするだけ
+      if (st.garden) { this.updateGarden(f, b, st, dtF, t, night, L); continue; }
+      // 砂に潜っている（SwimStyle.bury）：見破られにくい（気づいて逃げる距離が短く、気づくのも遅い）
+      const buried = st.bury ? (f.burrow ?? 0) : 0;
+      const hid = buried > 0.6 ? st.bury!.hide : 1;
       // ---- 気づく・逃げる（第 5 段階：気づくまでの間・忍び寄ると逃げ始める距離が短い。休んでいる魚は気づくのが遅い）
       const ex = f.x - t.x, ey = f.y - t.y, ez = f.z - t.z;
       const ed = Math.hypot(ex, ey, ez);
       const resting = f.act === 'rest';
       const show = DISPLAY_TUNE.fish * perceivedDisplay(t.display, ex, ey, ez, f.heading);
       const alarmGain = show * (.95 + .22 * Math.cos(seed)) * (.93 / L);
-      const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) * (1-(t.concealment??0)) + 1.65 * alarmGain;
-      f.alertT = ed < fr ? (f.alertT ?? 0) + dtF * (1 + 3 * alarmGain) : 0;
+      const fr = (((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) * (1-(t.concealment??0)) + 1.65 * alarmGain) * hid;
+      // 潜っている魚は体（頭から尾）までの距離で気づく：大きな魚は中心からでは尾の上に乗られても気づかない
+      let edB = ed;
+      if (hid < 1) {
+        const sh = Math.sin(f.heading), ch = Math.cos(f.heading);
+        const along = Math.max(-0.45 * L, Math.min(0.45 * L, -(ex * sh + ez * ch)));
+        // 体に触れる（脚が乗る）ほど近ければ、忍び寄っていても気づく（threat.y は甲の中心なので甲の半径ほど差し引く）
+        edB = Math.hypot(-ex - along * sh, Math.max(0, Math.abs(ey) - 0.24), -ez - along * ch) * (fr < 0.36 ? fr / 0.36 : 1);
+      }
+      f.alertT = edB < fr ? (f.alertT ?? 0) + dtF * (1 + 3 * alarmGain) : 0;
       let alarm = Math.max(0, (f.alarm ?? 0) - dtF * 0.1);
       let fear = 0;
-      if (ed < fr && f.alertT > LIFE_TUNE.noticeFish * (resting ? 2 : 1)) {
+      if (edB < fr && f.alertT > LIFE_TUNE.noticeFish * (resting ? 2 : 1) * (hid < 1 ? 1.5 : 1)) {
         fear = Math.max(0, 1 - ed / LIFE_TUNE.fleeFish);
-        if (alarm < 0.7 || (ed < fr * 0.4 && b.escT < 0 && rng() < dtF * 2)) {
-          startEscape(b, Math.atan2(ex, ez) + (rng() - 0.5) * 0.9);
-          f.act = 'flee'; f.actT = 1.2 + rng() * 1.5;
+        // すぐ近くまで来られた膨らむ種は、逃げる代わりに膨らむ（膨らむとゆっくりしか泳げない）
+        if (st.puff && ed < 1.3 * L) this.puffUp(f, 0, true);
+        if (alarm < 0.7 || (edB < fr * 0.4 && b.escT < 0 && rng() < dtF * 2)) {
+          if (!((f.puff ?? 0) > 0.5)) {
+            startEscape(b, Math.atan2(ex, ez) + (rng() - 0.5) * 0.9);
+            f.act = 'flee'; f.actT = 1.2 + rng() * 1.5;
+          }
+          // 砂に潜っていた：砂を巻き上げて跳び出す
+          if (buried > 0.3) {
+            this.stirOut?.('creatureBurrow', f.x, w.groundAt(f.x, f.z), f.z, 0.5 + 0.5 * buried);
+            f.burrow = 0;
+            this.habitStats.burst++;
+          }
         }
         alarm = 1;
       }
@@ -765,6 +823,20 @@ export class AquaLife {
       // ---- 行動
       f.actT = (f.actT ?? 0) - dtF;
       if (!f.act || f.actT <= 0 || (f.act === 'forage' && (f.picks ?? 0) <= 0)) this.chooseAct(f, night);
+      // ---- 縄張り（ヨシノボリ・ヤマメ）：留まっている所へ同じ種が近づくと、突進して追い払う
+      if (f.chaseT) f.chaseT = Math.max(0, f.chaseT - dtF);
+      if (st.territory && f.act === 'hover' && !f.chaseT && alarm < 0.3) {
+        for (const o of this.fish) {
+          if (o === f || this.fishKind(o) !== this.fishKind(f) || o.eat || this.caught.has(o) || !this.fishActive(o)) continue;
+          if (Math.hypot(o.x - f.x, o.y - f.y, o.z - f.z) > st.territory * L) continue;
+          f.act = 'forage'; f.actT = 1.6; f.picks = 1; f.tgt = [o.x, o.y, o.z]; f.meal = undefined; f.stir = undefined;
+          f.chaseT = 6 + rng() * 6;
+          const ob = o as Fish & SwimBody;
+          if (ob.speed !== undefined && ob.escT! < 0) { startEscape(ob, Math.atan2(o.x - f.x, o.z - f.z)); o.act = 'flee'; o.actT = 0.8 + rng() * 0.6; o.burrow = 0; }
+          this.habitStats.chases++;
+          break;
+        }
+      }
       // ---- 群れ：近すぎる仲間から離れ、まわりと向きを揃え、離れたら寄る。仲間の跳び出しは伝わる（群れが一斉に散る）
       let sepX = 0, sepY = 0, sepZ = 0, alX = 0, alZ = 0, alN = 0, coX = 0, coY = 0, coZ = 0, coN = 0;
       for (const o of this.fish) {
@@ -788,6 +860,23 @@ export class AquaLife {
         }
       }
       const act = f.act!;
+      // ---- 砂に潜る（SwimStyle.bury）：休む時、砂の上の低い所で体をくねらせて潜る（潜る間は砂を少しずつ巻き上げる）。
+      //      動き出す・岩の上・驚き続けている間は出る
+      let burying = false;
+      if (st.bury) {
+        const g0 = w.groundAt(f.x, f.z);
+        const sandy = w.surfaceBelow(f.x, f.y + 0.5 * L, f.z) - g0 < 0.04 * L;
+        const low = f.y - g0 < ((st.bottom ?? 0.1) + 0.6) * L;
+        burying = act === 'rest' && sandy && low && alarm < 0.9;
+        const was = f.burrow ?? 0;
+        f.burrow = burying ? Math.min(1, was + dtF * 0.7) : Math.max(0, was - dtF * 4);
+        if (burying && was < 1) {
+          if (was === 0) this.habitStats.burrowed++;
+          f.digT = (f.digT ?? 0) - dtF;
+          if (f.digT <= 0) { this.stirOut?.('creatureBurrow', f.x, g0, f.z, 0.22 + 0.2 * rng()); f.digT = 0.45 + 0.3 * rng(); }
+        }
+      }
+      const burrow = f.burrow ?? 0;
       const W = act === 'school' ? [1.6, 0.8, 0.5 * (1 + 1.5 * alarm), 0.45] : act === 'hover' ? [1.6, 0.3, 0.35, 0.05]
         : act === 'forage' ? [1.2, 0.1, 0.15, 0] : act === 'rest' ? [1.2, 0.2, 0.4, 0.3] : [1, 0.4, 0.3, 0];
       let dx = sepX * W[0], dy = sepY * W[0], dz = sepZ * W[0];
@@ -907,6 +996,9 @@ export class AquaLife {
       if (act === 'flee' && edge < 1.5 * L && Math.cos(cmdYaw - f.heading) < 0) {
         b.speed *= Math.exp(-dtF * 9);
       }
+      // 膨らんでいる：ひれだけでゆっくり泳ぐ。潜っている：その場に留まる
+      if (f.puff) { want *= 1 - 0.75 * f.puff; turnK *= 1 - 0.5 * f.puff; }
+      if (burrow > 0) { want = 0; turnK = 0.05; pitchK = 0; }
       const cmdPitch = clamp(Math.atan2(dy, Math.max(dh, 0.4)), -0.55, 0.55) * pitchK;
       // ---- 体：水に対して泳ぎ、流れに持っていかれる（頭・中心・尾の 3 点の流れ）
       let flow: typeof FLOW | null = null;
@@ -928,8 +1020,18 @@ export class AquaLife {
         const still = act === 'hover' || act === 'rest';
         if (f.y > rest) f.y = Math.max(rest, f.y - (still ? 0.7 : 0.6 * (1 - b.thrust) + 0.15) * L * dtF);
       }
-      // 岩・流木・底床・透明な管から押し戻す（頭から当たったら速さを落とす）
-      const d = w.contactSolid(f.x, f.y, f.z);
+      // 砂に潜る：その場で砂の中へ沈む。潜る間は尾を強く打つ（体をくねらせて砂へ入る）
+      const sunk = burrow > 0 ? w.groundAt(f.x, f.z) - st.bury!.depth * L : -Infinity;
+      if (burrow > 0) {
+        f.x -= f.vx * dtF; f.z -= f.vz * dtF;
+        f.vx = f.vz = 0;
+        const up = w.groundAt(f.x, f.z) + (bottom ? st.bottom! * L : clearance + 0.05 * L);
+        const to = up + (sunk - up) * burrow;
+        f.y += (to - f.y) * Math.min(1, dtF * 3);
+        if (burying && burrow < 1) { b.thrust = 0.9; b.speed = Math.max(b.speed, 0.6 * L); }
+      }
+      // 岩・流木・底床・透明な管から押し戻す（頭から当たったら速さを落とす。砂に潜っている間は押し戻さない）
+      const d = burrow > 0.05 ? Infinity : w.contactSolid(f.x, f.y, f.z);
       if (d < clr) {
         recovery.contact(f.x, f.y, f.z);
         const n = w.contactNormal(f.x, f.y, f.z);
@@ -949,7 +1051,8 @@ export class AquaLife {
       }
       f.x = clamp(f.x, B.minX + margin, B.maxX - margin);
       f.z = clamp(f.z, B.minZ + margin, B.maxZ - margin);
-      f.y = clamp(f.y, w.groundAt(f.x, f.z) + (bottom ? clr : radius ?? 0.2 * vs), B.waterY - (radius ?? 0.25 * vs));
+      f.y = burrow > 0.05 ? clamp(f.y, sunk, B.waterY - (radius ?? 0.25 * vs))
+        : clamp(f.y, w.groundAt(f.x, f.z) + (bottom ? clr : radius ?? 0.2 * vs), B.waterY - (radius ?? 0.25 * vs));
       if (recovery.watch(f, dtF, want > 0.3 * L, .06 * size, true) && recovery.detourFor === 0) {
         recovery.detour(f, cmdYaw, .8);
       }
@@ -958,6 +1061,89 @@ export class AquaLife {
       // 尾の振りの位相（旧の形の頂点の揺れ。配布の FishActor と同じ拍の式）
       f.phase += dtF * Math.PI * 2 * tailHz(b, L);
     }
+  }
+
+  /**
+   * 膨らむ種（SwimStyle.puff：フグ）：挟まれた・すぐ近くまで来られた時に水を飲んで膨らみ、数秒保ってからゆっくり戻る。
+   * girth（描く幅・高さの倍率）は膨らみ始めが速い形（膨張嚢へ一気に水を吸う）
+   */
+  private puffUp(f: Fish, dt: number, trigger: boolean) {
+    const st: SwimStyle = SWIM_STYLE[this.fishKind(f)];
+    if (!st.puff) return;
+    if (trigger) {
+      if ((f.puff ?? 0) < 0.1 && !(f.puffT! > 0)) this.habitStats.puffed++;
+      f.puffT = 4 + this.rng() * 3;
+    }
+    f.puffT = Math.max(0, (f.puffT ?? 0) - dt);
+    const p = f.puff ?? 0;
+    f.puff = f.puffT > 0 ? Math.min(1, p + dt * 2.2) : Math.max(0, p - dt * 0.12);
+    f.girth = 1 + (st.puff - 1) * f.puff * (2 - f.puff);
+  }
+
+  /**
+   * 砂に掘った巣穴の魚（SwimStyle.garden：チンアナゴ）。巣穴の位置は動かず、体の前（out × 全長）だけを砂から出す。
+   * - 頭を流れの来る方へ傾け、ときどき前へ首を伸ばして流れてくる餌をついばむ。体はゆっくり揺れる
+   * - カニが近づく（出している長さの retreat 倍）と素早く全身を引っ込め、落ち着くとゆっくり出てくる。夜は巣穴の中
+   * - 一匹が引っ込むと、近くの仲間も続いて引っ込む（群れ全体が次々と隠れる）
+   * - 挟まれて巣穴から離された後は、放された所に新しい巣穴を掘る
+   * 描く時は砂面より下を描かない（exposed。体が水槽の底を突き抜けて見えないように）
+   */
+  private updateGarden(f: Fish, b: Fish & SwimBody, st: SwimStyle, dt: number, t: Threat, night: boolean, L: number) {
+    const w = this.world, g = st.garden!, E = g.out * L, rng = this.rng;
+    // 挟まれて動かされた（前に置いた位置から離れた）・初めて：今の所に巣穴を掘る
+    const moved = f.placed ? Math.hypot(f.x - f.placed[0], f.y - f.placed[1], f.z - f.placed[2]) > 0.25 * E : true;
+    if (!f.den || moved) {
+      f.den = [f.x, f.z];
+      f.out = 0; f.hideT = 2 + rng() * 2;
+      this.stirOut?.('creatureBurrow', f.x, w.groundAt(f.x, f.z), f.z, 0.45);
+    }
+    const [x0, z0] = f.den, gy = w.groundAt(x0, z0);
+    const ed = Math.hypot(x0 - t.x, gy + 0.5 * E * (f.out ?? 0) - t.y, z0 - t.z);
+    let scare = ed < g.retreat * E;
+    if (!scare) for (const o of this.fish) {
+      if (o === f || !o.den || (o.alarm ?? 0) < 0.6 || this.fishKind(o) !== this.fishKind(f)) continue;
+      if (Math.hypot(o.den[0] - x0, o.den[1] - z0) < 4 * E) { scare = true; break; }
+    }
+    const wasOut = (f.out ?? 0) > 0.4;
+    if (scare) {
+      if (!(f.hideT! > 0.5) && wasOut) { f.alarm = 1; this.habitStats.retreats++; }
+      f.hideT = Math.max(f.hideT ?? 0, 2.5 + rng() * 3);
+    } else f.hideT = Math.max(0, (f.hideT ?? 0) - dt);
+    f.alarm = Math.max(0, (f.alarm ?? 0) - dt * 2.5);
+    const cur = f.out ?? 0, target = night || f.hideT > 0 ? 0 : 1;
+    f.out = target < cur ? Math.max(target, cur - dt * 3.5) : Math.min(target, cur + dt * 0.25 * (0.7 + 0.6 * Math.sin(f.seed! * 3.1) ** 2));
+    // 向き：流れがあれば流れの来る方へ、無ければゆっくり見回す
+    const T = this.time, seed = f.seed!;
+    let yaw = f.heading + Math.sin(T * 0.23 + seed) * 0.4 * dt;
+    if (w.currents.anyFlow()) {
+      w.currents.flowAt(x0, gy + 0.5 * E, z0, T, flowC);
+      if (Math.hypot(flowC[0], flowC[2]) > 0.02 * L) yaw = Math.atan2(-flowC[0], -flowC[2]);
+    }
+    const turn = Math.atan2(Math.sin(yaw - f.heading), Math.cos(yaw - f.heading)) * Math.min(1, dt * 1.2);
+    f.heading = Math.atan2(Math.sin(f.heading + turn), Math.cos(f.heading + turn));
+    // ついばむ：前へ首を伸ばす（体が前へ傾く）
+    f.peckT = (f.peckT ?? rng() * 3) - dt;
+    let peck = 0;
+    if (f.peckT < 0) {
+      if (f.peckT < -0.4) f.peckT = 1.2 + rng() * 4;
+      else peck = Math.sin((-f.peckT / 0.4) * Math.PI);
+    }
+    const out = f.out;
+    f.pitch = Math.PI / 2 - (0.3 + 0.45 * peck) * out + 0.07 * Math.sin(T * 1.1 + seed) * out;
+    const up = out * E - 0.02 * L;
+    const cp = Math.cos(f.pitch), sp = Math.sin(f.pitch);
+    const k = up - 0.5 * L;
+    f.x = x0 + Math.sin(f.heading) * cp * k;
+    f.y = gy + sp * k;
+    f.z = z0 + Math.cos(f.heading) * cp * k;
+    f.placed = [f.x, f.y, f.z];
+    f.exposed = Math.max(0, up);
+    f.vx = f.vy = f.vz = 0;
+    // 体のうねり（描画の FishActor）：ゆっくり。引っ込む時は強く打つ
+    b.speed = (0.15 + 0.6 * (cur > out ? 1 : 0)) * L * Math.max(0.2, out); b.thrust = cur > out ? 0.9 : 0.3; b.turn = 0; b.escT = -1;
+    f.fear = cur > out ? 1 : 0;
+    f.act = 'hover';
+    f.phase += dt * Math.PI * 2 * tailHz(b, L);
   }
 
   private updateShrimp(dt: number, host: Threat, partner?: readonly Threat[]) {

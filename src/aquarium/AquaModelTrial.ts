@@ -19,7 +19,10 @@ import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { kitFishModel, loadKitFishKit } from './KitFish';
 import type { SwimSpecies } from './AquaSwim';
 
-export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal', 'kakurekumanomi', 'mahaze'] as const satisfies readonly SwimSpecies[];
+export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal', 'kakurekumanomi', 'mahaze',
+  // 2026-12-15 出会いの種類を増やす（docs/aquarium/creature-roster/report.md）。主水槽で試すときも ?kitfish=<id>
+  'kawamutsu', 'oikawa_male', 'yoshinobori', 'kamatsuka', 'shimadojou', 'donko', 'yamame', 'motsugo',
+  'kusafugu', 'bora', 'gonzui', 'chinanago', 'kyusen'] as const satisfies readonly SwimSpecies[];
 
 export interface CreatureModels {
   fishModel?: CreatureModel;

@@ -54,6 +54,24 @@ export interface SwimStyle {
   hunts?: number;
   /** 口に入る獲物の大きさ（体長に対する半径の割合）。hunts の種だけ */
   gape?: number;
+  // ---- 2026-12-15 出会いの種類を増やす（docs/aquarium/creature-roster/report.md）。どれも省略できる共通の性質で、AquaLife が扱う
+  /**
+   * 砂に潜る：砂の上で休む間に体を沈め、背と眼だけを出す（深く潜る種は全身を隠す）。潜っている間は見破られにくく（気づいて逃げる距離 × hide）、
+   * ぎりぎりまで近づかれてから砂を巻き上げて跳び出す。depth = 潜り終えた時の体の中心の、砂面からの深さ（全長あたり。体高の半分より浅いと背が出る）。
+   * when：'rest' = 休む（夜）時だけ・'alarm' = 驚いた後に潜って隠れる・'both' = 両方
+   */
+  bury?: { depth: number; hide: number; when: 'rest' | 'alarm' | 'both' };
+  /** 石の上にとまる割合（腹びれの吸盤で石・流木の上に張り付く。底の魚の定位・休息の行き先を、周りより高い硬い面にする） */
+  perch?: number;
+  /** 同じ種が何体長まで近づくと追い払うか（縄張り。定位中の個体が突進する） */
+  territory?: number;
+  /** 膨らむ：挟まれた・すぐ近くで驚いた時に水を飲んで膨らむ。体の幅・高さの倍率（全長はほぼ変えない） */
+  puff?: number;
+  /**
+   * 砂に掘った巣穴から体の前だけを出して、流れてくる餌を食べる（チンアナゴ）。out = 出している長さの割合（全長あたり）、
+   * retreat = 近づかれると引っ込む距離（出している長さあたり）。夜は巣穴に入る。一匹が引っ込むと近くの仲間も続く
+   */
+  garden?: { out: number; retreat: number };
 }
 
 /**
@@ -142,6 +160,151 @@ export const SWIM_STYLE = {
     sep: 1.5, align: 0, coh: 0,
     acts: { school: 0, hover: 0.65, forage: 0.35 },
     surfacePick: 0, bottom: 0.12,
+  },
+  // ---- 2026-12-15 出会いの種類を増やす。配布キット（Fish Kit。CC0）の形と泳ぎに、資料から決めた泳ぎ方と習性を足す。
+  //      資料・基準個体・値の理由・未確認点は docs/aquarium/creature-roster/report.md。速さは体長あたり（キットの cruise・glide も参照）
+  /** カワムツ：渓流の淵の表層で、上から落ちてくる虫を待ち受ける（落下昆虫を好む）。木や岩の陰に多い */
+  kawamutsu: {
+    cruise: 1.3, cruiseVar: 0.35, hover: 0.15, burst: 13, flee: 5,
+    glide: 0.25, accel: 2.4, decel: 1.4,
+    turn: 3.4, turnAlarm: 10, turnLag: 0.12,
+    drag: 1.8, rheo: 0.8, hold: 6,
+    depth: [0.55, 0.95], nightDepth: [0.1, 0.4],
+    sep: 1.1, align: 2, coh: 5,
+    acts: { school: 0.3, hover: 0.45, forage: 0.25 },
+    surfacePick: 0.7, hunts: 6, gape: 0.14,
+  },
+  /** オイカワ（雄・婚姻色）：瀬の流れの速い浅い所を速く泳ぎ、緩い群れを作る。強い流れに頭を向けて留まる */
+  oikawa_male: {
+    cruise: 1.8, cruiseVar: 0.4, hover: 0.15, burst: 15, flee: 6,
+    glide: 0.3, accel: 2.8, decel: 1.4,
+    turn: 3.6, turnAlarm: 11, turnLag: 0.1,
+    drag: 1.6, rheo: 1, hold: 9,
+    depth: [0.3, 0.7], nightDepth: [0.1, 0.35],
+    sep: 1.2, align: 2.5, coh: 6,
+    acts: { school: 0.5, hover: 0.3, forage: 0.2 },
+    surfacePick: 0.35, hunts: 5, gape: 0.1,
+  },
+  /** ヨシノボリ：腹びれの吸盤で石に張り付き、石から石へ短く跳ぶ。流れにも流されにくい。石の上に縄張りを持つ */
+  yoshinobori: {
+    cruise: 0.8, cruiseVar: 0.5, hover: 0.02, burst: 14, flee: 4,
+    glide: 0.95, accel: 5, decel: 4,
+    turn: 3.6, turnAlarm: 10, turnLag: 0.1,
+    drag: 1.0, rheo: 0.9, hold: 12,
+    depth: [0, 0.05], nightDepth: [0, 0.05],
+    sep: 2, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.7, forage: 0.3 },
+    surfacePick: 0, bottom: 0.09, perch: 0.7, territory: 2.5, hunts: 5, gape: 0.14,
+  },
+  /** カマツカ：砂底で口を伸ばして砂ごと吸い、餌を濾す。驚くと砂に潜り、眼だけを出して辺りをうかがう */
+  kamatsuka: {
+    cruise: 0.6, cruiseVar: 0.5, hover: 0.03, burst: 10, flee: 3.5,
+    glide: 0.6, accel: 3, decel: 2.6,
+    turn: 2.8, turnAlarm: 9, turnLag: 0.14,
+    drag: 1.2, rheo: 0.7, hold: 6,
+    depth: [0, 0.05], nightDepth: [0, 0.05],
+    sep: 1.6, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.45, forage: 0.55 },
+    surfacePick: 0, bottom: 0.07, bury: { depth: 0.02, hide: 0.35, when: 'alarm' },
+  },
+  /** シマドジョウ：川の砂底で体を砂に埋め、頭を出して休む。夜に動く */
+  shimadojou: {
+    cruise: 0.5, cruiseVar: 0.5, hover: 0.03, burst: 8, flee: 3,
+    glide: 0.1, accel: 1.8, decel: 2.2,
+    turn: 2.6, turnAlarm: 8, turnLag: 0.16,
+    drag: 1.3, rheo: 0.6, hold: 4,
+    depth: [0, 0.05], nightDepth: [0, 0.08],
+    sep: 1.3, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.55, forage: 0.45 },
+    surfacePick: 0, bottom: 0.07, nocturnal: true, bury: { depth: 0.02, hide: 0.4, when: 'both' },
+  },
+  /** ドンコ：岩陰でじっと待ち、近づいた小魚・エビ・カニを大きな口で吸い込む（待ち伏せ）。夜に動く */
+  donko: {
+    cruise: 0.5, cruiseVar: 0.5, hover: 0.01, burst: 12, flee: 3,
+    glide: 0.9, accel: 5, decel: 4,
+    turn: 2.4, turnAlarm: 9, turnLag: 0.15,
+    drag: 1.0, rheo: 0.5, hold: 4,
+    depth: [0, 0.05], nightDepth: [0, 0.05],
+    sep: 3, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.8, forage: 0.2 },
+    surfacePick: 0, bottom: 0.1, nocturnal: true, hunts: 5, gape: 0.3,
+  },
+  /** ヤマメ（幼魚・パー）：流れに頭を向けて定位し、流れてくる虫に跳びつく。単独で縄張りを持ち、とても臆病 */
+  yamame: {
+    cruise: 1.2, cruiseVar: 0.3, hover: 0.4, burst: 18, flee: 7,
+    glide: 0.25, accel: 3, decel: 1.6,
+    turn: 3.4, turnAlarm: 12, turnLag: 0.1,
+    drag: 1.4, rheo: 1, hold: 12,
+    depth: [0.25, 0.7], nightDepth: [0.05, 0.3],
+    sep: 2.5, align: 0.5, coh: 2,
+    acts: { school: 0.1, hover: 0.6, forage: 0.3 },
+    surfacePick: 0.5, hunts: 8, gape: 0.15, territory: 3,
+  },
+  /** モツゴ：池や水路の中・下層で緩く群れ、何でもつつく雑食 */
+  motsugo: {
+    cruise: 1.3, cruiseVar: 0.4, hover: 0.15, burst: 13, flee: 5,
+    glide: 0.25, accel: 2.6, decel: 1.4,
+    turn: 3.6, turnAlarm: 10, turnLag: 0.11,
+    drag: 2.2, rheo: 0.5, hold: 3.5,
+    depth: [0.2, 0.6], nightDepth: [0.05, 0.3],
+    sep: 1, align: 2.2, coh: 5,
+    acts: { school: 0.4, hover: 0.25, forage: 0.35 },
+    surfacePick: 0.3, hunts: 5, gape: 0.12,
+  },
+  /** クサフグ：胸びれでゆっくり泳ぎ、底の小動物をかじる。砂に潜る習性があり、挟まれると水を飲んで膨らむ */
+  kusafugu: {
+    cruise: 0.8, cruiseVar: 0.4, hover: 0.25, burst: 7, flee: 3,
+    glide: 0.5, accel: 2.4, decel: 2.2,
+    turn: 3.8, turnAlarm: 8, turnLag: 0.12,
+    drag: 1.4, rheo: 0.4, hold: 3,
+    depth: [0.05, 0.4], nightDepth: [0, 0.05],
+    sep: 1.5, align: 1, coh: 4,
+    acts: { school: 0.25, hover: 0.35, forage: 0.4 },
+    surfacePick: 0.05, hunts: 5, gape: 0.15, puff: 1.75, bury: { depth: 0.08, hide: 0.4, when: 'rest' },
+  },
+  /** ボラ（幼魚）：河口の水面近くを密な群れで泳ぐ */
+  bora: {
+    cruise: 1.6, cruiseVar: 0.35, hover: 0.15, burst: 15, flee: 6,
+    glide: 0.3, accel: 2.6, decel: 1.4,
+    turn: 3.2, turnAlarm: 10, turnLag: 0.12,
+    drag: 1.8, rheo: 0.6, hold: 5,
+    depth: [0.65, 0.95], nightDepth: [0.3, 0.6],
+    sep: 0.9, align: 3.5, coh: 7,
+    acts: { school: 0.7, hover: 0.1, forage: 0.2 },
+    surfacePick: 0.4,
+  },
+  /** ゴンズイ（幼魚）：密に寄り集まった玉（ゴンズイ玉）のまま底の近くを転がるように動く。ひれに毒の棘 */
+  gonzui: {
+    cruise: 1.0, cruiseVar: 0.25, hover: 0.1, burst: 8, flee: 4,
+    glide: 0.1, accel: 2.2, decel: 1.6,
+    turn: 3, turnAlarm: 9, turnLag: 0.12,
+    drag: 1.6, rheo: 0.5, hold: 3,
+    depth: [0.03, 0.2], nightDepth: [0.03, 0.3],
+    sep: 0.45, align: 3, coh: 9,
+    acts: { school: 0.9, hover: 0.05, forage: 0.05 },
+    surfacePick: 0,
+  },
+  /** チンアナゴ：砂に掘った巣穴から体の 3 分の 1 ほどを出し、流れてくる動物プランクトンを食べる。近づかれると全身を引っ込める */
+  chinanago: {
+    cruise: 0.1, cruiseVar: 0.3, hover: 0.05, burst: 2, flee: 1,
+    glide: 0.2, accel: 2, decel: 2,
+    turn: 2, turnAlarm: 6, turnLag: 0.2,
+    drag: 0, rheo: 1, hold: 2,
+    depth: [0, 0.3], nightDepth: [0, 0],
+    sep: 1, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.6, forage: 0.4 },
+    surfacePick: 0, garden: { out: 0.35, retreat: 1.6 },
+  },
+  /** キュウセン：昼は砂や岩の上を胸びれで泳いで小さな甲殻類・貝を探し、夜は砂に潜って眠る */
+  kyusen: {
+    cruise: 1.1, cruiseVar: 0.4, hover: 0.2, burst: 12, flee: 5,
+    glide: 0.5, accel: 2.6, decel: 2,
+    turn: 3.6, turnAlarm: 10, turnLag: 0.1,
+    drag: 1.4, rheo: 0.4, hold: 4,
+    depth: [0.08, 0.4], nightDepth: [0, 0.03],
+    sep: 1.5, align: 1, coh: 4,
+    acts: { school: 0.2, hover: 0.3, forage: 0.5 },
+    surfacePick: 0, hunts: 6, gape: 0.15, bury: { depth: 0.14, hide: 0.6, when: 'rest' },
   },
 } satisfies Record<string, SwimStyle>;
 export type SwimSpecies = keyof typeof SWIM_STYLE;

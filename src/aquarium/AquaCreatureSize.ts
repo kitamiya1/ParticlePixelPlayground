@@ -70,6 +70,20 @@ export const STUDY_SCALE = {
   wing: { mm: 31, model: .58 }, micro: { mm: 4, model: .58 }, leviathan: { mm: 280, model: 1 },
 } as const;
 
+/**
+ * 2026-12-15 に足した配布キットの魚（比較用水槽の「小魚の種」・生き物検証場。標準の水槽には未導入）。基準個体の全長（mm）と、
+ * 小魚の模型の長さ 0.38。成長段階は生態とカニとの大きさの釣り合いから選んだ（ヤマメ・ボラ・ゴンズイ・カマツカ・ドンコは若い個体）。
+ * 資料と理由は docs/aquarium/creature-roster/report.md
+ */
+export const KIT_FISH_SCALE = {
+  kawamutsu: { mm: 100, model: .38 }, oikawa_male: { mm: 130, model: .38 }, yoshinobori: { mm: 60, model: .38 },
+  kamatsuka: { mm: 100, model: .38 }, shimadojou: { mm: 90, model: .38 }, donko: { mm: 100, model: .38 },
+  yamame: { mm: 120, model: .38 }, motsugo: { mm: 70, model: .38 }, kusafugu: { mm: 100, model: .38 },
+  bora: { mm: 80, model: .38 }, gonzui: { mm: 70, model: .38 }, chinanago: { mm: 350, model: .38 },
+  kyusen: { mm: 150, model: .38 },
+} as const satisfies Partial<Record<SwimSpecies, { mm: number; model: number }>>;
+type KitFishScaleId = keyof typeof KIT_FISH_SCALE;
+
 export function sizeRatio({ mm, model }: { mm: number; model: number }): number {
   return mm * WORLD_PER_MM / model;
 }
@@ -92,16 +106,21 @@ export const CREATURE_SIZE = Object.fromEntries(tunableSpecies.map(species => [s
  * 小魚の枠に入る種の倍率（模型の計測長 0.38 × 倍率 = 本編の全長）。メダカは小魚の枠（fish）の倍率、本編に導入した種は自分の枠、
  * まだ本編に置いていない種（?kitfish= の試し）は標本室の実寸（STUDY_SCALE）から。個体差（Fish.size）はさらに掛け合わせる。
  */
-const FISH_SCALE_KEY: Record<SwimSpecies, keyof typeof STUDY_SCALE | 'fish' | 'takahaya'> = {
+const FISH_SCALE_KEY: Record<Exclude<SwimSpecies, KitFishScaleId>, keyof typeof STUDY_SCALE | 'fish' | 'takahaya'> = {
   medaka: 'fish', takahaya: 'takahaya', dojou: 'dojou', guppy: 'guppyKit', cardinal: 'cardinal', kakurekumanomi: 'kakurekumanomi', mahaze: 'mahaze',
 };
+const kitScaleOf = (species: SwimSpecies) => (KIT_FISH_SCALE as Partial<Record<SwimSpecies, { mm: number; model: number }>>)[species];
 export function fishScale(species: SwimSpecies): number {
-  const key = FISH_SCALE_KEY[species];
+  const kit = kitScaleOf(species);
+  if (kit) return sizeRatio(kit);
+  const key = FISH_SCALE_KEY[species as Exclude<SwimSpecies, KitFishScaleId>];
   return key === 'fish' || key === 'takahaya' ? CREATURE_SIZE[key] : sizeRatio(STUDY_SCALE[key]);
 }
 /** 小魚の枠の種の実寸（mm。倍率 1 のときの基準個体） */
 export function fishMm(species: SwimSpecies): number {
-  const key = FISH_SCALE_KEY[species];
+  const kit = kitScaleOf(species);
+  if (kit) return kit.mm;
+  const key = FISH_SCALE_KEY[species as Exclude<SwimSpecies, KitFishScaleId>];
   return key === 'fish' || key === 'takahaya' ? CREATURE_SCALE[key].mm : STUDY_SCALE[key].mm;
 }
 

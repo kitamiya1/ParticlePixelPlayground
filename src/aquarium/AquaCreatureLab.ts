@@ -11,12 +11,18 @@
 // - 使用モデルの説明は LAB_MODEL に 1 行（無ければ登録表の素材の説明）
 // 通常のプレイからは選択を URL に渡し、保存なしのタブだけで環境・個体・視点を変える。
 import { CREATURE_ROSTER, type RosterEntry } from './AquaCreatureRoster';
-import { HABITAT_LABEL, HABITATS, SPECIES, type Habitat, type Realm, type SpeciesId, type TankPopulation } from './AquaPopulation';
+import { FISH_KINDS, HABITAT_LABEL, HABITATS, SPECIES, type Habitat, type Realm, type SpeciesId, type TankPopulation } from './AquaPopulation';
+import type { SwimSpecies } from './AquaSwim';
 import { SPAWN_DEFS, type DebugTools, type SpawnDef } from './AquaDebug';
 import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
 import { TANK } from './aquaConst';
 import type { AquariumWorld } from './AquariumWorld';
 import type { PlantField } from './AquaPlants';
+
+/** 検証場で選んだ種が小魚の枠の別種（タカハヤ・2026-12-15 に足したキットの魚など）なら、その種（模型を読む）。メダカは標準の小魚 */
+export function labFishKind(id: string | null): SwimSpecies | undefined {
+  return id && id !== 'medaka' && id in FISH_KINDS ? id as SwimSpecies : undefined;
+}
 
 /** 状態：行動 = 本編の行動（動き・接触・捕食・逃避）が実装済み。形 = 形状試作のみ（比較ページ・URL の試し） */
 export type LabStatus = 'behavior' | 'shape';
@@ -84,10 +90,12 @@ export function labSpecies(): LabSpecies[] {
   // 登録表だけの種（本編の枠に入っていない・別種の群れ）
   for (const r of CREATURE_ROSTER) {
     if (out.some((o) => o.id === r.id || o.lab === r.lab)) continue;
-    const live = r.status === 'introduced' || r.status === 'adopted';
+    // 本編の生成（SPAWN_DEFS）がある種は、試作でも本編の行動（泳ぎ方・習性・把持・捕食）で確かめられる
+    const spawn = SPAWN_DEFS.find(d => d.id === r.id);
+    const live = r.status === 'introduced' || r.status === 'adopted' || !!spawn;
     out.push({
       id: r.id, name: r.ja, status: live ? 'behavior' : 'shape',
-      spawn: SPAWN_DEFS.find(d => d.id === r.id), stage: live ? `本編の行動あり・${ROSTER_STAGE[r.status]}` : `形状試作のみ・${ROSTER_STAGE[r.status]}${r.provisional ? '（暫定）' : ''}`,
+      spawn, stage: live ? `本編の行動あり・${ROSTER_STAGE[r.status]}${r.provisional ? '（暫定）' : ''}` : `形状試作のみ・${ROSTER_STAGE[r.status]}${r.provisional ? '（暫定）' : ''}`,
       model: LAB_MODEL[r.id] ?? r.source.label, water: [r.habitat.water], realm: 'water', lab: r.lab, game: r.game,
     });
   }

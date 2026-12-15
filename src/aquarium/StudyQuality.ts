@@ -103,9 +103,10 @@ for(const [group,entries] of Object.entries(inventory))for(const [id,label] of O
     './aquarium.html?trial=household&editor='+encodeURIComponent(id));
 }
 for(const row of CREATURE_ROSTER){
-  const provisional=row.provisional;
-  extra('roster:'+row.id,row.ja,'生物登録表','維持',provisional?'保留':'承認済み・維持',
-    (provisional?'暫定承認':row.status==='introduced'?'本編導入済み':'造形承認済み')+' ／ '+row.source.label,
+  const provisional=row.provisional, trial=row.status==='trial';
+  // 試作（2026-12-15 の配布キットの魚など）は承認待ち。比較用水槽・生き物検証場で置ける
+  extra('roster:'+row.id,row.ja,'生物登録表',trial?'改善':'維持',provisional?'保留':trial?'材質保持移植で改善可能':'承認済み・維持',
+    (provisional?'暫定承認':row.status==='introduced'?'本編導入済み':trial?'試作（実機評価待ち）':'造形承認済み')+' ／ '+row.source.label,
     './model-lab.html?id='+row.lab);
 }
 for(const [id,label,link] of [

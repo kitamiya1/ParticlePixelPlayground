@@ -43,6 +43,20 @@ export const FISH_KINDS = {
   cardinal: { name: 'カージナルテトラ', habitat: ['fresh'] },
   kakurekumanomi: { name: 'カクレクマノミ', habitat: ['marine'] },
   mahaze: { name: 'マハゼ', habitat: ['brackish', 'marine'] },
+  // 2026-12-15 出会いの種類を増やす（配布キットの形。docs/aquarium/creature-roster/report.md）
+  kawamutsu: { name: 'カワムツ', habitat: ['fresh'] },
+  oikawa_male: { name: 'オイカワ', habitat: ['fresh'] },
+  yoshinobori: { name: 'ヨシノボリ', habitat: ['fresh'] },
+  kamatsuka: { name: 'カマツカ', habitat: ['fresh'] },
+  shimadojou: { name: 'シマドジョウ', habitat: ['fresh'] },
+  donko: { name: 'ドンコ', habitat: ['fresh'] },
+  yamame: { name: 'ヤマメ', habitat: ['fresh'] },
+  motsugo: { name: 'モツゴ', habitat: ['fresh'] },
+  kusafugu: { name: 'クサフグ', habitat: ['brackish', 'marine'] },
+  bora: { name: 'ボラ', habitat: ['brackish', 'marine'] },
+  gonzui: { name: 'ゴンズイ', habitat: ['marine'] },
+  chinanago: { name: 'チンアナゴ', habitat: ['marine'] },
+  kyusen: { name: 'キュウセン', habitat: ['marine'] },
 } as const satisfies Record<SwimSpecies, { name: string; habitat: readonly Habitat[] }>;
 
 /** 小魚の枠に同居させる別種の群れ。slots は保存の番号（従来の群れの番号と重ねない）。school は [中心 x, y, z, 広がり x, z, y, 速さ] */
@@ -66,8 +80,26 @@ export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; c
   { species: 'kakurekumanomi', label: 'カクレクマノミ（海水）', count: 2, level: 0.45, speed: 0.4 },
   { species: 'mahaze', label: 'マハゼ（汽水・海水）', count: 2, level: 0.08, speed: 0.4 },
   { species: null, label: '入れない', count: 0, level: 0, speed: 0 },
+  // 2026-12-15 追加。保存済みの配置の番号（0〜5）を変えないよう後ろへ足す（エディターの一覧では「入れない」を最後に並べる）。
+  // 数と高さは生態から：表層で待つカワムツ、瀬で群れるオイカワ、石に張り付くヨシノボリ、砂に潜るカマツカ・シマドジョウ、
+  // 岩陰で待ち伏せるドンコ（1 匹）、流れに定位するヤマメ（縄張りで 2 匹）、池で群れるモツゴ、砂に潜って膨らむクサフグ、
+  // 水面近くの群れのボラの幼魚、玉になるゴンズイの幼魚、砂に巣穴を並べるチンアナゴ、夜に砂で眠るキュウセン
+  { species: 'kawamutsu', label: 'カワムツ（淡水・渓流の淵）', count: 4, level: 0.75, speed: 0.6 },
+  { species: 'oikawa_male', label: 'オイカワ 雄（淡水・瀬）', count: 5, level: 0.5, speed: 0.8 },
+  { species: 'yoshinobori', label: 'ヨシノボリ（淡水・石の上）', count: 3, level: 0.05, speed: 0.3 },
+  { species: 'kamatsuka', label: 'カマツカ（淡水・砂底）', count: 2, level: 0.05, speed: 0.3 },
+  { species: 'shimadojou', label: 'シマドジョウ（淡水・砂底）', count: 3, level: 0.05, speed: 0.3 },
+  { species: 'donko', label: 'ドンコ（淡水・岩陰）', count: 1, level: 0.05, speed: 0.2 },
+  { species: 'yamame', label: 'ヤマメ 幼魚（淡水・渓流）', count: 2, level: 0.45, speed: 0.5 },
+  { species: 'motsugo', label: 'モツゴ（淡水・池）', count: 6, level: 0.4, speed: 0.6 },
+  { species: 'kusafugu', label: 'クサフグ（汽水・海水）', count: 3, level: 0.25, speed: 0.4 },
+  { species: 'bora', label: 'ボラ 幼魚（汽水・海水）', count: 8, level: 0.8, speed: 0.8 },
+  { species: 'gonzui', label: 'ゴンズイ 幼魚（海水）', count: 12, level: 0.1, speed: 0.5 },
+  { species: 'chinanago', label: 'チンアナゴ（海水・砂底）', count: 5, level: 0, speed: 0 },
+  { species: 'kyusen', label: 'キュウセン（海水・砂底）', count: 2, level: 0.2, speed: 0.5 },
 ];
-export const TANK_FISH_NONE = TANK_FISH.length - 1;
+/** 「入れない」の番号（保存済みの配置で使う値。後ろへ種を足しても変えない） */
+export const TANK_FISH_NONE = 5;
 
 /** 水槽の内寸・底床・水位から、選んだ種の群れの中心と広がりを決める（体が収まらない水槽には入れない） */
 export function tankFishGroup(choice: number, b: { minX: number; maxX: number; minZ: number; maxZ: number; waterY: number }, substrate: number, bodyLength: number): FishGroup | undefined {
