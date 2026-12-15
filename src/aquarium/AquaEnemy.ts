@@ -8,6 +8,7 @@
 //   挟まれている部位を自分で切り離す。失った部位は描画（crabMiss）・接地 IK（CrabFeet.missing）・鋏（GrabSystem.disabled）から外す。
 
 import * as THREE from 'three';
+import { bracing, guardArm, intercepts, scent } from './AquaDuel';
 import { clamp } from '../core/math';
 import { CRAY_BODY, CRAY_LIMBS, CRAY_TUNE, CrayGrip, Crayfish, crayClawId, findShelter, type CrabPartId, type CrabSense, type CrayEvent } from './AquaCrayfish';
 import type { CombatEvent } from './AquaLifeRecord';
@@ -22,7 +23,7 @@ import type { AquariumRenderer, PalSpec } from './AquariumRenderer';
 import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
 import type { CrabRig } from './CrabRig';
-import { legBone, type CrabShape } from './crabModel';
+import { LEGACY_SHAPE, legBone, type CrabShape } from './crabModel';
 
 /** プレイヤーの体の重さ（AquaGrab の CRAB_MASS と同じ。大きさの 2 乗を掛ける） */
 const CRAB_MASS = 0.85;
@@ -40,6 +41,9 @@ export interface EnemyDeps {
   crab: CrabController;
   rig: CrabRig;
   props: PropSystem;
+  light: (x:number,y:number,z:number)=>number;
+  pellets: Prop[];
+  eatPellet: (p:Prop)=>void;
   /** 右（grab）・左（grabL）の鋏 */
   grabR: GrabSystem;
   grabL: GrabSystem;
@@ -64,6 +68,31 @@ export class EnemySystem {
   readonly view: CrayView;
   readonly gripR: CrayGrip;
   readonly gripL: CrayGrip;
+  private readonly hands = new Map<GrabSystem, CrayGrip>();
+  private readonly owners = new Map<CrayGrip,CrabController>();
+  visiting = false;
+  private sniffT = 0;
+  private brace = 1;
+  private guardUsed = new Set<'L'|'R'>();
+  private readyArms = new Set<GrabSystem>();
+  lastBlock = '';
+  // 参加者も同じ部位に力を掛け、切れたら同じ物を挟み続ける。
+  join(hands:GrabSystem[], c:CrabController) {
+    hands.forEach((hand,i)=>{
+      const grip=new CrayGrip(this.cf,()=>c.bodyGrowth[i?'armL':'armR']*
+        (1-c.bodyGrowth.soft*CRAY_TUNE.softBonus/c.bodyGrowth.shellHardness),()=>hand.gripNow);
+      hand.creatures.push(grip);
+      this.hands.set(hand,grip);
+      this.owners.set(grip,c);
+    });
+  }
+  leave(hands:GrabSystem[]) {
+    for (const h of hands) {
+      const grip=this.hands.get(h);
+      if (grip) this.owners.delete(grip);
+      this.hands.delete(h);
+    }
+  }
   readonly pieces: LimbPieces<Prop>;
   readonly remains: CrayRemains;
   regenT = 0;
@@ -102,13 +131,43 @@ export class EnemySystem {
     this.gripL = new CrayGrip(this.cf, () => GROWTH_MUL.armL * softGrip(), () => d.grabL.gripNow);
     d.grabR.creatures.push(this.gripR);
     d.grabL.creatures.push(this.gripL);
+    this.hands.set(d.grabR,this.gripR);
+    this.hands.set(d.grabL,this.gripL);
     this.pieces = new LimbPieces<Prop>((p) => d.props.remove(p));
     this.applyLimbs();
   }
 
+  /** 生活中に希望した時だけ出会う。既存の生息枠・開発用の生成は上書きしない。 */
+  visit() {
+    const {crab:c,world:w,toast}=this.d, cf=this.cf;
+    if (this.testOn!==null || this.population.count('crayfish') || this.deadT!==null) return;
+    if (this.visiting) {
+      if (cf.holding || cf.heldByCrab || cf.claws.some(k=>k.carry) || [...this.hands].some(([h,g])=>h.creature===g))
+        return toast('鋏が離れてから見送ろう');
+      this.visiting=false;
+      this.setPresent(false);
+      return toast('ザリガニを見送った');
+    }
+    if (this.population.habitat!=='fresh' || !c.grounded || c.y+c.radius>=w.waterLevelAt(c.x,c.y,c.z))
+      return toast('主水槽の淡水の底で呼んでみよう');
+    for (const r of [3.5,4.3,3]) for (const offset of [0,.42,-.42,.85,-.85,1.3,-1.3]) {
+      const a=c.heading+offset, x=c.x+Math.sin(a)*r,z=c.z+Math.cos(a)*r,y=w.surfaceBelow(x,8,z);
+      if (w.waterLevelAt(x,y,z)-y<cf.clearR*2 || Math.abs(c.y-y)>.95 ||
+          !cf.fits(x,y,z,a+Math.PI) || !cf.lineClear([x,y+cf.clearR,z],[c.x,c.y+c.radius,c.z])) continue;
+      cf.setHome(x,z);
+      cf.homeYaw=a+Math.PI;
+      cf.cooldown=4;
+      cf.hunger=.67;
+      this.visiting=true;
+      this.setPresent(true);
+      return toast('ザリガニが来た。近寄らず観察したり、粒餌で誘ったりできるよ');
+    }
+    toast('前が狭いみたい。開けた水底に向いてみよう');
+  }
+
   /** 出ているか（環境・テスト） */
   get present(): boolean {
-    return this.testOn ?? this.population.allows('crayfish');
+    return this.testOn ?? (this.population.allows('crayfish') || (this.visiting && this.population.habitat==='fresh'));
   }
 
   /** 出す・消す（消すときは放して住処へ戻す） */
@@ -118,7 +177,7 @@ export class EnemySystem {
     this.cf.present = on;
     if (!on && was) {
       this.cf.releaseAll('debug');
-      for (const G of [this.d.grabR, this.d.grabL]) if (G.holdingCreature === this.gripR || G.holdingCreature === this.gripL) G.release();
+      for (const [hand,grip] of this.hands) if (hand.creature===grip) hand.release();
       this.placeCrayHome();
     }
     if (on && !was) this.placeCrayHome();
@@ -153,7 +212,7 @@ export class EnemySystem {
 
   resizeCray() {
     const cf = this.cf;
-    for (const [grab, grip] of [[this.d.grabR, this.gripR], [this.d.grabL, this.gripL]] as const) if (grab.creature === grip) grab.release();
+    for (const [grab, grip] of this.hands) if (grab.creature === grip) grab.release();
     cf.resizeClaws();
     if (!cf.fits(cf.home[0], cf.home[1], cf.home[2], cf.homeYaw)) this.findCrayHome();
     if (!cf.fits(cf.x, cf.y, cf.z, cf.heading)) {
@@ -223,9 +282,26 @@ export class EnemySystem {
     return {
       x: crab.x, y: crab.y, z: crab.z, cy: crab.y + crab.radius, r: crab.radius, speed: crab.speed,
       display: this.d.rig.display,
+      light: this.d.light(crab.x,crab.y+crab.radius,crab.z), night:this.d.view.nightDim,
+      intercept: (side,tip) => {
+        const cf=this.cf, k=cf.claws[side==='L'?0:1];
+        const start=cf.toWorld(cf.shoulderLocal(k,[0,0,0]));
+        for (const [id,h] of [['L',this.d.grabL],['R',this.d.grabR]] as const) {
+          if (this.guardUsed.has(id) || cf.claws.some(a=>a.hold===crayClawId(id))) continue;
+          const braced=this.readyArms.has(h) && h.state==='closing' && h.creature===this.hands.get(h);
+          const arm=guardArm(crab,this.d.rig,id,this.brace,h,braced);
+          if (!arm || arm.strength<.2*cf.s**2 || !intercepts(arm,tip,start,cf.s)) continue;
+          this.guardUsed.add(id);
+          this.lastBlock=id==='L'?'左で受けた':'右で受けた';
+          this.d.sound('threat',id==='L'?-.4:.4);
+          this.d.vibrate(32);
+          return true;
+        }
+        return false;
+      },
       concealment: this.defense?.concealment, deflect: this.defense?.deflect,
-      inTank: crab.region === 'tank', size, soft, parts, pull: pull * crab.footing, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
-      grippingCray: this.gripR.held || this.gripL.held,
+      inTank: crab.region === 'tank', size, soft, parts, pull: pull * this.brace, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
+      grippingCray: this.cf.heldByCrab>0,
     };
   }
 
@@ -250,6 +326,37 @@ export class EnemySystem {
         // 保存された物を配置し、最初の剛体更新を終えた後の住処を確認する。
         if (!cf.fits(cf.home[0], cf.home[1], cf.home[2], cf.homeYaw)) this.findCrayHome();
         if (!cf.fits(cf.x, cf.y, cf.z, cf.heading)) this.placeCrayHome();
+      }
+    }
+    const {crab,rig,world,pellets}=this.d;
+    const dx=cf.x-crab.x,dz=cf.z-crab.z,distance=Math.max(.001,Math.hypot(dx,dz));
+    const nx=dx/distance,nz=dz/distance;
+    this.brace=distance<3*cf.s || cf.holding ? bracing(crab,rig,world,nx,nz) : crab.footing;
+    if (cf.state!=='lunge') this.guardUsed.clear();
+    if (cf.state==='windup') {
+      this.lastBlock='';
+      this.readyArms.clear();
+      for (const h of [this.d.grabR,this.d.grabL])
+        if (!h.disabled && !h.held && h.close>.5 && (h.state==='empty' || h.focus)) this.readyArms.add(h);
+    }
+    this.sniffT-=dt;
+    if (this.sniffT<=0 || cf.bait && !pellets.some(p=>p.p===cf.bait?.point && !p.held)) {
+      this.sniffT=.18;
+      cf.bait=scent(cf,world,pellets,this.d.eatPellet);
+    }
+    // 閉じた鋏を当てて前へ踏み込む。下がる・空振り・持ち物がある側は押さない。
+    const advance=crab.vx*nx+crab.vz*nz;
+    if (active && advance>.035 && distance<2*cf.s && !cf.swimming) {
+      for (const [id,h] of [['L',this.d.grabL],['R',this.d.grabR]] as const) {
+        const arm=guardArm(crab,rig,id,this.brace,h);
+        if (!arm || !cf.lineClear(arm.shoulder,arm.tip)) continue;
+        if (!cf.spheres().some(b=>Math.hypot(arm.tip[0]-b.p[0],arm.tip[1]-b.p[1],arm.tip[2]-b.p[2])<b.r+arm.reach)) continue;
+        const f=arm.strength*(18+Math.min(2,advance)*9);
+        cf.extF[0]+=nx*f;
+        cf.extF[2]+=nz*f;
+        const recoil=Math.min(Math.max(0,crab.vx*nx+crab.vz*nz),f*dt*.65/GROWTH_MUL.bulk);
+        crab.vx-=nx*recoil;
+        crab.vz-=nz*recoil;
       }
     }
     const c = (this.sense = this.buildSense(run));
@@ -362,15 +469,15 @@ export class EnemySystem {
     }
     if (!cf.present) return;
     this.crayLoads.clear();
-    const grips = [this.gripR, this.gripL];
+    const grips = [...this.hands.values()];
     for (const grip of grips) {
       const id = grip.part;
       if (!grip.held || !id || id === 'body' || id === 'tail' || this.crayLoads.has(id)) continue;
       this.crayLoads.add(id);
-      const other = grips.find((g) => g !== grip && g.held && g.part === id);
-      const force = grip.force + (other?.force ?? 0);
+      const same = grips.filter(g=>g.held && g.part===id);
+      const force = same.reduce((total,g)=>total+g.force,0);
       if (cf.limbs.applyLoad(id, force, dt, this.moltT > 0 ? 1 : 0, cf.s)) this.detachCray(id, 'torn');
-      else if (Math.max(grip.dangerT, other?.dangerT ?? 0) >= T.autoTime) this.detachCray(id, 'autotomy');
+      else if (same.some(g=>g.dangerT>=T.autoTime)) this.detachCray(id, 'autotomy');
     }
     cf.limbs.update(dt, this.crayLoads);
     cf.limbs.drainEvents();
@@ -381,9 +488,13 @@ export class EnemySystem {
     const pressure = held.reduce((sum, g) => sum + g.pressure, 0);
     const net = Math.min(capacity, pressure) - resistance;
     const core = held.some((g) => g.part === 'body' || g.part === 'tail');
-    cf.restraint = held.length === 2 && core && held[0].part !== held[1].part ? clamp(net / (8 * cf.s ** 2), 0, 1) : 0;
-    if (held.length && held.some((g) => g.holdTime >= 0.2)) cf.escape();
-    const sizeRatio = cf.s / Math.max(0.1, this.d.size());
+    cf.restraint = core && held.some(g=>g.part!==held[0].part) ? clamp(net / (8 * cf.s ** 2), 0, 1) : 0;
+    // 捕獲中は挟み返された側だけが弱る。痛み・滑り・二点拘束で救い出せる。
+    if (held.some(g=>g.holdTime>=.2) && (!cf.holding || cf.restraint>.45)) cf.escape();
+    const sizeRatio = cf.s / Math.max(.1,...held.map(g=>{
+      const visitor=this.owners.get(g);
+      return visitor ? visitor.shape.radius / LEGACY_SHAPE.radius : this.d.size();
+    }));
     if (!held.length || !T.preyOn || sizeRatio > T.preySize) {
       this.crayPrey = 0;
       return;
@@ -399,7 +510,7 @@ export class EnemySystem {
   private detachCray(id: LimbId, why: 'autotomy' | 'torn') {
     const cf = this.cf, p = this.remains.spawn(cf, id);
     cf.limbs.lose(id, why);
-    this.d.onCombat('enemyLost', id);
+    if ([this.gripL,this.gripR].some(g=>g.held && g.part===id)) this.d.onCombat('enemyLost', id);
     const claw = cf.claws.find((k) => crayClawId(k.side) === id);
     if (claw) {
       cf.release(claw, 'lost');
@@ -422,7 +533,7 @@ export class EnemySystem {
   }
 
   private swapCrayGrips(p: Prop, id?: LimbId) {
-    for (const [grab, grip] of [[this.d.grabR, this.gripR], [this.d.grabL, this.gripL]] as const) {
+    for (const [grab, grip] of this.hands) {
       if (id !== undefined && grip.part !== id) continue;
       if (grab.holdingCreature === grip) grab.forceHold(p, [...grip.gripPoint()]);
       else if (grab.creature === grip) grab.release();
@@ -431,14 +542,16 @@ export class EnemySystem {
 
   private killCray() {
     const cf = this.cf, p = this.remains.spawn(cf, 'body');
+    const participated=this.gripL.held || this.gripR.held;
     this.swapCrayGrips(p);
+    this.visiting=false;
     this.deadT = this.crayPrey = this.moltT = 0;
     this.respawnCheckT = 0;
     cf.releaseAll('lost');
     cf.present = false;
     cf.restraint = 0;
     this.view.update(cf, 0);
-    this.d.onCombat('predation');
+    if (participated) this.d.onCombat('predation');
     this.d.toast('ザリガニが動かなくなった。ハサミで口元に運んで食べられる');
     this.d.onCrayChange(true);
   }
@@ -447,7 +560,7 @@ export class EnemySystem {
     const cf = this.cf, T = CRAY_BODY;
     if (!cf.limbs.anyLost) return false;
     this.regenT = Math.min(T.regenTime, this.regenT + dt);
-    if (cf.holding || this.gripL.held || this.gripR.held || cf.air || cf.state === 'flee') return false;
+    if (cf.holding || cf.heldByCrab>0 || cf.air || cf.state === 'flee') return false;
     if (this.moltT === 0 && (this.regenT < T.regenTime || cf.state !== 'rest')) return false;
     if (this.moltT === 0) this.d.onCrayChange(false);
     this.moltT += dt;
@@ -595,6 +708,7 @@ export class EnemySystem {
   private onEvents(list: CrayEvent[]) {
     const { toast, sound, vibrate } = this.d;
     const pan = clamp((this.cf.x - this.d.crab.x) * 0.3, -0.8, 0.8);
+    let escaped=false;
     for (const e of list) {
       if (e.kind === 'grab') {
         this.d.onCombat('grabbed');
@@ -605,10 +719,14 @@ export class EnemySystem {
         toast(`ザリガニに${what}を挟まれた！ 逆へ引く・岩をつかむ・ハサミを挟み返す${e.part === 'body' ? '' : '・自切'}で逃れる`);
       } else if (e.kind === 'release') {
         if (e.why === 'slip' || e.why === 'pain') {
-          this.d.onCombat('escaped');
-          this.stats.escapes++;
           sound('slip', pan);
-          toast(e.why === 'pain' ? 'ザリガニが放した' : '振りほどいた！');
+          if (this.cf.holding) toast('片方が離れた。もう片方を押さえよう');
+          else if (!escaped) {
+            escaped=true;
+            this.d.onCombat('escaped');
+            this.stats.escapes++;
+            toast(e.why === 'pain' ? 'ザリガニが放した' : '振りほどいた！');
+          }
         } else if (e.why === 'tired') toast('ザリガニが放した');
       } else if (e.kind === 'tear') {
         sound('tear', pan);
@@ -618,6 +736,11 @@ export class EnemySystem {
         sound('threat', pan);
         vibrate(e.level === 2 ? [80, 40, 80, 40, 80] : [60, 50, 60]);
         toast(e.level === 2 ? '危ない！ このままでは食べられてしまう（逆へ走る・岩をつかむ・挟み返す・自切）' : 'ザリガニが口元へ引き寄せている！ 早く逃れよう');
+      } else if (e.kind==='state' && e.to==='windup') {
+        sound('threat',pan);
+        toast('鋏を引いた！ 横へかわすか、空いた鋏を閉じて受けよう');
+      } else if (e.kind==='state' && e.from==='lunge' && this.cf.blocked.size && !this.cf.holding) {
+        toast(this.cf.blocked.size===2?'両方の鋏で受け流した':this.lastBlock);
       } else if (e.kind === 'prey') this.d.onPrey();
       else if (e.kind === 'threat') sound('threat', pan);
       else if (e.kind === 'flip') sound('flip', pan);

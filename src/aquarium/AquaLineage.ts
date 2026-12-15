@@ -254,6 +254,7 @@ export class NpcCrab {
   order: CrabOrder = 'free';
   orderVersion = 0;
   // 指示中も同じ身体と接地を使う。外敵回避と救済が優先。
+  assistingRescue = false;
   assist?: Pick<CrabInput, 'face' | 'tow' | 'dig'> & { move?: CrabInput['move'] };
   practiceFloor?: number;
   readonly holeScale: number;
@@ -428,7 +429,7 @@ export class NpcCrab {
       const dx = c.x - fx, dz = c.z - fz, l = Math.hypot(dx, dz) || 1;
       this.pick('shy', c.x + (dx / l) * dist, c.z + (dz / l) * dist, 2.5);
     };
-    if (foe && this.mode !== 'shy' && Math.hypot(foe.x - c.x, foe.z - c.z) < NPC_TUNE.foeR) away(foe.x, foe.z, 1.2);
+    if (foe && !this.assistingRescue && this.mode !== 'shy' && Math.hypot(foe.x - c.x, foe.z - c.z) < NPC_TUNE.foeR) away(foe.x, foe.z, 1.2);
     else if (this.order === 'free' && !calm && this.mode !== 'shy' && player.speed > 1.2 && Math.hypot(player.x - c.x, player.z - c.z) < NPC_TUNE.shyR * (sociable(this.id) ? .72 : 1.18)) away(player.x, player.z, 0.6);
     this.t -= dt;
     const directed = this.obey(dt, player);
@@ -625,7 +626,7 @@ export class Lineage {
   /** 巣ごもり中も体・位置・家系をそのまま残す。抱卵中や作業中の個体は動かさない。 */
   rest(id: string) {
     const r = this.rec(id), npc = this.npcs.get(id);
-    if (!r?.body || r.test || !npc || npc.assist || npc.order !== 'free' || this.eggOf(id) || npc.ctrl.sandHeld > 0) return false;
+    if (!r?.body || r.test || !npc || npc.assist || npc.assistingRescue || npc.order !== 'free' || this.eggOf(id) || npc.ctrl.sandHeld > 0) return false;
     this.syncBodies();
     r.resting = true;
     this.despawn(id);
