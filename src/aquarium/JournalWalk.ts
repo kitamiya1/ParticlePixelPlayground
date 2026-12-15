@@ -3,7 +3,8 @@ import { FIELD_REG, effXf, hiddenField, editOf, pivotOf, xfBox, xfMatrix, type B
 import type { FieldJournal, Mark } from './AquaJournal';
 import type { AquaLife } from './AquaLife';
 import type { TankInstance, TankSpace } from './AquaTankSpace';
-import type { Garden } from './HabitatLife';
+import { plantKey } from './KitPlantDefs';
+import { carriedPlants, type Garden } from './HabitatLife';
 import type { CrabController } from './CrabController';
 import type { AquariumWorld } from './AquariumWorld';
 import type { BottomFishLife } from './AquaBottomFish';
@@ -89,9 +90,10 @@ export function journalWalk(j:FieldJournal,d:Walk){
     }
     const w=t?.world??world;
     for(const a of (t?.garden??d.homeGarden).patches){
-      const y=w.sandSurfaceBelow(a.x,w.bounds.topY,a.z)+.15;
+      if(carriedPlants.has(a))continue;
+      const y=(a.y??w.sandSurfaceBelow(a.x,w.bounds.topY,a.z))+.15;
       const p:V3=t?t.toWorld(a.x,y,a.z):[a.x,y,a.z];
-      near('crop:'+a.kind,...p);
+      near(plantKey(a),...p);
     }
   }
   let lastTank:TankInstance|undefined;
@@ -134,7 +136,7 @@ export function journalWalk(j:FieldJournal,d:Walk){
       if(d.foe.present)near('life:crayfish',d.foe.x,d.foe.y,d.foe.z);
       for(const w of d.worms.worms)if(!w.absent&&w.life!=='dead'&&w.exposedCount)near('life:gokai',...w.p);
       const tab=plantField.table;
-      plantField.nearby(c.x,c.y,c.z,i=>near('plant:'+tab.kind[i],tab.root[i*3],tab.root[i*3+1]+.15,tab.root[i*3+2]));
+      plantField.nearby(c.x,c.y,c.z,i=>!plantField.kit.has(i)&&near('plant:'+tab.kind[i],tab.root[i*3],tab.root[i*3+1]+.15,tab.root[i*3+2]));
     }
     for(const [id,n] of lineage.npcs){
       const rec=lineage.rec(id);

@@ -4,6 +4,7 @@ import { FIELD_REG } from './AquaField';
 import { rosterById } from './AquaCreatureRoster';
 import { catalog, type Study } from './StudyCatalog';
 import { plants,residents } from './HabitatPlan';
+import { kitDef,care } from './KitPlantDefs';
 import { PLANT_PARAMS } from './AquaPlants';
 import { FOOD_KIND, type FoodKind } from './AquaEat';
 import { marksOf, type Leaf, type FieldJournal } from './AquaJournal';
@@ -70,6 +71,15 @@ function describe(b:Book,leaf:Leaf){
     measure=measure.replace(/（[^）]*）/g,'');
     real=pair?.[0]??resident?.[5]??bio?.habitat.zone??model?.feature??'';
     play=pair?.[1]??(resident?'水温と水質が合う水槽で出会える。'+(rig?.[4]??''):bio?.body.split(/[（。]/)[0]??'動き出す瞬間を見てみよう。');
+  }else if(type==='kit'){
+    const d=kitDef(id);
+    group='草木';tag='植物';label=d?.label??'水草';
+    if(d){
+      model=catalog.find(r=>r.plant===d);
+      real=d.sci+'。'+d.feature+care(d);
+      measure='草丈 約 '+d.cm[1]+' cm（原寸）';
+      play='葉の途中を挟んで切るか、根元を引いて抜く。65%育つと「水槽」で株分けして別の淡水槽にも運べる。';
+    }
   }else if(type==='plant'||type==='crop'){
     group='草木';tag='植物';
     const crop=type==='crop',k=Number(id);

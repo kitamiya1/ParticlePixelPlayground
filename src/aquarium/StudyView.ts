@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { loadPlant } from './KitPlants';
+import { WORLD_PER_MM } from './AquaCreatureSize';
 import { PixelPipeline } from '../render/PixelPipeline';
 import { withCellScale } from '../render/pixelmesh/MeshBuild';
 import { AquariumWorld } from './AquariumWorld';
@@ -65,6 +67,61 @@ export function specimen(row:Study,coarse=false) {
   mesh.frustumCulled=false;
   const pivot=new THREE.Group();
   pivot.add(mesh);
+  const plantTime={value:0};
+  const leaves:THREE.ShaderMaterial[]=[];
+  let discarded=false;
+  async function showPlant(refresh:()=>void){
+    const plant=row.plant;
+    if(!plant)return;
+    const {parts,h}=await loadPlant(plant.id);
+    if(discarded)return;
+    const group=new THREE.Group();
+    group.scale.setScalar(WORLD_PER_MM*1000);
+    group.position.copy(mesh.position);
+    for(const p of parts){
+      const mat=new THREE.ShaderMaterial({
+        side:p.double?THREE.DoubleSide:THREE.FrontSide,vertexColors:!!p.geo.getAttribute('color'),
+        defines:p.map?{LEAF_MAP:''}:{},
+        uniforms:{clock:plantTime,tint:{value:p.color},tex:{value:p.map},threshold:{value:p.mask?p.cut:0},height:{value:h},sway:{value:plant.sway}},
+        vertexShader:`
+          uniform float clock,height,sway;
+          varying vec2 st; varying vec3 tintV,n;
+          void main(){
+            st=uv; n=normalMatrix*normal;
+            tintV=vec3(1.);
+            #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+              tintV=color.rgb;
+            #endif
+            vec3 p=position;
+            float f=clamp(p.y/height,0.,1.);
+            p.xz+=height*sway*f*f*vec2(sin(clock*.83+p.x*37.+p.y*20.),cos(clock*.61+p.z*34.+p.y*17.));
+            gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+          }`,
+        fragmentShader:`
+          varying vec2 st; varying vec3 tintV,n;
+          uniform vec3 tint; uniform sampler2D tex; uniform float threshold;
+          void main(){
+            vec3 base=pow(max(tintV*tint,vec3(0.)),vec3(.4545));
+            #ifdef LEAF_MAP
+              vec4 leaf=texture2D(tex,st);
+              if(leaf.a<threshold)discard;
+              base*=leaf.rgb;
+            #endif
+            vec3 N=normalize(n)*(gl_FrontFacing?1.:-1.);
+            float l=dot(N,normalize(vec3(-.45,.85,.48)));
+            gl_FragColor=vec4(base*(.72+.44*max(l,0.)+.19*abs(l)),1.);
+          }`
+      });
+      leaves.push(mat);
+      const leaf=new THREE.Mesh(p.geo,mat);
+      leaf.matrixAutoUpdate=false;
+      leaf.matrix.copy(p.local);
+      group.add(leaf);
+    }
+    mesh.visible=false;
+    pivot.add(group);
+    refresh();
+  }
   const joint=row.joint;
   const marker=joint?new THREE.Mesh(new THREE.SphereGeometry(row.mm*.035,10,7),
     new THREE.MeshBasicMaterial({color:0xffcf4b,depthTest:false,depthWrite:false})):null;
@@ -77,6 +134,7 @@ export function specimen(row:Study,coarse=false) {
   const profile=atlasProfiles[row.id.split(':')[1]];
   const travel=crab&&profile?new Travel(profile):undefined;
   function step(t:number,dt:number,walking:boolean,opening=0,mark=false,direction?:Direction) {
+    if(row.plant){plantTime.value=t;return;}
     if(joint && marker){
       const m=pose[1], value=joint.amount*opening;
       if(joint.axis==='slide')m.makeTranslation(0,0,value);
@@ -152,7 +210,9 @@ export function specimen(row:Study,coarse=false) {
   }
   mesh.position.copy(box.getCenter(v)).multiplyScalar(-1);
   const size=box.getSize(v), span=Math.max(size.y,Math.hypot(size.x,size.z),.001);
-  return {pivot,step,span,mesh,marker,material,jointMatrix:pose[1],height:size.y,triangles:tri.triCount,dispose(){
+  return {pivot,step,span,mesh,marker,material,jointMatrix:pose[1],height:size.y,showPlant,triangles:row.plant?.triangles??tri.triCount,dispose(){
+    discarded=true;
+    for(const mat of leaves)mat.dispose();
     marker?.geometry.dispose();marker?.material.dispose();
     mesh.geometry.dispose();material.dispose();
   }};
@@ -302,7 +362,10 @@ export class StudyView {
     this.clearModels();
     const revision=this.revision;
     this.models=rows.map(row=>({row,model:specimen(row,coarse)}));
-    for(const {model} of this.models) this.scene.add(model.pivot);
+    for(const {row,model} of this.models){
+      this.scene.add(model.pivot);
+      if(row.plant)void model.showPlant(()=>this.draw(0)).catch(e=>console.warn(row.label+' の標本を読めません',e));
+    }
     if(review){
       this.study=this.materialStudy(this.models[0].model,rows[0],review);
       this.releaseSource=this.study.dispose;

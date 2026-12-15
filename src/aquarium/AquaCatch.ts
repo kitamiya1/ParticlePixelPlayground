@@ -115,7 +115,7 @@ export class PlantGrab implements GrabCreature {
     this.from[0] = from[0];
     this.from[1] = from[1];
     this.from[2] = from[2];
-    if (this.i < 0) this.name = PLANT_PARAMS[this.field.table.kind[n.i]].name;
+    if (this.i < 0) this.name = this.field.kit.get(n.i)?.name ?? PLANT_PARAMS[this.field.table.kind[n.i]].name;
     return { p: n.p, d: n.d };
   }
 
@@ -140,16 +140,19 @@ export class PlantGrab implements GrabCreature {
 
   aim(at: readonly number[]) {
     if (!this.cand) return;
-    this.i = this.cand.i;
-    this.fg = Math.min(0.98, Math.max(0.04, this.cand.f));
+    // 探索中は同じ鋏が肩や口元でも nearest を呼ぶ。採用された点の株と高さを取り直す。
+    const other=this.partner;
+    const chosen=this.field.nearestStem(at,.05,other?.holding?other.i:-1)??this.cand;
+    this.i = chosen.i;
+    this.fg = Math.min(0.98, Math.max(0.04, chosen.f));
     this.p[0] = at[0];
     this.p[1] = at[1];
     this.p[2] = at[2];
     const T = this.field.table, kp = PLANT_PARAMS[T.kind[this.i]];
-    this.name = kp.name;
+    this.name = this.field.kit.get(this.i)?.name ?? kp.name;
     // 鋏の付け根の側（この時点の狙う点 = 茎の中心の点。鋏の構えの側は GrabSystem が知っている：from に近い向き）
     const fx = this.from[0] - at[0], fz = this.from[2] - at[2], fl = Math.hypot(fx, fz);
-    const s = fl > 1e-4 ? Math.min(kp.thick * 0.42, fl * 0.5) / fl : 0;
+    const s = fl > 1e-4 ? Math.min((this.field.kit.get(this.i)?.radius??kp.thick) * 0.42, fl * 0.5) / fl : 0;
     this.side[0] = fx * s;
     this.side[1] = fz * s;
   }
@@ -193,13 +196,13 @@ export class PlantGrab implements GrabCreature {
     const out: V3 = L > 1e-6 ? [(ex / L) * F, (ey / L) * F, (ez / L) * F] : [0, 0, 0];
     const P = this.partner;
     const T = this.field.table, i = this.i, S = PLANT_PULL[T.kind[i]];
-    if (P && P.holding && P.i === i && S.cut) {
+    if (P && P.holding && P.i === i && (S.cut || this.field.kit.has(i))) {
       const pa = P.lastA, sep = Math.hypot(a1[0] - pa[0], a1[1] - pa[1], a1[2] - pa[2]);
       if (this.sep0 < 0) this.sep0 = sep;
       if (sep - this.sep0 > TEAR_D * CLAW_TUNE.tear) {
         const lo = Math.min(this.fg, P.fg), hi = Math.max(this.fg, P.fg);
         const ry = T.root[i * 3 + 1], cutY = ry + ((lo + hi) / 2) * T.height[i];
-        if (cutY - ry >= S.cutAbove * 0.5 && cutY < ry + this.field.cutH[i] - 0.03) {
+        if (cutY - ry >= (this.field.kit.has(i)?Math.max(.065,T.height[i]*.16):S.cutAbove * 0.5) && cutY < ry + this.field.cutH[i] - 0.03) {
           const upperIsMe = this.fg >= P.fg;
           const g = (upperIsMe ? this : P).gripPoint();
           const d: Detach = { i, cutY, at: [g[0], g[1], g[2]] };
@@ -291,6 +294,15 @@ export class PlantGrab implements GrabCreature {
    */
   twist(): TwistResult {
     if (!this.holding || this.act) return null;
+    // 両鋏のときは根側を残し、上の鋏へ渡す。抜く場合は一方を開く。
+    if(this.field.kit.has(this.i) && this.partner?.holding && this.partner.i===this.i){
+      const upper=this.fg>=this.partner.fg?this:this.partner;
+      if(!upper.cutsHere)return 'weak';
+      if(upper.tearReq)return null;
+      const y=this.field.table.root[this.i*3+1]+this.field.table.height[this.i]*(this.fg+this.partner.fg)*.5;
+      upper.tearReq={i:this.i,cutY:y,at:[...upper.gripPoint()] as V3};
+      return 'cut';
+    }
     if (this.cutsHere) {
       this.act = { kind: 'cut', t: CUT_T };
       return 'cut';
@@ -315,6 +327,7 @@ export class PlantGrab implements GrabCreature {
     if (this.i < 0) return false;
     const T = this.field.table, S = PLANT_PULL[T.kind[this.i]], h = this.fg * T.height[this.i];
     // （もうちぎった株の残りで、挟んだ所より上に葉が無ければ、ちぎらずに抜く）
+    if(this.field.kit.has(this.i))return h>=Math.max(.15,Math.min(.32,T.height[this.i]*.32)) && h<this.field.cutH[this.i]-.035;
     return S.cut && h >= S.cutAbove && h < this.field.cutH[this.i] - 0.04;
   }
 
@@ -412,7 +425,12 @@ const FADE_T = 0.8;
 
 /** 抜いた・ちぎった水草のかけら（円盤の集まり + 軽い物理の物） */
 export class WeedPieces {
-  readonly list: { prop: Prop; mesh: THREE.Mesh; die: number }[] = [];
+  readonly list: { prop: Prop; mesh: THREE.Object3D; die: number; dispose?: () => void }[] = [];
+  /**
+   * 円盤の無い植物（配布キットの水草：KitPlants）のかけら：株の模型をかけらの形にして返す（つかみ点 at が原点）。
+   * bind で物を渡すと、根ごと抜いた株は放した所に植え直せる（移植）
+   */
+  meshPiece: ((i: number, cutY: number | null, at: readonly number[]) => { mesh: THREE.Object3D; semi: V3; dispose: () => void; bind: (prop: Prop) => void } | null) | null = null;
   private n = 0;
   private readonly q = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
@@ -454,6 +472,7 @@ export class WeedPieces {
    */
   spawn(d: Detach, claw: GrabSystem): Prop | null {
     const T = this.field.table, S = PLANT_PULL[T.kind[d.i]];
+    if (this.field.kit.has(d.i) && this.meshPiece) return this.spawnMesh(d, claw);
     // 曲がり（切り離す前に読む：detach で消える）
     const offG = this.field.offsetAt(d.i, this.field.stemHeight(d.i, ...d.at));
     const all = this.field.detach(d.i, d.cutY, k => {
@@ -497,11 +516,45 @@ export class WeedPieces {
     return held;
   }
 
+  /** 円盤の無い株（配布キットの水草）：株の模型のかけらを挟ませる。抜いた株は丸ごと、ちぎったら上の部分 */
+  private spawnMesh(d: Detach, claw: GrabSystem): Prop | null {
+    const T = this.field.table, S = PLANT_PULL[T.kind[d.i]];
+    const made = this.meshPiece!(d.i, d.cutY, d.at);
+    if (!made) return null;
+    this.field.detach(d.i, d.cutY, () => 0);
+    const mass = S.mass * (d.cutY === null ? 1 : 0.6);
+    const prop = new Prop(`weed${this.n++}`, 'weed', 1, [d.at[0], d.at[1], d.at[2]], 0, { semi: made.semi, mass, name: this.field.kit.get(d.i)?.name??S.name });
+    prop.food = { kind: 'plant', size: Math.min(2.5, Math.max(0.4, mass / 0.05)) };
+    made.mesh.matrixAutoUpdate = false;
+    this.list.push({ prop, mesh: made.mesh, die: -1, dispose: made.dispose });
+    this.stats.spawned++;
+    claw.forceHold(prop, d.at);
+    made.bind(prop);
+    this.trim();
+    this.update(0);
+    return prop;
+  }
+
+  /** かけらの描く物を外す */
+  private drop(w: { mesh: THREE.Object3D; dispose?: () => void }) {
+    if (w.dispose) w.dispose();
+    else this.surfel.removePiece(w.mesh as THREE.Mesh);
+  }
+
+  /** 植え直したかけら（物）を、食べた・消えた数に数えずに外す（KitPlants の移植） */
+  discard(prop: Prop) {
+    const j = this.list.findIndex((w) => w.prop === prop);
+    if (j < 0) return;
+    this.drop(this.list[j]);
+    this.list.splice(j, 1);
+    this.props.remove(prop);
+  }
+
   /** 食べ終えたかけらを取り除く（物・円盤） */
   remove(prop: Prop) {
     const j = this.list.findIndex((w) => w.prop === prop);
     if (j < 0) return;
-    this.surfel.removePiece(this.list[j].mesh);
+    this.drop(this.list[j]);
     this.list.splice(j, 1);
     this.props.remove(prop);
     this.stats.eaten++;
@@ -529,7 +582,7 @@ export class WeedPieces {
         else {
           w.die += dt;
           if (w.die >= FADE_T) {
-            this.surfel.removePiece(mesh);
+            this.drop(w);
             const k = this.props.props.indexOf(prop);
             if (k >= 0) this.props.props.splice(k, 1);
             this.list.splice(j, 1);
@@ -546,6 +599,8 @@ export class WeedPieces {
       this.s.set(sc, sc, sc);
       mesh.matrix.compose(this.v, this.q, this.s);
       mesh.matrixWorld.copy(mesh.matrix);
+      // 模型のかけら（KitPlants）：子の世界の行列も
+      if (w.dispose) mesh.updateMatrixWorld(true);
     }
   }
 }

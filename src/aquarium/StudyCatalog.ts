@@ -2,6 +2,8 @@ import { CREATURE_SCALE, STUDY_SCALE, sizeRatio, WORLD_PER_MM } from './AquaCrea
 import { SPECIES, type Habitat } from './AquaPopulation';
 import { buildFishMesh, buildShrimpMesh, buildBuddyMesh, buildCaddisLarvaMesh, buildMayflyMesh, buildPlanariaMesh, buildSnailMesh } from './AquariumBuild';
 import { buildBottomFish } from './bottomFishModel';
+import { KIT_PLANTS, care, type KitPlantDef } from './KitPlantDefs';
+import { plantPreview } from './KitPlants';
 import { morphs, studyCrab, type Morph } from './StudyCrabs';
 import { shrimpVariety, medaka, mudskipper, hermit, waterPlant, leviathan } from './StudyLife';
 import { furnishings, furnishing, item, phone, type ObjectKind } from './StudyObjects';
@@ -27,6 +29,7 @@ export interface Study {
   scale: number;
   original?: boolean;
   joint?: StudyJoint;
+  plant?:KitPlantDef;
   /** 魚だけの遊泳比較。既存の小魚の遊泳枠を使える数。 */
   school?: 1|3;
   habitat?: readonly Habitat[];
@@ -133,6 +136,11 @@ export const catalog: Study[] = [
     return {id:f.id,label:f.label,world:'home',group:'家具',measure:'幅',mm:model.mm,scale:1000*WORLD_PER_MM,original:true,
       feature:f.cat+'の仮配置。フィールドと同じ寸法・材質を使用。',build:()=>({tri:model.build()})};
   }),
+  ...KIT_PLANTS.map((plant):Study=>({
+    id:'plant:kit-'+plant.id,plant,world:'home',group:'植物',label:plant.label,
+    feature:plant.sci+'。'+plant.feature+care(plant),measure:'草丈',mm:plant.cm[1]*10,scale:1,
+    habitat:['fresh'],motion:'sway',build:()=>({tri:plantPreview(plant)}),
+  })),
 ];
 
 export function studyById(world:World,id:string) {

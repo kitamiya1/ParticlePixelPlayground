@@ -25,6 +25,7 @@ import { crabParts } from './crabModel';
 import { PROP_KIND, type PropKind } from './AquaGrab';
 import { mapPoint, recordRange } from './AquaField';
 import { meanEdge } from './AquaScale';
+import { anchorKitPlants, type KitPlantPlaced } from './KitPlants';
 import { decodeScan, type ScanMesh } from './ScanMesh';
 import { PEBBLE_SCANS } from './scan/pebbleScans';
 
@@ -801,7 +802,7 @@ export function buildCrabMesh(parts = crabParts(), mb = new MeshBuilder()): TriM
 
 // ---------------- C 側：サーフェル ----------------
 
-class PointsOut {
+export class PointsOut {
   pos: number[] = [];
   col: number[] = [];
   nrm: number[] = [];
@@ -1131,18 +1132,20 @@ function hairGrass(P: PointsOut, world: AquariumWorld, rng: Rng) {
   }
 }
 
-export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array; owners: Map<number, string>; ms: number; counts: Record<string, number>; times: Record<string, number> } {
+export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { set: SplatPointSet; anchors: Float32Array; plants: PlantTable; tag: Uint8Array; owners: Map<number, string>; ms: number; counts: Record<string, number>; times: Record<string, number>; kitPlants: KitPlantPlaced[] } {
   const t0 = performance.now();
   const rng = mulberry32(9);
   const P = new PointsOut(light);
   const counts: Record<string, number> = {};
   const times: Record<string, number> = {};
+  // 配布キットの水草（KitPlants）：置いた株を植物の表へ（円盤は無い。描画は KitPlantView）
+  const kitPlants = anchorKitPlants(P, world);
   if (world.stand.lab) {
     if (new URLSearchParams(location.search).has('flex')) {
       tapeGrass(P,world,rng,-7,1,.35,5);
       stemPlants(P,world,rng,-6.2,1,.3,4,false);
     }
-    return { ...P.toSet(rng), ms:performance.now()-t0, counts, times };
+    return { ...P.toSet(rng), ms:performance.now()-t0, counts, times, kitPlants };
   }
   let last = 0, lastT = t0;
   const mark = (k: string) => {
@@ -1250,7 +1253,7 @@ export function buildAquariumSurfels(world: AquariumWorld, light: LightGrid): { 
     if (owner) owners.set(i, owner);
   }
   times['並べ替え'] = Math.round(performance.now() - lastT);
-  return { set, anchors, plants, tag, owners, ms: performance.now() - t0, counts, times };
+  return { set, anchors, plants, tag, owners, ms: performance.now() - t0, counts, times, kitPlants };
 }
 
 /** 照明の向き（描画側の太陽の向きと同じ） */

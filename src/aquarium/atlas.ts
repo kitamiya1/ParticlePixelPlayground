@@ -144,7 +144,7 @@ function start() {
     const i=catalog.indexOf(row);
     el('number').textContent='No. '+String(i+1).padStart(3,'0')+' / '+catalog.length;
     el('label').textContent=row.label;
-    const registered=row.world==='home' && placeableStudies.has(row.id.slice(5));
+    const registered=!!row.plant||row.world==='home' && placeableStudies.has(row.id.slice(5));
     const assessment=reviews[i],quality=assessment.result;
     el('assessment').textContent=quality+' ・ '+assessment.reason;
     el('materialLink').hidden=!kit||testing;
@@ -173,7 +173,7 @@ function start() {
     }
     el('size').textContent=row.measure+' '+row.mm+' mm';
     if(!testing)el('info').textContent=rows.map((r,j)=>(j===sourceIndex?'取得版 GLB':r.id)+'　'+tris[j].toLocaleString()+' 面\n'+
-      (r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
+      (r.plant?'なちゃっと水族館 Objects Kit ／ CC0':r.feature.includes('Free Game 3D Assets')?'Free Game 3D Assets ／ CC0':r.original?'既存モデルを再利用':r.morph?'共通骨格・固有の物理と行動は未接続':'形状試作・通常配置なし')).join('\n');
     el('crabDirection').hidden=el<HTMLButtonElement>('move').disabled=!rows.some(r=>r.group==='カニ');
     if(compare)same.checked=true;
     same.disabled=compare || !pair;
