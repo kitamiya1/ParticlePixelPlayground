@@ -36,7 +36,8 @@ export class FriendGrip {
 
   // Maintain existing host/guest associations through a join or disconnect.
   connect(guest?: GrabSystem[]) {
-    if (this.joined.length && this.joined[2] === guest?.[0] && this.host[0].partners.includes(this.hand)) return;
+    if (this.joined.length === this.host.length + (guest?.length ?? 0) &&
+        !guest?.some((h,i) => h !== this.joined[i+this.host.length]) && this.host[0].partners.includes(this.hand)) return;
     this.disconnect();
     this.joined = guest ? [...this.host, ...guest] : [...this.host];
     for (const h of this.joined) h.partners = [...h.partners, this.hand];

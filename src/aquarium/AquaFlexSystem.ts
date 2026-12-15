@@ -187,7 +187,7 @@ export class FlexSystem {
         attrs:materialAttrs(mat),note:'接続先と固定具の移動に追従します。'});
     }
   }
-  step(dt:number,crab:{x:number;y:number;z:number;radius:number},tips:readonly {p:readonly number[];r:number}[],partner?:typeof crab){
+  step(dt:number,crab:{x:number;y:number;z:number;radius:number},tips:readonly {p:readonly number[];r:number}[],partners:(typeof crab)[]=[]){
     const tube=this.bodies.get('equip:airTube');
     this.air.tubeFlow=this.enabled&&tube ? (1-tube.grips[0].compression)*(1-tube.grips[1].compression) : 1;
     if(dt<=0 || !this.enabled) return;
@@ -197,7 +197,7 @@ export class FlexSystem {
     this.frame++; s.sleeping=0; this.changing=false;
     if(this.tops.length){
       this.support(crab.x,crab.y,crab.z,crab.radius,3.5);
-      if(partner) this.support(partner.x,partner.y,partner.z,partner.radius,3.5*(partner.radius/.24)**3);
+      for(const partner of partners) this.support(partner.x,partner.y,partner.z,partner.radius,3.5*(partner.radius/.24)**3);
       for(const t of tips) this.support(t.p[0],t.p[1]-t.r,t.p[2],t.r,3);
       for(const p of this.props.props){
         if(p.fixed || p.held || !this.supportGrid.has(this.supportKey(p.p[0],p.p[2]))) continue;
@@ -213,7 +213,7 @@ export class FlexSystem {
     for(const b of this.bodies.values()){
       this.solving=b;
       b.lostSupport(this.bodies);
-      b.update(dt,this.frame,this.world,this.props,this.contacts,crab,tips,partner);
+      b.update(dt,this.frame,this.world,this.props,this.contacts,crab,tips,partners);
       if(b.held) this.changing=true;
     }
     this.pairs.solve(this.bodies);

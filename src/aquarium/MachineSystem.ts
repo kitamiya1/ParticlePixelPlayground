@@ -9,7 +9,7 @@ import { socket } from './AquaPlugs';
 
 import type { MachineSave } from './MachineSave';
 
-export interface Operator { id:string; at:V3; hands:readonly (Prop|null)[]; radius:number; other?:{x:number;y:number;z:number;r:number} }
+export interface Operator { id:string; at:V3; hands:readonly (Prop|null)[]; radius:number; others?:{x:number;y:number;z:number;r:number}[] }
 export interface MachineCommand {
   actor:string; revision:number; action:'join'|'detach'|'power'|'hook'|'unhook';
   item:string; target?:string; slot?:number;
@@ -222,7 +222,7 @@ export class MachineSystem {
             return list;
           });
           const clear=(v:V3)=>this.flex.world.staticContactSolid(...v)>=-.012 && distance(v,actor.at)>actor.radius*.84 &&
-            (!actor.other || Math.hypot(v[0]-actor.other.x,v[1]-actor.other.y,v[2]-actor.other.z)>actor.other.r*.84);
+            !actor.others?.some(o=>Math.hypot(v[0]-o.x,v[1]-o.y,v[2]-o.z)<=o.r*.84);
           let lift=0;
           if(!points.every(clear)){
             if(!this.props.liftable(t))return false;
@@ -244,13 +244,16 @@ export class MachineSystem {
     return true;
   }
 
-  step(dt:number,rider:Prop|null,mass:number,steer:number,partner?:{ride:Prop|null;mass:number;steer:number}){
+  step(dt:number,rider:Prop|null,mass:number,steer:number,partners:{ride:Prop|null;mass:number;steer:number}[]=[]){
     if(dt<=0)return;
     for(const g of this.groups.values()){
       const onBoard=rider&&this.group(rider)===g;
-      const second=partner?.ride && this.group(partner.ride)===g;
-      const turn=(onBoard?steer:0)+(second?partner.steer:0);
-      g.drive(dt,this.power(g).direction,clamp(turn,-1,1),(onBoard?mass:0)+(second?partner.mass:0));
+      let turn=onBoard?steer:0, load=onBoard?mass:0;
+      for(const p of partners) if(p.ride && this.group(p.ride)===g){
+        turn+=p.steer;
+        load+=p.mass;
+      }
+      g.drive(dt,this.power(g).direction,clamp(turn,-1,1),load);
     }
     for(const [p,l] of this.lines)this.wind(p,l,dt);
     for(const m of this.items){
