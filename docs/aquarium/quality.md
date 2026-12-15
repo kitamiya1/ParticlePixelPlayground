@@ -2,6 +2,8 @@
 
 2026-12-14　[落ち葉の新旧](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=quality&id=home:leaf&versions=1&pixel=0) ／ [イエバエの新旧](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=quality&id=home:fly&versions=1&pixel=0) ／ [家具の原本・旧版・移植版](https://kitamiya1.github.io/ParticlePixelPlayground/atlas.html?set=materials&id=home:foldedFuton) ／ [素材台帳](model-ledger.md)
 
+2026-12-15 追記：[配置素材 50 点](prop-scans/report.md) を「改善」（材質保持移植で改善可能・ユーザー未承認）に加えた。下の表と一覧は 2026-12-14 時点の集計のまま。2026-12-15 の標本室の品質一覧は 改善 338・維持 77・保留 130。
+
 ## 読み方
 
 |対象|改善|維持|保留|合計|

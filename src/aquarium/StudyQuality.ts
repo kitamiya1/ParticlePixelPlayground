@@ -5,6 +5,7 @@ import { fabricLimit } from './StudyFabric';
 import { plantAssembly } from './StudyHabitats';
 import { previousFly } from './StudyLand';
 import { natureStudies } from './StudyNature';
+import { SCAN_PROPS } from './StudyScanProps';
 import inventory from './fieldInventory.json';
 
 // 承認は版に付く。標本室の同名の旧模型へ本編の承認を移さない。
@@ -52,6 +53,10 @@ function assess(row:Study):Review {
     return {...base,state:'原本の再選定が必要',result:'保留',reason:'端部のみ加工。陶器の曲面・洗濯槽の開口は仮の箱形で、実寸が合う原本を再選定'};
   if(bakedOnlyIds.has(id))return {...base,state:'材質保持移植で改善可能',result:'改善',
     reason:'Free Game 3D Assets（CC0）の原本の色と遮蔽を頂点色へ焼き込み。原本は画像が大きく未収録のため近景の材質版なし'};
+  const scan=SCAN_PROPS[id.slice(5)];
+  if(scan&&id.startsWith('home:'))return {...base,state:'材質保持移植で改善可能',result:'改善',
+    reason:(scan.source==='objects-kit'?'なちゃっと水族館 Objects Kit（CC0）の水景素材':scan.source==='polyhaven'?'Poly Haven（CC0）の実物スキャン':'Free Game 3D Assets（CC0）の配布模型')+
+      'を実寸へ合わせ、色と陰影を頂点色へ焼き込み。当たりは'+(id.match(/clayPot|plasticCrate|seedTray|wickerBasket|rubberBoot|hotateShell/)?'殻の距離の格子（中へ入れる）':'楕円体の和')+'、重さ・浮力・摩擦は材質別。ユーザー未承認'};
   if(natureIds.has(id))return {...base,state:'材質保持移植で改善可能',result:'改善',
     reason:'Poly Haven（CC0）の実物スキャンを実寸へ縮め、色と陰影を頂点色へ焼き込み。当たりは楕円体の和、重さ・浮力は材質別'};
   const method=work.get(id);
