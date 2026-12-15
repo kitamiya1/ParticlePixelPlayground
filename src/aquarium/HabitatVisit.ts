@@ -13,7 +13,8 @@ import { actions } from './CrabAbility';
 import type { Prop, PropSystem } from './AquaGrab';
 import type { V3 } from './AquaField';
 import { beds, plants, residents, visitWorld } from './HabitatPlan';
-import { age, suits, type Garden, type WorldLife } from './HabitatLife';
+import { KIT_PLANTS, care, kitDef, plantKey } from './KitPlantDefs';
+import { age, suits, bedCount, carriedPlants, type Patch, type Garden, type WorldLife } from './HabitatLife';
 import './habitat.css';
 
 type Context={
@@ -22,6 +23,7 @@ type Context={
   visitors:()=>CrabController[];
   props:PropSystem; items:Prop[]; flags:Record<string,boolean>; water:()=>Habitat;
   observe:(key:string,action:'planted'|'harvest'|'seen'|'tended'|'visited')=>void;
+  sow:(patch:Patch,t:Destination)=>void;
   home:Garden; record:WorldLife; now:()=>number; toast:(text:string)=>void; dirty:()=>void;
   blocked:()=>string|null; allowed:()=>boolean; arrive:()=>void; release:()=>void;
   ability:()=>CrabAbility; switchTo:(id:string)=>boolean; quit:()=>Promise<boolean>;
@@ -57,11 +59,12 @@ export function mountVisits(menu:HTMLElement,d:Context) {
   const text=(parent:HTMLElement,tag:string,message:string)=>{
     const el=document.createElement(tag); el.textContent=message; parent.append(el); return el;
   };
-  const near=(t:Destination,p:{x:number;z:number})=>{
+  const near=(t:Destination,p:Patch)=>{
+    if(carriedPlants.has(p))return false;
     const [x,y,z]=local(t,c.x,c.y,c.z);
     if(Math.hypot(x-p.x,z-p.z)>=c.radius+1.85)return false;
     const w=t?.world??d.world;
-    return Math.abs(y-w.sandSurfaceBelow(p.x,w.bounds.topY,p.z))<1.85+c.radius;
+    return Math.abs(y-(p.y??w.sandSurfaceBelow(p.x,w.bounds.topY,p.z)))<1.85+c.radius;
   };
   let busy=false, nextCheck=0;
   let item:Prop|undefined, companion:string|undefined, passenger:Passenger|undefined;
@@ -308,32 +311,79 @@ export function mountVisits(menu:HTMLElement,d:Context) {
         });
     }
     text(panel,'h3','株分けと移植　'+record.bag.length+' / 12');
-    const nearest=g.patches.filter(a=>near(t,a)).sort((a,b)=>b.size-a.size)[0];
-    if(nearest){
-      const b=button(panel,plants[nearest.kind]+'を摘む　'+pc(nearest.size),()=>{
-        if(here()!==t || !near(t,nearest) || nearest.size<.65 || !d.allowed())return render('株のそばで、育つのを待とう');
+    // 正式配置には手を加えず、持っていない種類だけ一株から始められる。
+    const available=(id:string)=>!record.bag.some(p=>p.kit===id) &&
+      !destinations.some(t=>(t?.garden??d.home).patches.some(p=>p.kit===id));
+    const starters=KIT_PLANTS.filter(p=>available(p.id));
+    if(starters.length){
+      const details=text(panel,'details','');
+      text(details,'summary','初めての水草を選ぶ');
+      const select=document.createElement('select');
+      select.setAttribute('aria-label','水草の苗');
+      for(const p of starters)select.add(new Option(p.label,p.id));
+      details.append(select);
+      const guide=text(details,'p','');
+      const describe=()=>{
+        const def=kitDef(select.value)!;
+        guide.textContent='草丈 '+def.cm[1]+' cm。'+care(def)+' 65%育ったら株分けできます。';
+      };
+      select.onchange=describe;describe();
+      button(details,'苗を受け取る',()=>{
+        const def=kitDef(select.value);
+        if(!def||!d.allowed()||!available(def.id))return render();
         if(record.bag.length>=12)return render('先に苗を植えてください');
-        d.observe('crop:'+nearest.kind,'harvest'); nearest.size=.22; record.bag.push({kind:nearest.kind,water:w}); d.dirty();render();
+        record.bag.push({kind:1,kit:def.id,water:'fresh'});
+        d.dirty();render(def.label+'の苗を受け取りました。淡水槽で植えたい場所に立ち、「植える」を選ぼう。');
       });
-      b.disabled=nearest.size<.65;
-      if(nearest.size>=.65 && (nearest.kind===1 || nearest.kind===3))
-        button(panel,'若葉を食べる ＋15',()=>{
-          if(d.blocked() || !d.allowed() || !near(t,nearest) || nearest.size<.65 || !(c.digLeft||c.digRight))return render('そばで鋏を空けてから食べよう');
-          nearest.size=.22;d.graze(15);d.dirty();render('若葉を食べた。育ち方は「個体記録」で確認できます');
+    }
+    const size=(p:Patch)=>Math.min(p.size,p.cut??1);
+    const nearbyPlants=g.patches.filter(a=>near(t,a)).sort((a,b)=>size(b)-size(a));
+    const shown=new Set<string>();
+    for(const plant of nearbyPlants){
+      const key=plantKey(plant);
+      if(shown.has(key))continue;
+      shown.add(key);
+      const def=kitDef(plant.kit), label=def?.label??plants[plant.kind];
+      const ready=()=>here()===t && g.patches.includes(plant) && near(t,plant) && size(plant)>=.65 && d.allowed() && !d.blocked();
+      const b=button(panel,label+'を摘む　'+pc(size(plant)),()=>{
+        if(!ready())return render('株のそばで鋏を空け、育つのを待とう');
+        if(record.bag.length>=12)return render('先に苗を植えてください');
+        if(def&&w!=='fresh')return render('この株の苗は淡水で育てよう');
+        d.observe(key,'harvest');
+        plant.size=.22;
+        record.bag.push({kind:plant.kind,water:w,...(def?{kit:def.id}:{})});
+        d.dirty();render();
+      });
+      b.disabled=size(plant)<.65;
+      if(size(plant)>=.65 && (plant.kind===1||plant.kind===3))
+        button(panel,(def?label+'の':'')+'若葉を食べる ＋15',()=>{
+          if(!ready() || !(c.digLeft||c.digRight))return render('そばで鋏を空けてから食べよう');
+          plant.size=.22;d.graze(15);d.dirty();render('若葉を食べた。育ち方は「個体記録」で確認できます');
         });
-    } else text(panel,'p',g.patches.length?'株のそばで開くと、65%以上育った株を摘めます。':'別の水槽から苗を持ち帰って植えられます。');
-    for(const kind of new Set(record.bag.map(k=>k.kind))) {
-      button(panel,plants[kind]+'を植える ×'+record.bag.filter(k=>k.kind===kind).length,()=>{
-        if(here()!==t || !d.allowed() || !record.bag.some(k=>k.kind===kind))return render();
+    }
+    if(!nearbyPlants.length)text(panel,'p',g.patches.length?'株のそばで開くと、65%以上育った株を摘めます。':'別の水槽から苗を持ち帰って植えられます。');
+    for(const key of new Set(record.bag.map(plantKey))){
+      const matches=record.bag.filter(k=>plantKey(k)===key),{kind,kit}=matches[0],def=kitDef(kit);
+      button(panel,(def?.label??plants[kind])+'を植える ×'+matches.length,()=>{
+        const index=record.bag.findIndex(k=>plantKey(k)===key);
+        if(here()!==t || !d.allowed() || index<0)return render();
         if(!suits(kind,w))return render('別の水質や陸地で育つ苗です');
-        if(g.patches.length>=12)return render('この場所には12株まで植えられます');
+        if(bedCount(g)>=12)return render('この場所には12株まで植えられます');
         const [x,y,z]=local(t,c.x,c.y,c.z), world=t?.world??d.world;
-        if(!world.insideTank(x,z,.65) || !c.grounded || Math.abs(y-world.sandSurfaceBelow(x,world.bounds.topY,z))>.22 ||
+        const floor=def?world.surfaceBelow(x,y+.16,z):world.sandSurfaceBelow(x,world.bounds.topY,z);
+        if(def){
+          const material=world.surfaceMaterial(x,floor,z);
+          if(floor>world.bounds.waterY-.22 || (material!=='sand' && !(def.epiphyte && (material==='rock'||material==='wood'))))
+            return render(def.epiphyte?'水中の砂・岩・流木に立ってください':'水中の砂の上に立ってください');
+        }
+        if(!world.insideTank(x,z,.65)||!c.grounded||Math.abs(y-floor)>.22 ||
           g.patches.some(a=>Math.hypot(x-a.x,z-a.z)<.65))return render('底床の空いた場所に立ってください');
-        const [cut]=record.bag.splice(record.bag.findIndex(k=>k.kind===kind),1);
-        g.patches.push({...cut,x,z,size:.26});
+        const [cut]=record.bag.splice(index,1);
+        const patch:Patch={...cut,x,z,size:.26,...(def?{y:floor}:{})};
+        g.patches.push(patch);
+        if(def)d.sow(patch,t);
         markTrail(lineage.heritage,lineage.activeId,t?'tank:'+id(t):'','planted',c,.26);
-        d.observe('crop:'+cut.kind,'planted'); d.dirty();render();
+        d.observe(key,'planted'); d.dirty();render();
       });
     }
     const routes=text(columns,'section','');

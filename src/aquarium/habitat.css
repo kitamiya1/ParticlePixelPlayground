@@ -25,3 +25,7 @@
   .aquatic-visits div { display:flex; flex-direction:column-reverse; gap:12px }
   .aquatic-visits { padding:14px }
 }
+
+.aquatic-visits details { margin:6px 0 10px; padding:8px 12px; border:1px solid #83cbb954; border-radius:12px }
+.aquatic-visits summary { color:#a9ead3; cursor:pointer; font-weight:bold }
+.aquatic-visits select { background:#103c36; color:#ecfff5; max-width:100%; font:inherit; margin-top:8px; min-height:40px; border:1px solid #83cbb954; border-radius:8px }

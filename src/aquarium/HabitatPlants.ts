@@ -37,6 +37,7 @@ export function gardenView(parent:THREE.Object3D, material:THREE.Material, world
   return (g:Garden)=>{
     let i=0;
     for (const p of g.patches) {
+      if(p.kit)continue; // KitPlantView が実物の葉と把持を担当
       const m=mesh(i++,p.kind), k=WORLD_PER_MM*(.28+.72*p.size);
       m.position.set(p.x,floor(p.x,p.z)-.015,p.z);
       m.rotation.y=i*2.4;

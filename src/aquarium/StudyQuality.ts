@@ -45,6 +45,7 @@ const natureIds=new Set(natureStudies.map(r=>'home:'+r[0]));
 function assess(row:Study):Review {
   const {id,label,group}=row;
   const base={id,label,group:row.world==='pc'?'PC内':group,study:row};
+  if(row.plant)return {...base,state:'材質保持移植で改善可能',result:'改善',reason:'Objects Kit（CC0）の原寸と葉の質感を保持。配置後は水深・生育度で大きさが変わる。'};
   if(kitSource(id))return {...base,state:'材質保持移植で改善可能',result:'改善',
     reason:'近景は原本の材質とUV、遠景は頂点色。'+(fabricLimit(id)?'布の起伏を再構成、画像は長辺512。':'可動部別に結合。')};
   if(['home:wc','home:washer'].includes(id))
