@@ -88,6 +88,18 @@ export class FlexView {
     return view.frustum.intersectsBox(this.bounds) && !view.occluded(this.bounds);
   }
   show(on:boolean){ this.mesh.visible=on; }
+  /** 素材面も描画補間・折り目を含む同じ頂点を使う。所有と破棄は FlexView 側。 */
+  sheetSurface(){
+    const b=this.body;
+    if(b.rows<2||b.layers!==1)return;
+    if(!this.geo.hasAttribute('uv')){
+      const w=b.selfContact?2*b.cols-1:b.cols,h=b.selfContact?2*b.rows-1:b.rows;
+      const uv=new THREE.BufferAttribute(new Float32Array(w*h*2),2);
+      for(let j=0;j<h;j++)for(let i=0;i<w;i++)uv.setXY(j*w+i,i/(w-1),1-j/(h-1));
+      this.geo.setAttribute('uv',uv);
+    }
+    return this.geo;
+  }
   dispose(){
     this.mesh.removeFromParent(); this.geo.dispose();
     if(this.mesh.material!==this.host.solid) (this.mesh.material as THREE.Material).dispose();

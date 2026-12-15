@@ -1149,6 +1149,7 @@ export class AquariumRenderer {
    */
   readonly scaleView = new ScaleView();
   plantVisibility?:(view:ScaleView,editing:boolean)=>void;
+  mediaVisibility?:(view:ScaleView,editing:boolean)=>void;
   tanks: AquaTankView | null = null;
 
   attachTanks(space: TankSpace, fish: TriMesh, shrimp: TriMesh) {
@@ -2897,6 +2898,7 @@ export class AquariumRenderer {
     hid.length = 0;
     v.zonesOn = !editing && this.fieldMeshes.room.visible;
     this.plantVisibility?.(v,editing);
+    this.mediaVisibility?.(v,editing);
     for (const cs of this.cellSets) {
       const want = cs.src.visible;
       if (cs.copy) {

@@ -78,6 +78,7 @@ export function restoreBlocks(props: PropSystem, list: readonly Prop[], saved: r
     if (!pr) continue;
     if (pr.field && s.wet !== undefined) pr.field.wet = s.wet;
     props.place(pr, [s.x, s.y, s.z], s.q);
+    if(pr.field?.peel&&pr.p.some((n,i)=>Math.abs(n-pr.home[i])>.001))pr.field.peel=false;
     n++;
   }
   return n;

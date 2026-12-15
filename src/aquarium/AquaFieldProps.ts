@@ -44,6 +44,8 @@ export interface FieldPropDef {
   /** 一覧の分類（省略 = 置き物） */
   cat?: string;
   attrs?: FieldAttr[];
+  /** 形状生成のためだけに保存し、手入力させない属性の型と初期値。 */
+  shapeDefaults?: Record<string,FieldAttrValue>;
   /** できる操作（省略 = 移動・回転・拡大・複製・削除） */
   ops?: FieldOps;
   parent?: string;
@@ -79,8 +81,12 @@ export function defineFieldProp(d: FieldPropDef) {
 }
 
 /** 属性変更・新規配置では編集中の一個だけを作り直す。 */
+function shapeFor(d:FieldPropDef,id:string,layout?:FieldLayout){
+  return d.shape(key=>attrOf(id,key,d.attrs?.find(q=>q.key===key)?.def??d.shapeDefaults?.[key]??0,layout));
+}
+
 function variant(d:FieldPropDef, id:string, layout:FieldLayout) {
-  const shape = d.shape(key => attrOf(id,key,d.attrs?.find(q=>q.key===key)?.def ?? 0,layout));
+  const shape = shapeFor(d,id,layout);
   const {box, sd, color, draw} = shape;
   return {box, sd, noContact:shape.solid===false, preview:() => {
     const mb = new MeshBuilder();
@@ -104,7 +110,7 @@ export function buildFieldProps(): FieldPropInst[] {
     if (d.when && !d.when()) continue;
     // 可動部の姿勢・接触形状・登攀設定は複製ごとに独立して組み立てる。
     for (const id of [d.id, ...clonesOf(d.id).map(c => c.id)]) {
-      const s = d.shape(key => attrOf(id, key, d.attrs?.find(q => q.key === key)?.def ?? 0));
+      const s = shapeFor(d,id);
       const catalogOnly = id === d.id && d.catalogOnly;
       const { draw, physics } = s;
       const entry: FieldEntry = registerField({

@@ -1,4 +1,4 @@
-import { boxCenter, FIELD_KEY, STUDIO_START, draftChangedElsewhere, type V3, type FieldLayout } from './AquaField';
+import { boxCenter, FIELD_KEY, MEDIA_LAB, STUDIO_START, draftChangedElsewhere, type V3, type FieldLayout } from './AquaField';
 import { fieldSearch, type FieldEditor, type FObj } from './AquaFieldEditor';
 import { bindGestures } from './FieldGestures';
 import { thumbnails } from './FieldThumbnails';
@@ -9,13 +9,18 @@ type Tools=ReturnType<FieldEditor['studio']>;
 type Mode='移動'|'高さ'|'回転'|'拡縮';
 type Snap='接地'|'自由'|'格子'|'面に置く';
 type Panel='追加'|'一覧'|'視点'|'調整'|'候補'|'検査'|'保存'|'削除'|'拡張'|'';
-type Extension={
+export type Extension={
+  panel?:string;
+  source?:string;
   label:string;
   open(container:HTMLElement, api:{
     draft():Readonly<FieldLayout>;
     change:Tools['change'];
     onSurface(fn:(p:V3)=>void):void;
     refresh():void;
+    selected():FObj|undefined;
+    target():V3;
+    done(id?:string):void;
   }):void|(()=>void);
 };
 const extensions:Extension[]=[];
@@ -37,11 +42,12 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   if(playing){
     const back=document.createElement('button');
     back.id='studio-back';back.textContent='↩ 編集に戻る';
-    back.onclick=()=>location.replace('?studio=1');
+    back.onclick=()=>location.replace('?studio=1'+(MEDIA_LAB?'&mediaLab=1':''));
     document.body.append(back);
     return;
   }
   const api=editor.studio(), {cam,ctx,state}=api, thumbs=thumbnails(api);
+  const addable=(o:FObj)=>o.e.ops.dup&&!o.id.includes('~')&&!extensions.some(t=>t.source===o.id);
   document.body.classList.add('studio-edit');
   const root=document.createElement('div');
   root.id='studio';
@@ -53,6 +59,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     <div class="tools"><div class="selection"></div><div class="pad"></div></div>
     <nav></nav><section hidden></section>`;
   document.body.append(root);
+  if(MEDIA_LAB)root.querySelector('.brand')!.firstChild!.textContent='素材試験・保存';
   const get=(q:string)=>root.querySelector<HTMLElement>(q)!;
   const historyKey=storageKey+'.history';
   function checkpoint(){
@@ -165,7 +172,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   }
   function catalog(){
     const add=tab==='追加';
-    const list=api.list().filter(o=>add ? o.e.ops.dup&&!o.id.includes('~') : api.visible(o));
+    const list=api.list().filter(o=>add ? addable(o) : api.visible(o));
     const cats=[...new Set(list.map(o=>o.cat))];
     return `<div class="search"><input type="search" placeholder="名前・種類で検索" aria-label="検索" value="${escape(query)}">
       <select aria-label="分類">${['すべて',...cats].map(c=>`<option ${c===filter?'selected':''}>${escape(c)}</option>`).join('')}</select></div>
@@ -174,7 +181,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   function results(){
     const add=tab==='追加',matches=fieldSearch(query);
     const order=filter==='最近'?recent:filter.startsWith('★')?stars:null;
-    const list=api.list().filter(o=>(add?o.e.ops.dup&&!o.id.includes('~'):api.visible(o))&&
+    const list=api.list().filter(o=>(add?addable(o):api.visible(o))&&
       (order?order.includes(o.id):!filter||filter==='すべて'||o.cat===filter)&&
       matches(o));
     if(order) list.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
@@ -225,13 +232,13 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       case '検査':body=button('判定','当たり判定',api.collision())+button('計測','通り道を調べる')+
         '<p>選択枠は黄、衝突面は赤、登攀・天井の指定範囲は緑。詳細で範囲を変更できます。</p><p>床の始点と終点をタップして直線上の空きを調べます。段差や脚の動きは試遊で確認してください。</p><p>'+escape(report)+'</p>';break;
       case '保存':body=`<p>下書きはこのブラウザに自動保存します。試遊の進行は保存しません。</p>
-        ${button('制作','名前を付けて保存・履歴・共有・正式公開',true)}${button('出力','下書き JSON を書き出す')}${button('中断','中断してタイトルへ')}
+        ${button('制作',MEDIA_LAB?'試験用の保存・履歴':'名前を付けて保存・履歴・共有・正式公開',true)}${button('出力','下書き JSON を書き出す')}${button('中断','中断してタイトルへ')}
         <p>タップで選択、長押しで周囲の候補。空いた場所をなぞって視点を回し、2本指で平行移動・ズーム。選択した物かパッドをなぞって調整します。</p>
         <p>PC は右ドラッグで回転、中ドラッグで平行移動。Shift で複数選択、F で注目、矢印で微調整、Ctrl / ⌘ ＋ Z・D で戻す・複製。</p>`;break;
       case '拡張':break;
     }
     panel.innerHTML=`<div class="heading"><strong>${tab==='追加'?'配置カタログ':tab==='一覧'?'配置済み':tab}</strong>${button('閉じる','×')}</div>
-      <div class="content">${tab==='追加'?extensions.map((t,i)=>button('拡張'+i,t.label)).join(''):''}${body}</div>`;
+      <div class="content">${tab==='追加'||tab==='調整'?extensions.map((t,i)=>button('拡張'+i,t.label,true)).join(''):''}${body}</div>`;
     if(tab==='追加'||tab==='一覧') results();
   }
   const unit=()=>cam.dist*.94/Math.max(1,innerHeight);
@@ -301,6 +308,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     close:()=>{select([]);show();},
   };
   function startPlay(pos?:V3){
+    if(!pos&&MEDIA_LAB)pos=[-26,-11.97,2.4];
     persist();
     if(!state.saved||!storageOk) return;
     try{
@@ -308,7 +316,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     }catch{return message('端末の下書きを確認できません');}
     try{sessionStorage.setItem(STUDIO_START,JSON.stringify({pos}));}
     catch{return message('試遊地点を記録できません');}
-    location.replace('?studio=play');
+    location.replace('?studio=play'+(MEDIA_LAB?'&mediaLab=1':''));
   }
   function tap(x:number,y:number,more:boolean,add:boolean){
     if(compact)return;
@@ -405,7 +413,13 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       const id=key.slice(1);api.categories[id]=api.categories[id]===false;api.layers();show('視点');return;
     }else if(key.startsWith('拡張')){
       show('拡張');
-      dispose=extensions[Number(key.slice(2))].open(get('.content'),{draft:api.layout,change:api.change,onSurface:fn=>customTap=fn,refresh:render});
+      const ext=extensions[Number(key.slice(2))];
+      get('.heading strong').textContent=ext.label;
+      dispose=ext.open(get('.content'),{draft:api.layout,change:api.change,onSurface:fn=>customTap=fn,refresh:render,
+        target:()=>cam.target.toArray() as V3,selected:chosen,done:id=>{
+          if(id){select([id]);if(chosen())focus(chosen());}
+          show();message('詳細で寸法・物性を調整できます');
+        }});
       return;
     }else if(modes.includes(key as Mode)){
       mode=key as Mode;
@@ -439,6 +453,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       case '復元':cam.cut=cam.ortho?.05:0;for(const k in layers)api.categories[k]=true;api.layers();break;
       case '判定':api.toggleCollision();show('検査');return;
       case '計測':case '試遊':
+        if(key==='試遊'&&MEDIA_LAB){startPlay();return;}
         tool=key;probe=null;
         message(key==='試遊'?'試遊を始める足場をタップ':'通り道の始点をタップ',0);break;
       case '出力':void ctx.saveFile(JSON.stringify(api.layout(),null,2),'aqua-field.json');break;
@@ -473,7 +488,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   };
   panel.oninput=e=>{
     const t=e.target as HTMLInputElement;
-    if(t.type==='search'){query=t.value;results();}
+    if(t.type==='search'&&(tab==='追加'||tab==='一覧')){query=t.value;results();}
     if(t.id==='cut'){
       cam.cut=Number(t.value)*cam.dist||(cam.ortho?.05:0);
       t.parentElement!.firstChild!.textContent='手前を切る ・ 奥行き '+fmt(Number(t.value)*100)+'%';
@@ -512,9 +527,15 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   },true);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint();});
   window.addEventListener('pagehide',()=>{gestures.cancel();checkpoint();});
-  if(!restore())message('タップで選択 ・ 長押しで候補 ・ 2本指で移動とズーム',6200);
+  if(!restore()){
+    if(MEDIA_LAB){
+      select(['prop:trial-tv~1']);cam.target.set(-26,-9,0);cam.dist=23;cam.pitch=.41;cam.yaw=0;cam.cut=13;
+      message('テレビを選択中 ・ 詳細から素材を貼れます',7500);
+    }else message('タップで選択 ・ 長押しで候補 ・ 2本指で移動とズーム',6200);
+  }
   render();
   const initialPanel=new URLSearchParams(location.search).get('panel');
   if(initialPanel==='terrain')command('地形');
   if(initialPanel==='save')command('制作');
+  if(initialPanel)extensions.forEach((ext,i)=>{if(ext.panel===initialPanel)command('拡張'+i);});
 }

@@ -52,11 +52,12 @@ export async function verifyVault(token:string) {
   if (info.private!==true || info.owner.id!==184830508 || info.full_name!==vault)
     throw Error('専用の非公開リポジトリを確認できません');
 }
-export async function upload(item:Revision,token:string) {
+export async function upload(item:Revision,token:string,bundle?:Blob) {
   await verifyVault(token);
-  const content = to64(encoder.encode(JSON.stringify(item)));
-  if (content.length > 1300000) throw Error('共有サイズを超えました。ファイルで共有してください');
-  return request(privateRepo+'/contents/'+item.id+'.json',token,'PUT',{
+  if (bundle&&bundle.size>9_000_000) throw Error('非公開共有は9 MBまでです。ファイルで共有してください');
+  const content = to64(bundle?new Uint8Array(await bundle.arrayBuffer()):encoder.encode(JSON.stringify(item)));
+  if (!bundle&&content.length > 1300000) throw Error('共有サイズを超えました。ファイルで共有してください');
+  return request(privateRepo+'/contents/'+item.id+(bundle?'.aqua':'.json'),token,'PUT',{
     message:'フィールド案 '+item.name,content,branch:'main'
   });
 }
@@ -66,10 +67,15 @@ export async function listHistory(token='',page=1):Promise<HistoryRow[]> {
   const path = token ? privateRepo+'/commits?' : repo+'commits?path='+file+'&';
   return request(path+'sha=main&per_page=15&page='+page,token);
 }
-export async function cloudVersion(sha:string,token:string):Promise<Revision> {
+export async function cloudVersion(sha:string,token:string):Promise<Revision|Blob> {
   await verifyVault(token);
   const commit = await request(privateRepo+'/commits/'+sha,token);
   const name = commit.files?.[0]?.filename;
+  if (/^[a-f0-9-]{36}\.aqua$/.test(name)) {
+    const file=await request(privateRepo+'/git/blobs/'+commit.files[0].sha,token);
+    if(file.size>9_000_000||file.encoding!=='base64')throw Error('共有サイズまたは形式が不正です');
+    return new Blob([Uint8Array.from(atob(file.content),c=>c.charCodeAt(0))]);
+  }
   if (!/^[a-f0-9-]{36}\.json$/.test(name)) throw Error('配置の履歴ではありません');
   const result = await request(privateRepo+'/contents/'+name+'?ref='+sha,token);
   return JSON.parse(decode(result.content));
@@ -81,7 +87,7 @@ export async function mainHead():Promise<string> {
   return (await request(repo+'commits/main')).sha;
 }
 
-export interface Ticket { id:string; head:string; data:string; time:number }
+export interface Ticket { id:string; head:string; data:string; time:number; media?:string }
 export async function packet(ticket:Ticket) {
   const zip = new Blob([ticket.data]).stream().pipeThrough(new CompressionStream('gzip'));
   const bytes = new Uint8Array(await new Response(zip).arrayBuffer());
@@ -91,7 +97,7 @@ export async function packet(ticket:Ticket) {
   return {
     title:'正式公開 '+ticket.id,
     body:'全員の正式フィールドをこの配置に置き換えます。エディターの確認番号と一致する場合だけ作成してください。\n\n'+
-      '    field-v1 '+ticket.head+' '+payload
+      '    field-v1 '+ticket.head+' '+payload+(ticket.media?'\n\n    media-v1 '+ticket.media+'\n\n':'')
   };
 }
 

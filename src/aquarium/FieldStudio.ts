@@ -1,4 +1,8 @@
 import './FieldStudio.css';
+import { MEDIA_LAB } from './AquaField';
+import {hash,references,check} from '../media/format';
+import {download,bytesLabel} from '../media/library';
+import {library} from './media/catalog';
 import { draftChangedElsewhere, draftOrigin, FIELD_STANDARD, FIELD_STUDIO, historyWarning, parseLayout, type FieldLayout } from './AquaField';
 import { archive, canonical, differences, versions, type Revision } from './FieldHistory';
 import * as remote from './FieldRemote';
@@ -76,6 +80,13 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     restore(data,base);
     dialog.close();
   }
+  function restoreBundle(file:Blob,shared=false):Promise<Revision>{
+    return library.restore(file,raw=>{
+      const item=raw as Revision;
+      check(typeof item?.name==='string'&&typeof item.data==='string'&&typeof item.base==='string','制作ファイルを選んでください');
+      return references(parseLayout(item.data));
+    },shared);
+  }
   function proposalName() {
     const text = name.trim();
     if (!text) throw Error('案の名前を入力してください');
@@ -110,7 +121,8 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
       node('small',date(entry.commit.author.date)+' · '+entry.sha.slice(0,7),row);
       action('下書きに復元',async()=>{
         if (cloud) {
-          const item = await remote.cloudVersion(entry.sha,drafts);
+          const version = await remote.cloudVersion(entry.sha,drafts);
+          const item=version instanceof Blob?await restoreBundle(version,true):version;
           if (id===page) await load(item.data,item.base,item.name);
         } else {
           const data = await remote.standard(entry.sha);
@@ -143,7 +155,11 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
   async function share() {
     const item = await archive(proposalName(),snapshot(),draftOrigin());
     message('端末に保存済み · 非公開で共有中…');
-    await remote.upload(item,drafts);
+    const ids=[...references(parseLayout(item.data)).keys()].filter(id=>!library.published[id]);
+    if(ids.length&&!confirm('個人用素材 '+ids.length+' 点の軽量版・名前・分類・利用条件を非公開の共有先へ保存しますか？'))return;
+    const file=ids.length?await library.bundle(ids,item):undefined;
+    await remote.upload(item,drafts,file);
+    for(const id of ids)await library.edit(id,{shared:true});
     message('共有しました · 別の端末で「共有した案」を開けます');
   }
   function access() {
@@ -156,10 +172,14 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     link('接続・復旧の手順 ↗',remote.github+'/blob/main/docs/aquarium/field-editor/studio.md');
     action(publisher?'直接公開を解除':'直接公開に接続',()=>{ if (publisher) { publisher=''; home(); } else connect(false); });
   }
-  function track(ticket:remote.Ticket,manual?:{title:string;body:string}) {
+  function track(ticket:remote.Ticket,manual?:{title:string;body:string},zip?:Blob) {
     const id = screen('公開状況','受付を確認中…');
     node('small',date(ticket.time)+' · 確認番号 '+ticket.id);
     if (manual) {
+      if(zip){
+        node('p','① 公開用 ZIP をファイルに保存　② GitHub の本文末尾で改行を入れ、クリップからその ZIP だけを添付　③ 確認番号を照合して Create。添付時点で公開されます。').className='warning';
+        action('公開用 ZIP を保存（'+bytesLabel(zip.size)+'）',()=>download(zip,'media-'+ticket.id+'.zip'),true);
+      }
       node('p','GitHub で本人としてログインし、確認番号が同じことを確認して「Create」を押してください。作成後にここへ戻ります。');
       const url = remote.github+'/issues/new?title='+encodeURIComponent(manual.title)+'&body='+encodeURIComponent(manual.body);
       if (url.length<7000) link('GitHub で確定する ↗',url);
@@ -200,6 +220,25 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     if (!changes.length) return message('同じ配置です。公開する変更はありません。');
     const stale = before!==draftOrigin();
     if (stale) node('p','作業開始後に正式配置が変わったか、旧下書きです。最新の変更が消えないか確認してください。').className='warning';
+    const ids=references(parseLayout(data));
+    const added=[...ids.keys()].filter(k=>!library.published[k]);
+    let zip:Blob|undefined;
+    if(ids.size){
+      node('h3','公開対象の素材　'+ids.size+' 点');
+      for(const [key,count] of ids){
+        const item=library.published[key]??await library.card(key);
+        if(page!==id)return;
+        if(!item)throw Error('欠損素材 '+key.slice(0,8)+' を復元してください');
+        const name='name' in item?item.name:'公開済み';
+        node('p',name+'　'+key.slice(0,8)+' ・ '+item.type+' ・ '+bytesLabel(item.bytes)+' ・ '+count+'面\n'+(item.terms||'利用条件が未入力です'));
+      }
+      if(added.length){
+        node('p','新規分は本人の GitHub で ZIP 添付が必要です。添付すると検査前から誰でも取得できます。原本・ファイル名・分類は入りません。映像・音声・作者表示を含め公開と再配布の許可を確認してください。削除後も公開履歴に残ります。').className='warning';
+        zip=await library.bundle(added);
+        if(page!==id)return;
+        node('b','新しく公開する軽量版　'+added.length+' 点 ・ '+bytesLabel(zip.size));
+      }
+    }
     node('h3',changes.length+' 項目の差分');
     for (const change of changes) {
       const kind = !change.before?'追加':!change.after?'解除':'変更';
@@ -231,14 +270,14 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
       if (page!==id) return;
       unchanged(data);
       if (stale && !confirm('この下書きの基準が最新と異なります。最新の配置との差分をすべて確認しましたか？')) return;
-      if (!confirm('全員の正式配置を置き換えます。公開依頼を作成しますか？')) return;
-      const ticket = {head,data,id:crypto.randomUUID().replaceAll('-','').slice(0,16),time:Date.now()};
+      if (!confirm((zip?'新規素材の公開・再配布権限と内容をすべて確認しました。添付は公開されます。\n':'')+'全員の正式配置を置き換えます。公開依頼を作成しますか？')) return;
+      const ticket = {head,data,id:crypto.randomUUID().replaceAll('-','').slice(0,16),time:Date.now(),media:zip?await hash(zip):undefined};
       const body = await remote.packet(ticket);
       await archive('公開依頼 '+ticket.id,data,draftOrigin());
       unchanged(data);
       if (page!==id) return;
       localStorage.setItem(ticketKey,JSON.stringify(ticket));
-      if (publisher) {
+      if (publisher&&!zip) {
         message('本人確認・公開依頼中…');
         try { await remote.submit(ticket,publisher); }
         catch(e) {
@@ -249,7 +288,7 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
           return;
         }
         if (page===id) track(ticket);
-      } else track(ticket,body);
+      } else track(ticket,body,zip);
     },true);
   }
   function home() {
@@ -267,16 +306,15 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     action('履歴・複製',localHistory);
     action('地形・自然を編集',()=>{dialog.close();landscape();});
     action('試遊する',()=>{dialog.close();play();});
+    if(MEDIA_LAB){node('p','素材の試し場は本制作と別の保存先です。共有・正式公開は本制作で行ってください。');return;}
     node('h3','ほかの端末で続ける');
     if (drafts) { action('共有して保存',share); action('共有した案',()=>history(true)); }
     action('接続と初期設定',access);
-    action('ファイルに保存',()=>{
+    action('ファイルに保存',async()=>{
       const item = {name:name.trim()||'下書き',data:snapshot(),base:draftOrigin()};
-      const a = document.createElement('a');
-      a.download=item.name+'.aqua';
-      a.href=URL.createObjectURL(new Blob([JSON.stringify(item)],{type:'application/octet-stream'}));
-      a.click();
-      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      const ids=references(parseLayout(item.data));
+      const file=ids.size?await library.bundle(ids.keys(),item):new Blob([JSON.stringify(item)],{type:'application/octet-stream'});
+      download(file,item.name+'.aqua');
     });
     action('ファイルから復元',()=>{
       const pick = document.createElement('input');
@@ -284,15 +322,16 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
       pick.onchange=async()=>{
         try {
           const file = pick.files?.[0];
-          if (!file || file.size>4000000) throw Error('ファイルが未選択か容量が大きすぎます');
-          const item = JSON.parse(await file.text()) as Revision;
+          if (!file || file.size>64000000) throw Error('ファイルが未選択か容量が大きすぎます');
+          const json=file.size<=4000000&&(await file.slice(0,20).text()).trimStart().startsWith('{"');
+          const item = json?JSON.parse(await file.text()) as Revision:await restoreBundle(file);
           if (typeof item.data!=='string' || typeof item.base!=='string') throw Error('制作ファイルを選んでください');
           await load(item.data,item.base,item.name);
         } catch(e) { message(errorText(e)); }
       };
       pick.click();
     });
-    node('small','iCloud Drive などに .aqua を保存し、別端末で復元できます。');
+    node('small','iCloud Drive などに .aqua を保存し、別端末で復元できます。使用中の未公開素材の軽量版・名前・分類・条件を含みます。原本は別に保管してください。');
     node('h3','正式フィールド');
     action('変更を確認して公開',review,true);
     action('正式配置の履歴',()=>history(false));
