@@ -30,13 +30,13 @@ import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from '
 import type { CrabShape } from './crabModel';
 import type { AquariumWorld } from './AquariumWorld';
 import { AquariumRenderer, type PalSpec } from './AquariumRenderer';
-import { rearSupportOf, growthMultipliers, growthSize, GROWTH_TUNE, JUV_TUNE, type GrowthSave } from './AquaGrowth';
+import { MOLT_AT, rearSupportOf, growthMultipliers, growthSize, GROWTH_TUNE, JUV_TUNE, type GrowthSave } from './AquaGrowth';
 import { limbMask } from './AquaEnemy';
 import { footIndex, LEG_IDS, LIMB_IDS, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
 import type { NutritionSave } from './AquaSave';
 import type { CorpseSave } from './AquaDeath';
 import { newLifeRecord, type CrabLifeRecord, type TravelMode } from './AquaLifeRecord';
-import { encounter, newHeritage, sociable, type Heritage } from './AquaHeritage';
+import { encounter, newHeritage, sociable, offspringBody, type Encounter, type Heritage } from './AquaHeritage';
 import { conceive, WILD_MATE, type ChildGenes, type CrabGenes, type CrabPattern, type GeneSource } from './AquaGenetics';
 
 /**
@@ -227,6 +227,7 @@ export function buildEggMesh(): TriMesh {
 }
 
 export interface LineageDeps {
+  portraitTrial?: boolean;
   species?:(id:PlayId)=>PlayBody;
   world: AquariumWorld;
   view: AquariumRenderer;
@@ -483,8 +484,8 @@ export class NpcCrab {
           let best = sense(x, c.y+c.radius, z);
           for (let i = 1; i <= 4; i++) {
             const q = a + i * 1.57, px = c.x+Math.cos(q)*rr, pz = c.z+Math.sin(q)*rr;
-            if (!this.d.world.insideTank(px, pz, c.radius)) continue;
-            const y = this.d.world.surfaceBelow(px, c.y+c.radius*2, pz);
+            if (tank ? this.d.world.tanks?.at(px,c.y+c.radius,pz)!==tank : !this.d.world.insideTank(px,pz,c.radius))continue;
+            const y = this.d.world.contactSurfaceBelow(px, c.y+c.radius*2, pz);
             const next = sense(px, y+c.radius, pz);
             if (Math.abs(y-c.y) < .8 && next < best) { x = px; z = pz; best = next; }
           }
@@ -520,7 +521,7 @@ export class NpcCrab {
             this.retry = .5;
             for (const side of [1,-1]) {
               const x = c.x - side*dz/l*.65, z = c.z + side*dx/l*.65;
-              if (this.d.world.insideTank(x,z,c.radius) &&
+              if ((tank ? this.d.world.tanks?.at(x,c.y+c.radius,z)===tank : this.d.world.insideTank(x,z,c.radius)) &&
                   this.d.world.contactSolid(x,c.y+c.radius,z) > c.radius*.7) {
                 this.pick('walk',x,z,1);
                 this.retry = 0;
@@ -626,7 +627,7 @@ export class Lineage {
   }
 
   get capacity() {
-    return Math.min(20,Math.max(1,Math.round(BREED_TUNE.cap))+this.recs.filter(r=>r.species && !r.parent).length);
+    return Math.min(20,Math.max(1,Math.round(BREED_TUNE.cap))+this.recs.filter(r=>(r.species || encounter(r.id)) && !r.parent).length);
   }
 
   colorOf(abilities: Record<string, boolean> | undefined): { c: number; k: number } {
@@ -744,8 +745,12 @@ export class Lineage {
     return true;
   }
 
+  guestRadius(v:Encounter) {
+    return this.d.shapeFor(growthSize({molts:3,adultSize:1,development:v.development}),v.development?.dimensions).radius;
+  }
+
   /** 新しい個体（全部の個体が死んだ後）：第 1 世代・初期の体・別の体色。操作していない個体として作る（呼ぶ側が succeed する） */
-  addFounder(x: number, y: number, z: number, heading: number, at: number, resident?: {species:PlayId; name:string}): CrabRec {
+  addFounder(x: number, y: number, z: number, heading: number, at: number, resident?: {species:PlayId; name:string; adult?:boolean}, guest?:Encounter): CrabRec {
     const rec: CrabRec = {
       id: this.newId(), name: this.newName(), parent: null, gen: 1, born: at, life: newLifeRecord(), breedFrom: 0, breedCd: 0, test: false, colors: this.pickColors(),
       body: {
@@ -753,7 +758,29 @@ export class Lineage {
         growth: { molts: 0, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
       },
     };
-    if(resident){ Object.assign(rec,resident); rec.colors=undefined; }
+    const body=rec.body!;
+    if(resident) {
+      rec.name=resident.name;
+      rec.species=resident.species;
+      rec.colors=undefined;
+      if(resident.species==='swimmer')body.growth.abilities.swimLegs=true;
+      if(resident.species==='shore')body.growth.abilities.climbHooks=true;
+    }
+    if(guest) {
+      rec.id=guest.id;
+      rec.name=guest.name;
+      rec.colors=[...guest.colors];
+      rec.pattern={...guest.pattern};
+      rec.genes=structuredClone(guest.genes);
+      if(rec.genes && guest.species!=='sawagani') rec.genes.ancestry=['sawagani',guest.species];
+      body.growth.abilities={...guest.abilities};
+      body.growth.development=readCrabDevelopment(guest.development);
+    }
+    if(guest || resident?.adult) {
+      rec.life.molts=body.growth.molts=3;
+      body.growth.adultSize=1;
+      body.nutrition.total=MOLT_AT[2];
+    }
     this.recs.push(rec);
     this.spawn(rec);
     return rec;
@@ -782,8 +809,10 @@ export class Lineage {
       nutrition: { total: 0, byKind: {}, eaten: {} }, growth: { molts: 2, soft: 0, abilities: {}, sheds: [] }, limbs: { lost: [], regenFrom: 0 },
     };
     this.mate = new NpcCrab(this.d, body, 'mate', { c: KIND_TUNE.mateColor, k: KIND_TUNE.mateTint }, 0.5);
-    this.mate.home[0] = hx;
-    this.mate.home[1] = hz;
+    if (!at || !this.d.world.tanks?.at(at.x,at.y+this.mate.radius,at.z)) {
+      this.mate.home[0] = hx;
+      this.mate.home[1] = hz;
+    }
   }
 
   /** NPC を作る（操作していない個体） */
@@ -841,23 +870,28 @@ export class Lineage {
     if (this.mate && !this.active.species) add('mate', WILD_MATE.name, this.mate, null);
     for (const r of this.recs) {
       const n = this.npcs.get(r.id);
-      if (n && r.species===this.active.species && r.id !== this.activeId) add(r.id, r.name, n, r);
+      if (n && offspringBody(this.active.species??'sawagani',r.species??'sawagani') && r.id !== this.activeId) add(r.id, r.name, n, r);
     }
     return out.sort((p, q) => p.dist - q.dist);
   }
 
   contacts(b: BreedInfo): Partner[] {
-    const near = this.partners(b).filter(p=>p.dist<BREED_TUNE.range);
-    if(!this.active.species) for (const m of this.heritage.meetings) {
+    const near = this.partners(b).filter(p=>p.dist<BREED_TUNE.range && this.sameTank(b,p));
+    if(this.d.portraitTrial && !this.active.species) for (const m of this.heritage.meetings) {
       const v = encounter(m.visitor);
       if (v) near.push({id:v.id, name:v.name, rec:null, npc:null, dist:0});
     }
     return near;
   }
 
+  private sameTank(b:BreedInfo,p:Partner) {
+    const n=p.npc,t=this.d.world.tanks;
+    return !t || !n || b.y===undefined || t.at(b.x,b.y+b.radius,b.z)===t.at(n.x,n.y+n.radius,n.z);
+  }
+
   /** いちばん近い、そばにいる繁殖相手（体の縁どうしが range 以内）。条件を満たす相手を先に選ぶ */
   nearPartner(b: BreedInfo): Partner | null {
-    const near = this.partners(b).filter((p) => p.dist < BREED_TUNE.range);
+    const near = this.partners(b).filter((p) => p.dist < BREED_TUNE.range && this.sameTank(b,p));
     return near.find((p) => !this.partnerWhyNot(p)) ?? near[0] ?? null;
   }
 
@@ -901,15 +935,15 @@ export class Lineage {
   sourceOf(id: string, active?: GrowthSave): GeneSource | null {
     if (id === 'mate' || id === WILD_MATE.id) return WILD_MATE;
     const visitor = encounter(id);
-    if (visitor && this.heritage.meetings.some(m=>m.visitor===id)) return visitor;
+    if (visitor && this.d.portraitTrial && this.heritage.meetings.some(m=>m.visitor===id)) return visitor;
     const r = this.rec(id);
     if (r) {
       const g = r.id === this.activeId ? active : r.body?.growth;
       if (!g) return null;
-      return { id: r.id, name: r.name, gen: r.gen, development: g.development, adultSize: g.adultSize, molts: g.molts, abilities: { ...g.abilities }, colors: r.colors, pattern: r.pattern, genes: r.genes };
+      return { id: r.id, species:r.species, name: r.name, gen: r.gen, development: g.development, adultSize: g.adultSize, molts: g.molts, abilities: { ...g.abilities }, colors: r.colors, pattern: r.pattern, genes: r.genes };
     }
     const dd = this.dead.find((x) => x.id === id);
-    return dd ? { id: dd.id, name: dd.name, gen: dd.gen, development: dd.development, molts: dd.life.molts, abilities: { ...dd.abilities }, colors: dd.colors, pattern: dd.pattern, genes: dd.genes } : null;
+    return dd ? { id: dd.id, species:dd.species, name: dd.name, gen: dd.gen, development: dd.development, molts: dd.life.molts, abilities: { ...dd.abilities }, colors: dd.colors, pattern: dd.pattern, genes: dd.genes } : null;
   }
 
   /** 次の卵の ID（保存される数から決まる：保存し直して同じ相手と繁殖しても同じ卵になる） */
@@ -939,9 +973,8 @@ export class Lineage {
       partner.rec.breedFrom = partner.rec.body.nutrition.total;
       partner.rec.breedCd = BREED_TUNE.interval;
     }
-    const visitor = encounter(partner.id);
     const n = partner.npc;
-    const carrier = visitor ? a.id : partner.id;
+    const carrier = n ? partner.id : a.id;
     const egg: EggState = { id, t: BREED_TUNE.hatch, carrier, parent: a.id, parents: [...child.genes.parents], abilities: { ...child.abilities }, child,
       x: n?.x ?? b.x, y: n?.y ?? b.y, z: n?.z ?? b.z, h: n?.ctrl.heading, test: test || a.test || !!partner.rec?.test };
     this.eggs.push(egg);
@@ -965,8 +998,6 @@ export class Lineage {
     const pose = this.carrierPose(e.carrier);
     const px = pose?.x ?? e.x, pz = pose?.z ?? e.z, py = pose?.y ?? e.y ?? 0, ph = pose?.heading ?? e.h ?? 0;
     if (px === undefined || pz === undefined) return null;
-    this.eggs.splice(i, 1);
-    this.removeEggMesh(e.id);
     const parents = e.parents.length ? e.parents : [e.parent];
     const parent = this.rec(e.parent) ?? this.dead.find((r) => r.id === e.parent);
     const gens = parents.map((id) => this.rec(id)?.gen ?? this.dead.find((r) => r.id === id)?.gen ?? 1);
@@ -975,14 +1006,22 @@ export class Lineage {
     // 親が配管を抜けたり壁際にいる場合も、子の体が収まる足場を選ぶ。
     const world=this.d.world;
     const size=growthSize({molts:0,juv:JUV_TUNE.stages,development:c?.development});
-    const model=parent?.species && this.d.species?.(parent.species);
+    const species=c?.genes.ancestry?.[0]==='sawagani' ? undefined : parent?.species;
+    const model=species && this.d.species?.(species);
     const radius=model ? model.shape(size*model.scale,c?.development.dimensions??{}).radius
       : this.d.shapeFor(size,c?.development.dimensions).radius;
     const tank=world.tanks?.at(px,py,pz);
     let {x,z}=world.spawn;
     let y=world.contactSurfaceBelow(x,13,z)+.02;
-    if (tank || world.regionAt(px,py,pz)==='tank') for (let i=0;i<8;i++) {
-      const angle=a+i*Math.PI/4, tx=px+Math.sin(angle)*r0, tz=pz+Math.cos(angle)*r0;
+    let found=false;
+    const carrier=this.npcs.get(e.carrier) ?? (e.carrier==='mate'?this.mate:null);
+    const clearance=(carrier?.radius ?? (e.carrier===this.activeId?world.contactRadius:(pose?.size??1)*.24))+radius+.04;
+    const others=this.blockers();
+    const player=this.d.activePose?.();
+    if(player)others.push({x:player.x,y:player.y+world.contactRadius,z:player.z,r:world.contactRadius*1.6});
+    if (tank || world.regionAt(px,py,pz)==='tank') for (let i=0;i<48;i++) {
+      const distance=Math.max(clearance,r0)+Math.floor(i/12)*Math.max(.32,radius);
+      const angle=a+i*Math.PI/6, tx=px+Math.sin(angle)*distance, tz=pz+Math.cos(angle)*distance;
       if(tank){
         const [lx,,lz]=tank.toLocal(tx,py,tz);
         if(!tank.world.insideTank(lx,lz,radius))continue;
@@ -990,15 +1029,21 @@ export class Lineage {
       const ty=world.contactSurfaceBelow(tx,py+.5,tz)+.02;
       if(tank && world.tanks?.at(tx,ty+radius,tz)!==tank)continue;
       if (!Number.isFinite(ty) || world.contactSolid(tx,ty+radius,tz)<radius*.8) continue;
+      if (others.some(b=>Math.hypot(tx-b.x,ty+radius-b.y,tz-b.z)<b.r*.625+radius))continue;
       x=tx; y=ty; z=tz;
+      found=true;
       break;
     }
+    // 別槽の狭い場所で主水槽へ飛ばさず、親が動くまで同じ卵で待つ。
+    if(tank && !found && pose){e.t=2;return null;}
+    this.eggs.splice(i,1);
+    this.removeEggMesh(e.id);
     const life = newLifeRecord(e.parent);
     life.parentIds = [...new Set(parents)].slice(0, 2);
     // 版 17 までの卵（遺伝情報なし）：操作側の親の体色と卵の能力を受け継ぐ（従来どおり）
     const colors = c ? c.colors : parent?.colors;
     const rec: CrabRec = {
-      id: this.newId(), name: this.newName(), species:parent?.species, parent: e.parent, gen: Math.max(...gens) + 1, born: this.d.time(), life, breedFrom: 0, breedCd: 0, test: e.test,
+      id: this.newId(), name: this.newName(), species, parent: e.parent, gen: Math.max(...gens) + 1, born: this.d.time(), life, breedFrom: 0, breedCd: 0, test: e.test,
       ...(colors ? { colors: [...colors] as CrabColors } : {}),
       ...(c?.pattern ? { pattern: { ...c.pattern } } : {}),
       ...(c ? { genes: structuredClone(c.genes) } : {}),

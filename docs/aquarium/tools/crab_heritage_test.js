@@ -38,10 +38,16 @@ export function testHeritage(a=window.__aqua) {
   crab.teleport(x,z,y);
   a.step(36,1/60,false);
   check(l.heritage.meetings.some(m=>m.visitor===swim.id),'森での出会い');
+  const n=l.npcs.get(swim.id);
+  check(n && n.ctrl.bodyGrowth.paddle && l.rec(swim.id).name===swim.name,'系統の個体と身体');
   const b={x:crab.x,y:crab.y,z:crab.z,radius:crab.radius,juv:0,molts:3,total:180,soft:0,molting:false};
+  check(!l.contacts({...b,x:b.x+50}).some(p=>p.id===swim.id),'肖像だけで遠隔繁殖しない');
+  crab.teleport(n.x+n.radius+crab.radius+.1,n.z,n.y);
+  Object.assign(b,{x:crab.x,y:crab.y,z:crab.z});
   const guest=l.contacts(b).find(p=>p.id===swim.id);
+  check(guest?.npc===n,'近くの実個体を選ぶ');
   const egg=l.breed(b,guest,a.growth.toSave([]),'swimLegs');
-  check(egg && !l.breed(b,guest,a.growth.toSave([]),'swimLegs'),'二重産卵を防ぐ');
+  check(egg?.carrier===swim.id && !l.breed(b,guest,a.growth.toSave([]),'swimLegs'),'二重産卵を防ぐ');
   markTrail(l.heritage,l.activeId,'forest','dug',crab,.1);
   const saved=decode(save.gather());
   check(saved.heritage.world===l.heritage.world && saved.heritage.owner===l.heritage.owner,'所有と世界');

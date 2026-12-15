@@ -2,6 +2,7 @@ import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { speciesOf, visitWorld } from './HabitatPlan';
 import { readJournal as readFieldJournal, type Journal as FieldBook } from './AquaJournal';
+import { readMoves } from './HabitatFerry';
 import { isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
@@ -705,7 +706,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
       if (isObj(M.egg.abilities)) for (const [k, b] of Object.entries(M.egg.abilities).slice(0, 16)) if (typeof b === 'boolean' && k.length <= 32) abilities[k] = b;
       egg = { t: num(M.egg.t, 'egg.t', -10, 1e6), parent: str(M.egg.parent, 'egg.parent'), abilities };
     }
-    if (inBox(x, y, z, ctx.tankBox)) mate = { x, y, z, heading: num(M.heading, 'mate.heading', -100, 100), egg };
+    if (inBox(x, y, z, ctx.worldBox)) mate = { x, y, z, heading: num(M.heading, 'mate.heading', -100, 100), egg };
   }
   // 版 18：卵（抱えている個体ごとに 1 つ。抱えている個体が居なければ捨てる）
   const eggs: EggSave[] = [];
@@ -720,7 +721,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
     const pos = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
     const [x, y, z, h] = [pos(e.x), pos(e.y), pos(e.z), pos(e.h)];
     eggs.push({ id: e.id.slice(0, 32), t: num(e.t, 'egg.t', -10, 1e6), carrier, parent: e.parent.slice(0, 16), parents: parents.length ? parents : [e.parent.slice(0, 16)], abilities,
-      ...(child ? { child } : {}), ...(x !== undefined && y !== undefined && z !== undefined && inBox(x, y, z, ctx.tankBox) ? { x, y, z, ...(h !== undefined ? { h } : {}) } : {}) });
+      ...(child ? { child } : {}), ...(x !== undefined && y !== undefined && z !== undefined && inBox(x, y, z, ctx.worldBox) ? { x, y, z, ...(h !== undefined ? { h } : {}) } : {}) });
   }
   // （生きている個体と同じ id の死亡の記録は捨てる：死んだ個体が戻る・重複しない）
   const dead = readDead(v.dead).filter((r) => !crabs.some((c) => c.id === r.id));
@@ -1120,7 +1121,7 @@ function readWorldLife(value:unknown,ctx:SaveContext,owner?:string):WorldLife|un
     }
   }
   const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(({kind,water})=>({kind,water})):[];
-  return {layout:w.layout,visitors,bag};
+  return {layout:w.layout,visitors,bag,moves:readMoves(w.moves,ctx.tankIds)};
 }
 function newId(): string {
   const c = globalThis.crypto;

@@ -846,7 +846,7 @@ export class CrabController {
   private digging = false;
 
   private updateDig(dt: number, inp: CrabInput) {
-    const tank = this.npc ? undefined : this.world.tanks?.at(this.x, this.y + this.radius, this.z);
+    const tank = this.world.tanks?.at(this.x, this.y + this.radius, this.z);
     const first = this.events.length;
     this.digInTank(dt, inp, tank);
     if (!tank) return;
@@ -1149,7 +1149,7 @@ export class CrabController {
 
     // 穴掘り：地面（または掘った穴の床・壁）に触れているときだけ。掘った穴へ少し沈み込む間も掘り続ける。水槽の中だけ掘れる
     const touching = this.grounded || this.coyote > 0 || (s > 0.5 && w.contactSolid(this.x, cy, this.z) < this.radius + 0.2);
-    const digging = !!inp.dig && this.sandWorkRate > 0 && !ride && !this.swimming && touching && (this.region === 'tank' || (!this.npc && !!w.tanks?.at(this.x, cy, this.z)));
+    const digging = !!inp.dig && this.sandWorkRate > 0 && !ride && !this.swimming && touching && (this.region === 'tank' || !!w.tanks?.at(this.x, cy, this.z));
 
     if (first) {
       // 掘り始め：基準の向き = いまの体の向き。カメラがカニの正面側（顔を見ている）なら、照準の左右を画面に合わせて反転する

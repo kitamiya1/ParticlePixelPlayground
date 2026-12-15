@@ -29,7 +29,115 @@ try {
   const shot=async name=>{
     if(process.env.HABITAT_SHOTS)await page.screenshot({path:process.env.HABITAT_SHOTS+'/'+name+'.png'});
   };
-  if(process.argv.includes('garden')){
+  if(process.argv.includes('journey')){
+    const route=name=>page.locator('.aquatic-visits article button').filter({hasText:name}).click({timeout:12000});
+    const panel=page.locator('.aquatic-visits[open]');
+    const counts=()=>page.evaluate(()=>{
+      const a=window.__aqua,l=a.tanks.instances.get('comparison~5').life;
+      return [a.life.shrimp.length,l.shrimp.length,a.life.fish.length,l.fish.length,a.save.gather().worldLife.moves?.length??0];
+    });
+    await page.goto(url+'?habitats');
+    await ready();
+    await go('水草の浅瀬');
+    const start=await counts();
+    // 移動距離だけ短縮。個体を選ぶ、取り消す、行き先を決めるのは画面操作。
+    const approach=kind=>page.evaluate(kind=>{
+      const a=window.__aqua,c=a.crab,t=a.tanks.instances.get('comparison~5');
+      const s=t.life[kind][0], [x,y,z]=t.toWorld(s.x,s.y,s.z);
+      c.teleport(x+.23,z,y);
+      a.visits.open();
+    },kind);
+    await approach('shrimp');
+    await click('親エビをすくって運ぶ');
+    await route('内湾の砂地');
+    assert.match(await panel.innerText(),/淡水か汽水/);
+    assert.deepEqual(await counts(),start);
+    await click('親エビを逃がす');
+    await click('親エビをすくって運ぶ');
+    await route('渓流の主水槽');
+    assert.equal(await panel.count(),0);
+    await go('水草の浅瀬');
+    await approach('fish');
+    await click('メダカをすくって運ぶ');
+    await route('渓流の主水槽');
+    const moved=[start[0]+1,start[1]-1,start[2]+1,start[3]-1,2];
+    assert.deepEqual(await counts(),moved);
+    assert(await page.evaluate(()=>window.__aqua.save.saver.flush()));
+    await page.reload();
+    await ready();
+    assert.deepEqual(await counts(),moved);
+    await page.evaluate(()=>{
+      const a=window.__aqua,s=a.life.shrimp.find(s=>s.slot>=100);
+      a.crab.teleport(s.x+.22,s.z,s.y);a.visits.open();
+    });
+    await click('親エビをすくって運ぶ');await route('水草の浅瀬');
+    assert.deepEqual(await counts(),[start[0],start[1],start[2]+1,start[3]-1,1]);
+    await go('渓流の主水槽');
+    console.log('群れの移送・取り消し・水質・保存再開・里帰り OK');
+    await page.evaluate(()=>{
+      const a=window.__aqua,[x,y,z]=a.spots.find(s=>s.id==='forest').c;
+      a.crab.teleport(x,z,y);
+    });
+    // 通常セーブでは debug.step が生活記録を止めるので、自然な時間で地点判定を待つ。
+    await page.waitForFunction(()=>window.__aqua.lineage.npcs.has('w4'),null,{timeout:20000});
+    await page.evaluate(()=>{
+      const a=window.__aqua,n=a.lineage.npcs.get('w4');
+      a.crab.teleport(n.x+n.radius+a.crab.radius+.12,n.z,n.y);
+      a.visits.open();
+    });
+    await click('ミナモにあいさつ');
+    await click('ミナモと行く');
+    await route('水草の浅瀬');
+    await page.evaluate(()=>{
+      const a=window.__aqua,t=a.tanks.instances.get('comparison~5'),p=t.garden.patches[0];
+      const [x,y,z]=t.toWorld(p.x,t.placement.substrate+.02,p.z);
+      a.lineage.npcs.get('w4').moveHome(x,y,z);
+      a.crab.teleport(x+.7,z,y);a.visits.open();
+    });
+    await click('ミナモに世話を頼む');
+    assert.match(await panel.innerText(),/稚エビを守ります/);
+    await click('ミナモの世話を終える');
+    await click('若葉を食べる ＋15');
+    assert.equal(await page.evaluate(()=>window.__aqua.eat.nutrition.total),15);
+    await click('閉じる');
+    assert(await page.evaluate(()=>window.__aqua.save.saver.flush()));
+    await page.reload();await ready();
+    assert.deepEqual(await page.evaluate(()=>{
+      const a=window.__aqua,n=a.lineage.npcs.get('w4'),s=a.save.gather();
+      return [a.tanks.at(n.x,n.y+n.radius,n.z)?.placement.id,s.lineage.friends.some(b=>b.id==='w4'),s.player.nutrition.total];
+    }),['comparison~5',true,15]);
+    assert(await page.evaluate(async()=>{
+      const {candidates}=await import('/src/aquarium/coop/Visit.ts');
+      const a=window.__aqua,d=a.save.loaded.data;
+      return candidates(d,'habitats').some(r=>r.crab.individual==='w4' && r.crab.abilities.swimLegs);
+    }));
+    console.log('実個体との出会い・同行・世話・食事・再開・訪問候補 OK');
+    await page.goto(url+'?habitats&nosave');await ready();
+    await go('河口の干潟');
+    await page.waitForFunction(()=>window.__aqua.lineage.recs.some(r=>r.species==='fiddler'));
+    await open();await click('シオマネキに交代');
+    await open();await click('シオマネキの隣人を探す');
+    assert.match(await panel.innerText(),/同じ種類の成体/);
+    await click('閉じる');
+    await page.evaluate(()=>{
+      const a=window.__aqua,n=a.lineage.npcs.get(a.lineage.recs.find(r=>r.name.endsWith('の隣人')).id);
+      a.crab.teleport(n.x+n.radius+a.crab.radius+.12,n.z,n.y);n.direct('stay');
+    });
+    await click('育成体験・保存なし');
+    await page.getByRole('button',{name:/魚を食べ/}).first().click({timeout:12000});
+    await page.getByRole('button',{name:/おまかせ（選ばない）/}).first().click({timeout:12000});
+    const child=await page.evaluate(()=>{
+      const a=window.__aqua;a.step(210,1/60,false);
+      const r=a.lineage.recs.find(r=>r.gen===2),n=a.lineage.npcs.get(r?.id);
+      return [r?.species,r?.genes.parents.length,n&&a.tanks.at(n.x,n.y+n.radius,n.z)?.placement.id];
+    });
+    assert.deepEqual(child,['fiddler',2,'comparison']);
+    await page.locator('.menu-btn.crabs').click();
+    await page.getByRole('button',{name:/第 2 世代/}).first().click({timeout:12000});
+    assert.equal(await page.evaluate(()=>window.__aqua.getAbility().id),'fiddler');
+    assert.deepEqual(errors,[]);
+    console.log('同種の隣人・産卵・別槽での孵化・固有能力の継承 OK');
+  } else if(process.argv.includes('garden')){
     await page.goto(url+'?title');
     await page.waitForSelector('.sea-title[open]',{timeout:120000});
     await click('水槽めぐり');
@@ -46,7 +154,13 @@ try {
     const data=await page.evaluate(async()=>{
       const a=window.__aqua, t=a.tanks.instances.get('comparison~5'),g=t.garden;
       const {advance}=await import('/src/aquarium/HabitatLife.ts');
+      // 親を移しても、後ろに並ぶ稚エビの番号は変わらない。
+      const adults=t.life.shrimp.splice(0,2);
       advance(g,80,t.life);
+      if(g.born)throw Error('親一匹で孵化');
+      t.life.shrimp.push(...adults);
+      advance(g,80,t.life);
+      if(!g.young[0] || !t.life.shrimpAge(t.life.shrimp.find(s=>s.slot===3)))throw Error('移送後の育成枠');
       const patch=g.patches[0];
       const [x,y,z]=t.toWorld(patch.x,t.placement.substrate+.01,patch.z);
       a.crab.teleport(x,z,y);
@@ -64,15 +178,15 @@ try {
     await click('閉じる');
     const checks=await page.evaluate(async()=>{
       const a=window.__aqua, d=a.save.gather();
-      const {validateSave}=await import('/src/aquarium/AquaSave.ts');
+      const {validateSave,SAVE_VERSION}=await import('/src/aquarium/AquaSave.ts');
       const old=structuredClone(d);
       old.version=18;delete old.worldLife;
       for(const t of Object.values(old.tanks))delete t.garden;
       const check=validateSave(old,a.save.ctx);
-      return [d.tanks.home.garden.patches.length,d.worldLife.bag.length,check.ok&&check.data.version,await a.save.saver.flush()];
+      return [d.tanks.home.garden.patches.length,d.worldLife.bag.length,check.ok&&check.data.version===SAVE_VERSION,await a.save.saver.flush()];
     });
     console.log('収穫、移植、旧版、保存',checks);
-    assert.deepEqual(checks,[1,0,19,true]);
+    assert.deepEqual(checks,[1,0,true,true]);
     await go('河口の干潟');
     await page.waitForFunction(()=>window.__aqua.lineage.recs.length===3);
     await open(); await click('シオマネキに交代');

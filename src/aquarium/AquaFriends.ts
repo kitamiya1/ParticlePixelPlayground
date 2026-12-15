@@ -1,4 +1,5 @@
-import { sociable } from './AquaHeritage';
+import { tend, type Garden } from './HabitatLife';
+import { sociable, markTrail } from './AquaHeritage';
 import { NPC_TUNE, ORDERS, type CrabOrder, type Lineage, type NpcCrab } from './AquaLineage';
 import { FILL, SAND } from './AquariumDig';
 import { bracing, guardArm } from './AquaDuel';
@@ -28,14 +29,15 @@ type Context = {
 };
 const distance = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const at = (p: readonly number[]) => ({x:p[0],y:p[1],z:p[2]});
-type Role = 'rescue' | 'guard' | 'seek' | 'pedal' | 'dig' | 'fill' | 'place' | 'carry';
+type Role = 'garden' | 'rescue' | 'guard' | 'seek' | 'pedal' | 'dig' | 'fill' | 'place' | 'carry';
 type Task = {
   n:NpcCrab; version:number; role:Role; time:number; strokes:number; goal?:Point; found?:Prop;
   edits:number;
+  leaveGarden?:()=>void;
   alert?: boolean;
   contact?: boolean;
 };
-const labels: Record<Role,string> = { rescue:'救助に同行', guard:'見張り',seek:'探し物',pedal:'踏み板へ',dig:'掘る',fill:'盛る',place:'目印へ',carry:'挟みに行く' };
+const labels: Record<Role,string> = { garden:'株と稚エビの世話',rescue:'救助に同行', guard:'見張り',seek:'探し物',pedal:'踏み板へ',dig:'掘る',fill:'盛る',place:'目印へ',carry:'挟みに行く' };
 
 export class AquaFriends {
   readonly bonds = new Map<string,Friendship>();
@@ -93,6 +95,22 @@ export class AquaFriends {
     const l=this.d.lineage;
     return l.mate ? [l.mate,...l.npcs.values()] : [...l.npcs.values()];
   }
+  sameTank(n:NpcCrab) {
+    const {world,player}=this.d,t=world.tanks;
+    return !t || t.at(n.x,n.y+n.radius,n.z)===t.at(player.x,player.y+player.radius,player.z);
+  }
+  preferred(id:string) {
+    const previous=this.npc(id);
+    if(previous && (this.tasks.has(id) || this.sameTank(previous) && this.near(previous)))return previous;
+    const p=this.d.player;
+    let nearest:NpcCrab|undefined,best=Infinity;
+    for(const n of this.roster) {
+      if(!this.sameTank(n))continue;
+      const gap=distance(n,p)-n.radius;
+      if(gap<best){nearest=n;best=gap;}
+    }
+    return nearest??previous;
+  }
   get available() { return this.d.allowed() && (this.d.home() || this.d.lineage.mate?.practiceFloor !== undefined); }
   near(n:NpcCrab, r=FRIEND_TUNE.work) { return distance(n,this.d.player) <= r; }
   private life(n:NpcCrab) {
@@ -102,7 +120,8 @@ export class AquaFriends {
   traits(n:NpcCrab) {
     const social = sociable(n.id);
     const c=n.ctrl;
-    const skill = c.abilities.sandBridge ? '固め砂' : c.bodyGrowth.armL+c.bodyGrowth.armR>2.1 ? '力もち' : n.size<.9 ? '小回り' : '散歩好き';
+    const skill = c.bodyGrowth.paddle?'遊泳脚で追い込み':n.species?.id==='soldier'||n.species?.id==='fiddler'?'株の世話':
+      n.species?.id==='box'||n.species?.id==='sponge'?'稚エビの守り':c.abilities.sandBridge ? '固め砂' : c.bodyGrowth.armL+c.bodyGrowth.armR>2.1 ? '力もち' : n.size<.9 ? '小回り' : '散歩好き';
     return { social, text: (social?'人なつこい':'慎重')+'・'+skill+'・鋏'+(+c.digLeft + +c.digRight)+'本' };
   }
   state(n:NpcCrab) {
@@ -116,7 +135,7 @@ export class AquaFriends {
     return labels[t.role];
   }
   private ready(n:NpcCrab) {
-    if (!this.available || this.npc(n.id)!==n || n.mode==='shy') return false;
+    if (!this.available || !this.sameTank(n) || this.npc(n.id)!==n || n.mode==='shy') return false;
     const f=this.d.foe();
     return !f || distance(n,f)>NPC_TUNE.foeR;
   }
@@ -131,8 +150,12 @@ export class AquaFriends {
     }
   }
 
+  inReach(n:NpcCrab) {
+    return this.near(n,FRIEND_TUNE.greet+n.radius+this.d.player.radius) && this.sameTank(n);
+  }
+
   greet(n:NpcCrab) {
-    if (!this.ready(n) || !this.near(n,FRIEND_TUNE.greet)) return this.d.toast('近くまでゆっくり歩いてみよう');
+    if (!this.ready(n) || !this.inReach(n)) return this.d.toast('近くまでゆっくり歩いてみよう');
     if (this.wave.has(n) || this.grip?.n===n || this.tasks.has(n.id)) return;
     let b=this.bonds.get(n.id);
     const first=!b;
@@ -159,6 +182,7 @@ export class AquaFriends {
     }
     n.rig.displayTarget=0;
     n.assist=undefined;
+    this.tasks.get(n.id)?.leaveGarden?.();
     this.tasks.delete(n.id);
   }
 
@@ -180,7 +204,7 @@ export class AquaFriends {
   private task(n:NpcCrab,role:Role,goal?:Point) {
     this.stop(n);
     n.direct('stay');
-    const task:Task={n,role,version:n.orderVersion,time:0,strokes:n.ctrl.digStrokes,goal,edits:this.d.world.dig.count};
+    const task:Task={n,role,version:n.orderVersion,time:0,strokes:n.ctrl.digStrokes,goal,edits:this.digCount(n)};
     this.tasks.set(n.id,task);
     return task;
   }
@@ -207,7 +231,17 @@ export class AquaFriends {
     return (n.ctrl.digRight || n.ctrl.digLeft) && !this.d.lineage.eggOf(n.id);
   }
 
-  ask(n:NpcCrab,role:Role, target?:Prop) {
+  tendGarden(n:NpcCrab,g:Garden,x:number,z:number) {
+    if(!this.bonds.has(n.id) || !this.ready(n) || !this.canWork(n) || !this.near(n) || this.tasks.has(n.id))return false;
+    const t=this.task(n,'garden',{x:n.x,y:n.y,z:n.z});
+    const id=n.species?.id;
+    const cultivate=id==='soldier' || id==='fiddler' || n.ctrl.abilities.sandBridge;
+    const shelter=id==='box' || id==='sponge' || !sociable(n.id);
+    t.leaveGarden=tend(g,{x,z,grow:cultivate?.9:.45,guard:shelter?.42:.22});
+    return true;
+  }
+
+  ask(n:NpcCrab,role:Exclude<Role,'garden'>, target?:Prop) {
     if (role==='rescue' && this.bonds.has(n.id) && this.available && this.npc(n.id)===n &&
         this.canWork(n) && n.mode!=='shy' && this.grip?.n!==n && this.near(n,5)) {
       this.task(n,role);
@@ -248,7 +282,7 @@ export class AquaFriends {
       return toast(target.name+'を一緒に。挟むまでそのまま待ってね');
     } else {
       const c=n.ctrl;
-      if (!this.d.home() || !c.grounded || c.region!=='tank') return toast('水槽の底に足をつけてね');
+      if (!this.d.home() || !c.grounded || (c.region!=='tank' && !world.tanks?.at(c.x,c.y+c.radius,c.z))) return toast('水槽の底に足をつけてね');
       if (role==='fill' && c.sandHeld<SAND.minPlace) return toast('この子の砂が足りないよ。ひとかき掘ってみよう');
       if (role==='dig' && c.sandHeld>=c.sandCap-1e-6) return toast('手持ちがいっぱい。砂を盛ってみよう');
       this.task(n,role,{x:n.x+Math.sin(p.heading), y:n.y, z:n.z+Math.cos(p.heading)});
@@ -259,6 +293,8 @@ export class AquaFriends {
         if (rec?.body) rec.body.sand=Math.max(0,c.sandHeld);
         const record=this.life(n);
         if (record) {
+          const tank=this.d.world.tanks?.at(n.x,n.y+n.radius,n.z);
+          markTrail(this.d.lineage.heritage,n.id,tank?'tank:'+tank.placement.id:'',kind,c,v);
           eachPeriod(record,a=>{ a[kind]+=v; if(side)addTotal(clawWork(a,side),'sand',v*load); });
           this.d.life.work(record,c,v*load*4);
         }
@@ -322,14 +358,17 @@ export class AquaFriends {
     for (const [id,t] of this.tasks) {
       const {n,role}=t;
       const physical=role==='rescue'||role==='dig'||role==='fill'||role==='carry'||role==='pedal';
-      if (changed || this.npc(id)!==n || n.orderVersion!==t.version || !this.available ||
+      if (this.npc(id)!==n || n.orderVersion!==t.version || (role!=='garden' && (changed || !this.available)) ||
           (physical && !this.canWork(n)) || (role!=='rescue' && foe && distance(n,foe)<NPC_TUNE.foeR) || n.mode==='shy') {
         if (role==='guard' && foe && !t.alert) toast(this.name(n)+'がザリガニに気付いた！');
         this.stop(n);
         continue;
       }
       t.time+=dt;
-      if (role==='rescue') {
+      if (role==='garden') {
+        if(!this.canWork(n) || !t.goal || distance(n,t.goal)>.8)this.stop(n);
+        else n.rig.displayTarget=(t.time%5)<.75?.7:0;
+      } else if (role==='rescue') {
         if (distance(n,p)>8) this.stop(n);
         else this.rescue(t,foe,rescuer++,dt);
       } else if (role==='guard') {
@@ -391,6 +430,11 @@ export class AquaFriends {
     }
   }
 
+  private digCount(n:NpcCrab) {
+    const w=this.d.world;
+    return (w.tanks?.at(n.x,n.y+n.radius,n.z)?.world??w).dig.count;
+  }
+
   afterMove() {
     for (const t of this.tasks.values()) {
       const {n}=t;
@@ -398,7 +442,7 @@ export class AquaFriends {
       else if (n.ctrl.digStrokes!==t.strokes) {
         this.stop(n);
         this.d.dirty();
-        this.d.toast(this.d.world.dig.count>t.edits ? 'ひとかきして、ひと休み' :
+        this.d.toast(this.digCount(n)>t.edits ? 'ひとかきして、ひと休み' :
           t.role==='fill' ? '盛れる場所に向きを変えてみよう' : 'ここでは届かなかったよ');
       }
     }

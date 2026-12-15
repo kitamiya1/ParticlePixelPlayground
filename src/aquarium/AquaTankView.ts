@@ -110,7 +110,7 @@ class TankDrawing {
   private floor?:THREE.MeshBasicMaterial;
 
   constructor(readonly tank: TankInstance, private readonly material: THREE.Material,
-    private readonly geometry: Geometry, fish: THREE.BufferGeometry, shrimp: THREE.BufferGeometry) {
+    private readonly geometry: Geometry, fish: THREE.BufferGeometry, private readonly shrimp: THREE.BufferGeometry) {
     const { world, placement } = tank;
     fillShell(this.solid, this.alpha, placement, world.panels);
     if (tank.lamp.face) {
@@ -198,6 +198,11 @@ class TankDrawing {
     if(this.schoolBed)this.schoolBed.uniforms.clock.value=this.tank.lastStep;
     let i = 0;
     for (const list of [this.tank.previewFish && life.fishOn ? life.fish : [], life.shrimpOn ? life.shrimp : []]) for (const a of list) {
+      if(!this.creatures[i]) {
+        const extra=new THREE.Mesh(this.shrimp,this.material);
+        this.creatures.push(extra);
+        this.solid.add(extra);
+      }
       const m = this.creatures[i++];
       const growth='pitch' in a ? 1 : life.shrimpAge?.(a)??1;
       m.visible = growth>0 && !a.eat?.gone;
@@ -213,6 +218,7 @@ class TankDrawing {
       m.rotation.y = a.heading;
       m.scale.setScalar((a.eat?.left ?? 1)*(.26+.74*growth));
     }
+    for(;i<this.creatures.length;i++)this.creatures[i].visible=false;
   }
 }
 

@@ -407,7 +407,7 @@ export function heredityRows(rec: { id: string; parent?: string | null; life: { 
     const t = g?.traits.find(x => x.key === k);
     return `${ABILITY_LABEL[k]}${t ? `（${t.from.length ? t.from.map(name).join('・') : '生まれつき'}から）` : ''}`;
   }).join('、') : 'なし']);
-  if (g?.ancestry) rows.push(['系統（創作）', g.ancestry.map(s=>STOCK[s]).join(' × ') + '　サワガニの体型']);
+  if (g?.ancestry) rows.push(['系統（創作）', g.ancestry.map(s=>STOCK[s]).join(' × ') + '　'+STOCK[g.ancestry[0]]+'の体型']);
   if (g?.latent) rows.push(['眠る特徴', ABILITY_LABEL[g.latent.key] + '　' + AWAKEN[g.latent.key].hint + 'と次の成長脱皮で発現']);
   if (g?.chosen) rows.push(['選んだ特徴', `${ABILITY_LABEL[g.chosen.key as AbilityKey] ?? g.chosen.key}：${g.chosen.ok ? '生まれつき' : abilities[g.chosen.key] ? '暮らしから発現' : g.latent ? '素質として継承' : '受け継がなかった'}`]);
   const ranked = TRAITS_ALL.map(k => ({ k, v: aptitudeOf(rec.id, d, k) })).sort((x, y) => y.v - x.v);

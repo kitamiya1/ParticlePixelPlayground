@@ -7,6 +7,7 @@ import { housePoint, MAIN_TANK_FIELD_ID } from './aquaConst';
 import { HabitatCrabs } from './HabitatCrabs';
 import { garden, advance } from './HabitatLife';
 import { createWorldLife } from './AquaSave';
+import { HabitatFerry } from './HabitatFerry';
 import { visitWorld, residents as habitatSpecies } from './HabitatPlan';
 import { TankSpace } from './AquaTankSpace';
 import { tankBox, tankPlacements } from './AquaTankPlacement';
@@ -266,6 +267,7 @@ async function boot() {
     (!FIELD_TRIAL || labTrial) && params.has('encounter');
   const lineageTrial = !IS_APP && !ARCHIVE && !FIELD_TRIAL && !hostMode && !meshUi && !practice && !encounter &&
     !crabTrial && !FIELD.test && !FIELD.local && params.has('lineagetrial');
+  const journeyTrial=visitWorld && params.has('nosave') && !hostMode && !IS_APP;
   const noSave = lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
   const explicitTitle = location.search === '?title';
@@ -312,7 +314,7 @@ async function boot() {
   let modelDirty = false;
   registerCrabModelTunables(dev, model, sawagani, () => { modelDirty = true; });
   // 脱皮・成長（AquaGrowth）：体の大きさは 従来モデルの形の「全体の大きさ」× 成長の倍率（脱皮の演出の間は旧 → 新へ段階的に）
-  if (lineageTrial) {
+  if (lineageTrial || journeyTrial) {
     Object.assign(GROWTH_TUNE,{softTime:2,moltTime:1.8});
     Object.assign(BREED_TUNE,{interval:2,hatch:3});
   }
@@ -826,6 +828,7 @@ async function boot() {
     modelDirty=true;
   };
   const lineage = new Lineage({
+    portraitTrial:lineageTrial,
     species:speciesModels.make,
     world, view, light: (x,y,z)=>{
       const tank=tanks.at(x,y,z);
@@ -880,7 +883,8 @@ async function boot() {
     if (!record) return;
     eachPeriod(record, p => { p[kind] += volume; if (side) addTotal(clawWork(p, side), 'sand', volume * load); });
     lifeEnv.work(record, crab, volume * load * 4);
-    if (inHomeTank()) markTrail(lineage.heritage,lineage.activeId,tracker.current?.id ?? '',kind,crab,volume);
+    const tank=tanks.at(crab.x,crab.y+crab.radius,crab.z);
+    if (tank || inHomeTank()) markTrail(lineage.heritage,lineage.activeId,tank?'tank:'+tank.placement.id:tracker.current?.id ?? '',kind,crab,volume);
   };
   const lifeEnv = new LifeEnvironment((x, y, z) => {
     const auxiliary = tanks.at(x, y, z);
@@ -897,7 +901,13 @@ async function boot() {
         || (region === 'tank' && y < world.groundAt(x, z) && world.contactSolid(x, y + 0.45, z) < 0.06),
     };
   });
-  const lifeTransport = new LifeTransport();
+  const lifeTransport = new LifeTransport(prop=>{
+    if(!['block','slab','rod','pillar'].includes(prop.kind) || !blocks.includes(prop))return;
+    const [x,y,z]=prop.p;
+    const t=tanks.at(x,y,z);
+    markTrail(lineage.heritage,lineage.activeId,t?'tank:'+t.placement.id:tracker.current?.id??'','built',{x,y,z},1);
+    saver.markDirty();
+  });
   let resistanceTime = 0;
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く。
   function npcLodFor(size: number, d?: CrabDimensions, paddle=false): TriMesh[] {
@@ -1570,6 +1580,7 @@ async function boot() {
   let playTime = 0;
   let journalData=blankJournal();
   const flags: Record<string, boolean> = {};
+  const ferry=new HabitatFerry(life,world,tanks);
   let worldLife=createWorldLife(), homeGarden=garden();
   const restoreInfo = { status: loaded.status, prims: 0, restoreMs: 0, flushMs: 0, loadMs, playerFallback: false, blocks: 0, fieldBodies: 0 };
   if (loaded.status === 'ok' || loaded.status === 'recovered') {
@@ -1589,6 +1600,7 @@ async function boot() {
     // 掘った穴：空洞を戻し、最初のフレームより前に区画をすべて作り直して当たり判定へ入れる（見た目と同時）
     const tr = performance.now();
     const tank = d.tanks[HOME_TANK];
+    if (!FIELD.test && worldLife.moves?.length) worldLife.moves=ferry.restore(worldLife.moves);
     if (!FIELD.test) for (const [id, state] of Object.entries(d.tanks)) tanks.restore(id, state);
     const savedProps = Object.entries(d.tanks).flatMap(([id, state]) => {
       if (id === HOME_TANK) return state.props;
@@ -1769,6 +1781,7 @@ async function boot() {
   };
   const sharedWorld = () => {
     const copy = structuredClone(worldLife);
+    if(copy.moves)ferry.snapshot(copy.moves);
     for (const guest of members) rememberVisitor(copy,guest);
     return copy;
   };
@@ -2174,6 +2187,7 @@ async function boot() {
     ? { model: 'legacy', carapaceMm: body.mm * size } : active && model.kind === 1
     ? { model: 'lowPoly', carapaceMm: sawagani.shell.width * lowPolyScale() / WORLD_PER_MM }
     : { model: active ? playerSkin() : 'legacy', carapaceMm: CREATURE_SCALE.sawagani.mm * size * model.legacyScale * (active && trial ? trial.mm / CREATURE_SCALE.sawagani.mm : 1) };
+  const meetingPlace=(spot:string)=>spot.startsWith('tank:')?tanks.instances.get(spot.slice(5))?.placement.label??'別の水槽':spotName(spot);
   const toggleStatus = () => {
     if (statusPanel.isOpen) {
       audio.cue('cancel', .18);
@@ -2223,9 +2237,9 @@ async function boot() {
       .map(r => ({ ...statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)), heredity: heredityRows(r, r.development, r.abilities, id => lineage.nameOf(id)) }));
     for (const row of [...live,...dead]) {
       const book = lineage.heritage;
-      const place = (t:Trail)=>t.spot ? spotName(t.spot) : 'メイン水槽';
+      const place = (t:Trail)=>t.spot ? meetingPlace(t.spot) : 'メイン水槽';
       row.memories = [
-        ...book.meetings.filter(m=>m.by===row.id).map(m=>spotName(m.spot)+'で'+lineage.nameOf(m.visitor)+'に出会った'),
+        ...book.meetings.filter(m=>m.by===row.id).map(m=>meetingPlace(m.spot)+'で'+lineage.nameOf(m.visitor)+'に出会った'),
         ...book.trails.filter(t=>t.followed.includes(row.id)).map(t=>place(t)+'で'+lineage.nameOf(t.by)+'の'+workLabel(t)+'の跡をたどった'),
         ...book.trails.filter(t=>t.by===row.id && t.volume>=.015).map(t=>place(t)+'の'+workLabel(t)+(t.followed.length?'　'+t.followed.map(id=>lineage.nameOf(id)).join('、')+'が訪れた':'')),
       ].slice(0,10);
@@ -2269,15 +2283,19 @@ async function boot() {
     const size = act ? growth.size : bodySize(g);
     const c = lineage.colorOf(g.abilities);
     const n = lineage.npcs.get(r.id);
+    const at=act?crab:n??r.body!;
+    const location=tanks.at(at.x,at.y+(act?crab.radius:n?.radius??0),at.z)?.placement.label ?? (world.insideTank(at.x,at.z)?'主水槽':'住戸');
+    const pass=act?growth.passRadius(crab.radius):n?n.radius*(1-n.ctrl.bodyGrowth.squeeze):undefined;
     const par = r.life.parentIds.map(id=>lineage.nameOf(id) ?? '記録なし').join(' × ');
     return {
       id: r.id,
       name: `${r.name}${r.test ? '（テスト用）' : ''}`,
       tag: act ? '操作中' : r.resting ? '巣ごもり中' : undefined,
       lines: [
-        `第 ${r.gen} 世代${par ? `（親：${par}）` : ''}・${stageText(g)}・体 ${size.toFixed(2)} 倍`,
+        `第 ${r.gen} 世代　${location}・${STOCK[r.species??'sawagani']}${par ? `（親：${par}）` : ''}・${stageText(g)}・体 ${size.toFixed(2)} 倍`,
         `${traitText(g.abilities)}・欠損：${lostText(lost)}${g.soft > 0 ? `・殻が柔らかい ${Math.round(g.soft * 100)}%` : ''}${lineage.eggOf(r.id) ? '・卵を抱えている' : ''}`,
         ...(r.genes?.latent ? ['眠る特徴　'+ABILITY_LABEL[r.genes.latent.key]+'　'+AWAKEN[r.genes.latent.key].hint] : []),
+        ...(pass===undefined||world.stand.lab?[]:['主水槽の管　入口 '+(pass<=world.stand.drain.inner?'通れる':'狭い')+'・帰り道 '+(pass<=world.stand.fall.inner?'通れる':'狭い')+(g.soft>0?'（硬化前）':'')]),
         ...(n ? [`いま：${NPC_MODE_LABEL[n.mode]}・ここから ${Math.hypot(n.x - crab.x, n.z - crab.z).toFixed(1)} m`] : []),
       ],
       look: { color: mixColor(c.c, c.k), size, lost, dimensions:g.development?.dimensions, pattern:r.pattern, paddle:g.abilities.swimLegs, ...(r.colors ? { pal: r.colors.map((x) => mixColor(x, PAL_TUNE.k)) as [number, number, number] } : {}) },
@@ -2374,8 +2392,7 @@ async function boot() {
     if (crabPanel.isOpen || statusPanel.isOpen || death.t>=0 || molt.t>=0) return;
     const b = breedInfo();
     const localTank=tanks.at(crab.x,crab.y+crab.radius,crab.z);
-    const contacts = force ? lineage.partners(b) : inHomeTank() ? lineage.contacts(b) : localTank
-      ? lineage.partners(b).filter(p=>p.dist<BREED_TUNE.range && p.npc && tanks.at(p.npc.x,p.npc.y+p.npc.radius,p.npc.z)===localTank) : [];
+    const contacts = force ? lineage.partners(b) : (localTank || inHomeTank()) ? lineage.contacts(b) : [];
     if (!force && !selectedId && (contacts.length!==1 || !contacts[0]?.npc || lineageTrial)) {
       const rows:PanelRow[]=contacts.map(p=>{
         const v=familyVisitor(p.id);
@@ -2383,7 +2400,7 @@ async function boot() {
         return {
           id:p.id, name:p.name, tag:v ? STOCK[v.species] : '近くにいる',
           lines:[
-            ...(v ? [v.hint, ABILITY_LABEL[v.signature]+'　'+spotName(lineage.heritage.meetings.find(m=>m.visitor===v.id)!.spot)
+            ...(v ? [v.hint, ABILITY_LABEL[v.signature]+'　'+meetingPlace(lineage.heritage.meetings.find(m=>m.visitor===v.id)?.spot??v.places[0])
               +(v.species!=='sawagani'?'で出会った系統・異種継承は創作':'で出会った')] : [traitText(lineage.sourceOf(p.id)?.abilities)]),
             why ?? '子の特徴を選ぶ',
           ],
@@ -2392,10 +2409,14 @@ async function boot() {
         };
       });
       if (inHomeTank() && !lineage.active.species) for (const v of ENCOUNTERS) if (!contacts.some(p=>p.id===v.id)) {
-        rows.push({id:'find-'+v.id,name:'まだ見ぬカニ',disabled:true,lines:[v.places.slice(0,2).map(spotName).join('・')+'を探そう']});
+        const known=lineage.rec(v.id), met=lineage.heritage.meetings.some(m=>m.visitor===v.id);
+        const assigned=[...tanks.instances.values()].find(t=>ENCOUNTERS[(t.placement.visitor??0)-1]===v);
+        rows.push({id:'find-'+v.id,name:met?lineage.nameOf(v.id)??v.name:'まだ見ぬカニ',disabled:true,
+          lines:known?[v.hint,known.resting?'巣ごもり中':'「仲間」の目印をたどってそばへ']:lineage.dead.some(r=>r.id===v.id)?['一族の記録に残っています']:
+            [assigned?assigned.placement.label+'を探そう':met?'「水槽」から呼べます':v.places.slice(0,2).map(spotName).join('・')+'を探そう']});
       }
-      crabPanel.open('一族の出会い',rows,id=>openBreed(false,id),localTank || lineage.active.species ? '同じ種類の仲間のそばへ行こう。' : !inHomeTank() ? 'メイン水槽に戻ってから繁殖できます。'
-        : '近くのカニや、一族が出会った相手を選べます。遊泳脚と鉤爪は同じ脚先を使うので、どちらか一つ。');
+      crabPanel.open('一族の出会い',rows,id=>openBreed(false,id),localTank || lineage.active.species ? '同じ種類の仲間のそばへ。ガザミ・イソガニはサワガニとも継承できます。' : !inHomeTank() ? 'メイン水槽に戻ってから繁殖できます。'
+        : '相手のそばで繁殖できます。遊泳脚と鉤爪は同じ脚先を使うので、どちらか一つ。');
       return;
     }
     const partner = force ? contacts.find(p=>!lineage.eggOf(p.id)) : selectedId ? contacts.find(p=>p.id===selectedId) : contacts[0];
@@ -2436,8 +2457,8 @@ async function boot() {
       if (!egg) toast('相手や自分の状態が変わりました。もう一度選んでください');
       if (egg && !egg.test) saver.markImportant();
       showCrabsBtn();
-    }, self.name+' × '+partner.name+'　'+(visitor && visitor.species!=='sawagani'?'異種継承はゲーム独自。子はサワガニの体型。':'')
-      +(visitor ? self.name : partner.name)+'が卵を抱き、約'+Math.round(BREED_TUNE.hatch)+'秒で孵化。特徴は最大'+GENE_TUNE.slots+'つ。', 0);
+    }, self.name+' × '+partner.name+'　'+(self.species!==other.species && (self.species??'sawagani')!==(other.species??'sawagani')?'異種継承はゲーム独自。子はサワガニの体型。':'')
+      +(!partner.npc ? self.name : partner.name)+'が卵を抱き、約'+Math.round(BREED_TUNE.hatch)+'秒で孵化。特徴は最大'+GENE_TUNE.slots+'つ。', 0);
   };
   /** 開発用設定ボードのテスト操作で自動保存を止める（dbgCtx は後で作る） */
   let dbgStop: (why: string) => void = () => {};
@@ -2564,9 +2585,9 @@ async function boot() {
   breedBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   breedBtn.addEventListener('click', () => openBreed());
   input.onPress('KeyP', () => openBreed());
-  if (lineageTrial) {
+  if (lineageTrial || journeyTrial) {
     const {lifestyles,simulateSeason}=await import('./AquaGenerationTrial');
-    for (const v of ENCOUNTERS) meet(lineage.heritage,lineage.activeId,v.places[0]);
+    if(lineageTrial) for (const v of ENCOUNTERS) meet(lineage.heritage,lineage.activeId,v.places[0]);
     const fast=document.createElement('button');
     fast.type='button';
     fast.className='menu-btn molt';
@@ -2587,7 +2608,7 @@ async function boot() {
         modelDirty=true;
         lineage.active.breedCd=0;
         toast(lineage.active.name+'が成長。個体記録で比較しよう');
-        openBreed();
+        if(lineageTrial || lineage.nearPartner(breedInfo())) openBreed();
       },'食事と活動を再現し、繁殖できる成体まで脱皮します。相手と特徴を選ぶと3秒で孵化。「カニ」で子に交代して繰り返せます。');
     };
     menu.insertBefore(fast,breedBtn);
@@ -2636,8 +2657,14 @@ async function boot() {
   let loadingGarden=false, gardenClock=0;
   const visits= !encounter && !lineageTrial && !hostMode && !FIELD_TRIAL && !meshUi && !practice && !crabTrial && !soundTrial
     ? (await import('./HabitatVisit')).mountVisits(menu,{
-      tanks,world,crab,lineage,models:speciesModels,props,items:blocks,flags,visitors:()=>members.map(p=>p.crab),
+      tanks,world,crab,lineage,friends,life,ferry,models:speciesModels,props,items:blocks,flags,visitors:()=>members.map(p=>p.crab),
       observe:(key,action)=>journal.note(key,action),
+      graze:(gain)=>{
+        eat.nutrition.add('plant',gain);
+        const record=activeLife();
+        recordFood(record,'plant',gain/FOOD_KIND.plant.nutrition,gain);
+        if(record)lifeEnv.work(record,crab,gain,true,'plant');
+      },
       home:homeGarden,record:worldLife,now:()=>playTime,water:()=>population.habitat,toast,
       allowed:()=>death.t<0 && molt.t<0 && !fieldEd?.active && !creative?.mode && !statusPanel.isOpen && !crabPanel.isOpen && !front?.paused,
       blocked:()=>grab.held || grabL.held || ability.cargo ? '持っている物を放してから移動しよう' :
@@ -5460,7 +5487,7 @@ async function boot() {
       visits?.update(dt);
       if(homeGarden.patches.length && (gardenClock+=dt)>.5) {
         homeGarden.light=equip.lightOn;
-        advance(homeGarden,gardenClock);
+        advance(homeGarden,gardenClock,life);
         gardenClock=0;
         if(!loadingGarden) {
           loadingGarden=true;
@@ -5490,7 +5517,7 @@ async function boot() {
       onFreshEvents();
       stirSources(dt);
       if (dt > 0 && recordingLife()) {
-        if (activeLife() && inHomeTank() && (trailCheck-=dt)<=0) {
+        if (activeLife() && (trailCheck-=dt)<=0) {
           trailCheck=.6;
           const book=lineage.heritage;
           if (book.trails.length && lineage.active.gen>1 && crab.grounded && crab.speed>.05) {
@@ -5529,12 +5556,7 @@ async function boot() {
         if(e.spot.id==='overlook')journal.award('SUMMIT');
         if (!labTrial) showBanner(e.spot, e.first, e.parentFirst);
         if (activeLife() && inHomeTank() && !ARCHIVE && !FIELD_TRIAL) {
-          const guest=meet(lineage.heritage,lineage.activeId,e.spot.id);
-          if (guest) {
-            journal.note('life:'+guest.species,'seen');
-            toast(guest.name+'に出会った。「繁殖」で'+ABILITY_LABEL[guest.signature]+'の系統を選べます');
-            saver.markImportant();
-          }
+          visits?.discover(e.spot.id);
         }
         if (e.first) {
           saver.markImportant();

@@ -2,6 +2,10 @@ import { HOME_TANK, HABITAT_LABEL, FISH_KINDS, type Habitat } from './AquaPopula
 import type { TankSpace, TankInstance } from './AquaTankSpace';
 import type { AquariumWorld } from './AquariumWorld';
 import type { CrabController } from './CrabController';
+import { animalName, type HabitatFerry, type Passenger } from './HabitatFerry';
+import { ENCOUNTERS, markTrail, meet, workLabel, type Encounter } from './AquaHeritage';
+import type { AquaFriends } from './AquaFriends';
+import type { AquaLife } from './AquaLife';
 import type { Lineage } from './AquaLineage';
 import type { HabitatCrabs } from './HabitatCrabs';
 import type { CrabAbility } from './CrabAbility';
@@ -13,6 +17,7 @@ import { age, suits, type Garden, type WorldLife } from './HabitatLife';
 import './habitat.css';
 
 type Context={
+  friends:AquaFriends; life:AquaLife; ferry:HabitatFerry; graze:(gain:number)=>void;
   tanks:TankSpace; world:AquariumWorld; crab:CrabController; lineage:Lineage; models:HabitatCrabs;
   visitors:()=>CrabController[];
   props:PropSystem; items:Prop[]; flags:Record<string,boolean>; water:()=>Habitat;
@@ -53,11 +58,22 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     const el=document.createElement(tag); el.textContent=message; parent.append(el); return el;
   };
   const near=(t:Destination,p:{x:number;z:number})=>{
-    const [x,,z]=local(t,c.x,c.y,c.z);
-    return Math.hypot(x-p.x,z-p.z)<c.radius+1.85;
+    const [x,y,z]=local(t,c.x,c.y,c.z);
+    if(Math.hypot(x-p.x,z-p.z)>=c.radius+1.85)return false;
+    const w=t?.world??d.world;
+    return Math.abs(y-w.sandSurfaceBelow(p.x,w.bounds.topY,p.z))<1.85+c.radius;
   };
   let busy=false, nextCheck=0;
-  let item:Prop|undefined, companion:string|undefined;
+  let item:Prop|undefined, companion:string|undefined, passenger:Passenger|undefined;
+  function catchable(t:Destination) {
+    if(d.blocked() || !(c.digLeft||c.digRight) || (!t && c.region!=='tank'))return [];
+    const candidates=d.ferry.nearby(id(t),local(t,c.x,c.y+c.radius,c.z),c.radius+1.05);
+    // 遊泳脚を持つ同行者にも、実際に近くの獲物を追い込んでもらえる。
+    const n=companion && d.friends.npc(companion);
+    if(n && d.friends.bonds.has(n.id) && d.friends.canWork(n) && n.rearSupport>0 && (n.species?.id==='swimmer'||n.ctrl.bodyGrowth.paddle))
+      candidates.push(...d.ferry.nearby(id(t),local(t,n.x,n.y+n.radius,n.z),n.radius+1.6));
+    return candidates;
+  }
   const nearby=(n:CrabController)=>Math.hypot(n.x-c.x,n.y-c.y,n.z-c.z)<c.radius+n.radius+2;
   // 底床の高さをローカルで調べたあと、住戸側の設備・既存個体との距離も確認。
   function landing(t:Destination,r:number,at?:V3,keep?:V3):V3|undefined {
@@ -80,6 +96,42 @@ export function mountVisits(menu:HTMLElement,d:Context) {
       return p;
     }
   }
+  const assigned=(v:Encounter)=>destinations.find(t=>t && ENCOUNTERS[(t.placement.visitor??0)-1]===v);
+  const known=(v:Encounter)=>lineage.rec(v.id) || lineage.dead.some(r=>r.id===v.id);
+  function welcome(v:Encounter,spot:string,t?:TankInstance) {
+    if(known(v) || assigned(v)!==t || lineage.active.test)return;
+    if(lineage.recs.length+lineage.eggs.length>=20)return '生存個体と卵が20匹で満員です';
+    const at=t?.placement.visitorAt;
+    const radius=lineage.guestRadius(v);
+    // まず視界の前方、斜面や洞窟では同じ高さの開いた足場を探す。
+    let p:V3|undefined;
+    if(!t) for(let i=0;i<36;i++) {
+      const a=c.heading+i*2.4,r=c.radius+radius+.24+Math.floor(i/12)*.46;
+      const x=c.x+r*Math.sin(a),z=c.z+r*Math.cos(a);
+      if(!d.world.insideTank(x,z,radius+.12))continue;
+      const y=d.world.contactSurfaceBelow(x,c.y+radius+.5,z)+.03;
+      if(!Number.isFinite(y) || Math.abs(y-c.y)>1.5 || d.world.contactSolid(x,y+radius,z)<radius*.92)continue;
+      if(lineage.blockers().some(b=>Math.hypot(x-b.x,y+radius-b.y,z-b.z)<b.r+radius))continue;
+      if(d.visitors().some(b=>Math.hypot(x-b.x,y-b.y,z-b.z)<b.radius+radius))continue;
+      p=[x,y,z];break;
+    }
+    if(t)p=landing(t,radius,at);
+    if(!p)return '近くに足場がありません。広い所で「水槽」から呼べます';
+    meet(lineage.heritage,lineage.activeId,spot,v);
+    lineage.addFounder(...p,c.heading+Math.PI,d.now(),undefined,v);
+    d.observe('life:'+v.species,'seen');
+    d.dirty();
+    return v.name+'が来た。'+v.hint+' 「仲間」であいさつしてみよう';
+  }
+  function discover(spot:string) {
+    const v=ENCOUNTERS.find(e=>e.places.includes(spot));
+    if(!v || assigned(v) || known(v))return;
+    const message=welcome(v,spot);
+    if(message){
+      if(!known(v) && meet(lineage.heritage,lineage.activeId,spot,v))d.dirty();
+      d.toast(message);
+    }
+  }
   function reason(t:TankInstance,i:number) {
     const [, , waters,min,max]=residents[i-1],p=t.placement;
     if(p.land || !waters.includes(p.habitat))return '水質';
@@ -94,6 +146,11 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     if(busy || !d.allowed())return;
     busy=true;
     try {
+      const v=ENCOUNTERS[(t.placement.visitor??0)-1];
+      if(v && !manual) {
+        const note=welcome(v,'tank:'+id(t),t);
+        if(note)d.toast(note);
+      }
       const nests=manual?[{species:manual,index:0,at:[.4,0,0] as V3}]:t.placement.nests;
       const names:string[]=[];
       for (const n of nests) {
@@ -121,6 +178,19 @@ export function mountVisits(menu:HTMLElement,d:Context) {
       if(dialog.open && manual)render();
     }
   }
+  // 同じ環境を整えた人が任意で同種の成体に出会える。一種一度、孵化の余地を残す。
+  function findPeer(t:TankInstance,i:number) {
+    const [species,name]=residents[i];
+    const key='peer:'+species;
+    if(t!==here() || !d.allowed() || flags[key] || lineage.active.species!==species || reason(t,i+1))return;
+    if(lineage.recs.length+lineage.eggs.length>=19)return render('次の世代のために空きを残します');
+    const m=d.models.make(species);
+    const [x,,z]=local(t,c.x,c.y,c.z);
+    const p=landing(t,m.shape(m.scale,{}).radius,[x/t.world.bounds.maxX,0,z/t.world.bounds.maxZ]);
+    if(!p)return render('もう一匹が暮らせる広さの水槽で探そう');
+    lineage.addFounder(...p,c.heading+Math.PI,d.now(),{species,name:name+'の隣人',adult:true});
+    flags[key]=true;d.dirty();render('近くで同じ種類の成体と出会いました。仲間からあいさつできます');
+  }
   function go(t:Destination) {
     const reason=d.blocked();
     if(reason || !d.allowed()) return render(reason??'今は移動できません');
@@ -128,16 +198,29 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     if(!p)return render('この体が入る足場がありません。小柄な仲間で試してみよう');
     if(item && (item.held || !d.props.props.includes(item) || Math.hypot(c.x-item.p[0],c.y-item.p[1],c.z-item.p[2])>c.radius+2))
       return render('荷物から離れました。もう一度選んでください');
-    const guest=companion ? lineage.npcs.get(companion) : undefined;
+    const guest=companion ? d.friends.npc(companion) : undefined;
+    if(companion && (!guest || tanks.at(guest.x,guest.y+guest.radius,guest.z)!==here()))return render('仲間と合流してから移動しよう');
     const next=guest && landing(t,guest.radius,[-.28,0,.15],p);
     if(guest && (!next || !nearby(guest.ctrl) || guest.assist || guest.assistingRescue))return render('仲間と一緒に移れる足場がありません');
     const cargo=item && landing(t,Math.hypot(...item.semi),[.27,0,.15],p);
     if(item && (!cargo || next && guest && Math.hypot(cargo[0]-next[0],cargo[2]-next[2])<guest.radius+Math.hypot(...item.semi)))
       return render('荷物を置く空間がありません');
+    const animal=passenger;
+    if(animal) {
+      const from=here();
+      if(!catchable(from).some(a=>a.animal===animal.animal))return render('生き物が離れました。近くで捕まえ直してください');
+      const why=d.ferry.transfer(record.moves??=[],animal,id(from),id(t),local(t,...p));
+      if(why)return render(why);
+      d.observe(animal.kind==='fish'?'life:medaka':'life:shrimp','tended');
+      passenger=undefined;
+    }
     dialog.close();
     tanks.finishMeasures();
     c.teleport(p[0],p[2],p[1]);
-    if(guest && next) guest.moveHome(...next);
+    if(guest && next) {
+      if(d.friends.tasks.get(guest.id)?.role==='garden')d.friends.order(guest,'stay');
+      guest.moveHome(...next);
+    }
     companion=undefined;
     if(item && cargo) {
       cargo[1]+=Math.hypot(...item.semi);
@@ -148,7 +231,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     d.observe('tank:'+id(t),'visited');
     flags['visited:'+id(t)]=true;
     d.dirty();
-    d.toast(label(t)+'　'+waterName(t));
+    d.toast(label(t)+'　'+waterName(t)+(animal?'　'+animalName(animal)+'を放しました':''));
     previous=undefined;
     if(t && !busy) {previous=t;void encounter(t);}
   }
@@ -176,7 +259,9 @@ export function mountVisits(menu:HTMLElement,d:Context) {
       const fish=t.life.fish.filter(f=>t.life.fishActive(f)&&!f.eat);
       const shrimp=t.life.shrimp.filter(s=>!s.eat&&age(g,s)>0);
       if(fish.length) text(panel,'p',FISH_KINDS[t.life.fishKind(fish[0])].name+'　'+fish.length+'匹');
-      if(shrimp.length)text(panel,'p','エビ '+shrimp.length+'匹　誕生 '+g.born+'　魚の餌に '+g.eaten+(t.life.shrimp.length>3?'　次の孵化 '+pc(g.brood):''));
+      const nursery=t.life.population.preySlots.shrimp.includes(3);
+      if(shrimp.length || nursery)text(panel,'p','エビ '+shrimp.length+'匹　誕生 '+g.born+'　魚の餌に '+g.eaten+(nursery?'　次の孵化 '+pc(g.brood):''));
+      if(nursery && shrimp.filter(s=>age(g,s)===1).length<2)text(panel,'p','親エビが2匹そろうと茂った株で子育てできます。別の水槽から連れてこよう。');
       if(p.land && p.snail)text(panel,'p','ミスジマイマイは薄暗い時間によく動く');
       for(const n of p.nests) {
         const [,name,,,,hint]=residents[n.species-1], missing=reason(t,n.species);
@@ -186,53 +271,118 @@ export function mountVisits(menu:HTMLElement,d:Context) {
         residents.forEach(([,name],i)=>{ if(!reason(t,i+1))button(panel,name+'を迎える',()=>void encounter(t,i+1)); });
       }
     } else text(panel,'p','水槽を行き来し、出会った仲間は「カニ」から交代できます。');
+    if(!t && c.region==='tank')for(const m of lineage.heritage.meetings) {
+      const v=ENCOUNTERS.find(v=>v.id===m.visitor);
+      if(v && !known(v) && !assigned(v))button(panel,v.name+'を呼ぶ',()=>render(welcome(v,m.spot)));
+    }
+    if(t && lineage.active.species && !flags['peer:'+lineage.active.species]) {
+      const i=residents.findIndex(r=>r[0]===lineage.active.species);
+      const why=reason(t,i+1);
+      if(why)text(panel,'p','同種の隣人を探す条件　'+why);
+      else button(panel,residents[i][1]+'の隣人を探す',()=>findPeer(t,i));
+    }
     const group=text(panel,'nav','');
-    for(const [key,n] of lineage.npcs) if(tanks.at(n.x,n.y+n.radius,n.z)===t) {
-      const r=lineage.rec(key)!;
-      button(group,r.name+'に交代',()=>{ dialog.close();d.switchTo(key); });
+    for(const n of d.friends.roster) if(tanks.at(n.x,n.y+n.radius,n.z)===t) {
+      const key=n.id,name=d.friends.name(n);
+      if(key!=='mate')button(group,name+'に交代',()=>{ dialog.close();d.switchTo(key); });
+      if(!d.friends.bonds.has(key) && d.friends.inReach(n))
+        button(group,name+'にあいさつ',()=>{d.friends.greet(n);render();});
       if(nearby(n.ctrl) && !n.assist && !n.assistingRescue && n.mode!=='shy')
-        button(group,companion===key?'同行をやめる':r.name+'と行く',()=>{
+        button(group,companion===key?'同行をやめる':name+'と行く',()=>{
           companion=companion===key?undefined:key;render();
         },companion===key?'chosen':'');
+    }
+    if(g.patches.length)for(const n of d.friends.roster) {
+      if(!d.friends.bonds.has(n.id) || tanks.at(n.x,n.y+n.radius,n.z)!==t)continue;
+      const name=d.friends.name(n);
+      if(d.friends.tasks.get(n.id)?.role==='garden') {
+        button(group,name+'の世話を終える',()=>{d.friends.order(n,'free');render();});
+        continue;
+      }
+      if(!d.friends.near(n) || !d.friends.canWork(n) || d.friends.tasks.has(n.id))continue;
+      const [x,,z]=local(t,n.x,n.y,n.z);
+      if(g.patches.some(a=>Math.hypot(a.x-x,a.z-z)<2))
+        button(group,name+'に世話を頼む',()=>{
+          const ok=d.friends.tendGarden(n,g,x,z);
+          render(ok?'近くの株を育て、稚エビを守ります。待機や同行で交代できます':'そばに寄って頼んでください');
+        });
     }
     text(panel,'h3','株分けと移植　'+record.bag.length+' / 12');
     const nearest=g.patches.filter(a=>near(t,a)).sort((a,b)=>b.size-a.size)[0];
     if(nearest){
       const b=button(panel,plants[nearest.kind]+'を摘む　'+pc(nearest.size),()=>{
+        if(here()!==t || !near(t,nearest) || nearest.size<.65 || !d.allowed())return render('株のそばで、育つのを待とう');
         if(record.bag.length>=12)return render('先に苗を植えてください');
         d.observe('crop:'+nearest.kind,'harvest'); nearest.size=.22; record.bag.push({kind:nearest.kind,water:w}); d.dirty();render();
       });
       b.disabled=nearest.size<.65;
+      if(nearest.size>=.65 && (nearest.kind===1 || nearest.kind===3))
+        button(panel,'若葉を食べる ＋15',()=>{
+          if(d.blocked() || !d.allowed() || !near(t,nearest) || nearest.size<.65 || !(c.digLeft||c.digRight))return render('そばで鋏を空けてから食べよう');
+          nearest.size=.22;d.graze(15);d.dirty();render('若葉を食べた。育ち方は「個体記録」で確認できます');
+        });
     } else text(panel,'p',g.patches.length?'株のそばで開くと、65%以上育った株を摘めます。':'別の水槽から苗を持ち帰って植えられます。');
     for(const kind of new Set(record.bag.map(k=>k.kind))) {
       button(panel,plants[kind]+'を植える ×'+record.bag.filter(k=>k.kind===kind).length,()=>{
+        if(here()!==t || !d.allowed() || !record.bag.some(k=>k.kind===kind))return render();
         if(!suits(kind,w))return render('別の水質や陸地で育つ苗です');
         if(g.patches.length>=12)return render('この場所には12株まで植えられます');
         const [x,y,z]=local(t,c.x,c.y,c.z), world=t?.world??d.world;
         if(!world.insideTank(x,z,.65) || !c.grounded || Math.abs(y-world.sandSurfaceBelow(x,world.bounds.topY,z))>.22 ||
           g.patches.some(a=>Math.hypot(x-a.x,z-a.z)<.65))return render('底床の空いた場所に立ってください');
         const [cut]=record.bag.splice(record.bag.findIndex(k=>k.kind===kind),1);
-        g.patches.push({...cut,x,z,size:.26}); d.observe('crop:'+cut.kind,'planted'); d.dirty();render();
+        g.patches.push({...cut,x,z,size:.26});
+        markTrail(lineage.heritage,lineage.activeId,t?'tank:'+id(t):'','planted',c,.26);
+        d.observe('crop:'+cut.kind,'planted'); d.dirty();render();
       });
     }
     const routes=text(columns,'section','');
     text(routes,'h3','移動先');
     const loose=d.items.find(o=>!o.held && !o.fixed && Math.hypot(c.x-o.p[0],c.y-o.p[1],c.z-o.p[2])<=c.radius+2);
     if(loose) button(routes,item?'荷物を外す':loose.name+'も運ぶ',()=>{item=item?undefined:loose;render();},item?'chosen':'');
+    if(!t?.placement.land){
+      const animals=catchable(t);
+      if(passenger)button(routes,animalName(passenger)+'を逃がす',()=>{passenger=undefined;render();},'chosen');
+      else for(const kind of ['shrimp','fish'] as const){
+        const a=animals.find(p=>p.kind===kind);
+        if(a)button(routes,animalName(a)+'をすくって運ぶ',()=>{passenger=a;render();});
+      }
+      const hereMoves=record.moves?.filter(m=>m.to===id(t))??[];
+      if(hereMoves.length)text(routes,'p','引っ越してきた仲間　'+hereMoves.map(m=>(m.kind==='fish'?'メダカ':'エビ')+'（'+label(tanks.instances.get(m.from))+'から）').join('、'));
+    }
+    if(!lineage.active.species && !lineage.heritage.meetings.length)text(routes,'p','一族の出会い　主水槽の流木の下や水草の森で、特徴の違うカニを探してみよう。');
+    const ancestors=lineage.ancestors(lineage.activeId);
+    const traces=lineage.heritage.trails.filter(a=>a.volume>=.015 && ancestors.has(a.by)).reverse();
+    const trailTank=(a:typeof traces[number])=>a.spot.startsWith('tank:')?a.spot.slice(5):HOME_TANK;
     const grid=text(routes,'article','');
     for(const dest of destinations) {
       const b=button(grid,label(dest),()=>go(dest),t===dest?'chosen':'');
       b.disabled=t===dest && (!!t || c.region==='tank');
-      text(b,'small',waterName(dest)+(b.disabled?' ・ 現在地':dest && !flags['visited:'+id(dest)]?' ・ 未訪問':''));
+      const legacy=traces.some(a=>trailTank(a)===id(dest) && !a.followed.includes(lineage.activeId));
+      text(b,'small',waterName(dest)+(legacy?' ・ 先祖の跡':'')+(b.disabled?' ・ 現在地':dest && !flags['visited:'+id(dest)]?' ・ 未訪問':''));
     }
-    text(routes,'p','空いた鋏で移動。貝殻や積み木は近くで選ぶと一緒に運べます。');
+    text(routes,'p',passenger?'移動先で放します。閉じると元の群れに戻ります。':'空いた鋏でメダカや親エビのそばへ。遊泳脚の仲間と行くとその子の近くでもすくえます。貝殻や積み木も運べます。');
+    if(g.patches.length)text(routes,'p','株のそばであいさつした仲間に世話を頼めます。砂仕事が得意な子は株を早く育て、慎重な子は稚エビを長く守ります。');
+    const localTrails=traces.filter(a=>trailTank(a)===id(t)).sort((a,b)=>Number(a.followed.includes(lineage.activeId))-Number(b.followed.includes(lineage.activeId)));
+    if(localTrails.length) {
+      text(routes,'h3','先祖の跡をたどる');
+      const marks=text(routes,'nav','');
+      for(const a of localTrails.slice(0,4)) {
+        const name=(lineage.nameOf(a.by)??'先祖')+'の'+workLabel(a);
+        button(marks,name+'　'+Math.round(Math.hypot(a.x-c.x,a.y-c.y,a.z-c.z))+' m',()=>{
+          d.friends.trail={point:[a.x,a.y,a.z],label:name,time:30};
+          dialog.close();
+        });
+      }
+      text(routes,'p','30秒間、当時の場所を示します。今は形が変わっていることもあります。');
+    }
     if(visitWorld)button(routes,'保存してタイトルへ',async()=>{
       if(await d.quit()) location.assign('?title'); else render('保存できません。セーブ画面で確認してください。');
     });
   }
   function open() {
     if(!d.allowed() || dialog.open)return;
-    d.release();item=undefined;companion=undefined;render();dialog.showModal();
+    d.release();item=undefined;companion=undefined;passenger=undefined;render();dialog.showModal();
   }
   dialog.addEventListener('keydown',e=>e.stopPropagation());
   dialog.addEventListener('pointerdown',e=>e.stopPropagation());
@@ -276,6 +426,6 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     guest.region=d.world.regionAt(guest.x,guest.y+guest.radius,guest.z);
     return label(t)+'　'+waterName(t);
   }
-  return {update,open,get paused(){return dialog.open;}, visitWith,
+  return {update,open,discover,get paused(){return dialog.open;}, visitWith,
     routes:destinations.map(t=>label(t).slice(0,30)+' ・ '+waterName(t))};
 }
