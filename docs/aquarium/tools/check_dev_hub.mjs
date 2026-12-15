@@ -90,6 +90,14 @@ try {
   await tap(card('sound')+' .hub-go');
   await p.waitForURL(/sound-lab\.html/);
   await tap(key);
+  await tap(card('asset-library')+' .hub-go');
+  await p.waitForURL(/asset-library\.html/);
+  await el('#search').fill('sawagani-rig.glb');
+  assert.equal(await el('#list details').count(),1);
+  await tap('#reset');
+  assert.ok(await el('#list details').count()>1);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),390);
+  await tap(key);
   await tap('.hub-off');
   assert.equal(await el(key).count(),0);
   assert.deepEqual(errors,[]);

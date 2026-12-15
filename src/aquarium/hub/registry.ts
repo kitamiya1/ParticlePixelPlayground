@@ -85,6 +85,7 @@ room('atlas','標本室','原寸・並列比較・可動部・配置可否','atl
   choose('pixel','ピクセル表示',{'':'展示に従う','1':'あり','0':'なし'})
 ]);
 room('parts','可動部と把持点','電子レンジと引き出しを並べる','atlas.html?id=home:microwave&pair=home:drawers&open=80&grip=1');
+room('asset-library','制作資産','素材台帳・モデル・音源の容量と重複を検索','asset-library.html');
 room('scale','カニの実寸比較','シオマネキとモクズガニを同縮尺で確認','atlas.html?id=home:fiddler&pair=home:mitten&scale=1');
 room('crab','カニ比較室','造形・歩脚・固有動作を観察','crab-lab.html',[
   choose('species','種類',{...crabs,akategani:'アカテガニ AK-01',redhand:'アカテガニ S3',mitten:'モクズガニ',rock:'イワガニ',ranina:'アサヒガニ'}),
