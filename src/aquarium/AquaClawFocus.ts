@@ -240,7 +240,7 @@ export class ClawFocus {
    * 1 フレーム（カニの姿勢を決めた後・鋏の構えを決める前）。cR / cL = 右 / 左の鋏の入力。
    * input = 視点の操作を触ったかを見る（カメラを寄せるのをやめる）
    */
-  update(dt: number, cR: ClawCtl, cL: ClawCtl, input: Input) {
+  update(dt: number, cR: ClawCtl, cL: ClawCtl, input: Pick<Input, 'dragDX' | 'dragDY' | 'wheel'>) {
     const target = this.on ? 1 : 0;
     this.w += (target - this.w) * (1 - Math.exp(-dt * 9));
     if (Math.abs(this.w - target) < 1e-3) this.w = target;
@@ -578,7 +578,7 @@ export class ClawFocus {
   /**
    * カメラ：入ってから 0.9 秒、触っていなければ近く・少し上からへ寄せる。戻るときは入る前の距離・角度へ（触っていなければ）
    */
-  private updateCamera(dt: number, input: Input) {
+  private updateCamera(dt: number, input: Pick<Input, 'dragDX' | 'dragDY' | 'wheel'>) {
     const A = this.camera.adventure;
     if (this.camera.mode !== 'adventure') return;
     this.camT += dt;

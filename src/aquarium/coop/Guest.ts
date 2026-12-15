@@ -1,4 +1,4 @@
-import { bodies, channelName, createPeer, describe, pack, shareCode, stop, unpack, type Body } from './Link';
+import { bodies, deliver, returnUrl, channelName, createPeer, describe, pack, shareCode, stop, unpack, type Body } from './Link';
 import './coop.css';
 
 document.title = 'ふたりの水槽 ｜ 参加';
@@ -9,16 +9,18 @@ document.body.innerHTML = `
     <section id="offer">
       <label>招待リンク<textarea rows="2" spellcheck="false" maxlength="49152"></textarea></label>
       <label>あなたのカニ<select></select></label>
-      <p>最初の共同運搬にはサワガニの成体がおすすめです。左鋏で棒を挟んでみましょう。</p>
-      <small id="credit" hidden>イソガニ原本　<a href="https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26" target="_blank" rel="noreferrer">ffish.asia / floraZia.com</a>　<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>　軽量化・可動化</small>
+      <p id="trait">最初の共同運搬におすすめ。左鋏で棒を挟んでみましょう。</p>
+      <label><input type="checkbox" id="resume" checked> 前回の場所から再開する</label>
+      <p>外すとホストのそばから参加します。成長は同じ世界の同じ参加枠に残ります。</p>
+      <small id="credit" hidden>標本原本　<a href="https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26" target="_blank" rel="noreferrer">ffish.asia / floraZia.com</a>　<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>　軽量化・可動化</small>
       <p>友人の端末に直接接続します。相手に IP アドレスが伝わる場合があります。信頼できる友人の招待でのみ参加してください。</p>
       <p id="network"></p>
-      <button class="sea" id="answer">返信コードを作る</button>
+      <button class="sea" id="answer">返信リンクを作る</button>
     </section>
     <section id="answer-box" hidden>
-      <label>友人へ送り返すコード<textarea readonly rows="3"></textarea></label>
+      <label>ホストに送り返すリンク<textarea readonly rows="3"></textarea></label>
       <div><button id="copy">コピー</button><button id="share">共有</button></div>
-      <p>このページを開いたまま、友人がコードを入れるのを待ってください。接続するとあなたの視点に切り替わります。</p>
+      <p>ホストが招待したブラウザで返信リンクを開き、参加を許可するとつながります。送信後はこのページに戻ってください。</p>
     </section>
     <p role="status"></p>
     <p>左側で移動、右側で視点をドラッグ。鋏はタップで保持・解除。PC は WASD・Q / E 長押し・F で作業・G で掘る／盛る・Space で泳ぎます。</p>
@@ -26,16 +28,38 @@ document.body.innerHTML = `
   </main>
   <div id="lagoon" hidden>
     <video autoplay muted playsinline></video>
-    <div id="steer"><i></i></div>
-    <div id="look"></div>
-    <output>映像を待っています…</output>
-    <nav><button id="exit">退出</button><button id="out">−</button><button id="in">＋</button></nav>
+    <div id="steer"><i hidden></i></div>
+    <div id="look"><i hidden></i></div>
+    <div id="readout">
+      <div><strong id="species"></strong> <small id="signal">接続中</small></div>
+      <output>映像を待っています…</output>
+      <div id="diet"><meter min="0" max="1" value="0"></meter><span></span></div>
+    </div>
+    <nav>
+      <button id="focus" aria-pressed="false">集中</button>
+      <button id="out" aria-label="遠く">−</button><button id="in" aria-label="近く">＋</button>
+      <button id="help" aria-label="操作方法">？</button><button id="exit">退出</button>
+    </nav>
     <section id="build" hidden><button id="attach"></button><button id="next">次へ</button></section>
+    <p id="feedback" hidden></p>
+    <section class="precision" id="left-pad"><button id="raiseL">左腕 ↕<small>ひねり ↔</small></button></section>
+    <section class="precision" id="right-pad"><button id="raiseR">右腕 ↕<small>ひねり ↔</small></button></section>
+    <div id="left-tools">
+      <button id="run">走る</button><button id="show">構え</button>
+      <button id="molt" hidden>脱皮</button>
+    </div>
     <aside>
       <button id="left">左鋏</button><button id="right">右鋏</button>
       <button id="work">掘る</button><button id="jump">泳ぐ</button>
-      <button id="tool">盛るへ</button><button id="run">走る</button>
+      <button id="tool">盛るへ</button><button id="eat">食べる</button>
     </aside>
+    <dialog class="crab-room" id="guide">
+      <header><strong>友人のカニを操作</strong><button>閉じる</button></header>
+      <p>左半分で歩き、右半分で視点を動かします。鋏はタップで保持・解除。「掘る」と「食べる」「構え」は長押し。成長に必要な栄養は左上に表示します。</p>
+      <p>集中中は左右の画面でそれぞれの腕を動かせます。腕のボタンを上下にずらして高さを、左右にずらして手首を調整します。</p>
+      <p>PC　移動 WASD、鋏 Q / E、作業 F、切替 G、食事 J、構え Y、工作 U / O、集中 Tab。</p>
+      <p>集中中　左腕 WASD・右腕 矢印、持ち上げ Q / E・PageDown / PageUp、ひねり Z / X・N / M、握る 左Shift・Enter。</p>
+    </dialog>
   </div>`;
 const get = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const form = get('main'), stage = get('#lagoon'), notice = get('[role=status]');
@@ -43,7 +67,29 @@ const video = get<HTMLVideoElement>('video'), output = get('output');
 const [invite, reply] = document.querySelectorAll('textarea');
 const choice = get<HTMLSelectElement>('select'), answer = get<HTMLButtonElement>('#answer');
 for (const [id, name] of Object.entries(bodies)) choice.add(new Option(name, id));
-choice.onchange = () => { get('#credit').hidden = choice.value !== 'shore'; };
+const traits: Record<Body,string> = {
+  adult: '最初の共同運搬におすすめ。左鋏で棒を挟んでみましょう。',
+  young: '狭いすき間を通れる幼体。砂地で休んで栄養を取り、脱皮で大きくなれます。',
+  large: '成体から3回脱皮。長い腕と力を活かして重い物を支えます。',
+  shore: 'イソガニの標本。構えると縞のある脚を広げます。',
+  fiddler: '右の大鋏と左の小鋏を使い分けます。構えると招きます。',
+  soldier: '小さな体と細い鋏で、かくれた場所を探索できます。',
+};
+const scans: Partial<Record<Body,string>> = {
+  shore: '7fead18e47bc467a9a91f933ac807b26', fiddler: '290ed6a2d8b74bf491662aad3ecb0465', soldier: '24c2366329c64f5f9b0158cb0562b17d',
+};
+function describeBody() {
+  const id = choice.value as Body;
+  get('#trait').textContent = traits[id];
+  get('#credit').hidden = !scans[id];
+  if (scans[id]) get<HTMLAnchorElement>('#credit a').href = 'https://sketchfab.com/3d-models/'+scans[id];
+}
+choice.onchange = describeBody;
+try {
+  const recent = localStorage.getItem('crab:last-body');
+  if (recent && Object.hasOwn(bodies, recent)) choice.value = recent;
+} catch { /* Preferences may be disabled. */ }
+describeBody();
 shareCode(reply, get('#copy'), get('#share'));
 if (location.hash) {
   invite.value = location.href;
@@ -64,21 +110,33 @@ let channel: RTCDataChannel | null = null, seq = 0;
 let controls = stop(), lastStatus = 0, ticket = 0;
 const build = get('#build');
 function workbench(next: boolean) {
-  if (!ticket || build.hidden) return;
+  if (!ticket || build.hidden || (!next && get<HTMLButtonElement>('#attach').disabled)) return;
   controls.action = next ? -ticket : ticket;
   send();
 }
 get('#attach').onclick = () => workbench(false);
 get('#next').onclick = () => workbench(true);
 const keys = new Set<string>();
+let lastSent = '', sentAt = 0, lastFrame = 0;
 const send = () => {
-  if (channel?.readyState !== 'open' || channel.bufferedAmount > 1500) return;
+  if (channel?.readyState !== 'open' || channel.bufferedAmount > 1200) return;
   const key = (code: string) => Number(keys.has(code));
-  channel.send(JSON.stringify({ ...controls, seq: ++seq,
+  const f = controls.focus;
+  const snapshot = { ...controls, away: document.hidden,
     x: controls.x + key('KeyD')-key('KeyA'), y: controls.y + key('KeyW')-key('KeyS'),
-    left: controls.left || keys.has('KeyQ'), right: controls.right || keys.has('KeyE'),
+    left: controls.left || keys.has(f ? 'ShiftLeft' : 'KeyQ'), right: controls.right || keys.has(f ? 'Enter' : 'KeyE'),
+    rx: controls.rx + key('ArrowRight')-key('ArrowLeft'), ry: controls.ry + key('ArrowUp')-key('ArrowDown'),
+    liftL: controls.liftL + key('KeyE')-key('KeyQ'), liftR: controls.liftR + key('PageUp')-key('PageDown'),
+    rollL: controls.rollL + key('KeyX')-key('KeyZ'), rollR: controls.rollR + key('KeyM')-key('KeyN'),
     run: controls.run || keys.has('ShiftLeft') || keys.has('ShiftRight'),
-    jump: controls.jump || keys.has('Space'), work: controls.work || keys.has('KeyF') }));
+    eat: controls.eat || keys.has('KeyJ'), show: controls.show || keys.has('KeyY'),
+    jump: controls.jump || keys.has('Space'), work: controls.work || keys.has('KeyF') };
+  const compact = JSON.stringify(snapshot, (_,v) => typeof v === 'number' ? Math.round(v*1000)/1000 : v);
+  const now = performance.now();
+  if (compact === lastSent && !snapshot.dx && !snapshot.dy && !snapshot.zoom && now-sentAt < 130) return;
+  sentAt = now;
+  lastSent = compact;
+  channel.send('{"seq":' + (++seq) + ',' + compact.slice(1));
   controls.dx = controls.dy = controls.zoom = 0;
 };
 function end(note: string) {
@@ -89,6 +147,16 @@ function end(note: string) {
   old?.close();
   video.srcObject = null;
   stage.hidden = true;
+  stage.classList.remove('precision-mode');
+  get('#focus').textContent = '集中';
+  get('#focus').setAttribute('aria-pressed', 'false');
+  get('#molt').hidden = get('#feedback').hidden = true;
+  get('#signal').textContent = '接続中';
+  get('#left').classList.remove('held');
+  get('#right').classList.remove('held');
+  if (guide.open) guide.close();
+  lastFrame = 0;
+  lastSent = '';
   form.hidden = false;
   get('#answer-box').hidden = true;
   get('#offer').hidden = false;
@@ -114,6 +182,9 @@ answer.onclick = async () => {
     current.onconnectionstatechange = () => { if (current.connectionState === 'failed') fail(); };
     current.ontrack = e => {
       if (e.track.kind !== 'video' || current !== peer) return;
+      if ('jitterBufferTarget' in e.receiver) {
+        try { e.receiver.jitterBufferTarget = 45; } catch { /* Browser-managed delay. */ }
+      }
       video.srcObject = new MediaStream([e.track]);
     };
     current.ondatachannel = ({ channel: data }) => {
@@ -121,13 +192,29 @@ answer.onclick = async () => {
       channel = data;
       data.onclose = fail;
       data.onmessage = e => {
-        if (peer !== current || typeof e.data !== 'string' || e.data.length > 512) return;
+        if (peer !== current || typeof e.data !== 'string' || e.data.length > 1024) return;
         try {
           const m = JSON.parse(e.data);
+          if (!Number.isSafeInteger(m.frame) || m.frame <= lastFrame) return;
+          lastFrame = m.frame;
+          const delayed = seq - m.ack > 12;
+          get('#signal').textContent = delayed ? '操作の応答待ち' : String(m.quality || '') + (m.rtt > 0 ? ' ・ '+m.rtt+' ms' : '');
+          const level = m.stage < 0 ? '幼体 残り'+(-m.stage)+'回' : '脱皮 '+m.stage+'回';
+          get('#diet span').textContent = (m.soft ? '硬化中' : m.need ? level : '') + '　栄養 '+m.nutrition+(m.need ? ' / '+m.need : '');
+          const meter = get<HTMLMeterElement>('meter');
+          meter.value = m.need ? m.nutrition/m.need : 1;
+          meter.hidden = !m.need;
+          get('#molt').hidden = !m.ready;
+          get('#feedback').hidden = !m.message;
+          get('#feedback').textContent = m.message || '';
+          get('#left').classList.toggle('held', !!m.left);
+          get('#right').classList.toggle('held', !!m.right);
           output.textContent = (m.shared ? '共同運搬中　' : '') + '左 ' + (m.left || '空') + '　右 ' + (m.right || '空') + '　砂 ' + (m.full ? '満杯' : m.sand);
           ticket = Number.isSafeInteger(m.ticket) ? m.ticket : 0;
           build.hidden = !ticket;
-          get('#attach').textContent = m.label ?? '';
+          const attach = get<HTMLButtonElement>('#attach');
+          if (attach.textContent !== (m.label ?? '')) attach.textContent = m.label ?? '';
+          attach.disabled = !!m.disabled;
           get('#next').hidden = !m.more;
           lastStatus = performance.now();
         } catch { /* Drop invalid status. */ }
@@ -136,6 +223,8 @@ answer.onclick = async () => {
         if (peer !== current || !stage.hidden) return;
         clearTimeout(expiry);
         form.hidden = true;
+        get('#species').textContent = bodies[body];
+        try { localStorage.setItem('crab:last-body',body); } catch { /* Optional preference. */ }
         stage.hidden = false;
         output.textContent = bodies[body] + ' ・ 映像を待っています…';
         void video.play().catch(() => { output.textContent = '画面をタップして再生'; });
@@ -144,16 +233,19 @@ answer.onclick = async () => {
         sendTimer = window.setInterval(() => {
           send();
           if (performance.now()-lastStatus > 2500) output.textContent = 'ホストの応答を待っています…';
-          if (performance.now()-lastStatus > 20000) fail();
-        }, 40);
+          if (!document.hidden && performance.now()-lastStatus > 45000) fail();
+        }, 30);
       };
       data.onopen = begin;
       if (data.readyState === 'open') begin();
     };
     await current.setRemoteDescription(signal.description);
-    const code = await pack({ id: signal.id, internet: signal.internet, description: await describe(current), body });
+    const code = await pack({ id: signal.id, internet: signal.internet, description: await describe(current), body, resume: get<HTMLInputElement>('#resume').checked });
     if (peer !== current) return;
-    reply.value = code;
+    reply.value = returnUrl(code);
+    deliver(signal.id, reply.value, () => {
+      if (current === peer) notice.textContent = 'このブラウザのホストに返信しました。参加許可を待っています。';
+    });
     notice.textContent = '';
     get('#offer').hidden = true;
     get('#answer-box').hidden = false;
@@ -172,12 +264,27 @@ window.addEventListener('hashchange', () => {
 get('#exit').onclick = () => end('退出しました。世界はホストに残ります。');
 window.addEventListener('pagehide', () => end('再参加には新しい招待が必要です。'));
 stage.addEventListener('pointerdown', () => { if (video.paused) void video.play().catch(() => {}); });
+const guide = get<HTMLDialogElement>('#guide');
+get('#help').onclick = () => { relax(); guide.showModal(); };
+get('#guide button').onclick = () => guide.close();
+get('#focus').onclick = () => {
+  const active = !controls.focus;
+  relax(false);
+  controls.focus = active;
+  stage.classList.toggle('precision-mode', active);
+  get('#focus').classList.toggle('on', active);
+  get('#focus').setAttribute('aria-pressed', String(active));
+  get('#focus').textContent = active ? '通常へ' : '集中';
+  send();
+};
 window.addEventListener('keydown', e => {
-  if (stage.hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (stage.hidden || guide.open || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (['Tab','Space','Enter','PageUp','PageDown'].includes(e.code) || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.repeat) return;
   if (e.code === 'KeyU' || e.code === 'KeyO') workbench(e.code === 'KeyO');
-  else if (e.code === 'KeyG') get('#tool').click();
+  else if (e.code === 'KeyG' && !controls.focus) get('#tool').click();
+  else if (e.code === 'Tab') get('#focus').click();
   else keys.add(e.code);
-  if (e.code === 'Space') e.preventDefault();
   send();
 });
 window.addEventListener('keyup', e => { if (keys.delete(e.code)) send(); });
@@ -189,6 +296,11 @@ for (const name of ['left','right','run'] as const) {
     send();
   };
 }
+get('#molt').onclick = () => {
+  controls.molt = true;
+  send();
+  window.setTimeout(() => { controls.molt = false; send(); }, 350);
+};
 get('#tool').onclick = () => {
   controls.fill = !controls.fill;
   get('#work').textContent = controls.fill ? '盛る' : '掘る';
@@ -197,60 +309,72 @@ get('#tool').onclick = () => {
 };
 get('#out').onclick = () => { controls.zoom++; send(); };
 get('#in').onclick = () => { controls.zoom--; send(); };
-stage.onwheel = e => { controls.zoom += Math.sign(e.deltaY); };
-const stick = get('#steer i');
-function relax() {
+stage.onwheel = e => { if (!guide.open) controls.zoom += Math.sign(e.deltaY); };
+function relax(transmit: boolean | Event = true) {
   keys.clear();
-  controls = { ...stop(), left: controls.left, right: controls.right, fill: controls.fill };
-  stick.hidden = true;
-  for (const name of ['work','jump','run']) get('#'+name).classList.remove('on');
-  send();
+  controls = { ...stop(), left: controls.left, right: controls.right, fill: controls.fill, focus: controls.focus };
+  for (const i of stage.querySelectorAll('i')) i.hidden = true;
+  for (const name of ['work','jump','run','show','eat','raiseL','raiseR']) get('#'+name).classList.remove('on');
+  if (transmit) send();
 }
 window.addEventListener('blur', relax);
-document.addEventListener('visibilitychange', () => { if (document.hidden) relax(); });
-stick.hidden = true;
-for (const name of ['steer','look','work','jump'] as const) {
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) relax();
+  else {
+    lastStatus = performance.now();
+    send();
+    if (video.srcObject && video.paused) void video.play().catch(() => {});
+  }
+});
+for (const name of ['steer','look','work','jump','eat','show','raiseL','raiseR'] as const) {
   const el = get('#'+name);
+  const stick = el.querySelector('i');
   let x = 0, y = 0, pointer = -1;
   el.onpointerdown = e => {
     if (pointer !== -1 && el.hasPointerCapture(pointer)) return;
     el.setPointerCapture(pointer = e.pointerId);
     x = e.clientX; y = e.clientY;
-    if (name === 'steer') {
+    if (stick && (name === 'steer' || controls.focus)) {
       stick.style.transform = '';
       stick.style.left = x+'px';
       stick.style.top = y+'px';
       stick.hidden = false;
-    } else if (name !== 'look') {
-      controls[name] = true;
+    } else if (name !== 'look' && name !== 'steer') {
+      if (name !== 'raiseL' && name !== 'raiseR') controls[name] = true;
       el.classList.add('on');
       send();
     }
   };
   el.onpointermove = e => {
-    if (e.pointerId !== pointer) return;
+    if (e.pointerId !== pointer || document.hidden) return;
     const dx = e.clientX-x, dy = e.clientY-y;
-    if (name === 'steer') {
-      const length = Math.max(48, Math.hypot(dx,dy));
-      controls.x = dx/length; controls.y = -dy/length;
-      stick.style.transform = `translate(${controls.x*40}px,${-controls.y*40}px)`;
+    const length = Math.max(46, Math.hypot(dx,dy)), u = dx/length, v = -dy/length;
+    if (name === 'steer' || name === 'look' && controls.focus) {
+      if (name === 'steer') { controls.x = u; controls.y = v; }
+      else { controls.rx = u; controls.ry = v; }
+      stick!.style.transform = `translate(${u*38}px,${-v*38}px)`;
     } else if (name === 'look') {
       controls.dx += dx;
       controls.dy += dy;
       x = e.clientX; y = e.clientY;
     } else if (name === 'work') {
-      controls.aimX = dx/50; controls.aimY = -dy/50;
-    }
+      controls.aimX = u; controls.aimY = v;
+    } else if (name === 'raiseL') { controls.liftL = v; controls.rollL = u; }
+    else if (name === 'raiseR') { controls.liftR = v; controls.rollR = u; }
   };
   el.onlostpointercapture = e => {
     if (e.pointerId !== pointer) return;
     pointer = -1;
-    if (name === 'steer') { controls.x = controls.y = 0; stick.hidden = true; }
-    if (name === 'work' || name === 'jump') {
+    if (stick) stick.hidden = true;
+    if (name === 'steer') controls.x = controls.y = 0;
+    else if (name === 'look') controls.rx = controls.ry = 0;
+    else if (name === 'raiseL') controls.liftL = controls.rollL = 0;
+    else if (name === 'raiseR') controls.liftR = controls.rollR = 0;
+    else {
       controls[name] = false;
-      controls.aimX = controls.aimY = 0;
-      el.classList.remove('on');
+      if (name === 'work') controls.aimX = controls.aimY = 0;
     }
+    el.classList.remove('on');
     send();
   };
 }

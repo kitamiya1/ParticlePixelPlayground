@@ -29,19 +29,60 @@
 #lagoon #steer, #lagoon #look { position: absolute; inset: 0 50% 0 0; }
 #lagoon #look { inset: 0 0 0 50%; }
 #lagoon i { position: fixed; width: 42px; height: 42px; margin: -21px; border-radius: 100%; background: #d8fff999; outline: 1px solid white; }
-#lagoon output, #lagoon nav, #lagoon aside { position: absolute; display: flex; gap: 7px; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
-#lagoon output { right: auto; left: max(12px, env(safe-area-inset-left)); max-width: calc(100% - 209px);
-  padding: 6px 10px; background: #02131cbd; border-radius: 12px; font-size: 13px; pointer-events: none; }
-#lagoon aside { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; }
-#lagoon button { background: #092f3cd9; touch-action: none; }
-#lagoon aside button { min-height: 49px; }
-#lagoon #build { position: absolute; left: 50%; top: calc(62px + env(safe-area-inset-top)); transform: translateX(-50%);
-  display: flex; gap: 6px; width: max-content; max-width: 94vw; }
-#lagoon #build[hidden] { display: none; }
-#lagoon #attach { background: #ffdf89; color: #17292a; border-color: #fff2c9; }
-#lagoon button.on, #lagoon button:active { background: #a4f9dd; color: #002931; }
-@media (max-height: 450px) {
-  .crab-room { padding: 12px 18px; }
-  #lagoon aside { grid-template-columns: repeat(3, 1fr); }
-  #lagoon #work { grid-row: 2; grid-column: 1; }
+#lagoon #readout, #lagoon nav, #lagoon aside, #lagoon #left-tools, #lagoon .precision, #lagoon #feedback {
+  position: absolute; display: flex; gap: 6px; }
+#lagoon { --top: max(10px,env(safe-area-inset-top)); --right: max(12px,env(safe-area-inset-right));
+  --bottom: max(12px,env(safe-area-inset-bottom)); --left: max(12px,env(safe-area-inset-left)); }
+#lagoon #readout { left: var(--left); top: var(--top); padding: 8px 13px; flex-direction: column; gap: 2px;
+  max-width: min(420px,50vw); background: linear-gradient(120deg,#051d27e8,#062832bd);
+  border: 1px solid #77bfaf59; border-radius: 15px; font-size: 13px; pointer-events: none; }
+#lagoon #readout strong { color: #fff2c7; }
+#lagoon #signal { margin-left: 8px; color: #a4f5db; }
+#lagoon #diet { display: flex; align-items: center; gap: 5px; color: #bde6df; font-size: 11px; }
+#lagoon meter { width: 54px; }
+#lagoon meter::-webkit-meter-optimum-value { background: #edae62; }
+#lagoon nav { right: var(--right); top: var(--top); }
+#lagoon aside { right: var(--right); bottom: var(--bottom); display: grid; grid-template-columns: repeat(3, minmax(58px,1fr)); }
+#lagoon #left-tools { bottom: var(--bottom); left: var(--left); }
+#lagoon button { background: #082938d9; touch-action: none; border: 1px solid #91cdc79e; font-size: 14px;
+  text-shadow: 0 1px #012a34; box-shadow: 0 2px 6px #001e253b; padding-inline: 10px; }
+#lagoon aside button, #lagoon #left-tools button { min-height: 48px; }
+#lagoon #left, #lagoon #right { min-width: 64px; background: #17585bde; color: #eafff7; }
+#lagoon #left.on, #lagoon #right.on, #lagoon button.on, #lagoon button:active {
+  background: #9ff0d5; color: #002931; text-shadow: none; }
+#lagoon #left.held, #lagoon #right.held { box-shadow: inset 0 0 0 2px #ffe183, 0 0 8px #ffca7560; }
+#lagoon #build, #lagoon #feedback { position: absolute; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 92vw; }
+#lagoon #build { top: calc(var(--top) + 82px); display: flex; gap: 6px; }
+#lagoon #feedback { margin: 0; bottom: calc(var(--bottom) + 116px); padding: 5px 14px; border-radius: 18px;
+  background: #062733df; color: #ffedb2; pointer-events: none; }
+#lagoon #attach, #lagoon #molt { background: #ffdf89; color: #17292a; border-color: #fff2c9; text-shadow: none; }
+#lagoon #attach:disabled { color: #c7d5da; background: #193742da; border-color: #7a969b; cursor: default; }
+#lagoon .precision { display: none; bottom: calc(var(--bottom) + 62px); }
+#lagoon #left-pad { left: var(--left); }
+#lagoon #right-pad { right: var(--right); }
+#lagoon .precision small { display: block; font-size: 11px; }
+#lagoon.precision-mode .precision { display: flex; }
+#lagoon.precision-mode #left-tools, #lagoon.precision-mode aside button:not(#left,#right),
+#lagoon.precision-mode #right, #lagoon.precision-mode #left { display: none; }
+#lagoon.precision-mode aside { display: contents; }
+#lagoon.precision-mode aside #left, #lagoon.precision-mode aside #right {
+  display: block; position: absolute; bottom: var(--bottom); width: 87px; }
+#lagoon.precision-mode aside #left { left: var(--left); }
+#lagoon.precision-mode aside #right { right: var(--right); }
+#lagoon [hidden] { display: none !important; }
+#lagoon #guide { touch-action: pan-y; }
+#lagoon i { pointer-events: none; }
+@media (max-height: 460px) {
+  #lagoon #readout { padding: 5px 10px; font-size: 12px; }
+  #lagoon nav button { min-height: 38px; }
+  #lagoon #build { top: calc(var(--top) + 46px); left: auto; right: var(--right); transform: none; }
+}
+@media (max-width: 590px) {
+  #lagoon #readout { max-width: calc(100% - var(--left) - var(--right) - 26px); }
+  #lagoon nav { top: calc(var(--top) + 90px); }
+  #lagoon #build { top: calc(var(--top) + 142px); }
+  #lagoon #left-tools { flex-direction: column; }
+  #lagoon aside { grid-template-columns: repeat(2, minmax(62px,1fr)); }
+  #lagoon #feedback { bottom: calc(var(--bottom) + 166px); }
 }
