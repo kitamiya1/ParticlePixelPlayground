@@ -960,8 +960,15 @@ export class AquaLife {
     }
   }
 
+  // 空振りの水圧。通常の警戒より先に、ごく近くの鋏の反対へ一打ちさせる。
+  private snaps: Threat[]=[];
+  snapNearShrimp(p:readonly number[]) {
+    this.snaps.push({x:p[0],y:p[1],z:p[2],speed:1});
+  }
+
   private updateShrimp(dt: number, host: Threat, partner?: readonly Threat[]) {
     const w = this.world;
+    const snaps=this.snaps.length ? this.snaps.splice(0) : undefined;
     const size = CREATURE_SIZE.shrimp, lift = 0.08 * size, margin = 0.2 * size;
     const rng = this.rng;
     let si = 0;
@@ -970,7 +977,9 @@ export class AquaLife {
       if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
       // （遠くの小エビは間引いて溜めた時間で進める：AquaScale.SIM。跳ねて逃げている・食べられている個体は毎フレーム）
       s.clk ??= new SimClock();
-      const t = nearer(host, partner, s);
+      const snap=snaps?.find(p=>Math.hypot(p.x-s.x,p.y-s.y-lift,p.z-s.z)<.48*size &&
+        this.world.solid((p.x+s.x)/2,(p.y+s.y+lift)/2,(p.z+s.z)/2) > -.01);
+      const t = snap ?? nearer(host, partner, s);
       const dtS = s.clk.step(dt0, simTier(Math.hypot(s.x - t.x, s.z - t.z), !!s.eat || s.state === 'dart'), si++, this.frameNo);
       if (dtS <= 0) continue;
       dt = dtS;
@@ -988,7 +997,7 @@ export class AquaLife {
       const ed = Math.hypot(ex, ey, ez);
       const show = DISPLAY_TUNE.shrimp * perceivedDisplay(t.display, ex, ey, ez, s.heading);
       const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) * (1-(t.concealment??0)) + 1.9 * show / size;
-      s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
+      s.alertT = snap ? LIFE_TUNE.noticeShrimp+dt : ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {
         // レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
         [nx, nz] = redBeeThink(s, dt, {

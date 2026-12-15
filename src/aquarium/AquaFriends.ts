@@ -1,5 +1,7 @@
 import { NPC_TUNE, ORDERS, type CrabOrder, type Lineage, type NpcCrab } from './AquaLineage';
 import { FILL, SAND } from './AquariumDig';
+import { bracing, guardArm } from './AquaDuel';
+import { crayClawId, type Crayfish } from './AquaCrayfish';
 import { FriendGrip } from './FriendGrip';
 import { closeness, readFriends, type Friendship } from './Friendship';
 import { addTotal, clawWork, eachPeriod, type LifeEnvironment } from './AquaLifeRecord';
@@ -20,17 +22,18 @@ type Context = {
   machines: MachineSystem | null; equip: Pick<Equip, 'joints'>;
   tracker: DiscoveryTracker; buddy: BuddySystem; worms: WormSystem;
   toast: (s:string) => void; dirty: () => void; recording: () => boolean; life: LifeEnvironment;
-  allowed: () => boolean; home: () => boolean; foe: () => Point | null;
+  allowed: () => boolean; home: () => boolean; foe: () => Crayfish | null;
 };
 const distance = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const at = (p: readonly number[]) => ({x:p[0],y:p[1],z:p[2]});
-type Role = 'guard' | 'seek' | 'pedal' | 'dig' | 'fill' | 'place' | 'carry';
+type Role = 'rescue' | 'guard' | 'seek' | 'pedal' | 'dig' | 'fill' | 'place' | 'carry';
 type Task = {
   n:NpcCrab; version:number; role:Role; time:number; strokes:number; goal?:Point; found?:Prop;
   edits:number;
   alert?: boolean;
+  contact?: boolean;
 };
-const labels: Record<Role,string> = { guard:'見張り',seek:'探し物',pedal:'踏み板へ',dig:'掘る',fill:'盛る',place:'目印へ',carry:'挟みに行く' };
+const labels: Record<Role,string> = { rescue:'救助に同行', guard:'見張り',seek:'探し物',pedal:'踏み板へ',dig:'掘る',fill:'盛る',place:'目印へ',carry:'挟みに行く' };
 
 export class AquaFriends {
   readonly bonds = new Map<string,Friendship>();
@@ -103,6 +106,7 @@ export class AquaFriends {
     const t=this.tasks.get(n.id);
     if (n.mode==='shy') return '避難中';
     if (!t) return ORDERS[n.order];
+    if (t.role==='rescue' && t.alert) return t.contact?'鋏を押さえ中':'救助へ';
     if (t.role==='guard' && t.alert) return '外敵に注意';
     if (t.role==='carry' && this.grip?.held) return this.grip.brace ? '押さえ中' : this.grip.target.holders>1 ? '一緒に運搬中' : '運搬中';
     if (t.found) return t.found.name+'を発見';
@@ -135,6 +139,10 @@ export class AquaFriends {
       this.grip=undefined;
     }
     this.wave.delete(n);
+    if (n.assistingRescue) {
+      n.assistingRescue=false;
+      for (const arm of [n.rig.grip,n.rig.gripL]) Object.assign(arm,{on:false,close:0,target:null});
+    }
     n.rig.displayTarget=0;
     n.assist=undefined;
     this.tasks.delete(n.id);
@@ -186,7 +194,13 @@ export class AquaFriends {
   }
 
   ask(n:NpcCrab,role:Role, target?:Prop) {
-    if (!this.bonds.has(n.id) || !this.ready(n)) return this.d.toast('今は手を休めよう');
+    if (role==='rescue' && this.bonds.has(n.id) && this.available && this.npc(n.id)===n &&
+        this.canWork(n) && n.mode!=='shy' && this.grip?.n!==n && this.near(n,5)) {
+      this.task(n,role);
+      n.assistingRescue=true;
+      return this.d.toast(this.name(n)+'が同行。挟まれたら相手の鋏を押さえるよ');
+    }
+    if (role==='rescue' || !this.bonds.has(n.id) || !this.ready(n)) return this.d.toast('今は手を休めよう');
     const {player:p,world,props,host,toast}=this.d;
     if (role==='guard') { this.task(n,role); return toast('ここで見張るよ。危なくなったら逃げるね'); }
     if (role==='place') { this.task(n,role,{x:p.x,y:p.y,z:p.z}); return toast('今立っている場所を覚えたよ。道をあけてね'); }
@@ -250,6 +264,37 @@ export class AquaFriends {
     } else n.assist={face:g,move:{x:dx*k,y:-dz*k}};
   }
 
+  // 担当を左右に分ける。空いている間は後ろを歩き、捕獲された時だけ鋏に向かう。
+  private rescue(t:Task, foe:Crayfish|null, index:number, dt:number) {
+    const n=t.n, p=this.d.player, w=this.d.world;
+    const holds=foe?.claws.filter(k=>k.hold)??[];
+    const claw=holds[index];
+    const point=foe && claw ? foe.tipWorld(claw) : undefined;
+    const side=index%2===0 ? 1 : -1;
+    const x=point?.[0] ?? p.x-.64*Math.sin(p.heading)+side*.64*Math.cos(p.heading);
+    const z=point?.[2] ?? p.z-.64*Math.cos(p.heading)-side*.64*Math.sin(p.heading);
+    const dx=x-n.x,dz=z-n.z,d=Math.max(.001,Math.hypot(dx,dz));
+    const speed=d<(point?n.radius*1.58:.32) ? 0 : Math.min(.94,d*1.4)/d;
+    n.assist={face:{x,z},move:{x:dx*speed,y:-dz*speed}};
+    t.alert=!!point;
+    const left=n.ctrl.digLeft && (!n.ctrl.digRight || dx*Math.cos(n.ctrl.heading)-dz*Math.sin(n.ctrl.heading)>0);
+    for (const arm of [n.rig.grip,n.rig.gripL]) Object.assign(arm,{on:false,close:0,target:null});
+    if (!point || !foe || d>n.radius*3.3 || !foe.lineClear([n.x,n.y+n.radius,n.z],point)) {
+      t.contact=false;
+      return;
+    }
+    const arm=guardArm(n.ctrl,n.rig,left?'L':'R',bracing(n.ctrl,n.rig,w,dx/d,dz/d));
+    if (!arm) return;
+    const contact=Math.hypot(arm.tip[0]-x,arm.tip[1]-point[1],arm.tip[2]-z)<arm.reach+.11*foe.s;
+    Object.assign(left?n.rig.gripL:n.rig.grip,{on:true,close:contact?.8:0,target:point});
+    if (contact) {
+      // 与える力は届いた腕の分だけ。外敵が緩めた瞬間に本人が引けば逃れやすい。
+      foe.pinched(crayClawId(claw.side),9*arm.strength,dt);
+      if (!t.contact) this.d.toast(this.name(n)+'が鋏を押さえた。今のうちに引こう');
+      t.contact=true;
+    }
+  }
+
   before(dt:number) {
     if (dt<=0) return;
     if (this.trail && (this.trail.time-=dt)<=0) this.trail=undefined;
@@ -258,17 +303,21 @@ export class AquaFriends {
     const changed=this.leader!==l.activeId;
     this.leader=l.activeId;
     const foe=this.d.foe();
+    let rescuer=0;
     for (const [id,t] of this.tasks) {
       const {n,role}=t;
-      const physical=role==='dig'||role==='fill'||role==='carry'||role==='pedal';
+      const physical=role==='rescue'||role==='dig'||role==='fill'||role==='carry'||role==='pedal';
       if (changed || this.npc(id)!==n || n.orderVersion!==t.version || !this.available ||
-          (physical && !this.canWork(n)) || (foe && distance(n,foe)<NPC_TUNE.foeR) || n.mode==='shy') {
+          (physical && !this.canWork(n)) || (role!=='rescue' && foe && distance(n,foe)<NPC_TUNE.foeR) || n.mode==='shy') {
         if (role==='guard' && foe && !t.alert) toast(this.name(n)+'がザリガニに気付いた！');
         this.stop(n);
         continue;
       }
       t.time+=dt;
-      if (role==='guard') {
+      if (role==='rescue') {
+        if (distance(n,p)>8) this.stop(n);
+        else this.rescue(t,foe,rescuer++,dt);
+      } else if (role==='guard') {
         const alert=!!foe && distance(n,foe)<FRIEND_TUNE.warning+(this.traits(n).social?0:.75);
         if (alert && !t.alert) toast(this.name(n)+'がザリガニに気付いた！');
         t.alert=alert;
