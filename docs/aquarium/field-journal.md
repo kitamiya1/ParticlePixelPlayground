@@ -15,7 +15,7 @@
 1. 新しい魚は AquaPopulation の FISH_KINDS、AquaCreatureRoster の資料、魚キットの種 ID を揃える。カニは Specimen、植物や物は StudyCatalog と共通登録が基準。複製は原型にまとめる。生体の追加方式が違う場合は JournalWalk に、実際に存在し見えている対象だけを渡す。正式配置や経路を変更しない。
 2. 近傍を0.4秒ごとに調べる。現在の水槽、近くの植物と家具の索引、距離、画角、体との間の遮蔽物の簡易判定を使う。ピクセル単位の可視性や写真の自動認識は行わない。世話の対象は調整した水槽の生体。別槽の孵化はその水槽にいる間の変化だけ。遠方での誕生を戻ってきた個体の手柄にしない。仮想世界は本編の入口を通り、画面側が準備できた時と、実際に輪を灯した時に追記する。
 3. 記録入口は FieldJournal の note / award。キーは表示名と別。生活の集計は AquaLifeRecord、親子は lineage、発見は個体 ID、実績は世界につき一度。共同把持はホストが確認した同一の物への双方の把持。ゲスト端末への実績配布は行わない。テスト配置、検証場、保存なし、DEV、クリエイティブ、コマ送りやテスト移動後、競合・保存保護中には追記しない。対象のない実績のために配置を追加しない。
-4. JournalPages は表示専用。標本の表示中に本編の時間を進めず、切り替え時に遅れて届いた模型を破棄する。Steamworks 接続時は保存成功後に achievementIds が返す CRAB_ 付きの固定 ID と先方の解除結果の差分を送る。現在は外部通信も Steam アカウントへの登録もない。[保存仕様](save-format.md)を参照。
+4. JournalPages は表示専用。一人で図鑑を開いている間は本編の描画と時間を止め、切り替え時に遅れて届いた模型を破棄する。通信中は訪問者が動けるように本編の時間を進め、図鑑を見ているホストの自動観察は休止する。Steamworks 接続時は保存成功後に achievementIds が返す CRAB_ 付きの固定 ID と先方の解除結果の差分を送る。現在は外部通信も Steam アカウントへの登録もない。[保存仕様](save-format.md)を参照。
 
 ## 参考と検証
 
@@ -23,4 +23,4 @@
 
 種の資料は既存の台帳と[東京都のサワガニ](https://www.kensetsu.metro.tokyo.lg.jp/river/kankyo/ikimono/ikimono/doubutu/101407)、[三重県のメダカ](https://www.pref.mie.lg.jp/common/content/000150034.pdf#page=5)、[京都府のトビケラ](https://www.pref.kyoto.jp/hokanken/documents/tobikera.pdf#page=15)、[姫路市立水族館のアカハライモリ](https://www.city.himeji.lg.jp/shisei/0000032167.html)を参照。
 
-[ブラウザ検査](tools/check_journal.mjs) は既存の Playwright を NODE_PATH から参照し、空の Edge でタイトルから図鑑、写真、思い出、実績、寄り道、個体記録、保存と復元まで通す。JOURNAL_TEST_DIR に試しの回を指定すると画面とキャッシュをそこに置く。タッチとパッドは模擬。世代をまたぐ実績は合成した記録で確認する。
+[ブラウザ検査](tools/check_journal.mjs) は既存の Playwright を NODE_PATH から参照し、空の Edge でタイトルから図鑑、写真、思い出、実績、寄り道、個体記録、保存と復元まで通す。JOURNAL_TEST_DIR に試しの回を指定すると画面とキャッシュをそこに置く。タッチとパッドは模擬。世代をまたぐ実績は合成した記録で確認する。[訪問検査](tools/check_visits.mjs) ではホストが図鑑を開いている間も訪問者の時間が進み、ホストのページに別世界の個体IDが混ざらないことを確認する。
