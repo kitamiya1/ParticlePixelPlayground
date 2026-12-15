@@ -22,7 +22,9 @@ import type { SwimSpecies } from './AquaSwim';
 export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal', 'kakurekumanomi', 'mahaze',
   // 2026-12-15 出会いの種類を増やす（docs/aquarium/creature-roster/report.md）。主水槽で試すときも ?kitfish=<id>
   'kawamutsu', 'oikawa_male', 'yoshinobori', 'kamatsuka', 'shimadojou', 'donko', 'yamame', 'motsugo',
-  'kusafugu', 'bora', 'gonzui', 'chinanago', 'kyusen'] as const satisfies readonly SwimSpecies[];
+  'kusafugu', 'bora', 'gonzui', 'chinanago', 'kyusen',
+  // 2026-12-16 大きな魚
+  'blackbass', 'silverarowana', 'asianarowana', 'magoi', 'nishikigoi', 'koi_kohaku', 'koi_showa', 'koi_ogon', 'ishigakikaeruuo'] as const satisfies readonly SwimSpecies[];
 
 export interface CreatureModels {
   fishModel?: CreatureModel;

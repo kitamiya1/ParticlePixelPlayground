@@ -9,7 +9,7 @@ import { garden, advance } from './HabitatLife';
 import { createWorldLife } from './AquaSave';
 import { HabitatFerry } from './HabitatFerry';
 import { visitWorld, residents as habitatSpecies } from './HabitatPlan';
-import { TankSpace } from './AquaTankSpace';
+import { TankSpace, tankCrabHit } from './AquaTankSpace';
 import { tankBox, tankPlacements } from './AquaTankPlacement';
 import { addFieldBodies, bodyMotion, bodyPose, fieldRider, poseChanged } from './AquaFieldBodies';
 import { CrabAbility, actions } from './CrabAbility';
@@ -440,6 +440,15 @@ async function boot() {
   AquaStirMod.stirWatchers.push((kind, x, y, z, power) => life.stirred(kind, x, y, z, power));
   // 魚が砂を巻き上げる（カマツカなどが潜る・跳び出す、チンアナゴが巣穴を掘る）
   life.stirOut = (kind, x, y, z, power) => stir(kind, x, y, z, power);
+  // 大きな魚がカニに触れた（ブラックバスが吸い込んで吐き出す・アロワナが跳んで当たる・コイが口先で押しのける。AquaLife.bigFish）：
+  // カニの体を押して少し跳ねさせる（操作はそのまま。挟んでいる物は離さない）
+  const fishHitsCrab = (kind: import('./AquaLife').CrabHitKind, dx: number, dz: number, power: number) => {
+    if (crab.climbing && kind === 'nudge') return;
+    crab.stagger(dx, dz, power);
+    diag(`fish ${kind} crab ${power.toFixed(2)}`);
+  };
+  life.crabHit = fishHitsCrab;
+  tankCrabHit.fn = fishHitsCrab;
   // 最初の仲間：砂の広場の端の巣穴に隠れているスナモグリ（巣穴のまわりは掘らない：掘ると穴ごと崩れるので）
   const buddy = new BuddySystem(world, BURROW_XZ);
   if (!labTrial) world.dig.protectPoint(buddy.burrow[0], buddy.burrow[1], buddy.burrow[2], 0.75);
@@ -537,7 +546,7 @@ async function boot() {
   const tankLives = tankFish.map(t => t.life);
   // 主水槽は承認済みのメダカ。旧形は比較用水槽とキットを読み込めない場合に使う。
   // 同じ水槽に同居する別種の群れ（主水槽のタカハヤ）の模型も読む
-  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && labFishKind(params.get('species')) ? [labFishKind(params.get('species'))!] : [...population.fishGroups, ...tankLives.flatMap(l => l.population.fishGroups)].map(g => g.species), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
+  const { fishModel, fishModels, loachModel, shrimpModel, redBee, fishSpecies } = await loadCreatureModels(params, diag, labTrial && labFishKind(params.get('species')) ? [labFishKind(params.get('species'))!] : [...population.fishGroups, ...tankLives.flatMap(l => l.population.fishGroups)].flatMap(g => g.mix ?? [g.species]), population.count('loach') > 0 || (labTrial && params.get('species') === 'loach'));
   // アカハライモリの承認済み可動モデル（NewtRig。?newt=old で従来の形）。この水槽にイモリが居るときだけ読む
   const newtRig = params.get('newt') === 'old' || (population.count('newt') <= 0 && !(labTrial && params.get('species') === 'newt')) ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
@@ -5554,7 +5563,7 @@ async function boot() {
         rig.display.size=effScale()*1.55;
         rig.display.heading=crab.heading;
       }
-      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display, concealment:ability.concealment };
+      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display, concealment:ability.concealment, radius: crab.radius };
       const nearby: import('./AquaLife').Threat[]=members.map(p=>p.threat);
       tanks.update(dt, threat, nearby);
       visits?.update(dt);
