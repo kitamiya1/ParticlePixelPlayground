@@ -420,6 +420,10 @@ export class SurfelRenderer {
     this.perm = perm;
     this.cellOf = cellOf;
     const M = this.sorted.iMisc as Float32Array, SP = this.sorted.iPos as Float32Array;
+    // 元の順序のサイズ・揺れ・日照を束ねた配列は区画化後に使わない。
+    // 元の番号からの参照は perm を通し、区画と同じバッファを保持する。
+    g.setAttribute('iMisc', new THREE.InstancedBufferAttribute(M, 3));
+    const point = new THREE.Vector3();
     for (let c = 0; c < nc; c++) {
       const start = off[c], m = cnt[c];
       const geo = new THREE.InstancedBufferGeometry();
@@ -430,7 +434,7 @@ export class SurfelRenderer {
       const box = new THREE.Box3();
       let sz = 0, sn = 0, big = 0;
       for (let j = start; j < start + m; j++) {
-        box.expandByPoint(new THREE.Vector3(SP[j * 3], SP[j * 3 + 1], SP[j * 3 + 2]));
+        box.expandByPoint(point.set(SP[j * 3], SP[j * 3 + 1], SP[j * 3 + 2]));
         if (M[j * 3] > 0) {
           sz += M[j * 3];
           sn++;

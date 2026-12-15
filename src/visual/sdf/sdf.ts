@@ -13,8 +13,9 @@ export function sdSphere(x: number, y: number, z: number, cx: number, cy: number
 /** 楕円体（近似距離。勾配を使う用途には十分） */
 export function sdEllipsoid(x: number, y: number, z: number, cx: number, cy: number, cz: number, rx: number, ry: number, rz: number): number {
   const px = (x - cx) / rx, py = (y - cy) / ry, pz = (z - cz) / rz;
-  const k0 = Math.hypot(px, py, pz);
-  const k1 = Math.hypot(px / rx, py / ry, pz / rz);
+  const qx = px / rx, qy = py / ry, qz = pz / rz;
+  const k0 = Math.sqrt(px*px + py*py + pz*pz);
+  const k1 = Math.sqrt(qx*qx + qy*qy + qz*qz);
   return k1 > 1e-9 ? (k0 * (k0 - 1)) / k1 : -Math.min(rx, ry, rz);
 }
 
@@ -28,7 +29,8 @@ export function sdCapsule(
   const pax = x - ax, pay = y - ay, paz = z - az;
   const bax = bx - ax, bay = by - ay, baz = bz - az;
   const h = Math.max(0, Math.min(1, (pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz || 1e-9)));
-  return Math.hypot(pax - bax * h, pay - bay * h, paz - baz * h) - (ra + (rb - ra) * h);
+  const dx = pax - bax*h, dy = pay - bay*h, dz = paz - baz*h;
+  return Math.sqrt(dx*dx + dy*dy + dz*dz) - (ra + (rb - ra) * h);
 }
 
 /** 底面中心 (cx, by, cz)・半径 r・高さ h の円錐（頂点が上）。底面も閉じる */
