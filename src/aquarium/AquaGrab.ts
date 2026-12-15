@@ -2492,7 +2492,7 @@ export class GrabSystem {
   /** 腕の向きを動かしている（鋏を構えて見せる。CrabRig へ） */
   aiming = false;
   /** 景色の小石・貝殻（AquaDecor の、まだ動いていない物）：挟む候補に入れる。挟んだ瞬間に promote で物理の物にする */
-  ghosts: () => Iterable<Prop> = () => [];
+  ghosts: (x:number,z:number,reach:number) => Iterable<Prop> = () => [];
   promote: (pr: Prop) => void = () => {};
   /** 岩・流木（動かない物）を挟む */
   readonly fixed: FixedGrip;
@@ -2837,7 +2837,7 @@ export class GrabSystem {
     };
     if (this.requestedProp) test(this.requestedProp);
     else for (const pr of this.props.props) test(pr);
-    for (const pr of this.ghosts()) test(pr);
+    for (const pr of this.ghosts(from[0],from[2],reach+.04)) test(pr);
     // 巣穴の生き物：見えている部分（挟める所の球）。初心者でも狙えるよう、物より少し遠くから挟める（CREATURE_BONUS）。
     // 比べるときは足した分を引く（同じ距離なら物より生き物を選ぶ）。集中モードは足さない（鋏の口の前の物だけ）
     for (const cr of this.creatures) {
@@ -2902,7 +2902,7 @@ export class GrabSystem {
     if (!live) {
       if (this.requestedProp) scan(this.requestedProp);
       else for (const pr of this.props.props) scan(pr);
-      for (const pr of this.ghosts()) scan(pr);
+      for (const pr of this.ghosts(cx,cz,CLAW_TUNE.assistR)) scan(pr);
     }
     for (const cr of this.creatures) {
       if (!cr.grabbable() || this.partners.some(hand => hand.creature === cr) || (live && !cr.alive)) continue;

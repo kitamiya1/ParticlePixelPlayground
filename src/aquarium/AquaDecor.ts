@@ -62,6 +62,18 @@ interface Item {
 export class DecorProps {
   private readonly items: Item[] = [];
   private readonly srcs: DecorSource[];
+  private readonly moving=new Set<Item>();
+  private readonly bins=new Map<number,Set<Item>>();
+  private maxRadius=0;
+  private bin(x:number,z:number){return Math.floor(x/3)*65536+Math.floor(z/3);}
+  private index(it:Item){
+    const p=it.ghost;
+    this.maxRadius=Math.max(this.maxRadius,p.rb);
+    const key=this.bin(p.p[0],p.p[2]);
+    let cell=this.bins.get(key);
+    if(!cell)this.bins.set(key,cell=new Set());
+    cell.add(it);
+  }
   readonly stats = { total: 0, promoted: 0, demoted: 0, active: 0, fell: 0, hiddenByLimit: 0, writes: 0, thinned: 0 };
 
   constructor(private readonly props: PropSystem, sources: DecorSource[]) {
@@ -91,11 +103,24 @@ export class DecorProps {
       });
     });
     this.stats.total = this.items.length;
+    for(const it of this.items)this.index(it);
   }
 
   /** 挟む候補（まだ物理の物になっていない・消えていない影） */
-  *ghosts(): Iterable<Prop> {
-    for (const it of this.items) if (!it.active && !it.gone && !it.thinned) yield it.ghost;
+  *ghosts(x?:number,z?:number,reach=0): Iterable<Prop> {
+    let items=this.items;
+    if(x!==undefined&&z!==undefined&&Number.isFinite(reach)&&reach<40){
+      const r=reach+this.maxRadius;
+      items=[];
+      for(let i=Math.floor((x-r)/3);i<=Math.floor((x+r)/3);i++)
+        for(let j=Math.floor((z-r)/3);j<=Math.floor((z+r)/3);j++){
+          const cell=this.bins.get(i*65536+j);
+          if(cell)items.push(...cell);
+        }
+      // 同じ距離の物は登録順で扱う。
+      items.sort((a,b)=>a.ghost.decor-b.ghost.decor);
+    }
+    for (const it of items) if (!it.active && !it.gone && !it.thinned) yield it.ghost;
   }
 
   /** いまの景色の小石の密度（0..1） */
@@ -167,6 +192,8 @@ export class DecorProps {
     const it = this.items[pr.decor];
     if (!it || it.active) return;
     it.active = true;
+    this.bins.get(this.bin(pr.p[0],pr.p[2]))?.delete(it);
+    this.moving.add(it);
     pr.wake();
     this.props.props.push(pr);
     this.stats.promoted++;
@@ -195,9 +222,7 @@ export class DecorProps {
   }
 
   private activeCount(): number {
-    let n = 0;
-    for (const it of this.items) if (it.active) n++;
-    return n;
+    return this.moving.size;
   }
 
   /** 上限を越えたら、眠っていて挟んでいない物のうちいちばん古い物を景色へ戻す。force なら上限ちょうどでも 1 つ空ける */
@@ -219,6 +244,8 @@ export class DecorProps {
     const i = this.props.props.indexOf(pr);
     if (i >= 0) this.props.props.splice(i, 1);
     it.active = false;
+    this.moving.delete(it);
+    this.index(it);
     pr.awake = false;
     this.stats.demoted++;
   }
@@ -228,8 +255,7 @@ export class DecorProps {
    */
   update(crab: { x: number; y: number; z: number }) {
     let active = 0;
-    for (const it of this.items) {
-      if (!it.active) continue;
+    for (const it of this.moving) {
       active++;
       const pr = it.ghost;
       this.write(it);

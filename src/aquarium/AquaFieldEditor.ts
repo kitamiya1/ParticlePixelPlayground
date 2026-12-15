@@ -10,6 +10,8 @@
 //   できる操作（ops）・扱い方（adapter：static / live / pipe / group）・固有属性（attrs：入力欄を自動で作る）・親（移動の追従）は登録に従う。
 //   特殊な編集は adapter ごとの拡張（いまは配管の折れ線だけ）。登録方法：docs/aquarium/field-editor/registry.md
 
+import { Landscape, bedEntry, BED_ID } from './Landscape';
+import { LandscapePreview } from './LandscapePreview';
 import { LandscapeEditor } from './LandscapeEditor';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -605,7 +607,8 @@ export class FieldEditor {
     this.drawPipes();
     this.buildCollWire();
     if (this.allBoxes) this.showAllBoxes(true);
-    this.landscape?.sync();
+    if(this.landscape)this.landscape.sync();
+    else if(this.active)this.syncBeds();
   }
 
   // ---------------- 選択・ギズモ ----------------
@@ -908,6 +911,41 @@ export class FieldEditor {
     this.cam.dist = clamp(size * 2.2, 2, 160);
   }
 
+  private readonly draftBeds=new Map<string,{value:unknown;preview:LandscapePreview}>();
+  get editWorld(){return this.draftBeds.get(BED_ID)?.preview.world??this.C.world;}
+  private clearBeds(){
+    for(const {preview} of this.draftBeds.values())preview.dispose();
+    this.draftBeds.clear();
+    this.C.view.tanks?.hideDraftBeds(new Set());
+    this.C.view.digFx.showDugMesh(true);
+  }
+  // 下書きの砂を他の道具で隠さない。試遊開始点・接地も同じ高さ場を使う。
+  private syncBeds(){
+    const {view,world}=this.C;
+    const other=new Set<string>();
+    for(const tank of [undefined,...world.tanks?.instances.values()??[]]){
+      const w=tank?.world??world,id=w.bedId;
+      const value=bedEntry(this.draft,id)?.a?.landscape;
+      const cached=this.draftBeds.get(id);
+      if(!value&&!bedEntry(FIELD.layout,id)?.a?.landscape||tank&&!bedEntry(this.draft,id)&&id.includes('~')){
+        cached?.preview.dispose();this.draftBeds.delete(id);
+        continue;
+      }
+      if(!cached||cached.value!==value){
+        cached?.preview.dispose();
+        const preview=new LandscapePreview(view,w.previewBed(Landscape.read(value)),tank);
+        this.draftBeds.set(id,{value,preview});
+      }
+      if(tank)other.add(tank.placement.id);
+      this.draftBeds.get(id)!.preview.root.visible=this.catVis.terrain!==false;
+    }
+    if(this.draftBeds.size||this.hadBeds){
+      view.tanks?.hideDraftBeds(other);
+      this.setCatVis();
+    }
+    this.hadBeds=!!this.draftBeds.size;
+  }
+  private hadBeds=false;
   private landscape?:LandscapeEditor;
   private beforeLandscape=false;
   studioLandscape?:{play:(p?:V3)=>void;close:()=>void};
@@ -917,6 +955,7 @@ export class FieldEditor {
     if(this.landscape)return;
     this.setActive(true);
     this.select(null);
+    this.clearBeds();
     this.beforeLandscape=this.tc.enabled;
     this.tc.enabled=false;
     this.landscape=new LandscapeEditor(this.C,{
@@ -937,6 +976,7 @@ export class FieldEditor {
     this.landscape.dispose();
     this.landscape=undefined;
     this.tc.enabled=this.active&&this.beforeLandscape;
+    this.syncBeds();
     this.studioLandscape?.close();
     this.setCatVis();
     this.renderPanel();
@@ -1082,7 +1122,7 @@ export class FieldEditor {
     // 手前の砂
     let tSand = Infinity;
     if (this.catVis.terrain !== false) {
-      const W = this.C.world;
+      const W = this.editWorld;
       let t = tMin;
       for (let i = 0; i < 600 && t < 400; i++) {
         const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
@@ -1159,7 +1199,7 @@ export class FieldEditor {
 
   /** レイが当たる面（組み立て済みの当たり判定 contactSolid） */
   private surfaceHit(ray: THREE.Ray): V3 | null {
-    const W = this.C.world, O = ray.origin, D = ray.direction;
+    const W = this.editWorld, O = ray.origin, D = ray.direction;
     let t = 0;
     for (let i = 0; i < 900 && t < 400; i++) {
       const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
@@ -1208,6 +1248,7 @@ export class FieldEditor {
       this.tc.enabled = !this.studioState;
       this.refreshAll();
     } else {
+      this.clearBeds();
       for (const id of this.previews.keys()) clearPreview(id);
       this.previews.clear();
       applyLiveLayout(FIELD.layout,this.C.params,this.lastLive,false);
@@ -1232,8 +1273,10 @@ export class FieldEditor {
 
   private setCatVis(reset = false) {
     const V = this.C.view, F = V.fieldMeshes, v = (k: string) => reset || this.catVis[k] !== false;
-    F.terrain.visible = v('terrain');
-    F.pebbles.visible = v('terrain');
+    F.terrain.visible = v('terrain')&&!this.draftBeds.has(BED_ID);
+    V.digFx.showDugMesh(F.terrain.visible);
+    F.pebbles.visible = v('terrain')&&!this.draftBeds.size;
+    for(const {preview} of this.draftBeds.values())preview.root.visible=v('terrain');
     F.rocks.visible = v('rocks');
     F.woods.visible = v('woods');
     F.frame.visible = v('frame');

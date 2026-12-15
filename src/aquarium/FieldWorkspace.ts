@@ -41,7 +41,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     document.body.append(back);
     return;
   }
-  const api=editor.studio(), {cam,ctx,state}=api, world=ctx.world, thumbs=thumbnails(api);
+  const api=editor.studio(), {cam,ctx,state}=api, thumbs=thumbnails(api);
   document.body.classList.add('studio-edit');
   const root=document.createElement('div');
   root.id='studio';
@@ -245,7 +245,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
       let top=-Infinity;
       for(const [a,c] of [[0,0],[dx,dz],[-dx,dz],[dx,-dz],[-dx,-dz]]){
         const from=y+clamp((b.max[1]-y)*.5,.18,2);
-        const h=world.contactSurfaceBelow(x+a,from,z+c);
+        const h=editor.editWorld.contactSurfaceBelow(x+a,from,z+c);
         if(h<from-.001) top=Math.max(top,h);
       }
       return top-y;
@@ -261,7 +261,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     const o=chosen(),b=api.box(o);
     const hit=api.withoutSelection(()=>{
       const p=api.point(x,y);
-      return p?{p,n:world.contactNormal(...p)}:null;
+      return p?{p,n:editor.editWorld.contactNormal(...p)}:null;
     });
     if(!hit) return message('面が見つかりません。断面か視点を変えてください');
     const {p,n}=hit;
@@ -273,9 +273,9 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     snap='自由';message('面に配置しました');render();
   }
   function inspect(p:V3){
-    const n=world.contactNormal(...p),a=offset(p,n,.012);
-    const climb=world.footClimbAllowed(...p,world.surfaceMaterial(...p));
-    const label=climb?'登攀可':world.ceilingAllowed(...p)?'天井歩行可':'登攀対象外';
+    const n=editor.editWorld.contactNormal(...p),a=offset(p,n,.012);
+    const climb=editor.editWorld.footClimbAllowed(...p,editor.editWorld.surfaceMaterial(...p));
+    const label=climb?'登攀可':editor.editWorld.ceilingAllowed(...p)?'天井歩行可':'登攀対象外';
     if(!probe){probe=a;api.measure([a]);message(label+' ・ 終点をタップ',0);return;}
     api.measure([probe,a]);
     const start=probe,delta=a.map((v,i)=>v-start[i]) as V3;
@@ -285,7 +285,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
     report='終点は'+label+'。距離 '+fmt(len)+' ／ '+sizes.map((radius,i)=>{
       for(let j=0;j<=steps;j++){
         const [x,y,z]=offset(start,delta,j/steps);
-        if(world.contactSolid(x,y+radius,z,radius)<radius-.01) return ['幼体','現在','脱皮5回'][i]+' ×';
+        if(editor.editWorld.contactSolid(x,y+radius,z,radius)<radius-.01) return ['幼体','現在','脱皮5回'][i]+' ×';
       }
       return ['幼体','現在','脱皮5回'][i]+' ○';
     }).join(' ／ ')+'（球で近似）';
@@ -293,7 +293,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   }
   function play(p:V3){
     const r=ctx.crabRadius().now;
-    if(world.contactSolid(p[0],p[1]+r,p[2],r)<r*.9) return message('体が入りません。空いた床をタップしてください',0);
+    if(editor.editWorld.contactSolid(p[0],p[1]+r,p[2],r)<r*.9) return message('体が入りません。空いた床をタップしてください',0);
     startPlay([p[0],p[1]+.02,p[2]]);
   }
   editor.studioLandscape={

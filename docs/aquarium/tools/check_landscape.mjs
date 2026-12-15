@@ -27,6 +27,20 @@ try{
   await page.goto(url+'aquarium.html?landscape=1',{waitUntil:'domcontentloaded'});
   await wait(()=>window.__fieldEd?.landscape&&window.__aqua);
   await page.waitForTimeout(750);
+  const capacity=await page.evaluate(async()=>{
+    const {Landscape}=await import('/src/aquarium/Landscape.ts');
+    const {LandscapeBrush,BrushSettings}=await import('/src/aquarium/LandscapeBrush.ts');
+    const w=__aqua.world.previewBed(new Landscape()),s=new BrushSettings();
+    const brush=new LandscapeBrush(w,structuredClone(__fieldEd.draft),s,()=>1);
+    s.radius=6;s.density=1;s.mix=['0','1','2','3'];s.scale=.2;
+    for(let i=0;i<14;i++)brush.grow([-16+i%5*8,1.25,-8+Math.floor(i/5)*8],true);
+    const data=w.landscape.encode();
+    let rejects=false;
+    try{Landscape.read('[1,[],[[1,2,3]],[]]');}catch{rejects=true;}
+    return [Landscape.read(data).details.length,data.length,rejects];
+  });
+  console.log('大量配置・保存文字数・不正値拒否',capacity);
+  assert(capacity[0]===1600&&capacity[1]<75000&&capacity[2]);
   await drag(88,316,294,294);
   const count=()=>page.evaluate(()=>__fieldEd.landscape.brush.bed.cells.size);
   assert(await count()>0);
@@ -79,10 +93,30 @@ try{
     a.hold=false;step(20);
     c.teleport(2,1,w.groundAt(2,1)+.02);c.heading=0;
     step(20);a.dig=true;a.digAim={x:0,y:-.55};step(100);a.dig=false;a.digAim=null;step(15);
-    return {held,dug:w.dig.exportPrims().length,sand:c.sandHeld};
+    const g=a.plantGrabR,v=a.kitPlantView;
+    const p=[x,y+.08*pl.height,z],cand=g.nearest(p);
+    if(!cand||g.candIndex!==pl.pid)throw Error('移植する株が見つかりません');
+    {
+      g.aim(cand.p);g.onGrab();p[0]+=1;
+      for(let j=0;j<20;j++)g.stepHeld(.016,p,p);
+      const result=g.twist();if(result!=='uproot')throw Error('根株の引き抜き '+result);
+      for(let k=0;k<50;k++)if(g.stepHeld(.016,p,p).done){
+        g.onRelease('pop');g.flush();v.update();break;
+      }
+      const prop=a.grab.held;
+      if(!prop||!v.carried.has(prop))throw Error('根株が鋏にありません');
+      // 中空の流木・隣株を避け、握った位置と根元の差を補って平地に置く。
+      const {offset}=v.carried.get(prop);
+      prop.p.splice(0,3,2-offset.x,w.groundAt(2,-6)+.02-offset.y,-6-offset.z);
+      a.grab.release();v.update();
+      if(!v.stats.replanted)throw Error('移植失敗 '+JSON.stringify([prop.p,prop.q,offset,w.surfaceMaterial(2,w.groundAt(2,-6),-6)]));
+    }
+    const prop=a.decor.item(0).prop;
+    const nearby=[...a.decor.ghosts(prop.p[0],prop.p[2],.4)].includes(prop);
+    return {held,dug:w.dig.exportPrims().length,sand:c.sandHeld,nearby,replanted:v.stats.replanted};
   });
   console.log('移動・把持・掘削',moved,result);
-  assert(moved>.05&&result.dug>0&&result.held);
+  assert(moved>.05&&result.dug>0&&result.held&&result.nearby&&result.replanted);
   await page.locator('.ls-return').tap();await wait(()=>__fieldEd.landscape);
   await btn('close');await page.locator('[data-a=landscape]').first().tap();
   assert.equal(await count(),draft[0]);

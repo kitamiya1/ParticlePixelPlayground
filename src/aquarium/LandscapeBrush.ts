@@ -2,7 +2,7 @@ import { clamp, mulberry32 } from '../core/math';
 import type { FieldClone, FieldLayout, V3 } from './AquaField';
 import type { AquariumWorld } from './AquariumWorld';
 import type { TankInstance } from './AquaTankSpace';
-import { KIT_PLANTS, kitDef } from './KitPlantDefs';
+import { KIT_PLANTS, kitDef, growthRate } from './KitPlantDefs';
 import { Landscape, LITTER, MAX_CUTS, MAX_LITTER, round, SOILS, type Sculpt } from './Landscape';
 
 export const TOOLS={
@@ -79,8 +79,12 @@ export class LandscapeBrush {
     for(let i=0;i<8;i++)if(clear(x+Math.cos(i*Math.PI/4)*2*r,z+Math.sin(i*Math.PI/4)*2*r))n++;
     const ok=clear(x,z);
     const mat=this.room?'室内':v.hard?'岩・木':v.soil?SOILS[v.soil]:v.depth>0?'砂':'土';
+    const dry=this.tank?.placement.land||v.depth<=0;
+    const habitat=this.room?'':dry?'陸地':this.tank&&this.tank.placement.habitat!=='fresh'?'淡水草は休眠':
+      v.hard?'着生向き':v.light<.2?'日陰 · 苔向き':v.flow>.7?'流れが強い':'水草向き';
+    const climb=w.footClimbAllowed(x,y,z,w.surfaceMaterial(x,y,z));
     const text=this.room?'室内':(v.depth>0?'水深 '+round(v.depth):'陸上')+' · 光 '+Math.round(v.light*100)+'% · 流速 '+round(v.flow);
-    this.note=text+' · '+mat+' · '+(ok?'周囲 '+n+'/8 方向に足場':'狭い・急斜面')+'（目安）';
+    this.note=text+' · '+mat+' '+habitat+(climb?' · 登攀面':'')+' · '+(ok?'周囲 '+n+'/8 方向に足場':'狭い・急斜面')+'（目安）';
     return {ok,p:this.global(v.p)};
   }
   sculpt(tool:Sculpt,p:V3,start:V3,end?:V3){
@@ -119,7 +123,8 @@ export class LandscapeBrush {
     if(!v.room&&!v.hard&&(this.w.hardSolid(x,y+.04,z)<.025||this.w.sandSolid(x,y-.07,z)>0))return false;
     if(def){
       if(v.hard&&!def.epiphyte)return false;
-      if(!force&&this.s.assisted&&(v.room||v.depth<.2||v.flow>1.8||v.light<(def.epiphyte?.04:.19)
+      if(!force&&this.s.assisted&&(v.room||this.tank?.placement.land||this.tank&&this.tank.placement.habitat!=='fresh'
+        ||v.depth<.2||growthRate(kind,v.light>=.19,v.flow)<.13||v.light<(def.epiphyte?.04:.19)
         ||(v.soil===4&&!def.epiphyte&&v.flow>.45)))return false;
       if(this.budget+def.triangles>triLimit||this.stems.length>=cap){this.note='水草の描画上限です。小物は追加できます';return false;}
       const src=plantPrefix+kind;

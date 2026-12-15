@@ -494,7 +494,6 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
     const r = 0.05 + Math.pow(rng(), 2.2) * 0.14;
     const rx = r * (0.8 + rng() * 0.5), ry = r * (0.45 + rng() * 0.3), rz = r * (0.8 + rng() * 0.5);
     const rot = rng() * Math.PI * 2;
-    const cr = Math.cos(rot), sr = Math.sin(rot);
     const base = colors[Math.floor(rng() * colors.length)];
     const cy = h + ry * 0.35;
     const sun = light.sample(x, cy + 0.1, z);
@@ -503,21 +502,7 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
       placed++;
       continue;
     }
-    const kind = Math.floor((noise3(x * 3.1, 0.5, z * 3.1, 91) * 0.5 + 0.5) * scans.length * 4) % scans.length, s = scans[kind], gain = gains[kind];
-    // 種類ごとの色の差は残し、従来の色を 3 割混ぜて砂の色と川原の石の幅に寄せる。明るさは石ごとに少し揺らす
-    const tint = 0.9 + (noise3(x * 7, 1.5, z * 7, 93) * 0.5 + 0.5) * 0.22;
-    const v0 = mb.vertexCount, n = s.pos.length / 3;
-    list.push({ x, y: cy, z, bottom: cy - ry, v0, vn: n, rx, ry, rz, rot });
-    for (let i = 0; i < n; i++) {
-      const px = s.pos[i * 3], py = s.pos[i * 3 + 1], pz = s.pos[i * 3 + 2];
-      const lx = px * rx, ly = py * ry, lz = pz * rz;
-      const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
-      const qx = s.nrm[i * 3] / rx, qy = s.nrm[i * 3 + 1] / ry, qz = s.nrm[i * 3 + 2] / rz;
-      const nx = qx * cr - qz * sr, nz = qx * sr + qz * cr;
-      const col = (k: number) => u8(((s.col[i * 3 + k] / 255) * gain * 0.7 + base[k] * 0.3) * tint);
-      mb.vertex(wx, cy + ly, wz, nx, qy, nz, col(0), col(1), col(2), sun, 0.3);
-    }
-    for (let t = 0; t < s.idx.length; t += 3) mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
+    scanStone(mb,list,x,z,cy,rx,ry,rz,rot,base,sun,scans,gains);
     placed++;
   }
   addDetails(mb,list,world,world.landscape.details,light);
@@ -527,10 +512,30 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
   return { mesh: mb.finish(), list };
 }
 
+function scanStone(mb:MeshBuilder,list:PebbleInfo[],x:number,z:number,cy:number,rx:number,ry:number,rz:number,rot:number,base:RGB,sun:number,scans:ScanMesh[],gains:number[]){
+  const cr=Math.cos(rot),sr=Math.sin(rot);
+  const kind = Math.floor((noise3(x * 3.1, 0.5, z * 3.1, 91) * 0.5 + 0.5) * scans.length * 4) % scans.length, s = scans[kind], gain = gains[kind];
+  // 種類ごとの色の差は残し、従来の色を 3 割混ぜて砂の色と川原の石の幅に寄せる。明るさは石ごとに少し揺らす
+  const tint = 0.9 + (noise3(x * 7, 1.5, z * 7, 93) * 0.5 + 0.5) * 0.22;
+  const v0 = mb.vertexCount, n = s.pos.length / 3;
+  list.push({ x, y: cy, z, bottom: cy - ry, v0, vn: n, rx, ry, rz, rot });
+  for (let i = 0; i < n; i++) {
+    const px = s.pos[i * 3], py = s.pos[i * 3 + 1], pz = s.pos[i * 3 + 2];
+    const lx = px * rx, ly = py * ry, lz = pz * rz;
+    const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
+    const qx = s.nrm[i * 3] / rx, qy = s.nrm[i * 3 + 1] / ry, qz = s.nrm[i * 3 + 2] / rz;
+    const nx = qx * cr - qz * sr, nz = qx * sr + qz * cr;
+    const col = (k: number) => u8(((s.col[i * 3 + k] / 255) * gain * 0.7 + base[k] * 0.3) * tint);
+    mb.vertex(wx, cy + ly, wz, nx, qy, nz, col(0), col(1), col(2), sun, 0.3);
+  }
+  for (let t = 0; t < s.idx.length; t += 3) mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
+}
+
 // 乾いた葉の折り目と、節のある枝。全て同じ小石メッシュに連結し、掴むまで剛体は作らない。
 export function addDetails(mb:MeshBuilder,list:PebbleInfo[],world:AquariumWorld,items:Detail[],
   light:Pick<LightGrid,'sample'>,toWorld:(x:number,y:number,z:number)=>RGB=(x,y,z)=>[x,y,z],yaw=0){
-  const ico=icosphere();
+  if(!items.length)return;
+  const ico=icosphere(),scans=scannedPebbles(),gains=scans.map(scanGain);
   for(const [kind,u,v,w,s,a] of items){
     const ground=world.insideTank(u,w)&&v>=world.bounds.floorY;
     const h=ground?world.groundAt(u,w):v;
@@ -542,7 +547,8 @@ export function addDetails(mb:MeshBuilder,list:PebbleInfo[],world:AquariumWorld,
       kind===2?mixRGB(hex('#804129'),hex('#deab47'),f):mixRGB(hex('#4c3224'),hex('#957254'),f);
     const v0=mb.vertexCount;
     if(kind<2){
-      oldPebble(mb,list,ico,x,z,y,rx,ry,rz,rot,color,sun);
+      if(kind===1)scanStone(mb,list,x,z,y,rx,ry,rz,rot,color,sun,scans,gains);
+      else oldPebble(mb,list,ico,x,z,y,rx,ry,rz,rot,color,sun);
       list[list.length-1].detail=kind;
       continue;
     }

@@ -652,7 +652,7 @@ async function boot() {
       }),
     },
   ]);
-  grab.ghosts = () => decor.ghosts();
+  grab.ghosts = (x,z,r) => decor.ghosts(x,z,r);
   grab.promote = (pr) => decor.promote(pr);
   // 左の小さな鋏（ゲームパッドの左トリガー）：右と同じ仕組みの 2 本目。物の時間は 2 本で 1 回だけ進める（PropSystem.updateMany）
   const grabL = new GrabSystem(world, props);
@@ -1161,6 +1161,7 @@ async function boot() {
   // 登れない壁へ押し続けたら、空いている鋏で壁をノックする（AquaKnock）
   const knock = new WallKnock(world, (kind, pan) => audio.clawTouch(kind, pan, 0.45));
   view.digFx.pebbleLost = (k) => decor.pebbleLost(k);
+  if(view.tanks)view.tanks.bedChanged=(t,ids)=>view.digFx.checkTankDetails(t,ids);
   const buildMs = performance.now() - t0;
 
   // ---------------- 画面の表示 ----------------

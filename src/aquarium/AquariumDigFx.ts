@@ -18,6 +18,7 @@ import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import type { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import { buildDigChunk, type LightGrid, type PebbleInfo, type TerrainChunks } from './AquariumBuild';
 import { DIG, diggable, type DigMaterial } from './AquariumDig';
+import type { TankInstance } from './AquaTankSpace';
 import type { AquaDigCollision } from './AquaDigCollision';
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import type { CrabController, CrabEvent } from './CrabController';
@@ -77,6 +78,7 @@ export class AquariumDigFx {
   private readonly tris = new Map<number, number>();
   /** 区画ごとの植物（根元が同じ円盤をまとめた株。done = もう消した） */
   private readonly plantsByChunk = new Map<number, { x: number; y: number; z: number; idx: number[]; done: boolean }[]>();
+  private readonly tankDetails=new Map<TankInstance,Map<number,number[]>>();
   private readonly pebblesByChunk = new Map<number, number[]>();
   /** 掘って・検証エリアの床の下で消した景色の小石（AquaDecor の密度で戻さない） */
   readonly hiddenPebble: Uint8Array;
@@ -114,6 +116,17 @@ export class AquariumDigFx {
       g.idx.push(i);
     }
     d.pebbles.list.forEach((p, i) => {
+      const tank=p.detail!==undefined&&d.world.tanks?.at(p.x,p.y,p.z);
+      if(tank){
+        const [x,,z]=tank.toLocal(p.x,p.y,p.z),dig=tank.world.dig;
+        let chunks=this.tankDetails.get(tank);
+        if(!chunks)this.tankDetails.set(tank,chunks=new Map());
+        const id=dig.chunkId(dig.ci(x),dig.cj(z));
+        let indices=chunks.get(id);
+        if(!indices)chunks.set(id,indices=[]);
+        indices.push(i);
+        return;
+      }
       if(!d.world.insideTank(p.x,p.z)||p.y<d.world.bounds.floorY)return;
       const id = dig.chunkId(dig.ci(p.x), dig.cj(p.z));
       let l = this.pebblesByChunk.get(id);
@@ -266,13 +279,22 @@ export class AquariumDigFx {
       }
       if (gone.length) this.stats.hiddenPlants += d.surfel.hideWorldPoints(gone);
     }
-    const pebbles = this.pebblesByChunk.get(id);
+    this.checkDetails(this.pebblesByChunk.get(id));
+  }
+
+  checkTankDetails(tank:TankInstance,ids:Iterable<number>){
+    const chunks=this.tankDetails.get(tank);
+    if(chunks)for(const id of ids)this.checkDetails(chunks.get(id),tank);
+  }
+  private checkDetails(pebbles?:number[],tank?:TankInstance){
+    const d=this.d,w=tank?.world??d.world;
     if (pebbles) {
       const pos = d.pebbles.geo.getAttribute('position') as THREE.BufferAttribute;
       for (const k of pebbles) {
         if (this.hiddenPebble[k]) continue;
         const p = d.pebbles.list[k];
-        if (w.sandSolid(p.x, p.bottom - 0.02, p.z) <= 0 && w.sandSolid(p.x, p.y, p.z) > -0.2) continue;
+        const [x,y,z]=tank?tank.toLocal(p.x,p.y,p.z):[p.x,p.y,p.z];
+        if (w.sandSolid(x, y-p.ry-.02, z) <= 0 && w.sandSolid(x,y,z) > -0.2) continue;
         // 物理の物にして落とせた：消さない（この後は AquaDecor が頂点を動かす）
         if (this.pebbleLost?.(k)) {
           this.hiddenPebble[k] = 1;
