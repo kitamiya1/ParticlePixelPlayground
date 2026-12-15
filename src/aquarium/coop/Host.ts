@@ -7,6 +7,7 @@ import './coop.css';
 
 export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<() => Partner>,
   leave: (partner: Partner) => void, toast: (text: string) => void) {
+  const trial = new URLSearchParams(location.search).get('trial');
   const button = document.createElement('button');
   button.className = 'menu-btn coop';
   button.textContent = hostMode ? '招待' : 'ふたり';
@@ -15,7 +16,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
   dialog.className = 'crab-room';
   dialog.innerHTML = `
     <header><strong>ふたりの水槽</strong><button aria-label="閉じる">×</button></header>
-    <p>この端末に協力用の世界を保存します。一人用の続きはそのまま残ります。</p>
+    <p>${trial ? '協力用の試し場です。工作や配置は再読み込みで元に戻ります。' : 'この端末に協力用の世界を保存します。一人用の続きはそのまま残ります。'}</p>
     <section id="invite">
       <p>信頼できる友人とだけ交換してください。相手に IP アドレスが伝わる場合があります。送る映像は友人のカニの視点だけです。</p>
       <label><input type="checkbox" checked> 別の回線でも試す（Google の STUN を使用）</label>
@@ -29,7 +30,11 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
     </section>
     <p role="status"></p>
     <button id="end" hidden>招待を取り消す</button>
-    <p>初回は積み木場で、ふたりとも成体のサワガニがおすすめです。ホストは右鋏（E）、友人は左鋏（Q）で棒を挟み、一緒に後退します。ホストの画面は開いたままにしてください。</p>
+    <p>${trial === 'machines' ? '電池を右鋏で挟み、工作ボタン（U）で固定。友人は車体の近くで正転を選べます。' :
+      trial ? '左右の鋏で別々の把持点を操作できます。' :
+      '初回は積み木場で、ふたりとも成体のサワガニがおすすめです。ホストは右鋏（E）、友人は左鋏（Q）で棒を挟み、一緒に後退します。'}
+      ホストの画面は開いたままにしてください。</p>
+    <p><a href="aquarium.html?coop=host${trial ? '' : '&trial=machines'}">${trial ? '保存できる協力用の水槽へ' : 'ふたりで工作机へ（保存なし）'}</a></p>
     <footer><a href="aquarium.html">一人用に戻る</a><a href="${joinUrl}">招待から参加</a></footer>`;
   const find = <T extends HTMLElement = HTMLElement>(sel: string) => dialog.querySelector<T>(sel)!;
   document.body.append(dialog);
@@ -63,7 +68,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
     if (member) {
       leave(member);
       member = null;
-      toast('友人が退出しました。世界はこの端末に残ります');
+      toast(trial ? '友人が退出しました' : '友人が退出しました。世界はこの端末に残ります');
     }
     shared = false;
     invite.value = reply.value = '';
@@ -191,7 +196,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
         if (prop && !shared) toast('ふたりで運搬中・' + prop.name);
         shared = !!prop;
         const [r,l] = member.hands, c = member.crab;
-        channel.send(JSON.stringify({ left: l.held?.name, right: r.held?.name, shared,
+        channel.send(JSON.stringify({ ...member.prompt, left: l.held?.name, right: r.held?.name, shared,
           sand: Math.floor(Math.max(0,c.sandHeld)/SAND.unit) + '杯', full: c.sandFull }));
       }
     },

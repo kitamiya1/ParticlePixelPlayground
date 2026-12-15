@@ -11,6 +11,7 @@ import { PAD_TUNE, PadResolver, radialDead, SRC_LS, SRC_RS, type PadFrame, type 
 const CREATIVE_ACTIONS = new Set(['move', 'look', 'jump', 'run', 'zoomIn', 'zoomOut', 'camClose', 'creative', 'toolToggle']);
 
 export interface PadActions {
+  machine?: (next:boolean)=>boolean;
   toggleTool: () => void;
   /** カメラの方式を次 / 前へ */
   cycleView: (dir: number) => void;
@@ -243,7 +244,7 @@ export class AquaGamepad {
       return;
     }
     if (fired('status') && this.act.status?.()) return;
-    if (fired('camReset')) this.act.cameraBehind();
+    if (fired('camReset') && !this.act.machine?.(true)) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
     if (fired('autotomy')) this.act.autotomy?.();
     if (fired('crabList')) this.act.crabList?.();
@@ -281,7 +282,7 @@ export class AquaGamepad {
       I.padDigAim = ZERO();
       I.armAimExtra = null;
       this.hffL = this.hffR = false;
-      if (fired('schemeCycle')) this.act.cycleScheme?.();
+      if (fired('schemeCycle') && !this.act.machine?.(false)) this.act.cycleScheme?.();
       if (fired('camFp')) this.act.toggleFocusCam?.();
       if (fired('focusDash')) this.act.focusDash?.();
       // （切り替えは最後に：このフレームの値は今のモードで使い切る）
@@ -298,7 +299,7 @@ export class AquaGamepad {
     I.armAimExtra = style === 0 && Math.hypot(aim.x, aim.y) > 0 ? { x: aim.x * T.aimSens, y: aim.y * T.aimSens * (T.aimInvY ? -1 : 1) } : null;
     this.hffL = style === 1 && (this.clawL || this.lockL);
     this.hffR = style === 1 && (this.clawR || this.lockR);
-    if (fired('toolToggle')) this.act.toggleTool();
+    if (fired('toolToggle') && !this.act.machine?.(false)) this.act.toggleTool();
     if (fired('camClose')) this.act.toggleClose?.();
     if (fired('camPrev')) this.act.cycleView(-1);
     if (fired('camNext')) this.act.cycleView(1);

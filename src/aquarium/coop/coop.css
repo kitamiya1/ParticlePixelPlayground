@@ -35,6 +35,10 @@
 #lagoon aside { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; }
 #lagoon button { background: #092f3cd9; touch-action: none; }
 #lagoon aside button { min-height: 49px; }
+#lagoon #build { position: absolute; left: 50%; top: calc(62px + env(safe-area-inset-top)); transform: translateX(-50%);
+  display: flex; gap: 6px; width: max-content; max-width: 94vw; }
+#lagoon #build[hidden] { display: none; }
+#lagoon #attach { background: #ffdf89; color: #17292a; border-color: #fff2c9; }
 #lagoon button.on, #lagoon button:active { background: #a4f9dd; color: #002931; }
 @media (max-height: 450px) {
   .crab-room { padding: 12px 18px; }

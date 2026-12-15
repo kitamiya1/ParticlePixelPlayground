@@ -19,6 +19,8 @@ import { scaledLegacyShape } from '../crabModel';
 import { crabBodyMesh } from '../CrabBodyGeometry';
 import type { playable } from '../crabLab/Playable';
 import type { Body, Controls } from './Link';
+import type { MachineSystem, Operator, Choice } from '../MachineSystem';
+import { benchMode, machineStart } from '../MachineBench';
 
 interface Shared {
   world: AquariumWorld;
@@ -29,6 +31,7 @@ interface Shared {
   host: CrabController;
   hands: GrabSystem[];
   fixtures: GrabCreature[];
+  machines: MachineSystem | null;
   mergeTow: (a: Tow | null, b: Tow | null) => Tow | null;
   moved: () => void;
 }
@@ -54,6 +57,38 @@ export class Partner {
   private ride: ReturnType<typeof fieldRider> = null;
   private requests: (HoldReq | null)[] = [];
   private busy = false;
+  private selection?: Choice;
+  private ticket = 0;
+  private more = false;
+  private refresh = 0;
+  rider?: { ride: Prop | null; mass: number; steer: number };
+
+  get prompt() {
+    return this.selection && { ticket: this.ticket, label: this.selection.label, more: this.more };
+  }
+
+  // The guest can select only the current on-screen option. MachineSystem checks
+  // the actual claw contents, assembly revision, range and fit before committing.
+  private operate(system: MachineSystem, dt: number, action: number) {
+    const c = this.crab;
+    const actor: Operator = { id: 'visitor', at: [c.x,c.y+c.radius,c.z], radius: c.radius,
+      hands: this.hands.map(h => h.holding), other: blocker(this.shared.host) };
+    const use = !!this.selection && Math.abs(action) === this.ticket;
+    this.refresh -= dt;
+    if (this.refresh > 0 && !use) return;
+    this.refresh = .1;
+    if (use && action > 0 && system.apply(actor, this.selection!.command)) this.shared.moved();
+    const choices = system.choices(actor);
+    const same = choices.findIndex(x => {
+      const a = this.selection?.command, b = x.command;
+      return a && a.item === b.item && a.action === b.action && a.target === b.target &&
+        a.slot === b.slot && a.revision === b.revision;
+    });
+    const cycle = use && action < 0 && same >= 0 && choices.length > 1;
+    if (use || same < 0 && (this.selection || choices.length)) this.ticket++;
+    this.selection = choices[cycle ? (same+1)%choices.length : Math.max(0, same)];
+    this.more = choices.length > 1;
+  }
 
   constructor(private readonly shared: Shared, readonly body: Body, private readonly model: Awaited<ReturnType<typeof playable>>,
     rod: Prop | null, sand: number) {
@@ -77,7 +112,13 @@ export class Partner {
     const rig = this.rig = new CrabRig(shape);
     rig.attachFeet(world);
     const camera = this.camera = new AquaCamera(world);
-    if (rod && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
+    const [mx,my,mz] = machineStart;
+    if (shared.machines && benchMode === 'car' && Math.hypot(host.x-mx,host.z-mz) < .2 &&
+        world.contactSolid(mx-.68,my+c.radius,mz-.5) > .9*c.radius) {
+      c.teleport(mx-.68, mz-.5, my);
+      c.heading = Math.PI;
+      camera.frameSubject(c, 3.8, .85);
+    } else if (rod && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
       besideRod(c, camera, rod, 1);
     } else {
       // Rejoin near the host, checking headroom on slopes and under roofs.
@@ -131,7 +172,7 @@ export class Partner {
   // Run the second controller in the same tick. Restore the shared collision query parameters
   // before the host or any NPC can make another query.
   before(dt: number, input: Controls, requests: HoldReq[]) {
-    const { world, props, mergeTow } = this.shared;
+    const { world, props, mergeTow, machines } = this.shared;
     const { crab: c, camera, rig, hands: [r, l] } = this;
     const oldRadius = world.contactRadius, oldHole = world.dig.radiusScale;
     const skip = props.skipHeld;
@@ -159,7 +200,14 @@ export class Partner {
       };
       Object.assign(rig.armAim, aim(r, input.right, 1));
       rig.armAimL = aim(l, input.left, -1);
-      c.update(dt, { move: { x: input.x, y: input.y }, cameraYaw: camera.yaw, run: input.run,
+      if (machines) {
+        this.operate(machines, dt, input.action);
+        const ride = c.grounded ? props.fieldAt([c.x,c.y,c.z], .1) : null;
+        const driver = ride && machines.group(ride);
+        const steer = driver?.direction && driver.wheels.length ? input.x : 0;
+        this.rider = { ride, steer, mass: .85*(c.radius/.24)**3 };
+      }
+      c.update(dt, { move: { x: this.rider?.steer ? 0 : input.x, y: input.y }, cameraYaw: camera.yaw, run: input.run,
         jumpHeld: input.jump, dig: input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
         face: target, tow: mergeTow(r.bodyTow, l.bodyTow), lead: true, support: rig.feet?.support });
       c.drainEvents();

@@ -14,6 +14,15 @@
 
 接続できない場合は招待を作り直す。別回線では「別の回線でも試す」でGoogleのSTUNを使える。ポート開放や固定IPの設定は不要。端末間通信が制限されたWi-Fi、VPN、携帯回線などでは直結が成立しないことがある。モバイル回線のデータ量にも注意。中継と自動再接続は未導入。
 
+## ふたりで工作する
+
+[工作机の模型車](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?coop=host&trial=machines) ・ [ばらの部品](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?coop=host&trial=machines&start=loose) ・ [いかだ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?coop=host&trial=machines&start=raft) ・ [道具の試し場](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?coop=host&trial=workshop)
+
+ホストが上のリンクを開き、そのページから招待する。試し場は保存なし。通常の水槽には工作部品を常設していない。場所を切り替えると最初からになるので、先に場所を決める。
+
+- 模型車ではホストが右鋏で電池を挟み、天板への固定操作（U）を行ってから鋏を開く。車体のそばの友人が「正転」を押して試運転。逆転・停止も車体の近くで操作する。
+- 工作操作は画面の黄色いボタンまたはU、候補の切り替えは「次へ」またはO。部品同士を押さえて位置を合わせる、電源を担当する、荷台に乗るなど分担できる。両方が乗った場合は荷重と舵を合計し、舵の範囲を制限する。作例は[工作机の操作](machines.md)を参照。
+
 ## 世界の持ち主と保存
 
 ホストの同じブラウザで再び協力用の世界を開く。参加者がいない間も一人で遊べる。参加者は新しい招待で合流する。ホストの近くに安全に置けない場合は通常の開始地点に戻る。再参加ごとにカニを選び直せる。参加枠は1つ、手持ちの砂はこの枠に引き継ぐ。参加者の個人セーブの読み込み・書き戻し、血統、継続成長、ログアウト位置の記録は行わない。ホスト不在時の常設ワールドもない。
@@ -34,7 +43,7 @@
 - `coop/Partner.ts` は2匹目に独立したCrabController、CrabRig、AquaCamera、左右のGrabSystemを持たせる。[既存のイソガニ標本](model-ledger.md)は協力中だけ使う。サワガニには幼体・成体・大柄の成長パラメーターを適用する。小柄なら狭い場所を通りやすく、成長すれば腕の強さが増す。
 - 全員の把持要求を同じ固定刻みの `PropSystem.updateMany` へ集め、把持点ごとのばねと反作用を各鋏へ戻す。別個体でも同じ点への重複把持を避ける。家具の取っ手やチューブは既存の把持点を共有する。チューブの2点、スイッチ等の1点という物ごとの上限は保つ。退出時に参加者の鋏だけを解放する。
 - 穴、盛土、積み木、家具、配線、破片、生き物は同一の実体。主水槽の魚・エビは近いカニに反応し、捕獲済みの個体を取り合わない。参加側は主水槽の魚・エビや一部の淡水生物を挟める。敵や他水槽の反応、仲間、食事、繁殖、集中操作、効果音等にはホスト専用の部分が残る。
-- 工作側は既存のProp、GrabCreature、FlexBody、fieldRiderと保存経路を使う。物体の作成・結合・分割はホストの1回の更新で確定し、残る把持の移管は要求を出した鋏に返す。新規の工作用操作や組立結果の永続化は工作側と統合時に決める。遠隔から任意の部品IDや座標を指定する口は設けない。
+- 工作側は既存のProp、GrabCreature、FlexBody、fieldRiderと保存経路を使う。物体の作成・結合・分割はホストの1回の更新で確定し、残る把持の移管は要求を出した鋏に返す。ホストが参加者の実際の鋏・距離・接続版から MachineSystem.choices を求める。参加側は表示中の候補番号の実行・送りだけを返し、適用時に MachineSystem.apply で再検証する。古い番号や同じ番号の再送は無効。遠隔から任意の部品IDや座標を指定する口は設けない。
 - [canvas.captureStream](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/captureStream)に参加者カメラの描画だけを転写する。長辺最大960画素、上限24fps、映像目標上限1.8Mbps。ホスト画面のUI、セーブ、マイク、デスクトップ、音声を送信しない。シミュレーションや描画イベントを二度進めない。ホストが非表示・休止中は動作が止まる場合がある。
 - [WebRTCデータチャネル](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels)で入力の全状態を40msごととボタン操作時に送る。順序待ちと再送を省き、連番の古い入力を捨てる。0.5秒の途絶で歩行・作業停止、把持を保ち、ホスト側で15秒無応答なら退出。通信遅延そのものを消す予測は行わない。
 

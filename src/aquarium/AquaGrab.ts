@@ -755,7 +755,12 @@ export class PropSystem {
    * 挟んでいる鋏で持ち上げられる物か：水中・空中の重さ（重さ × 重力）が、腕の力 × 持ち上げる力の割合 × 挟んでいる鋏の数 以下。
    * 持ち上げられない物は Prop.anchored（カニ自身の当たりに残す）
    */
+  // 組み立て中も個々の物を把持・描画・支持面の問い合わせに残す。積分だけ合成剛体で行う。
+  readonly assembly = new Map<Prop, Prop>();
+  readonly compounds = new Map<Prop, (dt:number) => void>();
+
   liftable(pr: Prop, strength?: number): boolean {
+    pr = this.assembly.get(pr) ?? pr;
     if (pr.fixed) return false;
     const level = this.world.waterLevelAt(...pr.p);
     const g = pr.field ? this.fieldGravity(pr) : lerp(PROP_TUNE.gAir, pr.spec.sinkG * PROP_TUNE.sink, smoothstep(level + pr.rm, level - pr.rm, pr.p[1]));
@@ -833,6 +838,7 @@ export class PropSystem {
   }
 
   supportLoad(pr: Prop, at: V3, force: number) {
+    pr = this.assembly.get(pr) ?? pr;
     if (!pr.field?.hydro || force <= 0) return;
     let loads = this.supportLoads.get(pr);
     if (!loads) this.supportLoads.set(pr, loads = []);
@@ -843,10 +849,11 @@ export class PropSystem {
   /** 近くの物が実際に接している面に、物の水中・空中の重さを掛ける。 */
   private collectSupportLoads() {
     const at: V3 = [0, 0, 0];
-    for (const pr of this.fieldBodies.values()) {
-      if (!pr.field?.hydro) continue;
+    const surfaces = this.compounds.size ? [...this.fieldBodies.values(),...this.compounds.keys()] : this.fieldBodies.values();
+    for (const pr of surfaces) {
+      if (!pr.field?.hydro || this.assembly.has(pr)) continue;
       for (const other of this.props) {
-        if (other === pr || other.fixed || other.held || other.p[1] <= pr.p[1] ||
+        if (other === pr || this.assembly.get(other) === pr || other.fixed || other.held || other.p[1] <= pr.p[1] ||
             Math.hypot(other.p[0] - pr.p[0], other.p[1] - pr.p[1], other.p[2] - pr.p[2]) > pr.rb + other.rb * 1.75 + 0.06) continue;
         const y = this.lowest(other);
         const d = surfaceDist(pr, other.p[0], y + 0.015, other.p[2]);
@@ -999,7 +1006,7 @@ export class PropSystem {
   private nearestBox(x: number, y: number, z: number, n: V3): Prop | null {
     let best: Prop | null = null, bd = Infinity;
     for (const b of this.boxes) {
-      if (b === this.exclude) continue;
+      if (b === this.exclude || this.assembly.get(b) === this.exclude) continue;
       const d = this.boundedSd(b, x - b.p[0], y - b.p[1], z - b.p[2], bd);
       if (d < bd) {
         bd = d;
@@ -1214,6 +1221,19 @@ export class PropSystem {
     partner?: BodyContact,
   ): HoldRes[] {
     const bodies = partner ? [crab, partner] : [crab];
+    if (this.compounds.size) {
+      for (const body of this.compounds.keys()) body.holders = 0;
+      for (const h of holds) {
+        const body = this.assembly.get(h.prop);
+        if (body) body.holders++;
+      }
+      holds = holds.map(h => {
+        const body = this.assembly.get(h.prop);
+        if (!body) return h;
+        h.prop.anchored = !this.liftable(body);
+        return {...h, prop:body, local:this.toLocal(body,this.toWorld(h.prop,h.local)), rel:null};
+      });
+    }
     const out: HoldRes[] = holds.map(() => ({ force: [0, 0, 0] as V3, stretch: 0, slide: 0 }));
     // 同じ物を 2 本の鋏で挟むこともある（両方のハサミで持つ）。その物の刻みの中で両方のばねを掛ける
     const byProp = new Map<Prop, number[]>();
@@ -1279,12 +1299,13 @@ export class PropSystem {
     this.acc = Math.min(this.acc + dt, 0.05);
     let n = 0;
     const total = Math.max(1, Math.floor(this.acc / SUB));
+    const moving = this.compounds.size ? this.props.concat([...this.compounds.keys()]) : this.props;
     while (this.acc >= SUB) {
       this.acc -= SUB;
       n++;
       const f = n / total;
-      for (const pr of this.props) {
-        if (!pr.awake) continue;
+      for (const pr of moving) {
+        if (!pr.awake || this.assembly.has(pr)) continue;
         const his = byProp.get(pr);
         const hs: HoldStep[] | null = his
           ? his.map((i) => {
@@ -1299,6 +1320,7 @@ export class PropSystem {
           : null;
         if (pr.box) this.stepBox(pr, SUB, hs, bodies, tips);
         else this.stepProp(pr, SUB, hs, bodies, tips);
+        this.compounds.get(pr)?.(SUB);
       }
       this.collideProps();
       if (this.boxes.length) this.boxBounds();
@@ -1513,7 +1535,7 @@ export class PropSystem {
     }
     // 開いた鋏の先（球）から押し出す（挟んでいる鋏は除く）
     for (const t of tips) {
-      if (t.skip === pr) continue;
+      if (t.skip === pr || t.skip && this.assembly.get(t.skip) === pr) continue;
       const tx = p[0] - t.p[0], ty = p[1] - t.p[1], tz = p[2] - t.p[2], tl = Math.hypot(tx, ty, tz), md = t.r + pr.rm;
       if (tl >= md || tl < 1e-5) continue;
       const nx = tx / tl, ny = ty / tl, nz = tz / tl, push = Math.min(md - tl, 0.004);
@@ -1601,7 +1623,7 @@ export class PropSystem {
   private prepFast(pr: Prop) {
     const F = this.fastS, c = pr.p, w = this.world;
     F.cand.length = 0;
-    for (const b of this.boxes) if (b !== pr && Math.hypot(b.p[0] - c[0], b.p[1] - c[1], b.p[2] - c[2]) < b.rb * 1.75 + pr.rb * 1.75 + 0.05) F.cand.push(b);
+    for (const b of this.boxes) if (b !== pr && this.assembly.get(b) !== pr && Math.hypot(b.p[0] - c[0], b.p[1] - c[1], b.p[2] - c[2]) < b.rb * 1.75 + pr.rb * 1.75 + 0.05) F.cand.push(b);
     const d0 = w.staticContactSolid(c[0], c[1], c[2]);
     F.far = d0 > pr.rb * 1.8 + 0.08;
     F.n = 0;
@@ -2065,7 +2087,7 @@ export class PropSystem {
       this.fastS.on = false;
       // 開いた鋏の先（球）：押す（点で押すので回る）
       for (const t of tips) {
-        if (t.skip === pr) continue;
+        if (t.skip === pr || t.skip && this.assembly.get(t.skip) === pr) continue;
         const l = qinv(q, t.p[0] - p[0], t.p[1] - p[1], t.p[2] - p[2], this.tmpL);
         const d = propSd(pr, l[0], l[1], l[2]);
         if (d >= t.r) continue;
@@ -3260,7 +3282,7 @@ export class GrabSystem {
       const F = r.force;
       const fl = Math.hypot(F[0], F[1], F[2]);
       // 重さ：握る力に対して物がどれだけ重いか（引きずっている・持ち上げている）
-      const strain = clamp(fl / propArmForce(pr.mass, this.armStrength), 0, 1);
+      const strain = clamp(fl / propArmForce((this.props.assembly.get(pr) ?? pr).mass, this.armStrength), 0, 1);
       this.strain += (strain - this.strain) * (1 - Math.exp(-dt / 0.4));
       // （第 5 段階：重さによる歩きの遅れを弱めた。以前は 1 − 0.45 × strain²）
       const mass = CRAB_MASS * (crab.radius / LEGACY_SHAPE.radius) ** 3 * (crab.bodyGrowth?.bulk ?? 1);
@@ -3440,6 +3462,7 @@ export class GrabSystem {
 
   /** 物の重さの比（0..1。1 = 動かない物：カニの側が全部動く）。腕が力を出しきっている（strain → 1）ほど動かない物として重くみる */
   private propWeight(pr: Prop, crab: CrabController): number {
+    pr = this.props.assembly.get(pr) ?? pr;
     if (pr.fixed) return 1;
     const stuck = smoothstep(0.55, 1, this.strainNow);
     const m = pr.mass / Math.max(0.04, 1 - stuck);

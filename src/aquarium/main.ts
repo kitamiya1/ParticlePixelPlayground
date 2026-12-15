@@ -126,6 +126,7 @@ import { AIR_STATS, AIR_TUNE, AirSystem } from './AquaAir';
 import { FlexBoard } from './AquaFlexBoard';
 import { FlexGrip } from './AquaFlex';
 import { fabrics } from './AquaFlexField';
+import { initialLinks, benchMode } from './MachineBench';
 import { FlexSystem } from './AquaFlexSystem';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
@@ -253,6 +254,8 @@ async function boot() {
   }
 
   const devOn = !hostMode && !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
+  if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
+    (await import('./MachineParts')).registerMachineParts();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
       Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
     (await import('./HouseholdTrial')).registerHousehold();
@@ -596,6 +599,12 @@ async function boot() {
   if (!labTrial) for (const g of air.grabbables) grab.creatures.push(g), grabL.creatures.push(g);
   const airView = labTrial ? null : new AirView(view.airHost(), air);
   const flex = new FlexSystem(world, props, air, fixtures, view, grab, grabL, equip.plugs);
+  const machines=fieldBodies.some(p=>p.id.startsWith('prop:kit-')) ? new (await import('./MachineSystem')).MachineSystem(props,flex,equip) : null;
+  if(machines && FIELD_TRIAL==='machines' && !FIELD.local && !FIELD.test){
+    const pulley=fieldBodies.find(p=>p.id.startsWith('prop:kit-pulley'));
+    const platform=fieldBodies.filter(p=>p.id.startsWith('prop:kit-deck'))[1];
+    machines.restore({links:initialLinks,controls:[],lines:benchMode==='lift'&&pulley&&platform?[[pulley.id,platform.id,1.55]]:[]});
+  }
   const visitPlants = () => {
     const root = plantField.table.root, x = root[0], z = root[2] - crab.radius - .32;
     if (!plantField.n) return;
@@ -1422,6 +1431,7 @@ async function boot() {
     }
     // エアレーション（版 10 のまま追加）：無い（古い保存）= ダイヤル 0.6・エアストーンは置き場所
     air.restore(d.equip?.air ?? null);
+    if(d.equip?.machines)machines?.restore(d.equip.machines);
     flex.restore(d.equip?.flex);
     lighting.restore(d.equip?.rooms);
     airDialSaved = air.pump.dial;
@@ -1532,7 +1542,7 @@ async function boot() {
     buddies: [buddy.saveData().save, ...worms.toSave()],
     lineage: { active: '', next: 1, crabs: [], mate: null },
     // 設備（版 9）：スイッチ・エサの袋・床の粒・滝の侵食で返していない砂（操作している個体の手持ちへ足さない）
-    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), flex: flex.snapshot(), rooms: lighting.snapshot() },
+    equip: { ...equip.toSave(fallErode.owed, sandFlow.owed), air: air.toSave(), flex: flex.snapshot(), machines: machines?.snapshot(), rooms: lighting.snapshot() },
   });
   const saver = new AutoSaver(store, gather);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast, onSaved: () => audio.cue('save', .28) });
@@ -2201,7 +2211,18 @@ async function boot() {
     },
   });
   // ゲームパッド（つないだら使える。割り当ては AquaGamepad.ts の先頭）
+  const machineUI=machines && new (await import('./MachineControls')).MachineControls(machines,FIELD_TRIAL==='machines',
+    ()=>({id:'local',at:[crab.x,crab.y+crab.radius,crab.z],radius:crab.radius,hands:[grab.holding,grabL.holding],other:room?.member?.blocker}),
+    ()=>!fieldEd?.active&&!creative?.mode&&death.t<0&&molt.t<0&&!statusPanel.isOpen&&!crabPanel.isOpen&&!debug.freeze,
+    at=>{
+      const pan=clamp((at[0]-crab.x)*.2,-1,1);
+      if(!audio.hit('switch',.38,pan))audio.clawTouch('shell',pan,.48);
+      saver.markImportant();
+    });
+  input.onPress('KeyU',()=>machineUI?.act());
+  input.onPress('KeyO',()=>machineUI?.act(true));
   const pad = new AquaGamepad(input, {
+    machine:next=>machineUI?.act(next)??false,
     toggleTool: () => creative?.mode ? toggleCreativeCollision() : toggleTool(),
     toggleCreative: devOn ? () => toggleCreative() : undefined,
     cycleView: (d) => cycleView(d),
@@ -3097,11 +3118,11 @@ async function boot() {
     });
   };
   // ---------------- 性能の計測・開発用設定ボード・画質 ----------------
-  if (!IS_APP && !noSave) {
+  if (!IS_APP && (!noSave || (hostMode && (FIELD_TRIAL === 'machines' || FIELD_TRIAL === 'workshop')))) {
     room = installRoom(menu, async body => {
       const model = body === 'shore' ? await (await import('./crabLab/Playable')).playable(new URLSearchParams({ play: body })) : null;
       return () => new Partner({
-        world, view, props, life, fresh, host: crab, hands: [grab, grabL], mergeTow,
+        world, view, props, life, fresh, host: crab, hands: [grab, grabL], mergeTow, machines,
         fixtures: [...equip.grabbables, ...air.grabbables, ...lighting.rockers.values(), ...lighting.remotes.values()],
         moved: () => saver.markMoved(),
       }, body, model, firstRod, visitorSand);
@@ -4117,11 +4138,14 @@ async function boot() {
     if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
       crab.teleport(pos[0],pos[2],pos[1]);
       if (FIELD_TRIAL === 'workshop') crab.heading = params.get('start')==='plug'?-Math.PI/2:Math.PI;
+      if (FIELD_TRIAL === 'machines') crab.heading = Math.PI;
       if (FIELD_TRIAL === 'desk') crab.heading = Math.PI/2;
       if (FIELD_TRIAL === 'household') crab.heading = -Math.PI/2;
       camera.placeBehind(crab);
     }
-    if(FIELD_TRIAL==='workshop'){
+    if(FIELD_TRIAL==='machines'){
+      lighting.set('bed',true);
+    } else if(FIELD_TRIAL==='workshop'){
       const hints:Record<string,string>={
         hose:'水中の掃除スポイト。橙の球をつまむと先から水が出ます。',
         plug:'プラグを上に抜き、空き口の上で押し下げる。赤いスイッチは手前側。',
@@ -4199,6 +4223,12 @@ async function boot() {
       const school = FIELD_TRIAL === 'shoal';
       camera.adventure.pitch = FIELD_TRIAL === 'reef' || school ? .94 : .58;
       camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
+      if(FIELD_TRIAL==='machines'){
+        camera.adventure.yaw=0;
+        camera.adventure.pitch=.88;
+        camera.adventure.zoom=benchMode==='lift'?6.2:4.1;
+        lighting.set('bed',true);
+      }
       if(FIELD_TRIAL==='workshop'){
         camera.adventure.yaw=params.get('start')==='plug'?Math.PI/2:0;
         const start=params.get('start')??'tin';
@@ -4554,6 +4584,9 @@ async function boot() {
       const tbm = focusTouch && FTOUCH_TUNE.layout === 1 ? focusTouch.bodyMove : null;
       const fm = tbm && Math.hypot(tbm.x, tbm.y) > Math.hypot(pad.focusMove.x, pad.focusMove.y) ? tbm : pad.focusMove, fmOn = inFocus && Math.hypot(fm.x, fm.y) > 0.05;
       const mv = !inFocus ? input.moveAxis() : fmOn ? { x: fm.x, y: fm.y } : shuffle ? { x: bm[0] * Math.cos(cyaw) - bm[1] * Math.sin(cyaw), y: -bm[0] * Math.sin(cyaw) - bm[1] * Math.cos(cyaw) } : { x: 0, y: 0 };
+      const riding=machines&&crab.grounded?props.fieldAt([crab.x,crab.y,crab.z],.1):null;
+      const driver=riding&&machines?.group(riding);
+      const steering=driver?.direction && driver.wheels.length && !inFocus ? mv.x : 0;
       if (moveLatch && (Math.hypot(mv.x, mv.y) < 0.2 || Math.abs(Math.atan2(Math.sin(Math.atan2(mv.x, mv.y) - moveLatch.ang), Math.cos(Math.atan2(mv.x, mv.y) - moveLatch.ang))) > 1.0)) moveLatch = null;
         // （集中モード：脚を踏ん張ってその場に留まる。挟んだ物の反作用で体が横へ流されない）
       const escapeR = enemy.escapeTow(grab), escapeL = enemy.escapeTow(grabL);
@@ -4579,7 +4612,7 @@ async function boot() {
       view.shedCapture = molt.t < 0;
       const allowBurst = !moltOn && !inFocus && !working && !input.padEat && !pull && death.t < 0;
       const burst = input.consumeDoubleRun(allowBurst);
-      crab.update(dt, { burst, blockBurst: !allowBurst, move: moltOn ? { x: 0, y: 0 } : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && (input.isJumpHeld() || !!swim), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
+      crab.update(dt, { burst, blockBurst: !allowBurst, move: moltOn ? { x: 0, y: 0 } : steering ? {x:0,y:mv.y} : mv, run: !moltOn && !inFocus && input.isRunning(), jumpHeld: !moltOn && !inFocus && (input.isJumpHeld() || !!swim), cameraYaw: debug.moveYaw ?? moveLatch?.yaw ?? camera.yaw, dig: working && (crab.digRight || crab.digLeft), digAim: debug.digAim ?? input.digAim(), pull: inFocus ? null : pull, face: inFocus ? { x: crab.x + Math.sin(crab.heading), z: crab.z + Math.cos(crab.heading) } : pg ? { x: pg.p[0], z: pg.p[2] } : (face ?? knock.face), tow, driveCap: foe.driveCap, support: rig.gait !== 'cycle' && rig.feet && rig.ikW > 0.5 ? rig.feet.support : null, lead: rig.gait === 'lead' || rig.gait === 'hybrid' });
       enemy.after(dt);
       if (enemy.tug.force <= 0) resistanceTime = 0;
       const fighting = activeLife();
@@ -4679,6 +4712,10 @@ async function boot() {
         { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
       ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding' && limbs.has(i === 0 ? 'clawR' : 'clawL')) : [];
       if (dt > 0 && death.t < 0 && molt.t < 0 && !creative?.mode && !fieldEd?.active) computer?.press(tips);
+      if(machines){
+        const ride=crab.grounded?props.fieldAt([crab.x,crab.y,crab.z],.1):null;
+        machines.step(dt,ride,.85*(crab.radius/.24)**3,steering,partner?.rider);
+      }
       const carryRider = fieldRider(world, props, crab, dt, rig.feet ?? undefined);
       fractures.updateMaterials();
       const res = props.updateMany(dt, crab, reqs, tips, partner?.crab);
@@ -4972,6 +5009,7 @@ async function boot() {
     drawStats.tris = R.info.render.triangles;
     drawStats.points = R.info.render.points;
     renderDt = 0;
+    machineUI?.draw(p=>view.project(...p),pad.connected,touch);
     footDiag.draw(rig.feet, (x, y, z) => view.project(x, y, z), rig.gait !== 'cycle' && rig.ikW > 0.05, rig.gait === 'lead' || rig.gait === 'hybrid' ? crab : null);
     dbgOverlay?.draw();
 
@@ -5314,7 +5352,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { room, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { room, machines, machineUI, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

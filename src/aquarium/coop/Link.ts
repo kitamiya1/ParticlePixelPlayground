@@ -93,7 +93,7 @@ export function shareCode(field: HTMLTextAreaElement, copy: HTMLButtonElement, s
 }
 
 export const stop = () => ({ x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
-  run: false, jump: false, work: false, fill: false, aimX: 0, aimY: 0 });
+  run: false, jump: false, work: false, fill: false, action: 0, aimX: 0, aimY: 0 });
 export type Controls = ReturnType<typeof stop>;
 
 // Full state, never a remote DOM event or a world mutation. Lost releases heal on the next packet.
@@ -111,6 +111,9 @@ export class Receiver {
     try { p = JSON.parse(raw); } catch { return false; }
     if (!p || !Number.isSafeInteger(p.seq) || p.seq <= this.sequence) return false;
     const next = stop();
+    // The signed number refers only to the choice displayed by the host (negative = cycle).
+    if (!Number.isSafeInteger(p.action)) return false;
+    next.action = p.action;
     for (const key of ['right','left','work','jump','run','fill'] as const) {
       if (typeof p[key] !== 'boolean') return false;
       next[key] = p[key];

@@ -620,8 +620,9 @@ export class FlexBody {
       for(const pin of this.pins){
         const force=Math.hypot(...pin.load);
         this.tension=Math.max(this.tension,force);
-        const pr=pin.body;
-        if(!pr || pr.fixed || force<.15 || !props.props.includes(pr)) continue;
+        const end=pin.body;
+        if(!end || end.fixed || force<.15 || (!props.props.includes(end)&&!props.compounds.has(end))) continue;
+        const pr=props.assembly.get(end)??end;
         // 接地した接続先が静止摩擦で支えられる弱い残留張力では、休止時計を毎刻み戻さない。
         // 把持・固定具の移動・浮上時は従来通り力を伝える。水中重量を保守的な下限とする。
         if(!this.held && !moved && !pr.held && !pr.field && pr.contact &&

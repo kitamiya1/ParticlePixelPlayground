@@ -28,6 +28,7 @@ import type { GrowthSave } from './AquaGrowth';
 import type { CrabBody, DeathWhy, EggSave, LineageSave } from './AquaLineage';
 import type { CorpseSave } from './AquaDeath';
 import { LIMB_IDS, type LimbSave } from './AquaLimbs';
+import { readMachines } from './MachineSave';
 import type { AirSave, EquipSave } from './AquaEquip';
 import type { CrayRemainSave, CraySave } from './AquaCrayRemains';
 import { CRAY_REMAINS_MAX } from './AquaCrayfish';
@@ -458,7 +459,7 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     Object.entries(v.lights).filter(([id, value]) => typeof value === 'boolean' && /^equip:[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id))
   ) as NonNullable<EquipSave['lights']> : undefined;
   return {
-    sw,openings,plugs,
+    sw,openings,plugs,machines:readMachines(v.machines),
     ...(lights ? { lights } : {}),
     ...(flex ? { flex } : {}),
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },

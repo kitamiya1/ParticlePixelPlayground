@@ -30,6 +30,7 @@ document.body.innerHTML = `
     <div id="look"></div>
     <output>映像を待っています…</output>
     <nav><button id="exit">退出</button><button id="out">−</button><button id="in">＋</button></nav>
+    <section id="build" hidden><button id="attach"></button><button id="next">次へ</button></section>
     <aside>
       <button id="left">左鋏</button><button id="right">右鋏</button>
       <button id="work">掘る</button><button id="jump">泳ぐ</button>
@@ -60,7 +61,15 @@ void check();
 
 let peer: RTCPeerConnection | null = null, sendTimer = 0, expiry = 0;
 let channel: RTCDataChannel | null = null, seq = 0;
-let controls = stop(), lastStatus = 0;
+let controls = stop(), lastStatus = 0, ticket = 0;
+const build = get('#build');
+function workbench(next: boolean) {
+  if (!ticket || build.hidden) return;
+  controls.action = next ? -ticket : ticket;
+  send();
+}
+get('#attach').onclick = () => workbench(false);
+get('#next').onclick = () => workbench(true);
 const keys = new Set<string>();
 const send = () => {
   if (channel?.readyState !== 'open' || channel.bufferedAmount > 1500) return;
@@ -87,6 +96,8 @@ function end(note: string) {
   answer.disabled = false;
   keys.clear();
   controls = stop();
+  build.hidden = true;
+  ticket = 0;
   for (const el of stage.querySelectorAll('.on')) el.classList.remove('on');
   get('#work').textContent = '掘る';
   get('#tool').textContent = '盛るへ';
@@ -114,6 +125,10 @@ answer.onclick = async () => {
         try {
           const m = JSON.parse(e.data);
           output.textContent = (m.shared ? '共同運搬中　' : '') + '左 ' + (m.left || '空') + '　右 ' + (m.right || '空') + '　砂 ' + (m.full ? '満杯' : m.sand);
+          ticket = Number.isSafeInteger(m.ticket) ? m.ticket : 0;
+          build.hidden = !ticket;
+          get('#attach').textContent = m.label ?? '';
+          get('#next').hidden = !m.more;
           lastStatus = performance.now();
         } catch { /* Drop invalid status. */ }
       };
@@ -159,7 +174,8 @@ window.addEventListener('pagehide', () => end('再参加には新しい招待が
 stage.addEventListener('pointerdown', () => { if (video.paused) void video.play().catch(() => {}); });
 window.addEventListener('keydown', e => {
   if (stage.hidden || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-  if (e.code === 'KeyG') get('#tool').click();
+  if (e.code === 'KeyU' || e.code === 'KeyO') workbench(e.code === 'KeyO');
+  else if (e.code === 'KeyG') get('#tool').click();
   else keys.add(e.code);
   if (e.code === 'Space') e.preventDefault();
   send();
