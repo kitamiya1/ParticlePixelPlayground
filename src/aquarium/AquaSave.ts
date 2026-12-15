@@ -1,5 +1,7 @@
 import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
+import { speciesOf, visitWorld } from './HabitatPlan';
+import { isCutting, readGarden, type Garden, type WorldLife } from './HabitatLife';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
@@ -64,7 +66,8 @@ export const SAVE_FORMAT = 'ppp-aquarium-save';
 // 版 16：生存・死亡個体に、個体 ID ごとの生活記録を追加する。
 // 版 17：脱皮間の作業・材料・成長の前後、抜け殻と遺体の個別形状と姿勢を保存する。
 // 版 18：遺伝（個体の genes・pattern、産卵時に確定した子の遺伝情報を持つ卵 lineage.eggs）。版 17 の mate.egg は遺伝情報なしの卵として読む。
-export const SAVE_VERSION = 18;
+// 版19：水槽ごとの栽培と設備、個体種、世界の所有者と持ち帰り。
+export const SAVE_VERSION = 19;
 /** 編集 1 個の数の並び（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）。版 1 は種類なしの 7 個（PRIM_STRIDE_V1） */
 export const PRIM_STRIDE = 8;
 export const PRIM_STRIDE_V1 = 7;
@@ -126,6 +129,7 @@ export interface ResidentSave {
 }
 
 export interface TankSave {
+  garden?: Garden;
   residents?: ResidentSave[];
   /** この水槽の通常砂のうち、まだ堆積していない体積。 */
   sandOwed?: number;
@@ -193,6 +197,7 @@ export interface BuddySave {
 export interface SaveData {
   format: typeof SAVE_FORMAT;
   version: number;
+  worldLife?: WorldLife;
   /** 最初に作った時刻・最後に保存した時刻（ms） */
   created: number;
   savedAt: number;
@@ -376,6 +381,7 @@ export function migrate(raw: unknown): unknown {
   if (d.version === 15) d = { ...d, version: 16 };
   if (d.version === 16) d = { ...d, version: 17 };
   if (d.version === 17) d = { ...d, version: 18 };
+  if (d.version === 18) d = { ...d, version: 19 };
   return d;
 }
 
@@ -625,7 +631,7 @@ function readDead(v: unknown): NonNullable<LineageSave['dead']> {
     const appearance = isObj(a) && (a.model === 'legacy' || a.model === 'lowPoly' || isRealSkin(a.model)) && lifeNumber(a.carapaceMm) > 0
       ? { model: a.model, carapaceMm: lifeNumber(a.carapaceMm) } as const : undefined;
     out.push({
-      ...meta, name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id,
+      ...meta, species:speciesOf(c.species), name: typeof c.name === 'string' ? c.name.slice(0, 24) : c.id,
       gen: Math.round(n(c.gen, 1, 1000, 1)), breedFrom: n(c.breedFrom, 0, 1e9, 0), breedCd: 0,
       died, life: readLife(c.life, meta, died), why: DEATH_WHYS.includes(c.why as DeathWhy) ? (c.why as DeathWhy) : 'unknown', size: n(c.size, 0.1, 10, 1),
       ...(isObj(c.attributes) ? { attributes } : {}),
@@ -651,7 +657,7 @@ function readCorpses(v: unknown, ctx: SaveContext): CorpseSave[] {
     out.push({
       id: typeof c.id === 'string' ? c.id.slice(0, 16) : '', name: typeof c.name === 'string' ? c.name.slice(0, 24) : '',
       x: c.x as number, y: c.y as number, z: c.z as number, q: [q[0] / ql, q[1] / ql, q[2] / ql, q[3] / ql],
-      s: Math.min(5, Math.max(0.1, c.s as number)), miss: Math.max(0, Math.round(c.miss as number)) & 0x1ffffff,
+      s: Math.min(24, Math.max(0.1, c.s as number)), miss: Math.max(0, Math.round(c.miss as number)) & 0x1ffffff,
       eaten: Math.min(1, Math.max(0, c.eaten as number)), age: Math.min(1e7, Math.max(0, c.age as number)), remnant: readCrabRemnant(c.remnant), ...readColors(c.colors),
     });
   }
@@ -675,7 +681,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
     const born = num(c.born ?? 0, 'crab.born', 0, 1e9);
     const body = id !== active ? readBody(c.body, ctx) : undefined;
     crabs.push({
-      id, name, parent, gen: Math.round(gen), born, breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
+      id, name, parent, species:speciesOf(c.species), gen: Math.round(gen), born, breedFrom: num(c.breedFrom ?? 0, 'crab.breedFrom', 0, 1e9), breedCd: num(c.breedCd ?? 0, 'crab.breedCd', 0, 1e6),
       life: readLife(c.life, { id, parent, born }, playTime, id === active ? nutrition : body?.nutrition, id === active ? growth : body?.growth),
       ...readColors(c.colors),
       ...readHeredity(c),
@@ -811,7 +817,7 @@ function readGrowth(v: unknown, ctx: SaveContext): GrowthSave {
     const q = sh.q.map((c, i) => num(c, `shed.q[${i}]`, -2, 2)) as [number, number, number, number];
     if (Math.hypot(...q) < 0.5) fail('抜け殻の向きが正しくありません');
     const miss = sh.miss === undefined ? 0 : num(sh.miss, 'shed.miss', 0, 2 ** 25);
-    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 5), pose: readCrabRemnant(sh.pose),
+    sheds.push({ x, y, z, q, s: num(sh.s, 'shed.s', 0.1, 24), pose: readCrabRemnant(sh.pose),
       open: typeof sh.open === 'number' && Number.isFinite(sh.open) ? Math.max(0, Math.min(1.2, sh.open)) : undefined,
       ...(miss ? { miss: Math.floor(miss) } : {}) });
   }
@@ -962,6 +968,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
       const tankBox = ctx.tankBoxes?.get(id);
       const local = tankBox ? { ...ctx, tankBox } : ctx;
       tanks[id] = {
+        garden: readGarden(t.garden,local.tankBox.min,local.tankBox.max),
         dig: { prims: readPrims(t.dig.prims, local) }, food: readFood(t.food, id, local),
         props: readProps(t.props, id, local), crayfish: readCray(t.crayfish, local),
         bottomFish: readBottomFish(t.bottomFish, local), newts: readAmphibians(t.newts, local, NEWT_STATES, () => ({})),
@@ -995,7 +1002,9 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    const worldLife=readWorldLife(raw.worldLife,ctx);
+    if (worldLife && (worldLife.layout==='habitats')!==visitWorld) fail('この記録は別の配置用です。タイトルから同じ世界を開いてください');
+    return { ok: true, warnings, data: { worldLife, format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };
@@ -1083,6 +1092,23 @@ function altKey(): string {
   return `alt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function createWorldLife():WorldLife {
+  return {id:newId(),owner:newId(),visitors:[],bag:[],layout:visitWorld?'habitats':'standard'};
+}
+function readWorldLife(value:unknown,ctx:SaveContext):WorldLife|undefined {
+  if(value===undefined)return;
+  const w=value as WorldLife;
+  const key=(v:unknown)=>typeof v==='string' && /^[a-zA-Z0-9_-]{1,64}$/.test(v);
+  if(!w || !key(w.id) || !key(w.owner) || !['standard','habitats'].includes(w.layout)) fail('世界の識別子が不正です');
+  const visitors:WorldLife['visitors']=[];
+  if(Array.isArray(w.visitors)) for(const v of w.visitors.slice(0,16)){
+    if(v && key(v.owner) && key(v.individual) && v.owner!==w.owner && ctx.tankIds.has(v.tank) &&
+        !visitors.some(x=>x.owner===v.owner && x.individual===v.individual))
+      visitors.push({owner:v.owner,individual:v.individual,tank:v.tank});
+  }
+  const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(({kind,water})=>({kind,water})):[];
+  return {id:w.id,owner:w.owner,layout:w.layout,visitors,bag};
+}
 function newId(): string {
   const c = globalThis.crypto;
   if (c?.randomUUID) return c.randomUUID();
@@ -1112,7 +1138,7 @@ interface Backend {
 }
 
 // Keep all fallbacks, journals and tab conflict notifications in the same world as IndexedDB.
-const DB_NAME = workshopHome ? 'ppp-aquarium-coop-bench' : hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
+const DB_NAME = visitWorld ? 'ppp-aquarium-habitats' : workshopHome ? 'ppp-aquarium-coop-bench' : hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
 const STORE = 'saves';
 export type WorldSlot = 1 | 2 | 3;
 export const WORLD_SLOTS: WorldSlot[] = [1, 2, 3];

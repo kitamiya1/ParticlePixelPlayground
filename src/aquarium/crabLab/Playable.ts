@@ -23,12 +23,21 @@ import { sandColumn } from './SandColumn';
 export type PlayId = Exclude<CrabSpecies, 'sawagani'>;
 
 // The main controller supplies displacement, floor contacts and both grips.
-// Only the selected scan loads. No second simulation or saved species state.
+// Share the immutable scan, while each body owns its joints and action state.
 export async function playable(params: URLSearchParams) {
   const id = params.get('play') as PlayId;
   if (!id || params.get('play')==='sawagani' || !Object.hasOwn(actions, id)) return null;
+  return instantiate(id,await loadSpecimen(id,true),params);
+}
+
+export type PlayBody=ReturnType<typeof instantiate>;
+export async function speciesFactory(id:PlayId) {
+  const data=await loadSpecimen(id,true);
+  return ()=>instantiate(id,data,new URLSearchParams());
+}
+
+function instantiate(id:PlayId,data:Awaited<ReturnType<typeof loadSpecimen>>,params:URLSearchParams) {
   const skill=new CrabAbility(id);
-  const data = await loadSpecimen(id, true);
   const profile = travelProfiles[id], water = new Travel(profile);
   const blue = id === 'swimmer' && params.get('color') === 'blue';
   const variant = params.get('individual');

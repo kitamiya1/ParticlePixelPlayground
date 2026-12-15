@@ -166,7 +166,7 @@ const TANK_STOCK = {
   },
 } as const satisfies Record<string, TankStock>;
 
-export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false, school?: { count:1|3; radius:number }, fish?: { group?: FishGroup; none?: boolean }): TankPopulation {
+export function createTankPopulation(id: string, habitat?: Habitat, protectedStock=false, school?: { count:1|3; radius:number }, fish?: { group?: FishGroup; none?: boolean; nursery?:boolean }): TankPopulation {
   const home: TankStock = TANK_STOCK[HOME_TANK];
   if (id === HOME_TANK) return new TankPopulation(habitat ? { ...home, habitat } : home);
   return new TankPopulation({
@@ -174,6 +174,6 @@ export function createTankPopulation(id: string, habitat?: Habitat, protectedSto
     schoolRadius: protectedStock ? undefined : school?.radius,
     preySlots: protectedStock ? {fish:[],shrimp:[]} : school ? {fish:school.count===1?[0]:[0,1,2],shrimp:[]} :
       // 「小魚の種」を選んだ水槽は、従来のメダカの枠を使わない
-      { fish: habitat === 'fresh' && !fish?.group && !fish?.none ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : [0, 1, 2] },
+      { fish: habitat === 'fresh' && !fish?.group && !fish?.none ? [0, 1, 2, 3] : [], shrimp: habitat === 'marine' ? [] : fish?.nursery ? [0,1,2,3,4,5] : [0, 1, 2] },
   });
 }
