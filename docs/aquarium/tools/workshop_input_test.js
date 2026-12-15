@@ -54,6 +54,8 @@ export function run(device='keys', a=window.__aqua) {
     check(start==='tin' && tin.value===0,'筆箱の開始位置で実行');
     if(device==='keys'){
       key('KeyQ');key('KeyE');step(16);both();
+      tap('KeyL');step(6);both();
+      tap('Escape');step(4);both();
       tap('Tab');key('KeyQ',false);key('KeyE',false);step(15);both();
       const up=a.focus.scheme==='screen'?'ArrowUp':'PageUp';
       key(up);step(50);key(up,false);
@@ -92,7 +94,10 @@ export function run(device='keys', a=window.__aqua) {
       const zone=(t,i,y)=>send(i<3?'.fzone.L':'.fzone.R',t,i,i<3?140:730,y);
       const scheme=a.uiPrefs.prefs.focusScheme;
       document.querySelector('.menu-btn.focus').click();
+      send('.fstick.L','down',17,95,270);
       button('.flayout');step(40);
+      send('.fstick.L','move',17,105,275);
+      check(a.input.activePointers===0 && Number.isFinite(a.focusTouch.stick.L.x),'切替前の指が残らない');
       try {
         check(a.focusTouch.root.classList.contains('four'),'4本指へ切替');
         // 左右を同時につまみ、少しずつ位置を合わせて右だけ持ち上げる。

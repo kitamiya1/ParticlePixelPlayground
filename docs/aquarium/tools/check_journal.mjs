@@ -58,10 +58,13 @@ try{
   await pad(5);
   await guide.waitFor();
   await btn('閉じる').click();
-  await p.locator('#aqua-status button').filter({hasText:'写真を撮る'}).click();
+  await pad(4);
+  await p.locator('#aqua-album[open]').waitFor();
   await p.locator('[data-action=take]').click();
   await p.locator('dialog figure img').first().waitFor();
-  await p.locator('dialog[open] [data-action=close]').click();
+  await pad(1);
+  await p.locator('#aqua-album[open]').waitFor({state:'hidden'});
+  assert.equal(await p.locator('#aqua-status[open]').count(),1);
   await p.setViewportSize({width:390,height:812});
   await p.locator('.status-guide').tap();
   await guide.locator('canvas').waitFor();
@@ -121,7 +124,7 @@ try{
   const stopped=await state();
   await p.evaluate(()=>__aqua.step(40,1/60,false));
   assert.deepEqual(await state(),stopped);
-  await p.keyboard.press('y');
+  await p.keyboard.press('0');
   await guide.getByText('閲覧のみ').waitFor();
   assert.equal(await guide.locator('button').filter({hasText:'しおり'}).count(),0);
   assert.deepEqual(errors,[]);

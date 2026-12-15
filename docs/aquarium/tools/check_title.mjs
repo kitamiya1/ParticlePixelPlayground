@@ -30,7 +30,7 @@ try {
   await title();
   await press(13);
   await press(0);
-  assert.match(await dialog.innerText(), /友だちを招く/);
+  assert.match(await dialog.innerText(), /自分の水槽を選ぶ/);
   await press(1);
   await press(0);
   await press(0);
@@ -47,6 +47,39 @@ try {
   await press(1);
   await p.waitForFunction(t => window.__aqua.homeTime.get() > t, before);
   console.log('pad, pause, resume OK');
+  assert.equal(await p.title(),'カニ日和');
+  await set(5,true);
+  await set(2,true);
+  assert.deepEqual(await p.evaluate(()=>[__aqua.input.padEat,__aqua.input.padRun,__aqua.input.padDig]),[true,false,false]);
+  await set(5,false);
+  assert.equal(await p.evaluate(()=>__aqua.input.padDig),false);
+  await set(2,false);
+  await p.keyboard.down('y');
+  assert.equal(await p.evaluate(() => __aqua.input.isDown('KeyY') && !document.querySelector('dialog[open]')),true);
+  await p.keyboard.up('y');
+  await p.keyboard.press('0');
+  await p.locator('.tide[open]').waitFor();
+  await p.keyboard.press('0');
+  await p.waitForFunction(() => !document.querySelector('dialog[open]'));
+  for (const key of ['Tab','l','1']) {
+    await p.keyboard.press(key);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.evaluate(() => __aqua.focus.on || !!document.querySelector('dialog[open],#crab-panel.show,#friend-panel:not([hidden])')),false);
+  }
+  await p.keyboard.down('v');
+  await p.waitForFunction(() => __aqua.picker.isOpen);
+  await p.keyboard.press('2');
+  await p.keyboard.up('v');
+  assert.equal(await p.evaluate(() => __aqua.camera.view), 'close');
+  for (const action of ['セーブ','水槽と仲間']) {
+    await press(9);
+    await click(action);
+    await click(action==='セーブ' ? 'その他の保存操作' : '水槽めぐり');
+    await press(13);
+    await press(1);
+    assert.equal(await p.evaluate(() => !!document.querySelector('dialog[open],#save-panel.show') || __aqua.focus.on), false);
+  }
+  console.log('shortcuts, focus, camera, panel back OK');
   await p.keyboard.press('h');
   await dialog.locator('.sea-guide').waitFor({timeout:5000});
   await p.keyboard.press('Escape');
@@ -95,6 +128,10 @@ try {
     const ok = await other.restoreEmpty(ctx,loaded.data);
     const write = await race.restoreEmpty(ctx,loaded.data);
     const data = (await other.preview(ctx)).data;
+    const stale = await SaveStore.open({slot:3});
+    const reset = await stale.reset();
+    const replace = await (await SaveStore.open({slot:3})).replace(structuredClone(loaded.data));
+    if (reset || replace || (await other.preview(ctx)).data?.saveId !== data.saveId) throw Error('別タブの保存を上書き');
     const cleared = await other.vacate(ctx,data);
     const empty = await other.preview(ctx);
     return [ok,write,cleared,!empty.data,empty.backup?.saveId===data.saveId,old.saveId===(await one.preview(ctx)).data.saveId,!!store.conflict];

@@ -67,6 +67,7 @@ try {
   if (!process.env.COOP_MACHINE_ONLY) {
     await host.goto(base + '?coop=host');
     await ready();
+    assert.doesNotMatch(await host.title(), /潮汐書庫/);
     await paired('adult');
     const guarded = await host.evaluate(async () => {
       const { Receiver, stop } = await import('/src/aquarium/coop/Link.ts');
@@ -352,7 +353,7 @@ try {
   if (host) console.log('停止位置', await host.evaluate(() => {
     const a = window.__aqua, p = a?.room?.member, c = p?.crab;
     const deck = a?.machines?.items.find(o => o.id.startsWith('prop:kit-deck'));
-    return c && [deck?.p, deck && a.machines.power(a.machines.group(deck)).setting, a.grab.held?.name, p.prompt, a.crab.x, a.crab.z, c.x, c.y, c.z, c.state, c.tool, c.sandHeld,
+    return c && [document.activeElement?.tagName, a.input.isDown('KeyE'), a.grab.state, a.blocks.find(b=>b.kind==='rod')?.p, deck?.p, deck && a.machines.power(a.machines.group(deck)).setting, a.grab.held?.name, p.prompt, a.crab.x, a.crab.z, c.x, c.y, c.z, c.state, c.tool, c.sandHeld,
       c.digAim.material, c.digAim.fillWhy, p.hands.map(h => h.state), p.sharing?.id];
   }).catch(() => null));
   throw e;

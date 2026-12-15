@@ -73,6 +73,7 @@ export class AquaHints {
       const tips = this.tips(device);
       list.replaceChildren();
       for (const id of ids) element(list,'p','',tips[id]);
+      if (device === 'keys') element(list,'p','',`リアルサワガニの威嚇は ${this.front.options.key('KeyY')} を長押し。個体記録は U、図鑑は数字の 0。Esc で戻ります。`);
     };
     m.choice<Device>('操作',device,[['keys','キーボード'],['touch','スマートフォン'],['pad','ゲームパッド']],v => { device=v; draw(); });
     const list = element(m.content,'div','sea-guide');

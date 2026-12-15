@@ -1924,39 +1924,48 @@ export class SaveStore {
     return !!this.conflict;
   }
 
-  /**
-   * 初期状態に戻す（利用者が明示した操作なので比べない）：current を backup へ回して（正常な保存データのときだけ）current を消す。
-   * 次に開くと初期状態。backup は 1 つ前として残る。ほかのタブへ知らせる
-   */
-  async reset(): Promise<void> {
-    await this.writing;
-    await this.be.commit(null, { rotate: this.isGood });
-    this.currentGood = false;
-    this.knownToken = null;
-    this.broadcast(true);
-    if (this.journaled) this.clearJournals(null);
+  /** 初期化でも、確認画面を開いている間に別のタブが保存した進捗を消さない。 */
+  reset(): Promise<boolean> {
+    return this.changeCurrent(null, false);
   }
 
   /**
-   * 読み込んだファイル（検証済み）を current にする（明示した操作なので比べない。いまの current は backup へ）。
+   * 読み込んだファイル（検証済み）を current にする。いまの current は backup へ。
    * keepCurrent = true：いまの current（正常なとき）を alt にも残す（swapAlt。backup は次の保存で上書きされるので）
    */
-  async replace(d: SaveData, keepCurrent = false): Promise<boolean> {
-    await this.writing;
-    d.rev = Math.max(this.knownRev, d.rev) + 1;
-    d.saveId = newId();
-    try {
-      await this.be.commit(d, { rotate: this.isGood, stash: keepCurrent ? (cur) => (this.isGood(cur) ? [altKey(), cur] : null) : undefined });
-    } catch (e) {
-      this.stats.lastError = (e as Error)?.message ?? String(e);
-      return false;
-    }
-    this.knownToken = d.saveId;
-    this.knownRev = d.rev;
-    this.currentGood = true;
-    if (this.journaled) this.clearJournals(null);
-    this.broadcast(false);
-    return true;
+  replace(d: SaveData, keepCurrent = false): Promise<boolean> {
+    return this.changeCurrent(d, keepCurrent);
+  }
+
+  private changeCurrent(d: SaveData | null, keepCurrent: boolean): Promise<boolean> {
+    const pending = this.writing.then(async () => {
+      if (this.conflict) return false;
+      if (d) {
+        d.rev = Math.max(this.knownRev, d.rev) + 1;
+        d.saveId = newId();
+      }
+      try {
+        const r = await this.be.commit(d, {
+          expect: this.knownToken, rotate: this.isGood,
+          stash: keepCurrent ? cur => this.isGood(cur) ? [altKey(), cur] : null : undefined,
+        });
+        if (!r.ok) {
+          this.setConflict({ rev: r.conflict.rev, savedAt: r.conflict.savedAt, via: 'write', removed: r.conflict.token === null });
+          return false;
+        }
+      } catch (e) {
+        this.stats.lastError = (e as Error)?.message ?? String(e);
+        return false;
+      }
+      this.knownToken = d?.saveId ?? null;
+      if (d) this.knownRev = d.rev;
+      this.currentGood = !!d;
+      if (this.journaled) this.clearJournals(null);
+      this.broadcast(!d);
+      return true;
+    });
+    this.writing = pending;
+    return pending;
   }
 
   /**

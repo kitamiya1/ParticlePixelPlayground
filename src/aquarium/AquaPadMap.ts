@@ -292,6 +292,8 @@ export class PadResolver {
   private heldT: number[] = [];
   /** この押下の間に修飾として使った・長押しを出した */
   private usedMod: boolean[] = [];
+  // 複合操作で押したボタンは、修飾を先に離しても単独の入力に戻さない。
+  private chord: number[] = [];
   private longDone: boolean[] = [];
   private toggles = new Map<string, boolean>();
 
@@ -299,6 +301,7 @@ export class PadResolver {
     this.prev = [];
     this.heldT = [];
     this.usedMod = [];
+    this.chord = [];
     this.longDone = [];
     this.toggles.clear();
   }
@@ -327,10 +330,17 @@ export class PadResolver {
     }
     // より細かい方が勝つ：修飾が押されている入力（src）は、修飾無しの割り当てを止める
     const modded = new Set<number>();
-    for (const x of list) if (x.b.mod && down(x.b.mod)) modded.add(x.b.src);
+    for (const { b } of list) {
+      if (!b.mod || !down(b.mod)) continue;
+      modded.add(b.src);
+      if (b.src < SRC_LS && down(b.src)) this.chord[b.src] ||= b.mod;
+    }
     const T = PAD_TUNE;
     for (const { a, s, b } of list) {
       if (b.mod ? !down(b.mod) : modded.has(b.src)) continue;
+      if (this.chord[b.src] && this.chord[b.src] !== b.mod) continue;
+      // 食事中の X は砂の照準にも使わない。
+      if (b.mod && this.chord[b.mod]) continue;
       let active = false;
       if (a.kind === 'vec') {
         const v = b.src === SRC_LS ? raw.ls : b.src === SRC_RS ? raw.rs : null;
@@ -373,6 +383,7 @@ export class PadResolver {
     // 離したボタンの印を消す
     for (let i = 0; i < n; i++) {
       if (!D[i]) {
+        this.chord[i+1] = 0;
         this.usedMod[i] = false;
         this.longDone[i] = false;
       }
@@ -385,7 +396,7 @@ export class PadResolver {
 /** 円形の遊び：半径 dead 以下は 0、その外を 0〜1 へ広げ直す（向きは保つ） */
 export function radialDead(x: number, y: number, dead: number): { x: number; y: number } {
   const l = Math.hypot(x, y);
-  if (!Number.isFinite(l) || l < dead || dead >= 1) return { x: 0, y: 0 };
+  if (!Number.isFinite(l) || l <= dead || dead >= 1) return { x: 0, y: 0 };
   const k = Math.min(1, (l - dead) / (1 - dead)) / l;
   return { x: x * k, y: y * k };
 }

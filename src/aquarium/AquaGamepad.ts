@@ -250,9 +250,9 @@ export class AquaGamepad {
     if (fired('camReset') && !this.act.machine?.(true)) this.act.cameraBehind();
     if (fired('buddy')) this.act.toggleBuddy();
     if (fired('autotomy')) this.act.autotomy?.();
-    if (fired('crabList')) this.act.crabList?.();
-    if (fired('breed')) this.act.breed?.();
-    if (fired('help')) this.act.toggleHelp();
+    if (fired('crabList')) { this.act.crabList?.(); return; }
+    if (fired('breed')) { this.act.breed?.(); return; }
+    if (fired('help')) { this.act.toggleHelp(); return; }
     if (fired('gripLockL')) {
       this.lockL = !this.lockL;
       this.act.toast(this.lockL ? '左のハサミを閉じたまま（ロック）' : '左のハサミのロックを外しました');
@@ -295,7 +295,7 @@ export class AquaGamepad {
     this.focusMove = ZERO();
     I.padMove = vec('move');
     I.padJump = on('jump');
-    I.padRun = on('run');
+    I.padRun = on('run') && !I.padEat;
     I.padDigAim = I.padDig ? vec('digAim') : ZERO();
     // A 方式：修飾 + スティックで手動照準（倒していない間は自動照準）。B 方式：トリガーを押している間、そのハサミを視点の向きへ
     const aim = vec('clawAim');

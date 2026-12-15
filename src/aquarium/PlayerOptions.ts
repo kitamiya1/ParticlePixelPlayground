@@ -7,29 +7,18 @@ import { savePreference } from './AquaPlatform';
 import type { Input } from '../game/Input';
 import { element, type PlayerMenu } from './PlayerMenu';
 
-const pref = 'ppp-aquarium:player-controls';
-const actions: Record<string,string> = {
-  KeyW:'前へ',KeyS:'後ろへ',KeyA:'左へ',KeyD:'右へ',KeyQ:'左のハサミ',KeyE:'右のハサミ',
-  KeyF:'砂を扱う',KeyG:'掘る／盛る',KeyJ:'食べる',KeyV:'視点',KeyN:'脱皮',KeyC:'肩越し',KeyY:'構える',
-  KeyX:'集中時の左手首 ＋',KeyZ:'集中時の左手首 −',
-};
-const allowed = (code: string) => Object.hasOwn(actions,code);
+import { actions, allowed, keyLabel, pref, readControls } from './PlayerControls';
+
 const toggle: [boolean,string][] = [[true,'オン'],[false,'オフ']];
 export class PlayerOptions {
-  private map: Record<string,string> = {};
-  private pad = { speed:1, dead:.18, invert:false, aim:0 };
-  drift = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private map: Record<string,string>;
+  private pad: ReturnType<typeof readControls>['pad'];
+  drift: boolean;
   constructor(private m: PlayerMenu, readonly ui: UiPrefStore, private input: Input) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(pref) ?? '{}');
-      const p = saved.pad;
-      if (p && p.speed >= .5 && p.speed <= 2 && p.dead >= .05 && p.dead <= .4)
-        this.pad = { speed:+p.speed, dead:+p.dead, invert:!!p.invert, aim:p.aim === 1 ? 1 : 0 };
-      if (typeof saved.drift === 'boolean') this.drift = saved.drift;
-      const map = saved.map;
-      if (map && typeof map === 'object' && Object.keys(map).every(k => allowed(k) && typeof map[k] === 'string' && allowed(map[k])) &&
-          new Set(Object.keys(actions).map(k => map[k] ?? k)).size === Object.keys(actions).length) this.map = map;
-    } catch { /* 端末設定を読めなくても操作可能 */ }
+    const saved = readControls();
+    this.map = saved.map;
+    this.pad = saved.pad;
+    this.drift = saved.drift;
     this.apply(false);
   }
   apply(write = true) {
@@ -38,7 +27,7 @@ export class PlayerOptions {
     Object.assign(PAD_TUNE, { lookX:520*p.speed, lookY:360*p.speed, lookInvY:p.invert, deadL:p.dead, deadR:p.dead, clawStyle:p.aim });
     if (write) try { savePreference(pref,JSON.stringify({map:this.map,pad:p,drift:this.drift})); } catch { /* この回のみ */ }
   }
-  key = (code: string) => (Object.keys(this.map).find(k => this.map[k] === code) ?? code).replace(/^Key/,'');
+  key = (code: string) => keyLabel(this.map,code);
   open(back: () => void, layout?: () => void) {
     const m = this.m, ui = this.ui, a = m.audio;
     const again = () => this.open(back, layout);
@@ -94,7 +83,7 @@ export class PlayerOptions {
   private keys(back: () => void) {
     const m = this.m;
     m.page('キーボード',back);
-    m.note('変更したい操作を選んで、一覧のキー同士を入れ替えます。');
+    m.note('変更したい操作を選んで、一覧のキー同士を入れ替えます。図鑑は数字の 0、集中の切替は Tab です。');
     for (const [action,name] of Object.entries(actions)) {
       const b = m.button(name, () => {
         const old = 'Key' + this.key(action);
