@@ -1,5 +1,5 @@
 import { readCrabDevelopment } from './AquaCrabBody';
-import { hostMode } from './coop/Link';
+import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
@@ -146,6 +146,13 @@ export interface NutritionSave {
   eaten: Record<string, number>;
 }
 
+export interface Resident {
+  body: Body;
+  x: number; y: number; z: number; heading: number;
+  molts: number; juv: number; soft: number;
+  nutrition: NutritionSave;
+}
+
 export interface PlayerSave {
   tank: string;
   x: number;
@@ -156,6 +163,7 @@ export interface PlayerSave {
   /** 手持ちの砂（体積。0〜SaveContext.sandCap）と、いまの道具（版 2 から） */
   sand: number;
   guestSand?: number;
+  residents?: Resident[];
   tool: SaveTool;
   /** 栄養（版 3 から） */
   nutrition: NutritionSave;
@@ -752,6 +760,24 @@ function readProps(v: unknown, id: string, ctx: SaveContext): PropSave[] {
 }
 
 /** 栄養の検証（数でない・負は拒否。種類の名前は 32 文字まで・項目は 16 個まで） */
+// A roster entry is optional. A damaged entry must not reset the host's entire world.
+function readCrabVisitors(value: unknown, ctx: SaveContext) {
+  const result: Resident[] = [];
+  if (!Array.isArray(value)) return result;
+  for (const v of value.slice(0, Object.keys(bodies).length)) {
+    if (!isObj(v) || typeof v.body !== 'string' || !Object.hasOwn(bodies, v.body) ||
+        result.some(r => r.body === v.body)) continue;
+    try {
+      const x = num(v.x, 'visitor.x'), y = num(v.y, 'visitor.y'), z = num(v.z, 'visitor.z');
+      if (!inBox(x, y, z, ctx.worldBox)) continue;
+      result.push({ body: v.body as Body, x, y, z, heading: num(v.heading, 'visitor.heading'),
+        molts: Math.floor(num(v.molts, 'visitor.molts', 0, 5)), juv: Math.floor(num(v.juv, 'visitor.juv', 0, 3)),
+        soft: num(v.soft, 'visitor.soft', 0, 1), nutrition: readNutrition(v.nutrition) });
+    } catch { /* Retain all other residents. */ }
+  }
+  return result;
+}
+
 function readNutrition(v: unknown): NutritionSave {
   if (!isObj(v)) fail('栄養の情報がありません');
   const total = num(v.total, 'player.nutrition.total', 0, 1e9);
@@ -967,7 +993,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };
@@ -1084,7 +1110,7 @@ interface Backend {
 }
 
 // Keep all fallbacks, journals and tab conflict notifications in the same world as IndexedDB.
-const DB_NAME = hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
+const DB_NAME = workshopHome ? 'ppp-aquarium-coop-bench' : hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
 const STORE = 'saves';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {

@@ -7,13 +7,17 @@ import { fieldRider } from '../AquaFieldBodies';
 import { FlexGrip } from '../AquaFlex';
 import { FreshGrab, type FreshLife } from '../AquaFresh';
 import { CLAW_TUNE, GrabSystem, type GrabCreature, type HoldReq, type HoldRes, type Prop, type PropSystem, type Tow } from '../AquaGrab';
-import { growthMultipliers, growthSize, JUV_TUNE } from '../AquaGrowth';
+import { Growth, growthMultipliers, JUV_TUNE } from '../AquaGrowth';
 import type { AquaLife } from '../AquaLife';
 import { Limbs } from '../AquaLimbs';
 import { buildCrabMesh } from '../AquariumBuild';
 import type { AquariumRenderer } from '../AquariumRenderer';
 import type { AquariumWorld } from '../AquariumWorld';
 import { CrabController } from '../CrabController';
+import { CrabAbility, type AbilityContext } from '../CrabAbility';
+import { ClawFocus, emptyCtl } from '../AquaClawFocus';
+import { EatSystem, type EatTarget } from '../AquaEat';
+import type { Resident } from '../AquaSave';
 import { CrabRig } from '../CrabRig';
 import { scaledLegacyShape } from '../crabModel';
 import { crabBodyMesh } from '../CrabBodyGeometry';
@@ -34,6 +38,8 @@ interface Shared {
   machines: MachineSystem | null;
   mergeTow: (a: Tow | null, b: Tow | null) => Tow | null;
   moved: () => void;
+  changed: () => void;
+  meal: (hand: GrabSystem, prey: LifeGrab) => EatTarget | null;
 }
 
 // Use an existing saved rod. Never move the prop, reset the pile or detach a claw to make the example work.
@@ -50,21 +56,34 @@ export class Partner {
   readonly camera: AquaCamera;
   readonly rig: CrabRig;
   readonly hands: GrabSystem[];
-  readonly mesh: Mesh;
+  mesh: Mesh;
+  readonly focus: ClawFocus;
+  readonly growth = new Growth();
+  readonly ability: CrabAbility;
+  private showing = false;
+  private burying = false;
+  readonly eat = new EatSystem();
+  private readonly prey: LifeGrab[];
+  private eating = false;
+  private molting = false;
+  private message = '';
+  private until = 0;
   private readonly limbs = new Limbs();
   private readonly freshHands: FreshGrab[];
-  private readonly hole: number;
+  private hole: number;
   private ride: ReturnType<typeof fieldRider> = null;
   private requests: (HoldReq | null)[] = [];
   private busy = false;
   private selection?: Choice;
   private ticket = 0;
   private more = false;
+  private missing = '';
   private refresh = 0;
   rider?: { ride: Prop | null; mass: number; steer: number };
 
   get prompt() {
-    return this.selection && { ticket: this.ticket, label: this.selection.label, more: this.more };
+    return this.selection && { ticket: this.ticket, label: this.missing ? this.missing+'が必要' : this.selection.label,
+      disabled: !!this.missing, more: this.more };
   }
 
   // The guest can select only the current on-screen option. MachineSystem checks
@@ -77,7 +96,10 @@ export class Partner {
     this.refresh -= dt;
     if (this.refresh > 0 && !use) return;
     this.refresh = .1;
-    if (use && action > 0 && system.apply(actor, this.selection!.command)) this.shared.moved();
+    if (use && action > 0 && !this.missing) {
+      if (system.apply(actor, this.selection!.command)) this.shared.changed();
+      else this.notice('部品が動きました。もう一度位置を合わせてください');
+    }
     const choices = system.choices(actor);
     const same = choices.findIndex(x => {
       const a = this.selection?.command, b = x.command;
@@ -88,13 +110,23 @@ export class Partner {
     if (use || same < 0 && (this.selection || choices.length)) this.ticket++;
     this.selection = choices[cycle ? (same+1)%choices.length : Math.max(0, same)];
     this.more = choices.length > 1;
+    const command = this.selection?.command;
+    const part = command?.action === 'power' && system.items.find(p => p.id === command.item);
+    const group = part && system.group(part);
+    this.missing = group ? system.power(group).missing : '';
   }
 
   constructor(private readonly shared: Shared, readonly body: Body, private readonly model: Awaited<ReturnType<typeof playable>>,
-    rod: Prop | null, sand: number) {
+    rod: Prop | null, sand: number, resident: Resident | undefined, resume: boolean) {
     const { world, view, props, host, hands, life, fresh } = shared;
-    const stage = { molts: body === 'large' ? 3 : 0, soft: 0, juv: body === 'young' ? 2 : 0 };
-    const size = growthSize(stage);
+    // Do not call Growth.restore/applyMul: their output is the host's global ability table.
+    this.ability = model?.skill ?? new CrabAbility('sawagani');
+    const stage = this.growth;
+    stage.molts = resident?.molts ?? (body === 'large' ? 3 : 0);
+    stage.juv = resident?.juv ?? (body === 'young' ? 2 : 0);
+    stage.soft = resident?.soft ?? 0;
+    if (resident) this.eat.nutrition.restore(resident.nutrition);
+    const size = stage.size;
     const scale = baseCreatureSize('sawagani') * size;
     this.hole = stage.juv ? Math.pow(size, JUV_TUNE.holePow) : 1;
     const shape = model ? model.shape(model.scale, {}) : scaledLegacyShape(scale);
@@ -113,12 +145,21 @@ export class Partner {
     rig.attachFeet(world);
     const camera = this.camera = new AquaCamera(world);
     const [mx,my,mz] = machineStart;
-    if (shared.machines && benchMode === 'car' && Math.hypot(host.x-mx,host.z-mz) < .2 &&
-        world.contactSolid(mx-.68,my+c.radius,mz-.5) > .9*c.radius) {
-      c.teleport(mx-.68, mz-.5, my);
-      c.heading = Math.PI;
-      camera.frameSubject(c, 3.8, .85);
-    } else if (rod && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
+    // Stand beside the chassis, clear of the wheels. It can roll forward when
+    // the host seats the battery, beyond the reach of someone standing behind it.
+    const sideX = mx - 1.15, sideZ = mz - 1.87;
+    if (resume && resident && world.contactSolid(resident.x,resident.y+c.radius,resident.z) >= c.radius*.91 &&
+        Math.hypot(resident.x-host.x,resident.y-host.y,resident.z-host.z) > c.radius+host.radius) {
+      c.teleport(resident.x, resident.z, resident.y);
+      c.heading = resident.heading;
+      camera.placeBehind(c);
+    } else if (shared.machines && benchMode === 'car' && Math.hypot(host.x-mx,host.z-mz) < .2 &&
+        world.contactSolid(sideX,my+c.radius,sideZ) > .95*c.radius) {
+      c.teleport(sideX, sideZ, my);
+      c.heading = Math.PI / 2;
+      camera.frameSubject(c, 3.8, .96);
+      camera.adventure.yaw = -.28;
+    } else if (rod && c.radius+host.radius < .56 && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
       besideRod(c, camera, rod, 1);
     } else {
       // Rejoin near the host, checking headroom on slopes and under roofs.
@@ -137,9 +178,12 @@ export class Partner {
       c.heading = host.heading;
       camera.placeBehind(c);
     }
+    // Match the host's spawn. Blending from the default tank region can show
+    // the underside of the table instead of the room on the first remote frames.
+    camera.region = c.region = world.regionAt(c.x, c.y + c.radius, c.z);
     this.mesh = view.addBonedMesh(model?.mesh() ?? crabBodyMesh(buildCrabMesh(), scale), rig.bones);
     if (!model) (this.mesh.material as ShaderMaterial).uniforms.uCrabSoft.value.set(.14, .66, .81, .63);
-    const prey = hands.map(() => new LifeGrab(life, world, () => model?.mm ?? CREATURE_SCALE.sawagani.mm * size));
+    const prey = this.prey = hands.map(() => new LifeGrab(life, world, () => model?.mm ?? CREATURE_SCALE.sawagani.mm * stage.size));
     prey[0].partner = prey[1];
     prey[1].partner = prey[0];
     this.freshHands = hands.map(() => new FreshGrab(fresh));
@@ -155,15 +199,101 @@ export class Partner {
       return hand;
     });
     const [r, l] = this.hands;
+    this.focus = new ClawFocus(world, props, rig, c, camera, r, l);
     r.other = l;
     l.other = r;
     for (const hand of hands) hand.partners = this.hands;
   }
 
+  snapshot(): Resident {
+    const { x, y, z, heading } = this.crab, { juv, molts, soft } = this.growth;
+    return { x, y, z, heading, juv, molts, soft, body: this.body, nutrition: this.eat.nutrition.toSave() };
+  }
+
+  get status() {
+    const { growth, eat, crab } = this;
+    return { stage: growth.stage, nutrition: Math.floor(eat.nutrition.total), need: this.model ? null : growth.nextAt(),
+      ready: !this.model && growth.canMolt(eat.nutrition.total), focus: this.focus.on, soft: growth.soft > 0,
+      message: performance.now() < this.until ? this.message : eat.phase === 'chew' ? '食事中' :
+        crab.digAim.active && crab.tool === 'fill' && !crab.digAim.fillOk ? '盛る位置を変えてみよう' :
+          this.showing || this.burying ? this.ability.note : '' };
+  }
+
+  private notice(text: string) {
+    this.message = text;
+    this.until = performance.now()+2400;
+  }
+
+  private molt() {
+    const { growth, crab: c, rig, hands, eat, shared: { view, world, host } } = this;
+    if (this.model || !growth.canMolt(eat.nutrition.total)) return;
+    if (!c.grounded || c.climbing || hands.some(h => h.busy) || this.focus.on || this.eating) {
+      this.notice('鋏を空けて平らな場所で脱皮しよう');
+      return;
+    }
+    const juvenile = growth.juv > 0;
+    if (juvenile) growth.juv--;
+    else growth.molts++;
+    const scale = baseCreatureSize('sawagani') * growth.size;
+    const shape = scaledLegacyShape(scale), r = shape.radius;
+    if (world.contactSolid(c.x, c.y+r, c.z) < r*.95 ||
+        Math.hypot(c.x-host.x, c.y+r-host.y-host.radius, c.z-host.z) < r+host.radius) {
+      if (juvenile) growth.juv++;
+      else growth.molts--;
+      this.notice('もう少し広い場所で脱皮しよう');
+      return;
+    }
+    if (juvenile) eat.nutrition.total = Math.max(0, eat.nutrition.total - JUV_TUNE.need);
+    growth.soft = 1;
+    this.hole = growth.juv ? Math.pow(growth.size, JUV_TUNE.holePow) : 1;
+    c.shape = shape;
+    rig.setShape(shape);
+    hands.forEach((hand, i) => hand.setClawShape(shape, i ? 'L' : 'R'));
+    const mesh = view.addBonedMesh(crabBodyMesh(buildCrabMesh(), scale), rig.bones);
+    (mesh.material as ShaderMaterial).uniforms.uCrabSoft.value.set(.14, .66, .81, .63);
+    view.removeBonedMesh(this.mesh);
+    this.mesh = mesh;
+    this.shared.changed();
+    this.notice('脱皮した！　殻が固まるまで休もう');
+  }
+
+  private living(dt: number, input: Controls) {
+    const { growth, crab, eat, rig, hands } = this;
+    this.eating = input.eat && !input.focus;
+    if (input.molt && !this.molting) this.molt();
+    this.molting = input.molt;
+    if (growth.soft > 0) {
+      growth.paused = crab.region === 'drain' || crab.region === 'return' || crab.region === 'sump';
+      growth.update(dt);
+      growthMultipliers(growth, growth.size, crab.bodyGrowth);
+      this.shared.moved();
+    }
+    if (growth.juv > 0 && crab.grounded && crab.speed < .05 && crab.region === 'tank' && eat.phase === 'idle') {
+      eat.nutrition.add('algae', JUV_TUNE.graze*dt);
+      this.shared.moved();
+    }
+    Object.assign(rig.feed, { side: eat.side === 'R' ? -1 : eat.side === 'L' ? 1 : 0,
+      w: eat.feedW, push: eat.push, twist: eat.twist, mouth: eat.mouth, palp: eat.palp });
+    hands.forEach((hand,i) => {
+      hand.feeding = eat.side === (i ? 'L' : 'R') && eat.feedW > .02;
+      this.prey[i].subdued = this.freshHands[i].subdued = hand.feeding;
+      if (hand.holding && hand.holding.holders === 1) hand.holding.eating = hand.feeding && eat.feedW > .3;
+    });
+  }
+
+  tips() {
+    if (!this.focus.on || this.focus.w < .95) return [];
+    return this.hands.flatMap((hand,i) => hand.held ? [] : [{
+      p: i ? this.rig.pinchL : this.rig.pinch, r: this.crab.shape.pressRadius[i ? 'L' : 'R'],
+      skip: (hand.state === 'closing' ? hand.target : null) ?? hand.justReleased,
+    }]);
+  }
+
   get blocker() { return blocker(this.crab); }
   get threat() {
     const c = this.crab;
-    return { x: c.x, y: c.y + c.radius, z: c.z, speed: c.speed };
+    return { x: c.x, y: c.y + c.radius, z: c.z, speed: c.speed,
+      display: this.rig.display, concealment: this.ability.concealment };
   }
   get sharing() {
     return this.hands.find(hand => hand.holding && this.shared.hands.some(h => h.holding === hand.holding))?.holding;
@@ -177,16 +307,44 @@ export class Partner {
     const oldRadius = world.contactRadius, oldHole = world.dig.radiusScale;
     const skip = props.skipHeld;
     try {
+      const changedMode = this.focus.on !== input.focus;
+      if (changedMode) {
+        if (input.focus) this.eat.reset();
+        this.focus.set(input.focus);
+        if (!input.focus) r.squeeze = l.squeeze = 1;
+      }
+      this.living(dt, input);
+      const drag = { dragDX: input.dx, dragDY: input.dy, wheel: input.zoom };
+      this.focus.update(dt,
+        { ...emptyCtl(), mx: input.rx, my: input.ry, roll: input.rollR, lift: input.liftR, close: +input.right },
+        { ...emptyCtl(), mx: input.x, my: input.y, roll: input.rollL, lift: input.liftL, close: +input.left }, drag);
+      if (input.focus && !c.climbing) c.heading += this.focus.bodyTurn * dt;
       world.contactRadius = c.radius;
       world.dig.radiusScale = this.hole;
       props.skipHeld = true;
       c.tool = input.fill ? 'fill' : 'dig';
       c.digRight = !r.held;
       c.digLeft = !l.held;
-      rig.lifting = input.work && !!r.held && !!l.held;
+      rig.lifting = !input.focus && input.work && !!r.held && !!l.held;
       rig.liftStrain = Math.max(r.strain, l.strain);
-      this.busy = input.work || input.right || input.left || r.busy || l.busy;
-      this.model?.prepare(dt, c, rig, this.limbs, world, this.busy, false, !!(input.x || input.y));
+      this.busy = input.focus || this.eating || input.work || input.right || input.left || r.busy || l.busy;
+      rig.displayTarget = input.show && !this.busy ? 1 : 0;
+      const moving = Math.hypot(input.x, input.y) > .05 && !input.focus;
+      const ctx: AbilityContext = {
+        props, freeL: !input.left && !l.busy, freeR: !input.right && !r.busy, right: r.holding,
+        stopped: this.eating, jump: input.jump, dig: input.work && !input.fill && !input.focus && !this.eating,
+        graze: amount => { this.eat.nutrition.add('algae', amount); this.shared.changed(); },
+      };
+      // Use the species implementation, without mounting its local keyboard or lab UI.
+      if (this.model) {
+        if (input.show && !this.showing) this.ability.toggle();
+        if (!input.show) this.ability.active = false;
+        if (input.bury && !this.burying) this.ability.sand();
+        if (!input.bury) this.ability.bury = false;
+        this.model.prepare(dt, c, rig, this.limbs, world, this.busy, input.show, moving, ctx);
+      } else if (ctx.dig || this.ability.flipping) this.ability.update(dt,c,rig,this.limbs,world,this.busy,moving,ctx);
+      this.showing = input.show;
+      this.burying = input.bury;
       const near = (input.right ? r.near : null)?.at ?? (input.left ? l.near : null)?.at;
       const aiming = Math.hypot(input.aimX, input.aimY) > .15;
       const target = near && !r.held && !l.held && !aiming ? { x: near[0], z: near[2] } : null;
@@ -204,14 +362,16 @@ export class Partner {
         this.operate(machines, dt, input.action);
         const ride = c.grounded ? props.fieldAt([c.x,c.y,c.z], .1) : null;
         const driver = ride && machines.group(ride);
-        const steer = driver?.direction && driver.wheels.length ? input.x : 0;
+        const steer = !input.focus && driver?.direction && driver.wheels.length ? input.x : 0;
         this.rider = { ride, steer, mass: .85*(c.radius/.24)**3 };
       }
-      c.update(dt, { move: { x: this.rider?.steer ? 0 : input.x, y: input.y }, cameraYaw: camera.yaw, run: input.run,
-        jumpHeld: input.jump, dig: input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
-        face: target, tow: mergeTow(r.bodyTow, l.bodyTow), lead: true, support: rig.feet?.support });
+      const [ax,az] = this.focus.bodyMove, co = Math.cos(camera.yaw), si = Math.sin(camera.yaw);
+      const move = input.focus ? { x: ax*co-az*si, y: -ax*si-az*co } : { x: this.rider?.steer ? 0 : input.x, y: input.y };
+      c.update(dt, { move, cameraYaw: camera.yaw, run: !input.focus && input.run,
+        jumpHeld: !input.focus && input.jump, dig: !input.focus && !input.eat && input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
+        face: input.focus ? { x: c.x + Math.sin(c.heading), z: c.z + Math.cos(c.heading) } : target, tow: mergeTow(r.bodyTow, l.bodyTow), lead: true, support: rig.feet?.support });
       c.drainEvents();
-      camera.update(dt, { dragDX: input.dx, dragDY: input.dy, wheel: input.zoom }, c);
+      camera.update(dt, drag, c);
       this.pose();
       rig.update(dt, c);
       props.skipHeld = false;
@@ -231,6 +391,14 @@ export class Partner {
     Object.assign(this.rig.gripL, this.hands[1].rigGrip());
   }
 
+  // FractureSystem transfers up to two grips. Do not strand a third hand, or
+  // enable cutting an unrelated object just because the other player is focused.
+  cutting(requests: HoldReq[], forces: HoldRes[], hostFocus: boolean) {
+    const focused = new Set(requests.filter(r => this.owner(r) ? this.focus.on && this.focus.w > .95 : hostFocus).map(r => r.prop));
+    const selected = requests.filter(r => focused.has(r.prop) && r.prop.holders <= 2);
+    return { holds: selected, forces: selected.map(r => forces[requests.indexOf(r)]) };
+  }
+
   owner(req: HoldReq) {
     return this.hands[this.requests.indexOf(req)];
   }
@@ -243,10 +411,26 @@ export class Partner {
       hand.post(dt, c, i ? rig.left : rig, req ? results[requests.indexOf(req)] : { force: [0,0,0], stretch: 0 });
       if (hand.drainEvents().length || hand.held) this.shared.moved();
     }
+    if (this.eating || this.eat.phase !== 'idle') {
+      this.eat.update(dt, this.eating, this.hands.map((hand,i) => ({
+        side: i ? 'L' : 'R', target: this.shared.meal(hand, this.prey[i]),
+      })), c.bodyGrowth);
+      for (const event of this.eat.drainEvents()) {
+        if (event.kind === 'bite' || event.kind === 'finish') this.shared.changed();
+        if (event.kind === 'refuse') this.notice(event.why === 'lively' ? '暴れている間は待とう' : '今は食べられません');
+      }
+    }
     this.pose();
     if (carried) rig.update(0, c);
     else rig.reaimGrip();
     this.model?.finish(dt, c, rig, this.busy);
+    const size = this.model?.scale ?? baseCreatureSize('sawagani') * this.growth.size;
+    rig.updateDisplay(c, size, c.bodyGrowth.armL, c.bodyGrowth.armR, !this.busy);
+    if (this.ability.signal > 0) {
+      rig.display.power = Math.max(rig.display.power, Math.min(1,this.ability.signal*c.bodyGrowth.armR));
+      rig.display.size = size*1.55;
+      rig.display.heading = c.heading;
+    }
     this.mesh.matrix.copy(rig.root);
     this.mesh.matrixWorld.copy(rig.root);
   }

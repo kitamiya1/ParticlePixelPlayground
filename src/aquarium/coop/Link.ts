@@ -1,21 +1,25 @@
 // The invitation and reply travel through a private messenger, never a room directory.
 export const bodies = {
   adult: 'サワガニ・成体', young: 'サワガニ・幼体', large: 'サワガニ・大柄', shore: 'イソガニ・成体',
+  fiddler: 'シオマネキ・大鋏', soldier: 'ミナミコメツキガニ・小型',
 };
 export type Body = keyof typeof bodies;
-export const hostMode = new URLSearchParams(globalThis.location?.search).get('coop') === 'host';
+const page = new URLSearchParams(globalThis.location?.search);
+export const hostMode = page.get('coop') === 'host';
+export const workshopHome = hostMode && page.get('trial') === 'machines' && page.get('home') === '1' && !page.has('start');
 export const joinUrl = 'aquarium.html?coop=join';
-export const channelName = 'claws-v1';
+export const channelName = 'claws-v2';
 
 export interface Signal {
   id: string;
   internet: boolean;
   description: RTCSessionDescriptionInit;
   body?: Body;
+  resume?: boolean;
 }
 
 const limit = 32768;
-const prefix = 'crab1.';
+const prefix = 'crab2.';
 export async function pack(signal: Signal) {
   const bytes = new TextEncoder().encode(JSON.stringify(signal));
   if (bytes.length > limit) throw Error('接続情報が長すぎます。不要なネットワークを切ってやり直してください。');
@@ -44,13 +48,13 @@ export async function unpack(text: string, type: 'offer' | 'answer'): Promise<Si
       decoded.set(value, n);
       n += value.length;
     }
-    const { id, description, internet, body } = JSON.parse(new TextDecoder().decode(decoded.subarray(0, n)));
+    const { id, description, internet, body, resume } = JSON.parse(new TextDecoder().decode(decoded.subarray(0, n)));
     const sdp = description.sdp;
     if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || typeof internet !== 'boolean' ||
       description.type !== type || typeof sdp !== 'string' || !sdp.startsWith('v=0') ||
       sdp.match(/^m=/gm)?.length !== 2 || !/^m=video /m.test(sdp) || !/^m=application /m.test(sdp) ||
       (type === 'answer' && (typeof body !== 'string' || !Object.hasOwn(bodies, body)))) throw error;
-    return { id, internet, description: { type, sdp }, body };
+    return { id, internet, description: { type, sdp }, body, resume: resume === true };
   } catch { throw error; }
 }
 
@@ -92,14 +96,38 @@ export function shareCode(field: HTMLTextAreaElement, copy: HTMLButtonElement, s
   share.onclick = () => { void navigator.share({ text: field.value }).catch(() => {}); };
 }
 
+export const returnUrl = (code: string) => new URL('aquarium.html?coop=reply#' + code, location.href).href;
+export function mailbox(id: string) {
+  try { return new BroadcastChannel('crab-reply-' + id); } catch { return null; }
+}
+
+// Relay only to the waiting invitation in this browser. The host still confirms before connecting.
+export function deliver(id: string, link: string, received: () => void) {
+  const box = mailbox(id);
+  if (!box) return;
+  const close = () => box.close();
+  const timer = setTimeout(close, 5000);
+  box.onmessage = e => {
+    if (e.data === 'received') {
+      clearTimeout(timer);
+      close();
+      received();
+    }
+  };
+  box.postMessage(link);
+}
+
 export const stop = () => ({ x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
-  run: false, jump: false, work: false, fill: false, action: 0, aimX: 0, aimY: 0 });
+  run: false, jump: false, work: false, fill: false, action: 0, aimX: 0, aimY: 0,
+  focus: false, eat: false, show: false, bury: false, molt: false, away: false, rx: 0, ry: 0, liftL: 0, liftR: 0, rollL: 0, rollR: 0 });
 export type Controls = ReturnType<typeof stop>;
 
 // Full state, never a remote DOM event or a world mutation. Lost releases heal on the next packet.
 export class Receiver {
   state = stop();
   private sequence = -1;
+  get ack() { return this.sequence; }
+  get away() { return this.state.away; }
   private last = 0;
   private windowStart = 0;
   private received = 0;
@@ -114,11 +142,11 @@ export class Receiver {
     // The signed number refers only to the choice displayed by the host (negative = cycle).
     if (!Number.isSafeInteger(p.action)) return false;
     next.action = p.action;
-    for (const key of ['right','left','work','jump','run','fill'] as const) {
+    for (const key of ['right','left','work','jump','run','fill','focus','eat','show','bury','molt','away'] as const) {
       if (typeof p[key] !== 'boolean') return false;
       next[key] = p[key];
     }
-    for (const key of ['x','y','aimX','aimY','dx','dy','zoom'] as const) {
+    for (const key of ['x','y','aimX','aimY','dx','dy','zoom','rx','ry','liftL','liftR','rollL','rollR'] as const) {
       if (!Number.isFinite(p[key])) return false;
       const bound = key === 'dx' || key === 'dy' ? 180 : key === 'zoom' ? 3 : 1;
       const delta = key === 'dx' || key === 'dy' || key === 'zoom' ? this.state[key] : 0;
@@ -135,7 +163,10 @@ export class Receiver {
 
   read(now: number) {
     const s = this.state;
-    if (now - this.last > 500) return { ...stop(), left: s.left, right: s.right, fill: s.fill };
+    if (s.away || now - this.last > 500) {
+      s.dx = s.dy = s.zoom = 0;
+      return { ...stop(), left: s.left, right: s.right, fill: s.fill, focus: s.focus };
+    }
     const frame = { ...s };
     s.dx = s.dy = s.zoom = 0;
     return frame;

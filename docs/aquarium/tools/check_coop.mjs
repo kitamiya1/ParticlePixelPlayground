@@ -10,7 +10,8 @@ let browser;
 try {
   browser = await chromium.launch({ channel: process.env.COOP_BROWSER || 'msedge', headless: true,
     args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
-  const host = await browser.newPage({ viewport: { width: 920, height: 600 } });
+  const hostContext = await browser.newContext({ viewport: { width: 920, height: 600 } });
+  const host = await hostContext.newPage();
   const guest = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
   const errors = [];
   for (const page of [host, guest]) page.on('pageerror', e => { errors.push(e.message); });
@@ -32,7 +33,13 @@ try {
     await field.fill('broken');
     await host.locator('#accept').click();
     await host.locator('#accept:enabled').waitFor();
-    await field.fill(reply);
+    if (body === 'adult') {
+      const responsePage = await host.context().newPage();
+      await responsePage.goto(reply);
+      await host.waitForFunction(expected => document.querySelectorAll('#exchange textarea')[1]?.value === expected, reply, { timeout: 5000 });
+      await responsePage.close();
+      await host.bringToFront();
+    } else await field.fill(reply);
     await host.locator('#accept').click();
     try {
       await guest.waitForFunction(() => {
@@ -72,6 +79,26 @@ try {
         rx.read(5).dx === 0 && timeout.x === 0 && timeout.right;
     });
     assert(guarded);
+    const budget = await host.evaluate(async () => {
+      const { Quality } = await import('/src/aquarium/coop/Stream.ts');
+      const q = new Quality();
+      q.sample(15, 400, true);
+      q.sample(15, 400, true);
+      const min = q.level;
+      for (let i=0;i<10;i++) q.sample(50, 35, false);
+      return [min, q.level];
+    });
+    assert.deepEqual(budget,[0,2]);
+    await host.locator('.menu-btn.coop').click();
+    const quality = host.locator('#stream-mode select');
+    await quality.selectOption('0');
+    await guest.waitForFunction(() => document.querySelector('#signal')?.textContent.includes('節約'));
+    await quality.selectOption('2');
+    await guest.waitForFunction(() => document.querySelector('#signal')?.textContent.includes('高画質'));
+    await quality.selectOption('-1');
+    await host.locator('.crab-room header button').click();
+    await guest.locator('#help').tap();
+    await guest.locator('#guide button').tap();
     const start = await position();
     await Promise.all([host.keyboard.down('e'), guest.locator('#left').tap()]);
     await host.waitForFunction(() => window.__aqua.room.member?.sharing?.kind === 'rod', null, { timeout: 7500 });
@@ -94,6 +121,21 @@ try {
     assert(Math.abs(start.host - moved.host) > .15 && Math.abs(start.guest - moved.guest) > .15);
     await host.keyboard.up('e');
     await host.waitForFunction(() => !window.__aqua.grab.held);
+    assert.equal((await position()).holders, 1);
+    await guest.locator('#focus').tap();
+    await host.waitForFunction(() => window.__aqua.room.member.focus.w > .95);
+    assert.equal((await position()).holders, 1);
+    await guest.keyboard.down('ArrowUp');
+    await guest.keyboard.down('e');
+    await host.waitForFunction(() => {
+      const p = window.__aqua.room.member;
+      return p.focus.L.lift > .03 && Math.hypot(...p.focus.R.v) > .01;
+    }, null, { timeout: 4000 });
+    await guest.keyboard.up('ArrowUp');
+    await guest.keyboard.up('e');
+    if (process.env.COOP_CAPTURE) await guest.screenshot({ path: process.env.COOP_CAPTURE+'/focus.png' });
+    await guest.locator('#focus').tap();
+    await host.waitForFunction(() => !window.__aqua.room.member.focus.on);
     assert.equal((await position()).holders, 1);
     await guest.locator('#left').tap();
     await host.waitForFunction(() => !window.__aqua.room.member.hands[1].held);
@@ -123,7 +165,30 @@ try {
     await exit();
     await host.locator('.menu-btn.coop').click();
     await paired('young');
-    assert((await position()).radius < start.radius);
+    const small = await position();
+    assert(small.radius < start.radius);
+    await host.evaluate(() => {
+      const a = window.__aqua, p = a.room.member;
+      p.crab.teleport(a.world.spawn.x, a.world.spawn.z);
+    });
+    await host.waitForFunction(() => window.__aqua.room.member.crab.grounded);
+    // Seed a meal and an almost complete growth stage. All feeding and molting use guest input.
+    await guest.keyboard.down('e');
+    await host.evaluate(() => {
+      const a = window.__aqua, p = a.room.member;
+      p.eat.nutrition.total = p.growth.nextAt()-.01;
+      const hand = p.hands[0], tip = p.rig.pinch;
+      a.equip.spawnPellet([...tip]);
+      hand.forceHold(a.equip.pellets.at(-1), tip);
+    });
+    await guest.keyboard.down('j');
+    await host.waitForFunction(() => window.__aqua.room.member.eat.nutrition.byKind.pellet > 0, null, { timeout: 8000 });
+    await guest.keyboard.up('j');
+    await guest.keyboard.up('e');
+    await host.waitForFunction(() => !window.__aqua.room.member.hands[0].busy);
+    await guest.locator('#molt').tap({timeout:5000});
+    await host.waitForFunction(r => window.__aqua.room.member.crab.radius > r, small.radius, {timeout:4000});
+    console.log('参加者の食事・脱皮 OK');
     await guest.keyboard.down('w');
     await host.waitForFunction(() => window.__aqua.room.member.crab.speed > .2);
     await exit();
@@ -158,7 +223,35 @@ try {
     await host.locator('.menu-btn.coop').click();
     await paired('shore');
     assert.equal(await host.evaluate(() => window.__aqua.room.member.body), 'shore');
+    await guest.keyboard.down('y');
+    await host.waitForFunction(() => window.__aqua.room.member.crab.footing > 1, null, { timeout: 5000 });
+    await guest.keyboard.up('y');
+    await host.waitForFunction(() => window.__aqua.room.member.crab.footing === 1, null, { timeout: 5000 });
     await exit();
+    for (const body of ['fiddler','soldier']) {
+      await host.locator('.menu-btn.coop').click();
+      await paired(body);
+      if (body === 'soldier') {
+        await host.evaluate(() => {
+          const a = window.__aqua;
+          a.room.member.crab.teleport(a.world.spawn.x + 1.5,a.world.spawn.z + 1.5);
+        });
+        await host.waitForFunction(() => window.__aqua.room.member.crab.grounded);
+      }
+      await guest.keyboard.down('y');
+      await host.waitForFunction(id => {
+        const p = window.__aqua.room.member;
+        return id === 'fiddler' ? p.ability.signal > .1 && p.rig.display.power > 0 : p.eat.nutrition.total > 0;
+      }, body, { timeout: 5000 });
+      await guest.keyboard.up('y');
+      if (body === 'soldier') {
+        await guest.keyboard.down('b');
+        await host.waitForFunction(() => window.__aqua.room.member.ability.depth > .2, null, {timeout: 4500});
+        await guest.keyboard.up('b');
+      }
+      console.log('固有動作', body);
+      await exit();
+    }
     const saved = await host.evaluate(async () => {
       const a = window.__aqua;
       a.save.saver.markImportant();
@@ -183,9 +276,19 @@ try {
     assert.equal(await host.evaluate(() => window.__aqua.save.loaded.status), 'ok');
     assert(Math.hypot(...last.rod.map((v, k) => v-restored.rod[k])) < .09);
     assert.deepEqual(errors, []);
+    await paired('young');
+    assert.equal(await host.evaluate(() => window.__aqua.room.member.growth.juv),1);
+    const returned = await host.evaluate(() => {
+      const a = window.__aqua, c = a.room.member.crab;
+      const record = a.save.loaded.data.player.residents.find(r=>r.body === 'young');
+      return [Math.hypot(c.x-record.x,c.z-record.z), a.room.member.eat.nutrition.byKind.pellet];
+    });
+    assert(returned[0] < .25 && returned[1] > 0);
+    assert((await position()).radius > small.radius);
+    await exit();
     console.log('再参加・保存・再開 OK');
   }
-  await host.goto(base + '?coop=host&trial=machines');
+  await host.goto(base + '?coop=host&trial=machines&home=1');
   await ready();
   await paired('adult');
   const car = () => host.evaluate(() => {
@@ -196,8 +299,15 @@ try {
       power: m.power(m.group(deck)).direction, z: deck.p[2], choice: p.prompt?.label, store: a.save.store.kind };
   });
   const initial = await car();
+  await host.waitForFunction(() => {
+    const { crab: c, camera } = window.__aqua.room.member;
+    const [x,y,z] = camera.pose.target;
+    return Math.hypot(c.x-x,c.y-y,c.z-z) < 1.2 && c.region === camera.region;
+  }, null, { timeout: 4500 });
   console.log('工作机', initial);
-  assert.equal(initial.store, 'memory');
+  assert.equal(initial.store, 'indexeddb');
+  await guest.getByRole('button', { name: '電池が必要' }).waitFor({ timeout: 6000 });
+  assert(await guest.locator('#attach').isDisabled());
   assert(!initial.connected);
   await host.keyboard.down('e');
   await host.waitForFunction(() => window.__aqua.grab.holding?.id.startsWith('prop:kit-cell'), null, { timeout: 6000 });
@@ -206,6 +316,12 @@ try {
   assert((await car()).held);
   await host.keyboard.up('e');
   await host.waitForFunction(() => !window.__aqua.grab.held);
+  console.log('電池固定後', await car());
+  await guest.getByRole('button', { name: '正転', exact: true }).waitFor({ timeout: 6000 });
+  if (process.env.COOP_CAPTURE) {
+    await guest.waitForFunction(() => document.querySelector('video').currentTime > 1.25);
+    await guest.screenshot({ path: process.env.COOP_CAPTURE+'/car.png' });
+  }
   await guest.getByRole('button', { name: '正転', exact: true }).tap({ timeout: 6000 });
   await host.waitForFunction(() => [...window.__aqua.machines.controls.values()].includes(1), null, { timeout: 6000 });
   await host.waitForFunction(z => window.__aqua.machines.items.find(o => o.id.startsWith('prop:kit-deck')).p[2] < z-.3, initial.z, { timeout: 6000 });
@@ -213,12 +329,18 @@ try {
   console.log('ホストの電池固定と参加側の正転', driven);
   assert(driven.connected && driven.power === 1);
   await exit();
+  assert(await host.evaluate(() => window.__aqua.save.saver.flush()));
+  await host.reload();
+  await ready();
+  assert(await host.evaluate(() => [...window.__aqua.machines.links.keys()].some(p => p.id.startsWith('prop:kit-cell'))));
+  console.log('工作の接合を再読込 OK');
   assert.deepEqual(errors, []);
 } catch (e) {
   const host = browser?.contexts()[0]?.pages()[0];
   if (host) console.log('停止位置', await host.evaluate(() => {
     const a = window.__aqua, p = a?.room?.member, c = p?.crab;
-    return c && [a.grab.held?.name, p.prompt, a.crab.x, a.crab.z, c.x, c.y, c.z, c.state, c.tool, c.sandHeld,
+    const deck = a?.machines?.items.find(o => o.id.startsWith('prop:kit-deck'));
+    return c && [deck?.p, deck && a.machines.power(a.machines.group(deck)).setting, a.grab.held?.name, p.prompt, a.crab.x, a.crab.z, c.x, c.y, c.z, c.state, c.tool, c.sandHeld,
       c.digAim.material, c.digAim.fillWhy, p.hands.map(h => h.state), p.sharing?.id];
   }).catch(() => null));
   throw e;

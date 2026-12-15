@@ -1261,7 +1261,7 @@ export class PropSystem {
     for (const [prop, indices] of byProp) {
       prop.wake();
       // When bodies differ, sum the actual arms, including growth and leverage.
-      const strength = partner ? indices.reduce((n, i) => n + (holds[i].armStrength ?? 1), 0) : undefined;
+      const strength = partner || helper ? indices.reduce((n, i) => n + (holds[i].armStrength ?? 1), 0) : undefined;
       prop.anchored = !this.liftable(prop, strength);
     }
     // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。

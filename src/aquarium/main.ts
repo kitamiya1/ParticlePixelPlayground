@@ -20,7 +20,8 @@ import { AquaCompareBoard } from './AquaCompareBoard';
 import '../style.css';
 import './aquarium.css';
 import './aqua-status.css';
-import { hostMode } from './coop/Link';
+import { hostMode, workshopHome, type Body } from './coop/Link';
+import type { Resident } from './AquaSave';
 import { installRoom } from './coop/Host';
 import { besideRod, Partner } from './coop/Partner';
 import { AquaFriends, FRIEND_TUNE } from './AquaFriends';
@@ -246,7 +247,7 @@ async function boot() {
     ((!FIELD_TRIAL && ['rod','sand'].includes(params.get('friends') ?? '')) ||
      (FIELD_TRIAL==='machines' && benchMode==='lift' && params.get('friends')==='lift') ||
      (FIELD_TRIAL==='workshop' && params.get('start')==='pedal' && params.get('friends')==='pedal')) ? params.get('friends')! : '';
-  const noSave = !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
+  const noSave = !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
@@ -854,7 +855,7 @@ async function boot() {
     return f;
   };
   /** いま物・生き物を挟んでいる鋏（食べ終えたときに空にする） */
-  const clawHolding = (o: unknown): GS | null => [grab, grabL].find((G) => G.holding === o || G.holdingCreature === o) ?? null;
+  const clawHolding = (o: unknown): GS | null => [grab, grabL, ...grab.partners].find((G) => G.holding === o || G.holdingCreature === o) ?? null;
   /** 水草のかけら・むしった藻（物） */
   const propFood = (pr: Prop): Food =>
     cachedFood(pr, () => ({
@@ -899,7 +900,8 @@ async function boot() {
     return meal;
   };
   /** 捕まえたエビ・小魚（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
-  const holdingLife = (b: Fish | Shrimp) => [lifeGrabR, lifeGrabL].find((g) => g.held?.c === b);
+  const preyHands = () => [lifeGrabR, lifeGrabL, ...grab.partners.map(g => g.holdingCreature).filter(g => g instanceof LifeGrab)];
+  const holdingLife = (b: Fish | Shrimp) => preyHands().find((g) => g.held?.c === b);
   const critterFood = (kind: 'fish' | 'shrimp', b: Fish | Shrimp): Food =>
     cachedFood(b, () => ({
       id: b.slot === undefined ? `${kind}-test${(life[kind] as (Fish | Shrimp)[]).indexOf(b)}` : `${kind}${b.slot}`,
@@ -925,7 +927,7 @@ async function boot() {
         b.eat ??= { left: 0, gone: true, vy: 0 };
         b.eat.left = 0;
         b.eat.gone = true;
-        for (const arm of [lifeGrabR, lifeGrabL]) if (arm.held?.c === b) clawHolding(arm)?.consume();
+        for (const arm of preyHands()) if (arm.held?.c === b) clawHolding(arm)?.consume();
       },
       at: () => [b.x, b.y + (kind === 'shrimp' ? SHRIMP_GRIP_Y * CREATURE_SIZE.shrimp : 0), b.z],
     }));
@@ -953,7 +955,7 @@ async function boot() {
       at: () => w.gripPoint(),
     }));
   /** 捕まえた淡水の小さな生き物（1 口目から動かなくなり、残りに合わせて小さくなる。食べ終えると消える） */
-  const holdingFresh = (c: Critter) => [freshGrabR, freshGrabL].find((g) => g.held === c);
+  const holdingFresh = (c: Critter) => [freshGrabR, freshGrabL, ...grab.partners.map(g => g.holdingCreature).filter(g => g instanceof FreshGrab)].find((g) => g.held === c);
   const freshFood = (c: Critter): Food =>
     cachedFood(c, () => {
       const kind = c.kind === 'snail' ? 'snail' : c.kind === 'planaria' ? 'planaria' : 'bug';
@@ -1009,7 +1011,7 @@ async function boot() {
    */
   const isCompanion = (cr: GrabCreature): boolean => (cr === buddy.tug && buddy.found) || (cr as { companion?: boolean }).companion === true;
   /** 鋏 G が挟んでいる物から、食べる対象を決める（null = 食べる操作の対象外：何も挟んでいない・根の付いた水草） */
-  const eatTarget = (G: GS, LG: LifeGrab, PG: PlantGrab): EatTarget | null => {
+  const eatTarget = (G: GS, LG: LifeGrab, PG: PlantGrab | null): EatTarget | null => {
     if (G.state !== 'holding') return null;
     const pr = G.holding;
     if (pr?.food && pr.left <= 0) return null;
@@ -1029,7 +1031,7 @@ async function boot() {
     }
     // 大きく暴れている獲物は口元へ運べない（挟み続けて弱らせる。挟む・保持する・捕食するを分ける）
     if (cr === LG && LG.held) return LG.tooLively ? { kind: 'refuse', why: 'lively', bring: false, name: cr.name } : { kind: 'food', food: critterFood(LG.held.kind, LG.held.c) };
-    const FG = cr === freshGrabR ? freshGrabR : cr === freshGrabL ? freshGrabL : null;
+    const FG = cr instanceof FreshGrab ? cr : null;
     if (FG?.held) return FG.anchored ? { kind: 'refuse', why: 'anchored', bring: false, name: SPECIES[FG.held.kind].name } : { kind: 'food', food: freshFood(FG.held) };
     const w = worms.worms.find((x) => x === cr);
     if (w) return w.anchored ? { kind: 'refuse', why: 'anchored', bring: false, name: w.name } : { kind: 'food', food: wormFood(w) };
@@ -1289,6 +1291,13 @@ async function boot() {
   // 挟める物も埋めない（盛った砂の中に閉じ込めない）
   let room: ReturnType<typeof installRoom> = null;
   let visitorSand = 0;
+  const residents = new Map<Body, Resident>();
+  const saveResidents = () => {
+    const roster = new Map(residents);
+    const guest = room?.member;
+    if (guest) roster.set(guest.body, guest.snapshot());
+    return [...roster.values()];
+  };
   const partnerSand = () => room?.member?.crab.sandHeld ?? visitorSand;
   crab.fillBlockers = () => [
     ...(room?.member ? [room.member.blocker] : []),
@@ -1399,7 +1408,10 @@ async function boot() {
     sandFlow.activateBox([TANK.minX, -Infinity, TANK.minZ], [TANK.maxX, Infinity, TANK.maxZ], 0);
     // 手持ちの砂と道具（版 1 のデータは migrate で 0・掘る）
     crab.sandHeld = d.player.sand;
-    if (hostMode) visitorSand = d.player.guestSand ?? 0;
+    if (hostMode) {
+      visitorSand = d.player.guestSand ?? 0;
+      for (const resident of d.player.residents ?? []) residents.set(resident.body, resident);
+    }
     crab.tool = d.player.tool;
     const tf = performance.now();
     await view.digFx.flushAllAsync((done, total) => (loading.textContent = `掘った穴を復元しています… ${done} / ${total} 区画`));
@@ -1481,7 +1493,7 @@ async function boot() {
     lineage.initFirst();
     if (population.count('sawagani') >= 2) lineage.placeMate();
   }
-  const firstRod = hostMode && !noSave ? blocks.find(p => p.kind === 'rod') ?? null : null;
+  const firstRod = hostMode && !noSave && !trial ? blocks.find(p => p.kind === 'rod') ?? null : null;
   if (firstRod && loaded.status === 'empty') besideRod(crab, camera, firstRod, -1);
   diag(`save loaded store=${store.kind} status=${loaded.status} prims=${restoreInfo.prims} sand=${crab.sandHeld.toFixed(2)} flush=${restoreInfo.flushMs.toFixed(0)}ms at ${(performance.now() - t0).toFixed(0)}ms`);
   showTool();
@@ -1554,7 +1566,7 @@ async function boot() {
     // 世代と識別子は SaveStore が書くときに付ける
     rev: 0,
     saveId: '',
-    player: { tank: tanks.idAt(crab.x, crab.y + crab.radius, crab.z), x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), ...(hostMode ? { guestSand: Math.max(0, partnerSand()) } : {}), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
+    player: { tank: tanks.idAt(crab.x, crab.y + crab.radius, crab.z), x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), ...(hostMode ? { guestSand: Math.max(0, partnerSand()), residents: saveResidents() } : {}), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
     tanks: gatherTanks(),
     buddies: [buddy.saveData().save, ...worms.toSave()],
@@ -3152,17 +3164,19 @@ async function boot() {
   };
   // ---------------- 性能の計測・開発用設定ボード・画質 ----------------
   if (!IS_APP && (!noSave || (hostMode && (FIELD_TRIAL === 'machines' || FIELD_TRIAL === 'workshop')))) {
-    room = installRoom(menu, async body => {
-      const model = body === 'shore' ? await (await import('./crabLab/Playable')).playable(new URLSearchParams({ play: body })) : null;
+    room = installRoom(menu, async (body, resume) => {
+      const model = (body === 'shore' || body === 'fiddler' || body === 'soldier') ? await (await import('./crabLab/Playable')).playable(new URLSearchParams({ play: body })) : null;
       return () => new Partner({
         world, view, props, life, fresh, host: crab, hands: [grab, grabL], mergeTow, machines,
         fixtures: [...equip.grabbables, ...air.grabbables, ...lighting.rockers.values(), ...lighting.remotes.values()],
-        moved: () => saver.markMoved(),
-      }, body, model, firstRod, visitorSand);
+        moved: () => saver.markMoved(), changed: () => saver.markDirty(),
+        meal: (hand, prey) => eatTarget(hand, prey, null),
+      }, body, model, firstRod, visitorSand, residents.get(body), resume);
     }, guest => {
       world.dig.measureStep(Infinity);
       tanks.finishMeasures();
       visitorSand = Math.max(0, guest.crab.sandHeld);
+      residents.set(guest.body, guest.snapshot());
       guest.dispose();
       saver.markImportant();
     }, toast);
@@ -4172,7 +4186,7 @@ async function boot() {
   // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
   if (fieldEd) (window as unknown as { __fieldEd?: FieldEditor }).__fieldEd = fieldEd;
   if (creatureLab) (window as unknown as { __creatureLab?: CreatureLab }).__creatureLab = creatureLab;
-  if (trial && !FIELD.start?.pos) {
+  if (trial && !FIELD.start?.pos && !(workshopHome && (loaded.status === 'ok' || loaded.status === 'recovered'))) {
     const pos = trial.start(world,tanks);
     if (pos && pos.every(Number.isFinite) && world.contactSolid(pos[0],pos[1]+crab.radius,pos[2]) >= crab.radius*.82) {
       crab.teleport(pos[0],pos[2],pos[1]);
@@ -4770,11 +4784,17 @@ async function boot() {
       }
       const carryRider = fieldRider(world, props, crab, dt, rig.feet ?? undefined);
       fractures.updateMaterials();
+      if (partner) tips.push(...partner.tips());
       const res = props.updateMany(dt, crab, reqs, tips, partner?.crab, helper?.n.ctrl);
       const carried = carryRider?.();
       if (syncFieldBodies() || [...fractures.pieces.keys()].some(p => p.awake && Math.hypot(...p.v, ...p.w) > 0.005)) saver.markMoved();
-      const crushed=ability.crush(crab,rig,reqR,reqs,fractures,props);
-      for (const e of crushed?[crushed]:fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
+      const crushed = ability.crush(crab, rig, reqR, reqs, fractures, props);
+      const hostFocus = focus.on && focus.w > .95;
+      // 分割片へ移せる把持は2点まで。人の両鋏と仲間で持っている間は分割を保留。
+      const cutting = partner?.cutting(reqs, res, hostFocus) ??
+        (helper && helper.target.holders>2 ? {holds:[],forces:[]} : undefined);
+      const splits = crushed ? [crushed] : fractures.step(dt, cutting?.holds ?? reqs, cutting?.forces ?? res, cutting ? !!cutting.holds.length : hostFocus);
+      for (const e of splits) {
         for (const { request, piece, point } of e.grips) {
           const hand = request === reqR ? grab : request === reqL ? grabL : helper?.owner(request) ?? partner?.owner(request);
           hand?.transferHold(e.old.body, piece, point);
