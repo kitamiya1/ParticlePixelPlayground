@@ -967,6 +967,7 @@ export class AquariumRenderer {
     uHomeAmbient: { value: LIGHT_TUNE.ambient },
     uTankScatterPower: { value: new THREE.Vector2() },
     uHomeAmbientColor: { value: new THREE.Color() },
+    uHabitatLamp: { value: new THREE.Vector4(0,0,0,0) },
     uHomeAmbientExtent: { value: new THREE.Vector4(...AMBIENT_CENTRE, 0) },
     uHomeNightDim: { value: new THREE.Vector2() },
     uWaterY: { value: TANK.waterY },
@@ -1405,7 +1406,7 @@ export class AquariumRenderer {
       for (const sp of Object.keys(explore.fishModels ?? {}) as SwimSpecies[]) if (!kinds.includes(sp)) kinds.push(sp);
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
-        const cap = all.reduce((n, a) => n + a.f.filter(f => a.L.fishKind(f) === sp).length, 0) + (sp === main || sp === 'takahaya' ? DEBUG_EXTRA : 4);
+        const cap = all.reduce((n, a) => n + a.f.filter(f => a.L.fishKind(f) === sp).length, 0) + (sp === main || sp === 'takahaya' || explore.fishModels?.[sp] ? DEBUG_EXTRA : 4);
         const mesh = this.creatureMesh(explore.fishMesh, cap, true, {}, model);
         mesh.count = 0;
         this.fishBatches.push({ species: sp, mesh, model, n: 0 });
@@ -2615,6 +2616,12 @@ export class AquariumRenderer {
     u.uSnap.value = s.pointSnap ? 1 : 0;
     u.uRes.value.set(p.lowW, p.lowH);
     u.uCharPos.value.set(crab.x, crab.y, crab.z);
+    // 操作中の別槽の灯具だけを送る。住戸全体の明るさには加えない。
+    const habitat=this.world.tanks?.at(crab.x,crab.y+crab.radius,crab.z);
+    if(habitat?.lamp.gain){
+      const {origin,bounds}=habitat.placement;
+      u.uHabitatLamp.value.set(origin[0],origin[1]+bounds.topY,origin[2],habitat.lamp.gain);
+    } else u.uHabitatLamp.value.w=0;
 
     if (!between) {
       this.handleEvents(crab.drainEvents(), crab, time);
@@ -2705,9 +2712,9 @@ export class AquariumRenderer {
     ps.outline = LOOK.outlineOn ? s.outline : 0;
     ps.outlineThresh = s.outlineThresh;
     ps.outlineDarken = s.outlineDarken;
-    ps.dither = LOOK.ditherOn ? s.dither : 0;
+    ps.dither = LOOK.ditherOn ? s.dither*(habitat?.45:1) : 0;
     ps.ditherMatrix = s.ditherMatrix;
-    ps.colorLevels = s.colorLevels;
+    ps.colorLevels = habitat ? Math.max(12,s.colorLevels) : s.colorLevels;
     const methods = COMPARE.split ? [COMPARE.method, COMPARE.right] : [COMPARE.method];
     this.comparison.begin(methods);
     // 単独表示の枚数は観察窓でも使う。通常のFでは計時せず、前の行を再利用。

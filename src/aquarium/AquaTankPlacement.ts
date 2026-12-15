@@ -1,3 +1,4 @@
+import { habitatAttrs, residents } from './HabitatPlan';
 import { apartmentPlan, APARTMENT, METRE, planPoint } from './ApartmentPlan';
 import { clamp } from '../core/math';
 import { attrOf, clonesOf, editOf, effXf, FIELD, mapPoint, registerField, xfBox, xfMatrix,
@@ -19,6 +20,7 @@ const attrs: FieldAttr[] = [
   { key: 'lampOn', label: '水槽灯', kind: 'bool', def: true },
   { key: 'circulation', label: '循環ポンプの流速', kind: 'num', def: .7, min: 0, max: 2, step: .05, unit: 'wu/秒' },
   { key: 'habitat', label: '飼育環境', kind: 'enum', def: defaults.habitat, options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]]) },
+  ...habitatAttrs,
   // 配布キットの魚を水槽ごとに選ぶ（AquaPopulation.TANK_FISH）。水質が合わない種は出ない。
   // 値は保存済みの配置の番号のまま、一覧では「入れない」を最後に並べる（2026-12-15 に種を後ろへ足したため）
   { key: 'fish', label: '小魚の種', kind: 'enum', def: 0, options: [
@@ -52,6 +54,13 @@ export interface TankPlacement {
   circulation: number;
   /** 小魚の種（TANK_FISH の番号） */
   fish: number;
+  land: boolean;
+  temperature: number;
+  bed: number;
+  crop: number;
+  souvenir: boolean;
+  snail:boolean;
+  nests: { index:number; species:number; at:V3 }[];
 }
 
 export function tankBox(t: TankBounds): BoxLike {
@@ -96,14 +105,27 @@ function read(layout: FieldLayout, id: string): TankPlacement {
   const w = a('width', 4, 48);
   const d = a('depth', 4, 28), h = a('height', 2, 20);
   const xf = effXf(id, layout);
+  const land = attrOf<boolean>(id,'land',false,layout) === true;
+  const name = attrOf<string>(id,'name','',layout);
+  const choice = (key:string, max:number, def=0) => {
+    const v = attrOf<number>(id,key,def,layout);
+    return Number.isFinite(v) ? clamp(Math.round(v),0,max) : def;
+  };
   return {
-    id: id.slice(5), label: id === BASE_ID ? '比較用水槽' : '水槽 ' + id.split('~')[1],
+    id: id.slice(5), label: (typeof name==='string' && name.trim().slice(0,24)) || (id === BASE_ID ? '比較用水槽' : '水槽 ' + id.split('~')[1]),
+    land, temperature: Math.max(6,choice('temperature',32,23)), bed:choice('bed',3), crop:choice('crop',4),
+    snail:attrOf<boolean>(id,'snail',false,layout)===true,
+    souvenir:attrOf<boolean>(id,'souvenir',false,layout)===true,
+    nests:[1,2,3].map(index=>{
+      const at=attrOf<V3>(id,'nest'+index,[(index-2)*.55,0,0],layout);
+      return {index,species:choice('crab'+index,residents.length),at:Array.isArray(at) ? at : [0,0,0] as V3};
+    }).filter(n=>n.species),
     origin: base.map((v, k) => v + xf.t[k]) as V3, yaw: (xf.r[1] - mainTankPose(FIELD.layout).r[1]) * Math.PI / 180,
     bounds: { minX: -w/2, maxX: w/2, minZ: -d/2, maxZ: d/2, floorY: 0, topY: h,
-      glass: a('glass', .08, .6), waterY: a('water', 0, h - .1) },
+      glass: a('glass', .08, .6), waterY: land ? 0 : a('water', 0, h - .1) },
     substrate: a('substrate', .3, Math.min(5, h - .25)),
     lampOn: attrOf(id, 'lampOn', true as boolean, layout),
-    circulation: clamp(attrOf(id, 'circulation', .7 as number, layout), 0, 2),
+    circulation: land ? 0 : clamp(attrOf(id, 'circulation', .7 as number, layout), 0, 2),
     habitat: HABITATS[Math.round(a('habitat', 0, HABITATS.length - 1))],
     fish: Math.round(clamp(Number(attrOf(id, 'fish', 0 as number, layout)) || 0, 0, TANK_FISH.length - 1)),
   };
@@ -134,7 +156,7 @@ export function registerTankPlacements() {
     editTransform: xf => ({ ...xf, t: mapPoint(HOUSE_FROM_MAIN, ...xf.t), r: [0, xf.r[1]+mainTankPose(FIELD.layout).r[1], 0] }),
     attrs: [...MAIN_DIMENSIONS.map(([key, label, min, max, def, step]): FieldAttr =>
       ({ key, label, min, max, def, step, kind: 'num', unit: 'wu' })),
-      { ...attrs[attrs.length - 1], def: 0 },
+      { ...attrs.find(a=>a.key==='habitat')!, def: 0 },
     ],
     layoutBox: (_, layout) => {
       const pose = mainTankPose(layout);

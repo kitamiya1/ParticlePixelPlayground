@@ -63,6 +63,7 @@ export interface FieldLayout {
 
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const query = new URLSearchParams(globalThis.location?.search);
+import { habitatLayout, visitWorld } from './HabitatPlan';
 import { archiveLayout } from './ArchiveMap';
 export const ARCHIVE = query.has('archive');
 const trial = ARCHIVE ? 'lab' : query.get('trial');
@@ -70,7 +71,7 @@ const trial = ARCHIVE ? 'lab' : query.get('trial');
 export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'machines' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
-const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
+const suffix = visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
@@ -92,6 +93,7 @@ export function baseLayout(): FieldLayout {
     if(ARCHIVE)archiveLayout(lab);
     return lab;
   }
+  if (visitWorld) return habitatLayout(parseLayout(JSON.stringify(FIELD_STANDARD)));
   if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;

@@ -2,7 +2,7 @@ import { AnimationMixer, Matrix4, Quaternion, Vector3, NoColorSpace, type Skinne
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CRAB_BONE_COUNT, LEGACY_SHAPE, legBone, type CrabShape } from '../crabModel';
 import type { CrabSurface } from '../AquariumRenderer';
-import type { CrabDimensions } from '../AquaCrabBody';
+import { legWidth, type CrabDimensions } from '../AquaCrabBody';
 import { clamp } from '../../core/math';
 import { SawaganiGait } from './SawaganiGait';
 import { SAWAGANI_POSE_COUNT } from '../AquaSawagani';
@@ -155,7 +155,7 @@ export async function realSkin() {
   const cool={...tri,col:new Uint8Array(blue)};
   g.dispose();mesh.material.dispose();
 
-  function shape(scale:number,d:CrabDimensions):CrabShape {
+  function shape(scale:number,d:CrabDimensions,paddle=false):CrabShape {
     const shell=d.shellThickness??1, leg=scale*(d.legLength??1);
     const bodyPoint=(p:V)=>v(p.x,p.y*shell,p.z).multiplyScalar(scale);
     const legs=rows.map(([first,end],k)=>{
@@ -252,7 +252,7 @@ export async function realSkin() {
             const swivel=this.gait!.joint(k,0,clamp((aim-yaw)*.84,-1.04,1.04)*avoidance);
             const rotationY=swivel ? new Quaternion().setFromAxisAngle(v(0,1,0),-sx*swivel).multiply(socket) : socket;
             joints?.[0].copy(root).applyMatrix4(body);
-            const width=scale*(d.legThickness??1);
+            const width=scale*legWidth(d,row+(sx===1?0:4));
             const [a,b,c,e]=lengths;
             let start=root;
             // 左の最後の脚だけ基節が一つ短い。余分な区間をゼロ長にする。
@@ -283,7 +283,8 @@ export async function realSkin() {
               const pitch=this.gait!.joint(k,j+2,j===0?lift:j===1?down:j===2?down-carpus:down-toe);
               const next=segmentPoints[2+j].copy(joint).addScaledVector(horizontal,lengths[j]*Math.cos(pitch));
               next.y+=lengths[j]*Math.sin(pitch);
-              segment(base+j,joint,next,leg,width);
+              // 遊泳脚は最後の対の末端だけを太くする。節長・骨と原本の頂点は保つ。
+              segment(base+j,joint,next,leg,width*(paddle && row===3 && j>=2 ? 1.7 : 1));
               joints?.[j+3].copy(next).applyMatrix4(body);
               // 被食・接触・切り離しの共通座標も実際の長節と腕節に追従。
               if(j<2)pose[legBone(sx,row,j===1)].copy(body).multiply(matrix.makeTranslation(joint.x,joint.y,joint.z))

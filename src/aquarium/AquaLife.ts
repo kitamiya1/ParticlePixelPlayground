@@ -229,6 +229,7 @@ export const LIFE_TUNE = {
 export class AquaLife {
   readonly fish: Fish[] = [];
   readonly shrimp: Shrimp[] = [];
+  shrimpAge?: (s:Shrimp)=>number;
   /** ハサミに挟まれている生き物（第 5 段階。ふだんの動きを止め、位置は AquaCatch の LifeGrab が決める） */
   readonly caught = new Set<Fish | Shrimp>();
   private readonly schools: School[] = [];
@@ -367,6 +368,7 @@ export class AquaLife {
       [-12.6, -1.3, 0.8],
     ];
     if (world.placement) homes.splice(0, homes.length, [-t.maxX*.45, t.maxZ*.35, .8], [0, -t.maxZ*.35, .7], [t.maxX*.4, t.maxZ*.2, .6]);
+    if(world.placement && population.preySlots.shrimp.length>3) homes.push(...homes.slice(0,3));
     for (const [slot, [hx, hz, range]] of homes.entries()) {
       const heading = rng() * 6.28, timer = rng() * 2, phase = rng() * 6.28;
       if ((world.placement && !wet) || !population.preySlots.shrimp.includes(slot)) continue;
@@ -1146,17 +1148,26 @@ export class AquaLife {
     f.phase += dt * Math.PI * 2 * tailHz(b, L);
   }
 
+  // 空振りの水圧。通常の警戒より先に、ごく近くの鋏の反対へ一打ちさせる。
+  private snaps: Threat[]=[];
+  snapNearShrimp(p:readonly number[]) {
+    this.snaps.push({x:p[0],y:p[1],z:p[2],speed:1});
+  }
+
   private updateShrimp(dt: number, host: Threat, partner?: readonly Threat[]) {
     const w = this.world;
+    const snaps=this.snaps.length ? this.snaps.splice(0) : undefined;
     const size = CREATURE_SIZE.shrimp, lift = 0.08 * size, margin = 0.2 * size;
     const rng = this.rng;
     let si = 0;
     const dt0 = dt;
     for (const s of this.shrimp) {
-      if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
+      if (this.shrimpAge?.(s)===0 || this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
       // （遠くの小エビは間引いて溜めた時間で進める：AquaScale.SIM。跳ねて逃げている・食べられている個体は毎フレーム）
       s.clk ??= new SimClock();
-      const t = nearer(host, partner, s);
+      const snap=snaps?.find(p=>Math.hypot(p.x-s.x,p.y-s.y-lift,p.z-s.z)<.48*size &&
+        this.world.solid((p.x+s.x)/2,(p.y+s.y+lift)/2,(p.z+s.z)/2) > -.01);
+      const t = snap ?? nearer(host, partner, s);
       const dtS = s.clk.step(dt0, simTier(Math.hypot(s.x - t.x, s.z - t.z), !!s.eat || s.state === 'dart'), si++, this.frameNo);
       if (dtS <= 0) continue;
       dt = dtS;
@@ -1174,7 +1185,7 @@ export class AquaLife {
       const ed = Math.hypot(ex, ey, ez);
       const show = DISPLAY_TUNE.shrimp * perceivedDisplay(t.display, ex, ey, ez, s.heading);
       const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) * (1-(t.concealment??0)) + 1.9 * show / size;
-      s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
+      s.alertT = snap ? LIFE_TUNE.noticeShrimp+dt : ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {
         // レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま
         [nx, nz] = redBeeThink(s, dt, {

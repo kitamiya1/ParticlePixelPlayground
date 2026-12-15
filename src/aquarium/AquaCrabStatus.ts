@@ -1,8 +1,9 @@
+import { sociable } from './AquaHeritage';
 import { CRAB_SKINS } from './AquaSawagani';
 import { type CrabDevelopment } from './AquaCrabBody';
 import { type MoltChange } from './AquaMoltDevelopment';
 import { RARE_PALETTES } from './AquaGenetics';
-import { ABILITY_LABEL, growthMultipliers, type GrowthSave } from './AquaGrowth';
+import { ABILITY_LABEL, growthMultipliers, rearSupportOf, type GrowthSave } from './AquaGrowth';
 import { PAL_TUNE, PALETTES, type CrabAppearance, type CrabRec, type DeadRec } from './AquaLineage';
 import { LIMB_LABEL, Limbs, type LimbId, type LimbSave } from './AquaLimbs';
 import { mixColor, type PanelRow } from './AquaLineageUi';
@@ -21,6 +22,8 @@ export interface StatusIndividual {
   parentIds: readonly string[];
   life: CrabRec['life'];
   look?: PanelRow['look'];
+  memories?: string[];
+  resting?: boolean;
   profile: [string, string][];
   abilities: [string, string][];
   death?: DeadRec['why'];
@@ -33,7 +36,7 @@ export function statusMultipliers(growth: GrowthSave, limbs: LimbSave, size: num
   const parts = new Limbs();
   parts.supportRows = supportRows;
   parts.restoreSave(limbs, limbs.regenFrom);
-  const { speed, step, ...attributes } = growthMultipliers(growth, size);
+  const { speed, step, ...attributes } = growthMultipliers(growth, size, undefined, growth.abilities, rearSupportOf(limbs.lost));
   const { mul } = parts;
   for (const side of ['L', 'R'] as const) if (!parts.has(`claw${side}`)) {
     attributes[`arm${side}`] = attributes[`grip${side}`] = attributes[`clawSpeed${side}`] = 0;
@@ -62,13 +65,21 @@ export function statusIndividual(rec: CrabRec | DeadRec, state: StatusState, bod
   const ratio = (key: string) => attributes?.[key] === undefined ? UNKNOWN : statusNumber(attributes[key]) + ' 倍';
   const moltCount = life.legacy ? (life.molts ? `${life.molts} 回以上` : UNKNOWN) : `${life.molts} 回`;
   return {
-    id: rec.id, name: rec.name, state, generation: rec.gen, parentIds: rec.genes?.parents.length ? rec.genes.parents : life.parentIds, life,
+    resting: rec.resting, id: rec.id, name: rec.name, state, generation: rec.gen, parentIds: rec.genes?.parents.length ? rec.genes.parents : life.parentIds, life,
     ...('why' in rec ? { death: rec.why } : {}),
-    ...(colorName === UNKNOWN ? {} : { look: { color: mixColor(tint.c, tint.k), size, lost, pal, dimensions: body.development?.dimensions } }),
+    ...(colorName === UNKNOWN ? {} : { look: { color: mixColor(tint.c, tint.k), size, lost, pal, dimensions: body.development?.dimensions, pattern: rec.pattern, paddle: abilities.swimLegs } }),
     profile: [
       ['モデル', appearance ? MODEL_LABEL[appearance.model] : UNKNOWN],
       ['体色', colorName],
       ['甲幅', appearance ? statusNumber(appearance.carapaceMm, 1) + ' mm' : UNKNOWN],
+      ['性格', sociable(rec.id) ? '人なつこい・遠くまで散歩する' : '慎重・近くで休むのが好き'],
+      ['探索のヒント', [
+        abilities.swimLegs && '水中でジャンプ長押し＋移動で深さを保つ。ダッシュで浮上',
+        abilities.climbHooks && '鉤爪で岩壁を登り、小さな段を越える',
+        abilities.landJump && '陸から高い足場へ跳ぶ',
+        abilities.sandBridge && '固めた砂で橋を架ける',
+        size<1 ? '狭い管やすき間を探そう' : size>1.08 ? '両腕で重い物を運べる体格' : '脱皮直後は狭い管に入りやすい',
+      ].filter(Boolean).join('。')],
       ['世代', `第 ${rec.gen} 世代`],
       ['脱皮回数', moltCount],
       ['身体的特徴', juvenile === undefined ? shell : `${juvenile ? '幼体' : '成体'}・${shell}`],

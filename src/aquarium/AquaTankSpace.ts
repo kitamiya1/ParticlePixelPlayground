@@ -1,3 +1,4 @@
+import { advance, age, garden, type Garden } from './HabitatLife';
 import { qmul } from './AquaGrab';
 import { FIELD, FIELD_TRIAL, type BoxLike, xfBox, xfMatrix, type V3 } from './AquaField';
 import { AquaLife, type Threat } from './AquaLife';
@@ -23,6 +24,7 @@ const envelope = (box: BoxLike, x: number, y: number, z: number) => Math.max(
 
 export class TankInstance {
   readonly world: AquariumWorld;
+  garden: Garden;
   readonly life: AquaLife;
   readonly sand: SandFlow;
   readonly box: BoxLike;
@@ -36,6 +38,7 @@ export class TankInstance {
   lastStep = 0;
 
   constructor(readonly placement: TankPlacement, house: AquariumWorld, dirty: () => void, keep: () => { point: V3; radius: number }, fish?: Study) {
+    this.garden=garden(placement);
     this.c = Math.cos(placement.yaw);
     this.s = Math.sin(placement.yaw);
     const { bounds: b, origin } = placement;
@@ -76,8 +79,9 @@ export class TankInstance {
     const kind=TANK_FISH[placement.fish]?.species;
     // 砂の巣穴から体の前だけを出す魚（チンアナゴ）は、出している長さが水槽に収まればよい
     const group=kind ? tankFishGroup(placement.fish,b,placement.substrate,CREATURE_SCALE.fish.model*fishScale(kind)*((SWIM_STYLE[kind] as SwimStyle).garden?.out ?? 1)) : undefined;
-    this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,care||(shoal&&!school),school,
-      { group, none: placement.fish===TANK_FISH_NONE || (!!kind && !group) }));
+    this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,placement.land||care||(shoal&&!school),school,
+      { group, nursery:placement.habitat==='fresh' && !!placement.crop, none: placement.fish===TANK_FISH_NONE || (!!kind && !group) }));
+    this.life.shrimpAge=s=>age(this.garden,s);
     // 魚が砂を巻き上げる（潜る・跳び出す・巣穴を掘る）：水槽の座標を世界へ直す
     this.life.stirOut = (kind, x, y, z, power) => stir(kind, ...this.toWorld(x, y, z), power);
     this.sand = new SandFlow(this.world, dirty, () => {
@@ -139,7 +143,8 @@ export class TankInstance {
     const elapsed = time - this.lastStep;
     this.lastStep = time;
     const [x, y, z] = this.toLocal(threat.x, threat.y, threat.z);
-    this.life.update(step, { ...threat, x, y, z }, elapsed);
+    this.life.update(step, { ...threat, x, y, z }, elapsed, !!this.lamp.gain);
+    advance(this.garden,elapsed,this.life);
     this.sand.update(step);
     this.world.dig.measureStep(1);
     return true;
@@ -154,12 +159,23 @@ export class TankInstance {
     }
     const { dig } = this.world;
     return {
+      garden:structuredClone(this.garden),
       dig: { prims: dig.exportPrims() }, food: { critters: this.previewFish?[]:this.life.eatenList() }, sandOwed: this.sand.owed, residents,
       props: [], crayfish: null, bottomFish: [], newts: [], frogs: [],
     };
   }
 
+  adjust() {
+    this.lamp.gain=Number(this.garden.light);
+    const currents=this.world.currents, jet=currents.sources.get('circulation');
+    if(jet) currents.setCurrent({...jet,speed:this.garden.flow});
+  }
+
   restore(data: TankSave) {
+    if(data.garden) {
+      this.garden=structuredClone(data.garden);
+      this.adjust();
+    }
     this.world.dig.restore(data.dig.prims);
     this.sand.restoreOwed(data.sandOwed ?? 0);
     for (const r of data.residents ?? []) {

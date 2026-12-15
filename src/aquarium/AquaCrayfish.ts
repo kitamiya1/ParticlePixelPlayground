@@ -89,7 +89,7 @@ export type ReleaseWhy = 'slip' | 'tired' | 'pain' | 'lost' | 'cut' | 'torn' | '
 /** 状態の名前（デバッグ表示） */
 export const CRAY_STATE_LABEL = {
   rest: '休息', patrol: '巡回', forage: '餌探し', eat: '食事', home: '住処へ帰る', alert: '警戒', notice: '発見', threat: '威嚇',
-  approach: '接近', chase: '追跡', lunge: '攻撃', hold: '捕獲', lost: '見失う', giveup: '追跡終了', retreat: '後退', flee: '逃走',
+  approach: '接近', chase: '追跡', windup: '狙いを定める', lunge: '突進', bait: '餌の匂いを追う', hold: '捕獲', lost: '見失う', giveup: '追跡終了', retreat: '後退', flee: '逃走',
 } as const;
 export type CrayState = keyof typeof CRAY_STATE_LABEL;
 
@@ -113,6 +113,9 @@ const GRIP_PARTS: readonly CrayPartId[] = ['clawL', 'clawR', ...LEG_IDS, 'body',
 /** main が毎フレーム渡すカニの状態 */
 export interface CrabSense {
   concealment?: number;
+  light?: number;
+  night?: number;
+  intercept?: (side: ClawSide, tip: readonly number[]) => boolean;
   deflect?: (id: CrabPartId, x: number, z: number) => boolean;
   display?: Display;
   x: number;
@@ -165,6 +168,7 @@ export interface CrayClaw {
   force: number;
   /** カニに挟み返されている強さ（0..1。このフレーム） */
   pinch: number;
+  counter: number;
   /** 閉じる途中（攻撃）・閉じる時刻 */
   closing: number;
   /** ちぎった部位を持っている（食べる） */
@@ -234,9 +238,17 @@ export class Crayfish {
   private warned = 0;
   /** 食べに行く遺体（x, z。main が決める。無ければ null） */
   meal: [number, number] | null = null;
+  bait?: { point: readonly number[]; eat: () => boolean };
+  private sniffWait = 0;
+  private pursuit = 0;
+  private aim: V3 = [0,0,0];
+  /** 住処ごとの気質。同じ場所での再開時にも一定。 */
+  temperament?: number;
+  get boldness() { return this.temperament ?? (.5 + .5 * Math.sin(this.home[0]*13 + this.home[2]*7)); }
+  readonly blocked = new Set<ClawSide>();
 
   constructor(private readonly world: AquariumWorld, home: readonly number[]) {
-    const mk = (side: ClawSide, sx: 1 | -1): CrayClaw => ({ side, sx, shoulder: [0, 0, 0], tip: [0, 0, 0], target: [0, 0, 0], open: 0.2, openT: 0.2, hold: null, holdT: 0, slipT: 0, prevStretch: 0, force: 0, pinch: 0, closing: -1, carry: null });
+    const mk = (side: ClawSide, sx: 1 | -1): CrayClaw => ({ side, sx, shoulder: [0, 0, 0], tip: [0, 0, 0], target: [0, 0, 0], open: 0.2, openT: 0.2, hold: null, holdT: 0, slipT: 0, prevStretch: 0, force: 0, pinch: 0, counter: 0, closing: -1, carry: null });
     this.claws = [mk('L', 1), mk('R', -1)];
     this.setHome(home[0], home[2]);
     this.placeHome();
@@ -302,7 +314,10 @@ export class Crayfish {
     this.extF.fill(0);
     this.drag.fill(0);
     this.curl = this.raise = this.slope = this.speed = this.restraint = 0;
-    this.displayCooldown = 0;
+    this.displayCooldown = this.pursuit = this.sniffWait = this.senseT = 0;
+    this.sees = false;
+    this.bait = undefined;
+    this.blocked.clear();
     this.prey = this.warned = this.attackT = this.holdSum = 0;
     for (const c of this.claws) {
       c.hold = null;
@@ -595,7 +610,10 @@ export class Crayfish {
   private applyExternal(dt: number, land = false) {
     const F = this.extF, s = this.s;
     const fl = Math.hypot(F[0], F[2]);
-    const tr = CRAY_TUNE.traction * s ** 3 * this.limbs.mul.pull;
+    // 横からの力、突進の踏み替え、二点での押さえ込みには弱い。
+    const across=Math.abs(F[0]*Math.cos(this.heading)-F[2]*Math.sin(this.heading))/Math.max(.001,fl);
+    const stance=(this.state==='lunge'?.55:1)*(1-.44*across)*(1-.4*this.restraint);
+    const tr = CRAY_TUNE.traction * s ** 3 * this.limbs.mul.pull * stance;
     const m = this.mass;
     if (fl > tr) {
       const k = (fl - tr) / fl / m;
@@ -772,8 +790,9 @@ export class Crayfish {
     if (Math.abs(c.cy - this.y) > 2.5) return false;
     const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - this.heading), Math.cos(Math.atan2(dx, dz) - this.heading)));
     const moving = c.speed > 0.4;
-    const feel = d < T.feel * s + c.r;
-    const sightR = T.sight * (moving ? 1 : 0.55) * (1 - (c.concealment ?? 0));
+    const hidden = c.concealment ?? 0;
+    const feel = Math.hypot(d, c.cy - E[1]) < T.feel * s * (1 - hidden*.8) + c.r;
+    const sightR = T.sight * (moving ? 1 : 0.55) * (1 - hidden) * (.48 + .62 * clamp((c.light ?? .45)/.55,0,1));
     const inView = ang < T.fov && d < sightR;
     const heard = moving && c.speed > 2.5 && d < T.hear;
     if (!feel && !inView && !heard) return false;
@@ -807,6 +826,10 @@ export class Crayfish {
     if (!this.present || dt <= 0) return;
     const T = CRAY_TUNE, s = this.s;
     this.stateT += dt;
+    this.sniffWait = Math.max(0,this.sniffWait-dt);
+    if (this.holding && this.state!=='hold' && this.state!=='lunge') this.setState('hold');
+    if (['approach','chase','windup','lunge','lost'].includes(this.state)) this.pursuit += dt;
+    else if (['home','rest','retreat','bait'].includes(this.state)) this.pursuit = 0;
     this.hunger = clamp(this.hunger + dt * T.hungerRate, 0, 1);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.attackT = Math.max(0, this.attackT - dt);
@@ -833,7 +856,7 @@ export class Crayfish {
     const ratio = this.ratio(c);
     const shown = this.sees && c.inTank ? DISPLAY_TUNE.crayfish * perceivedDisplay(c.display, -dx, this.y - c.y, -dz, this.heading) : 0;
     const pressure = ratio * (1 + shown * (.95 - .4 * this.hunger) / Math.max(.5, T.clawSize));
-    const afraid = pressure > T.courage || !this.canHunt;
+    const afraid = pressure > T.courage * (.87 + .26*this.boldness) || !this.canHunt;
     const inTerr = homeD < T.territory;
     // 痛み：挟まれて痛い（力関係で我慢の限度が変わる）→ 放して逃げる
     if (this.pain > T.painFlee / Math.max(0.5, ratio) && this.state !== 'flee') this.startFlee('pain');
@@ -850,13 +873,34 @@ export class Crayfish {
     // 体を起こす角の目標。
     let raiseT = 0;
     const st = this.state;
-    if (this.goMeal(dt, st, c, dist)) {
+    const scent = this.bait;
+    const distracted = scent && !this.meal && !this.holding && !c.grippingCray && !this.claws.some(k=>k.carry) &&
+      this.sniffWait<=0 && this.hunger>.28 && (!this.sees || dist>(st==='bait'?.62:1.08)*s+c.r);
+    if (distracted && ['rest','patrol','forage','alert','lost','chase','approach','notice','threat'].includes(st)) {
+      this.setState('bait');
+    } else if (this.goMeal(dt, st, c, dist)) {
       // （遺体へ向かっている：ほかの行動はしない）
     } else switch (st) {
+      case 'bait': {
+        if (!distracted || this.stateT>7 || this.recovery.blockedFor>1.25) {
+          this.sniffWait=5;
+          this.setState(this.sees ? 'alert':'home');
+          break;
+        }
+        const p=scent.point;
+        if (Math.hypot(p[0]-this.x,p[2]-this.z) < .45*s && Math.abs(p[1]-this.y)<.42*s) {
+          if (scent.eat()) {
+            this.hunger=Math.max(0,this.hunger-.38);
+            this.cooldown=Math.max(this.cooldown,6);
+            this.setState('eat');
+          } else this.setState('alert');
+        } else this.walk(p[0],p[2],T.walk*s*1.4,dt);
+        break;
+      }
       case 'rest': {
         this.face(Math.sin(this.homeYaw), Math.cos(this.homeYaw), dt, 0.5);
         if (this.sees && this.reacts(c, dist, inTerr, afraid)) break;
-        if (this.stateT > T.restMin + this.rng() * (T.restMax - T.restMin) * 0.02 + (this.hunger > 0.55 ? 0 : 6)) {
+        if (this.stateT > T.restMin + (1-this.boldness) * (T.restMax-T.restMin) * (1-.65*(c.night??0)) + (this.hunger > 0.55 ? 0 : 6)) {
           if (this.hunger > 0.5) {
             this.pickRoam(T.territory * 0.8);
             this.setState('forage');
@@ -916,7 +960,8 @@ export class Crayfish {
       case 'notice': {
         this.face(dx, dz, dt, 1.4);
         raiseT = 0.12;
-        if (this.stateT > T.noticeT) {
+        if (!this.sees && this.unseenT>.35) this.setState('alert');
+        else if (this.stateT > T.noticeT) {
           this.events.push({ kind: 'threat' });
           this.setState(afraid ? 'retreat' : 'threat');
         }
@@ -926,6 +971,10 @@ export class Crayfish {
         // 威嚇：体を起こし、ハサミを広げて構える（カニへ向いたまま）
         this.face(dx, dz, dt, 1.2);
         raiseT = 0.42;
+        if (!this.sees && this.unseenT>.35) {
+          this.setState('lost');
+          break;
+        }
         if (afraid && dist < 1.3) {
           this.setState('retreat');
           break;
@@ -939,7 +988,7 @@ export class Crayfish {
       case 'approach':
       case 'chase': {
         raiseT = st === 'approach' ? 0.22 : 0.12;
-        if (homeD > T.leash || meHome > T.leash) {
+        if (homeD > T.leash || meHome > T.leash || this.pursuit > 6+4*this.boldness+2*this.hunger) {
           this.setState('giveup');
           break;
         }
@@ -949,9 +998,11 @@ export class Crayfish {
           break;
         }
         const tx = this.sees ? c.x : this.lastSeen[0], tz = this.sees ? c.z : this.lastSeen[2];
-        const near = dist < T.lungeR * s + c.r;
-        if (near && this.attackT <= 0 && this.sees) {
-          this.lunge();
+        const near = this.sees && dist < T.lungeR * s + c.r;
+        if (near && this.attackT <= 0) {
+          this.aim = [c.x,c.cy,c.z];
+          this.blocked.clear();
+          this.setState('windup');
           break;
         }
         if (!near) {
@@ -967,16 +1018,24 @@ export class Crayfish {
         } else this.face(dx, dz, dt, 1.3);
         break;
       }
+      case 'windup': {
+        // 狙いを固定。横へ抜ければ空振りし、物陰へ入れば追跡を切れる。
+        raiseT=.34;
+        this.face(this.aim[0]-this.x,this.aim[2]-this.z,dt,1.5);
+        if (!this.sees || !this.lineClear(this.eye(),this.aim)) this.setState('lost');
+        else if (afraid) this.setState('retreat');
+        else if (this.stateT>.68-.2*this.boldness) this.lunge();
+        break;
+      }
       case 'lunge': {
         // 突進：短く前へ・ハサミを伸ばして閉じる（閉じる瞬間に先の近くの部位を挟む）
         raiseT = 0.1;
         const k = clamp(1 - this.stateT / 0.32, 0, 1);
         const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
         this.walk(this.x + fx, this.z + fz, T.lunge * s * (0.3 + 0.7 * k), dt);
-        this.face(dx, dz, dt, 1.6);
         if (this.stateT > 0.34) {
           this.attackT = T.attackCool;
-          this.setState(this.holding ? 'hold' : 'approach');
+          this.setState(this.holding ? 'hold' : this.blocked.size ? 'retreat' : 'approach');
         }
         break;
       }
@@ -991,7 +1050,7 @@ export class Crayfish {
         this.holdSum += dt;
         if (!this.holding) {
           this.attackT = T.attackCool;
-          this.setState(this.claws.some((k) => k.carry) ? 'home' : afraid ? 'retreat' : 'threat');
+          this.setState(this.claws.some((k) => k.carry) ? 'home' : afraid || this.cooldown>0 ? 'retreat' : 'threat');
         }
         break;
       }
@@ -1056,7 +1115,7 @@ export class Crayfish {
     const T = CRAY_TUNE;
     if (this.cooldown > 0 && dist > 1.0) return false;
     // 遠い・縄張りの外・空腹でない：向くだけ（警戒）
-    const hungry = this.hunger > 0.45 || c.soft > 0.3;
+    const hungry = this.hunger > .59-.16*this.boldness-.12*(c.night??0) || c.soft > 0.3;
     const close = dist < 1.6 + c.r;
     if (!inTerr && !hungry && !close) {
       if (!alerted && dist < T.sight) this.setState('alert');
@@ -1106,7 +1165,10 @@ export class Crayfish {
   }
 
   private startFlee(why: 'pain' | 'close' | 'test') {
-    for (const k of this.claws) if (k.hold) this.release(k, why === 'pain' ? 'pain' : 'lost');
+    for (const k of this.claws) {
+      k.closing = -1;
+      if (k.hold) this.release(k, why === 'pain' ? 'pain' : 'lost');
+    }
     this.swimming = this.y <= this.swimCeiling;
     this.testSwim = why === 'test';
     this.swimV[0] = this.drag[0];
@@ -1145,9 +1207,14 @@ export class Crayfish {
         T[0] += k.sx * 0.06 * s;
         T[1] += 0.06 * s;
         open = 0.55;
+      } else if (st === 'windup') {
+        T[0] += k.sx*.13*s;
+        T[1] += .16*s;
+        T[2] -= .12*s;
+        open=1;
       } else if (st === 'lunge') {
         // カニへ伸ばす（体の座標へ写し、届く長さまで）
-        const p = this.toLocal([c.x, c.cy, c.z], this.tmp2);
+        const p = this.toLocal(this.aim, this.tmp2);
         p[0] += k.sx * 0.08 * this.s;
         const sh = this.shoulderLocal(k, this.tmp);
         const vx = p[0] - sh[0], vy = p[1] - sh[1], vz = p[2] - sh[2], vl = Math.hypot(vx, vy, vz) || 1, r = Math.min(vl, this.reach);
@@ -1219,10 +1286,15 @@ export class Crayfish {
     const other = this.claws[k.side === 'L' ? 1 : 0];
     let best: { id: CrabPartId; d: number } | null = null;
     const reach = 0.16 * this.s * CRAY_TUNE.clawSize;
+    if (c.intercept?.(k.side,tip)) {
+      this.blocked.add(k.side);
+      this.stats.misses++;
+      return;
+    }
     for (const p of c.parts) {
       if (other.hold === p.id || c.deflect?.(p.id, this.x, this.z)) continue;
       const d = Math.hypot(p.p[0] - tip[0], p.p[1] - tip[1], p.p[2] - tip[2]) - p.r;
-      if (d < reach && (!best || d < best.d)) best = { id: p.id, d };
+      if (d < reach && (!best || d < best.d) && this.lineClear(this.eye(),p.p)) best = { id: p.id, d };
     }
     if (!best) {
       this.stats.misses++;
@@ -1230,6 +1302,7 @@ export class Crayfish {
       return;
     }
     k.hold = best.id;
+    k.counter = 0;
     k.holdT = 0;
     k.slipT = 0;
     k.prevStretch = -1;
@@ -1273,10 +1346,17 @@ export class Crayfish {
         continue;
       }
       k.holdT += dt;
+      // 押さえられた側だけ自分から開く。プレイヤーの把持には作用しない。
+      k.counter = Math.max(0,k.counter + dt*(k.pinch-.22));
+      if (k.counter>.44) {
+        this.release(k,'pain');
+        this.cooldown=Math.max(this.cooldown,4);
+        continue;
+      }
       // 長く挟んだ：放す（捕食できない大きさなら holdMax 秒、捕食できても giveUp 秒）
       if (k.holdT > (this.preyable ? Math.max(T.holdMax, PREY_TUNE.giveUp) : T.holdMax)) {
         this.release(k, 'tired');
-        this.setState('home');
+        if (!this.holding) this.setState('home');
         continue;
       }
       // アンカー：口の前（引きちぎろうとしている間は、ぐいっと後ろへ）
@@ -1387,7 +1467,7 @@ export class Crayfish {
       }
       this.cooldown = Math.max(this.cooldown, CRAY_TUNE.cooldown);
       this.hunger = Math.max(0, this.hunger - 0.4);
-      this.setState('home');
+      this.setState(this.holding ? 'hold' : 'home');
     }
   }
 
@@ -1401,7 +1481,7 @@ export class Crayfish {
     }
     this.pain += dt * k * (part === 'tail' ? 1.3 : 1);
     // 挟まれた：休んでいても気づく
-    if (this.state === 'rest' || this.state === 'patrol' || this.state === 'forage' || this.state === 'home') this.setState('notice');
+    if (!this.holding && ['rest','patrol','forage','home','bait'].includes(this.state)) this.setState('notice');
   }
 
   drainEvents(): CrayEvent[] {

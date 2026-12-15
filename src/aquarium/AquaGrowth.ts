@@ -1,5 +1,5 @@
 // 脱皮・成長・能力（ゲームロジック側。Three.js に依存しない）。
-import { limbBulk, readCrabDevelopment, type CrabDevelopment } from './AquaCrabBody';
+import { legSupport, limbBulk, readCrabDevelopment, type CrabDevelopment } from './AquaCrabBody';
 import type { CrabRemnant } from './AquaCrabRemnant';
 //
 // - 脱皮による成長（既存の能力が上がる）と、世代交代による進化（新しい能力を得る）を分ける。
@@ -91,7 +91,7 @@ export const MOLT_AT = [40, 100, 180, 300, 460] as const;
 export const GROWTH_MUL = {
   size: 1, speed: 1, grip: 1, dig: 1, step: 1, sandCap: GROWTH_TUNE.sandCap0, soft: 0, squeeze: 0,
   armL: 1, armR: 1, gripL: 1, gripR: 1, clawSpeedL: 1, clawSpeedR: 1,
-  shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, swimTime: 1, climb: 1, chewRate: 1, biteSize: 1,
+  paddle: 0, hook: 0, shellHardness: 1, bulk: 1, legStrength: 1, swim: 1, swimTime: 1, climb: 1, chewRate: 1, biteSize: 1,
   bright: 1, dim: 1, dark: 1, fresh: 1, brackish: 1, marine: 1, land: 1,
 };
 
@@ -114,8 +114,10 @@ export function growthSize(g: Pick<GrowthSave, 'molts' | 'juv' | 'development' |
   return base * (g.development?.dimensions.size ?? 1);
 }
 
+export const rearSupportOf = (lost:readonly string[])=>1 - .5 * (+lost.includes('L3') + +lost.includes('R3'));
+
 /** 段階・寸法・獲得済みの能力から物理に渡す値。操作中は出力先を再利用する。 */
-export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development' | 'adultSize'> & { abilities?: Record<string, boolean> }, size: number, out = { ...GROWTH_MUL }, abilities = g.abilities) {
+export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' | 'development' | 'adultSize'> & { abilities?: Record<string, boolean> }, size: number, out = { ...GROWTH_MUL }, abilities = g.abilities, rearSupport = 1) {
   const T = GROWTH_TUNE, J = JUV_TUNE;
   const juvenile = (g.juv ?? 0) > 0;
   out.size = size;
@@ -139,11 +141,14 @@ export function growthMultipliers(g: Pick<GrowthSave, 'molts' | 'juv' | 'soft' |
     out[`grip${side}`] = (a?.[`grip${side}`] ?? 1) * Math.sqrt(a?.[`clawHardness${side}`] ?? 1) * claw;
     out[`clawSpeed${side}`] = (a?.[`clawSpeed${side}`] ?? 1) / Math.sqrt(claw);
   }
-  out.legStrength = (a?.legStrength ?? 1) * Math.sqrt(d?.legThickness ?? 1);
+  out.legStrength = (a?.legStrength ?? 1) * Math.sqrt(legSupport(d));
   out.step *= out.legStrength * (d?.legLength ?? 1);
+  out.paddle = abilities?.swimLegs ? rearSupport : 0;
+  out.hook = abilities?.climbHooks ? 1 : 0;
+  out.step *= 1 + .16 * out.hook;
   out.climb = (a?.climb ?? 1) * (abilities?.climbHooks ? TRAIT_FX.climbHooks : 1);
-  out.swim = (a?.swim ?? 1) * (abilities?.swimLegs ? TRAIT_FX.swimLegsSpeed : 1);
-  out.swimTime = abilities?.swimLegs ? TRAIT_FX.swimLegsTime : 1;
+  out.swim = (a?.swim ?? 1) * (1 + out.paddle * (TRAIT_FX.swimLegsSpeed - 1));
+  out.swimTime = 1 + out.paddle * (TRAIT_FX.swimLegsTime - 1);
   out.dig *= a?.dig ?? 1;
   out.chewRate = a?.chewRate ?? 1;
   out.biteSize = a?.biteSize ?? 1;
@@ -200,8 +205,8 @@ export class Growth {
   }
 
   /** 倍率を GROWTH_MUL へ書く */
-  applyMul() {
-    growthMultipliers(this, this.size, GROWTH_MUL, ABILITY);
+  applyMul(rearSupport=1) {
+    growthMultipliers(this, this.size, GROWTH_MUL, ABILITY, rearSupport);
   }
 
   /** 管を通るときの体の半径（柔らかいほど小さい） */

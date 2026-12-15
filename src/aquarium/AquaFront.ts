@@ -95,6 +95,12 @@ export class AquaFront {
     if (latest) m.button('つづきから', () => shelf.list('load'), 'play');
     m.button('はじめから', () => shelf.list('new'), latest ? 'add' : 'play');
     if (!IS_APP) m.button('みんなで遊ぶ', () => this.coop(), 'people');
+    if (!IS_APP) m.button('水槽めぐり', () => {
+      m.page('水槽めぐり', this.home);
+      m.note('渓流から干潟や海へ。水槽ボタンで移動し、出会ったカニに交代できます。見本の配置で暮らす、独立した自動保存の世界です。');
+      m.button('水槽めぐりで暮らす', () => location.assign('?habitats'), 'play');
+      m.button('タイトルへ戻る', this.home, 'back');
+    }, 'eye');
     m.button('セーブ管理', () => shelf.list('manage'), 'save');
     m.button('オプション', () => this.options.open(this.home), 'options');
     m.button('クレジット', () => this.options.credits(this.home), 'book');

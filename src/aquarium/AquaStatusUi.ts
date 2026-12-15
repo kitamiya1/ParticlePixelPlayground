@@ -91,6 +91,8 @@ export class StatusPanel {
     tank: (id: string) => string;
     spot: (id: string) => string;
     companion?: (id: string) => Pick<NpcCrab,'order'|'direct'> | undefined;
+    rename?: (id:string,name:string)=>boolean;
+    rest?: (id:string)=>boolean;
     album?: (row: StatusIndividual) => void;
   }) {
     const el = this.dialog = document.createElement('dialog');
@@ -128,6 +130,7 @@ export class StatusPanel {
     });
     el.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      if (e.target instanceof HTMLInputElement) return;
       if (e.code === STATUS_KEY && !e.repeat) {
         e.preventDefault();
         this.close();
@@ -204,6 +207,32 @@ export class StatusPanel {
     const title = append(identity, 'div');
     append(title, 'h3', row.name);
     append(title, 'p', STATUS_LABEL[row.state] + (row.death ? ` · ${DEATH_LABEL[row.death]}` : ''));
+    if (row.state !== 'dead' && this.names.rename) {
+      const edit = append(title,'button','名前をつける');
+      edit.type='button';
+      edit.onclick=()=>{
+        const form=append(title,'form');
+        const input=append(form,'input');
+        input.setAttribute('aria-label','新しい名前');
+        input.maxLength=24;
+        input.value=row.name;
+        append(form,'button','決定').type='submit';
+        const cancel=append(form,'button','戻る');
+        cancel.type='button';
+        cancel.onclick=()=>{ form.remove(); edit.hidden=false; };
+        form.onsubmit=e=>{
+          e.preventDefault();
+          const name=input.value.trim();
+          if (!name || !this.names.rename?.(row.id,name)) return;
+          row.name=name;
+          this.select.selectedOptions[0].textContent=name+'（第 '+row.generation+' 世代）';
+          this.render();
+        };
+        edit.hidden=true;
+        input.select();
+      };
+    }
+    if (row.resting) append(title,'p','巣ごもり中。「カニ」で選ぶと目を覚まします。');
     if (this.names.album) {
       const open = append(this.profile, 'button', row.state === 'active' ? '写真を撮る・アルバムと発見' : 'アルバムと発見');
       open.type = 'button';
@@ -219,6 +248,21 @@ export class StatusPanel {
       select.value = companion.order;
       select.onchange = () => companion.direct(select.value as CrabOrder);
       append(this.profile, 'p', '集合するとその場で待ちます。追従はメイン水槽内。操作交代や再開で解除。').className = 'status-context';
+    }
+    if (companion && this.names.rest) {
+      const rest = append(this.profile,'button','巣ごもりさせる');
+      rest.type='button';
+      const note=append(this.profile,'p','水槽に空きを作ります。交代すると戻れます。');
+      note.className='status-context';
+      rest.onclick=()=>{
+        if (!this.names.rest?.(row.id)) { note.textContent='抱卵やお手伝いを終え、砂を置いて「自由」に戻すと休めます。'; return; }
+        row.resting=true;
+        this.render();
+      };
+    }
+    if (row.memories?.length) {
+      append(this.profile,'h4','一族の思い出');
+      for (const memory of row.memories) append(this.profile,'p',memory).className='status-context';
     }
     const awards = milestones(row);
     if (awards.length) {
@@ -245,6 +289,13 @@ export class StatusPanel {
       if (!rec) { append(container, 'span', kin.name); return; }
       const btn = append(container, 'button', `${rec.name} · 第${rec.generation}世代${rec.state==='dead' ? '（死亡）' : ''}`);
       btn.type = 'button';
+      const look=this.rows.find(r=>r.id===rec.id)?.look;
+      if (look) {
+        const icon=document.createElement('canvas');
+        icon.width=64; icon.height=48;
+        drawCrab(icon,look);
+        btn.prepend(icon);
+      }
       btn.onclick = () => {
         this.select.value = rec.id;
         this.render();
@@ -300,7 +351,7 @@ export class StatusPanel {
           portrait.width = 108;
           portrait.height = 88;
           portrait.setAttribute('aria-hidden', 'true');
-          drawCrab(portrait, { ...look, ...shape });
+          drawCrab(portrait, { ...look, ...shape, paddle: shape.effective.paddle === undefined ? look.paddle : !!shape.effective.paddle });
           append(cell, 'p', `${label}　${statusNumber(shape.size, 3)} 倍`);
         }
       }
