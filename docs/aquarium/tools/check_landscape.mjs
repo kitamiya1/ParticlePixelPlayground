@@ -120,5 +120,36 @@ try{
   await page.locator('.ls-return').tap();await wait(()=>__fieldEd.landscape);
   await btn('close');await page.locator('[data-a=landscape]').first().tap();
   assert.equal(await count(),draft[0]);
+  // 別タブの空の制作場で、0.2 格子一つの間に高さ 2 の段差を作る。
+  await page.close();
+  const hill=await browser.newPage({viewport:{width:412,height:840},hasTouch:true,isMobile:true});
+  hill.on('pageerror',e=>errors.push(e.message));
+  await hill.goto(url+'aquarium.html?landscape=1',{waitUntil:'domcontentloaded'});
+  const ready=()=>hill.waitForFunction(()=>window.__fieldEd&&window.__aqua,null,{timeout:120000});
+  await ready();
+  const action=key=>hill.locator('.landscape-editor [data-do="'+key+'"]').tap();
+  await action('more');
+  for(const opt of ['hardness','amount'])await hill.locator('[data-opt='+opt+']').press('End');
+  await action('more');
+  for(let i=0;i<2;i++)await hill.touchscreen.tap(206,420);
+  await action('tab:確認');await action('tool:start');await hill.touchscreen.tap(206,529);
+  await Promise.all([hill.waitForEvent('domcontentloaded'),action('play')]);
+  await ready();
+  await hill.evaluate(()=>{const a=__aqua;a.moveYaw=0;a.crab.heading=Math.PI;a.camera.placeBehind(a.crab);});
+  await hill.keyboard.down('w');
+  const climb=await hill.evaluate(()=>{
+    const a=__aqua,c=a.crab;
+    const start=c.y,top=a.world.groundAt(0,0);
+    let high=c.y;
+    for(let i=0;i<10;i++){
+      a.step(50,1/60,false);
+      high=Math.max(high,c.y);
+      if(high>top-.05&&c.climbStats.exits)break;
+    }
+    return {start,top,high,grabs:c.climbStats.grabs,exits:c.climbStats.exits};
+  });
+  await hill.keyboard.up('w');
+  console.log('段差の登攀',climb);
+  assert(climb.grabs&&climb.exits&&climb.top>climb.start+1.5&&climb.high>=climb.top-.05);
   assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}

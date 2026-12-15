@@ -247,6 +247,7 @@ export class AquariumWorld {
         }
       }
     }
+    if(this.landscape.cells.size)this.digCollision.markSlopes(this.height,this.nx,this.nz,this.cell);
     if (placement) {
       this.spawn.x = this.spawn.z = 0;
       return;
@@ -298,8 +299,9 @@ export class AquariumWorld {
     dig.setLandscape(this.validCuts(landscape));
     dig.snapshot();dig.commit();
     const preview:AquariumWorld=Object.create(this);
-    Object.assign(preview,{landscape,dig,height:new Float32Array(this.height.length)});
+    Object.assign(preview,{landscape,dig,digCollision:new AquaDigCollision(dig),height:new Float32Array(this.height.length)});
     preview.updateBed(0,0,Infinity);
+    if(landscape.cells.size)preview.digCollision.markSlopes(preview.height,this.nx,this.nz,this.cell);
     return preview;
   }
   updateBed(cx:number,cz:number,r:number){
@@ -736,6 +738,11 @@ export class AquariumWorld {
     const i = Math.floor(fx), j = Math.floor(fz);
     const u = fx - i, v = fz - j;
     const n = this.nx, h = this.height;
+    if(this.landscape.cells.size){
+      const k=j*n+i,a=h[k],b=h[k+1],c=h[k+n],d=h[k+n+1];
+      if(Math.max(a,b,c,d)-Math.min(a,b,c,d)>=1.5*this.cell)
+        return a+(u>=v?(b-a)*u+(d-b)*v:(c-a)*v+(d-c)*u);
+    }
     return lerp(lerp(h[j * n + i], h[j * n + i + 1], u), lerp(h[(j + 1) * n + i], h[(j + 1) * n + i + 1], u), v);
   }
 
@@ -756,7 +763,10 @@ export class AquariumWorld {
   private substrateDistance(x: number, y: number, z: number, view: DigView, loose?: (id: number) => boolean): number {
     const n = this.groundNormal(x, z);
     // 砂（高さ場）。カニが掘った空洞はここだけを削る（岩・流木は下で min するので削れない）
-    const d = this.dig.cut((y - this.groundAt(x, z)) * n[1], x, y, z, view, loose);
+    let base=(y-this.groundAt(x,z))*n[1];
+    if(this.landscape.cells.size&&view==='live')
+      base=this.digCollision.slopeDistance(x,y,z,base,this.height,this.nx,this.nz,this.cell);
+    const d = this.dig.cut(base,x,y,z,view,loose);
     // 縦の管が砂を貫く所は、管の中を空ける（管の中を落ちられる・登れる）
     if (this.placement) return d;
     const pi = this.stand.columnInterior(x, y, z);
