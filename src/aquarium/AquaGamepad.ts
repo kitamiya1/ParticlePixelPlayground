@@ -215,6 +215,9 @@ export class AquaGamepad {
     const lt = f.axis.get('closeL') ?? 0, rt = f.axis.get('closeR') ?? 0;
     this.clawLv = lt;
     this.clawRv = rt;
+    // ロック後の握り直しでその手だけ手動へ戻す。
+    if (!this.clawL && lt > T.trigOn) this.lockL = false;
+    if (!this.clawR && rt > T.trigOn) this.lockR = false;
     this.clawL = this.clawL ? lt > T.trigOff : lt > T.trigOn;
     this.clawR = this.clawR ? rt > T.trigOff : rt > T.trigOn;
     // 視点：倒した量を曲線で（小さく倒したときに細かく）。上へ倒す = 見上げる（画面のドラッグと同じ量にして Input へ）
@@ -263,8 +266,13 @@ export class AquaGamepad {
       const al = vec('armL'), ar = vec('armR');
       F.l = { x: al.x * s, y: al.y * s * iy };
       F.r = { x: ar.x * s, y: ar.y * s * iy };
-      F.liftL = vec('liftL');
-      F.liftR = vec('liftR');
+      // 上下の微調整で手首をねじらない。斜めに倒した時は両軸を連続的に使える。
+      const precise = (v: {x:number;y:number}) => {
+        const axis = (x:number, y:number) => Math.sign(x) * Math.pow(Math.max(0, Math.abs(x) - .16 * Math.abs(y)), 1.35);
+        return { x:axis(v.x,v.y), y:axis(v.y,v.x) };
+      };
+      F.liftL = precise(vec('liftL'));
+      F.liftR = precise(vec('liftR'));
       F.lt = lt;
       F.rt = rt;
       this.focusMove = vec('bodyMove');

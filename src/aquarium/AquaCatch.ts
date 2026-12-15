@@ -61,6 +61,7 @@ export interface Detach {
 export type TwistResult = 'cut' | 'uproot' | 'weak' | null;
 
 export class PlantGrab implements GrabCreature {
+  readonly manualOnly = true;
   name = '水草';
   readonly p: V3 = [0, 0, 0];
   readonly rb = 0.04;

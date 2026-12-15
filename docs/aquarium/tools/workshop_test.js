@@ -1,7 +1,7 @@
 // Vite の aquarium.html?trial=workshop で実行。通常セーブ・配置は変更しない。
 // await (await import('/docs/aquarium/tools/workshop_test.js')).run()
 import { validateSave } from '/src/aquarium/AquaSave.ts';
-import { HOLD_CTX } from '/src/aquarium/AquaGrab.ts';
+import { GrabSystem, Prop, HOLD_CTX, PROP_TUNE } from '/src/aquarium/AquaGrab.ts';
 import { FIELD_TRIAL, FIELD_REG, anchorOf } from '/src/aquarium/AquaField.ts';
 import { FIELD_PROP_DEFS } from '/src/aquarium/AquaFieldProps.ts';
 
@@ -18,6 +18,17 @@ export function run(a=window.__aqua){
   const jet=()=>world.stand.hoseJets.get(hose.id);
   const results=[];
   try{
+    // 候補の選択だけを既存の手から隔離。表面までの距離、腕の長さ、遮蔽は実際の判定を使う。
+    const tip=[-23,-10,-1.5], claw={pinch:tip,anchor:tip,shoulder:[-23,-10,-1.25],reachErr:0};
+    const picker=new GrabSystem(world,props);
+    const pick=(kind,offset=0,held=true)=>{
+      const item=new Prop('test',kind,1,[tip[0]+offset,tip[1],tip[2]],0,{semi:[.025,.025,.025]});
+      picker.ghosts=()=>[item];
+      return picker.pick(claw,tip,.26,held,held)?.prop===item;
+    };
+    check(!pick('weed')&&!pick('pebble')&&pick('weed',0,false)&&pick('pebble',0,false),'小石と水草は押した時だけ');
+    check(pick('rod')&&!pick('rod',.18),'手元の道具だけを自動把持');
+    results.push('長押しと誤吸着');
     HOLD_CTX.arm=8;HOLD_CTX.friction=14;
     const tin=part('pencilTin'),hand=tin.hands[0];
     tin.set(0);
@@ -43,13 +54,29 @@ export function run(a=window.__aqua){
     check(FIELD_REG.get(id('drawers')).attrs.some(a=>a.key==='handleDrag'),'抵抗の登録');
     results.push('両腕・回転・独立性');
     const bin=part('pedalBin'),p=bin.press.center;
+    // 踏み板の手前から壁へ押す。旧処理では最初の1刻みで壁内へ約 .29 飛んでいた。
+    for (const z of [-1.69,-1.55]) {
+      props.place(ring,[-31,-11.276,z],ring.homeQ);
+      const body={x:-31,y:-11.516,z:z+.15,radius:.24,speed:0};
+      for(let i=0;i<24;i++){
+        const before=ring.p[2];
+        props.updateMany(t/2,body,[]);
+        check(Math.abs(ring.p[2]-before)<=PROP_TUNE.maxStep && ring.p[2]>-1.75,'ろ材の壁抜け');
+      }
+    }
+    results.push('踏み板の前壁・押し込み');
     props.place(ring,[p[0],p[1]+.19,p[2]],ring.homeQ);tick(180);
     check(bin.value===1,'踏み板のろ材');
     props.place(ring,ring.home,ring.homeQ);tick(340);
     check(bin.value===0,'戻りばね');
     tick(40,[{x:p[0],y:p[1]+.1,z:p[2],r:.1}]);
     check(bin.value>0,'仲間サイズの接地');
-    results.push('踏み板・ろ材・復帰');
+    const pedalDef=FIELD_PROP_DEFS.find(s=>s.id===id('pedalBin'));
+    const rotated=pedalDef.shape(k=>k==='handleDrag'?1:0).articulate({t:[5,0,0],r:[0,90,0],s:[1,1,1]},[0,0,0]);
+    const [px,py,pz]=rotated.press.center;
+    rotated.step(t,[{x:px,y:py+.1,z:pz+1.16,r:.1}],props,()=>{});
+    check(rotated.value>0,'回転後の踏み板の端');
+    results.push('踏み板・ろ材・復帰・回転');
     const door=part('serviceBox'),rope=flex.bodies.get('flex:rope~1'),pin=rope.pins[0];
     const g=rope.grips[0],end=rope.pos.at(-1);
     g.aim(end);g.onGrab();g.stepHeld(t,end,[end[0],end[1],end[2]+4]);g.limitReach(t);tick();g.onRelease();
@@ -75,12 +102,16 @@ export function run(a=window.__aqua){
     e.restore(saved);results.push('保存・破損・旧形式');
     const update=()=>flex.step(t,crab,[]);
     update();check(jet().speed>0&&anchorOf('pipe:ret','outlet').every((v,i)=>v===hose.pos[0][i]),'給水口');
+    const {outlet,outletDir,ret,fittings}=world.stand,port=fittings.ports.find(p=>p.id===hose.id);
+    const off=port.at.map((v,i)=>v-outlet[i]),along=off.reduce((s,v,i)=>s+v*outletDir[i],0);
+    const radial=Math.hypot(...off.map((v,i)=>v-along*outletDir[i]));
+    check(radial-port.radius>=ret.inner && radial-port.radius<ret.outer && along>0,'継手と管壁の接続');
     const pinch=b=>{
       const h=b.grips[0],p=b.pos[Math.floor(b.pos.length/2)];
       h.aim(p);h.onGrab();h.stepHeld(t,p,p);update();return h;
     };
     const hp=pinch(hose);check(!jet().speed,'ホースの止水');hp.onRelease();update();
-    check(jet().speed>0,'通水再開');
+    check(jet().speed>0 && world.stand.mainFlow>0,'分岐の通水再開・主流');
     const tp=pinch(tube);check(!air.tubeFlow,'エアを絞る');tp.onRelease();update();check(air.tubeFlow===1,'エア復帰');
     e.setPower('pump',false);e.updatePower(100);update();check(!jet().speed,'ポンプ連動');
     results.push('給水・止水・エア');

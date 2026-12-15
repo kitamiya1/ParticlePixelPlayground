@@ -669,8 +669,10 @@ export class FlexBody {
 }
 
 export class FlexGrip implements GrabCreature {
+  get thinLine(){return this.body.rows===1}
+  get pair():FlexGrip{return this.body.grips[this.body.grips[0]===this?1:0]}
   readonly p=vec();
-  readonly bonus=0;
+  get bonus(){return this.thinLine ? .035 : 0}
   readonly slow=.55;
   readonly touchSound='soft' as const;
   readonly target=vec();
@@ -692,6 +694,7 @@ export class FlexGrip implements GrabCreature {
     const b=this.body;
     if(boxGap(b.box,from[0],from[1],from[2])>1.5 || (b.rows===1 && Math.min(.06,this.thick()*(1-.6*this.soft))>gap)) return null;
     const s=b.closest(from[0],from[1],from[2]);
+    if(this.pair.held && length(this.pair.gripPoint(),s.p)<.06)return null;
     return {p:[...s.p] as V3,d:Math.max(0,s.d)};
   }
   aim(at:readonly number[]){
@@ -778,6 +781,7 @@ export class FlexGrip implements GrabCreature {
 
 /** 取り付けたろ材や張り地をつまむ。土台への反力は固定した把持点と同じ扱い。 */
 export class SurfaceGrip implements GrabCreature {
+  readonly manualOnly=true;
   readonly bonus=0;
   readonly anchored=true;
   readonly rb=.04;

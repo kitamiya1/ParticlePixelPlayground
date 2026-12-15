@@ -1,4 +1,5 @@
 import published from './fieldStandard.json';
+import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 
 // フィールドの配置データ（2026-12-04。ゲームロジック側。Three.js に依存しない）。
 // 設計の考え方は docs/aquarium/field-design.md、エディターの使い方は docs/aquarium/field-editor/report.md。
@@ -104,11 +105,11 @@ export function baseLayout(): FieldLayout {
     put('drawers',[-5,0,16],{opening:35});
     put('nurseryBox',[-23,-12,3]);
     put('spareRing',[-1.8,-18.65,.85]);
-    put('phone',[-26,-11.75,1],{opening:20});
+    put('phone',[-26,-12+8*mm,1],{opening:20});
     put('ruler',[-27.3,-11.98,-1],{fixed:false});
     put('thread',[-28,-11.98,1],{fixed:false});
     put('capsule',[-28,-11.38,2.65],{fixed:false});
-    put('book',[-26.5,-11.98,7],{fixed:false,mass:.36});
+    put('book',[-31,-11.98,4.5],{fixed:false,mass:.36});
     layout.clones.push({src:'flex:hose',id:'flex:hose~1',t:[1.5,3.66,-6.8],r:[0,-90,0],
       a:{length:2.8,from:'pipe:ret#outlet',thickness:.18}});
     layout.clones.push({src:'flex:rope',id:'flex:rope~1',t:[-36.47,-10.49,-1.96],
@@ -682,8 +683,36 @@ export function fieldPoint(id: string, p: readonly number[], layout: FieldLayout
   return mapPoint(xfMatrix(effXf(id, layout), pivotOf(e)), p[0], p[1], p[2]);
 }
 
+/** 戻り管の末端。主流の通り道を空け、外周のバンドにホースごとの口金を設ける。 */
+export function returnFittings(pts: V3[], inner: number, layout = FIELD.layout) {
+  const end = pts[pts.length-1], prev = pts[pts.length-2];
+  const dir = end.map((x,i) => x-prev[i]) as V3;
+  const len = Math.hypot(...dir);
+  if (len < 1e-6) dir.splice(0,3,0,0,1);
+  else for (let i=0;i<3;i++) dir[i] /= len;
+  // 重力を軸に垂直な面へ投影。縦管なら手前を基準にする。
+  const axis = Math.abs(dir[1]) > .98 ? 2 : 1;
+  const down = dir.map((x,i) => ((i===axis ? -1 : 0) + x*dir[axis]) / Math.sqrt(1-dir[axis]**2));
+  const side = dir.map((_,i) => dir[(i+1)%3]*down[(i+2)%3]-dir[(i+2)%3]*down[(i+1)%3]);
+  const hoses = clonesOf('flex:hose',layout).filter(c => !hiddenField(c.id,layout) &&
+    [c.a?.from,c.a?.to].includes('pipe:ret#outlet'));
+  const ports = hoses.map(({id},n) => {
+    const angle = n*2*Math.PI/hoses.length;
+    const radius = Math.max(.04,Math.min(.15,attrOf(id,'thickness',.15,layout)/2))+.025;
+    const at = end.map((x,i) => x + .19*dir[i] + (inner+radius+.015)*
+      (Math.cos(angle)*down[i]+Math.sin(angle)*side[i])) as V3;
+    return {id,at,radius};
+  });
+  return {end,dir,ports};
+}
+
 /** 接続位置（名前）の編集後の位置 */
-export function anchorOf(id: string, name: string, layout: FieldLayout = FIELD.layout): V3 | null {
+export function anchorOf(id: string, name: string, layout: FieldLayout = FIELD.layout, attached?: string): V3 | null {
+  if (id === 'pipe:ret' && name === 'outlet' && PIPE_BASE.ret) {
+    const pipe = pipeOf('ret', PIPE_BASE.ret.pts, PIPE_BASE.ret.inner, layout);
+    const f = returnFittings(pipe.pts,pipe.inner,layout);
+    return f.ports.find(p=>p.id===attached)?.at ?? f.ports[0]?.at ?? f.end;
+  }
   const a = FIELD_REG.get(id)?.anchors?.[name];
   return a ? fieldPoint(id, a, layout) : null;
 }

@@ -92,7 +92,7 @@ export function makeFlex(kind:Fabric,id:string,xf:FieldXf=IDENT,l=FIELD.layout) 
       const target=attrOf<string>(id,key,'',l);
       if(!target) continue;
       const i=key==='from'?0:path.length-1;
-      const [source,name]=target.split('#'),anchor=name && anchorOf(source,name,l);
+      const [source,name]=target.split('#'),anchor=name && anchorOf(source,name,l,id);
       if(anchor) path[i]=anchor;
       if(!fixed.includes(i)) fixed.push(i);
     }

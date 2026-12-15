@@ -9,9 +9,11 @@ export class Handle implements GrabCreature {
   readonly bonus=.03;
   readonly grip=GRIP_FORCE;
   readonly anchored=true;
+  readonly handle=true;
   readonly soft=0;
   held=false;
   other?:Handle;
+  get pair(){return this.other}
   constructor(readonly name:string, readonly center:V3, readonly half:V3, readonly touchSound:'wood'|'shell'='shell') {this.gripPoint()}
   get rb(){return Math.max(...this.half)}
   thick(){return Math.min(.1,2*Math.min(...this.half))}

@@ -502,8 +502,8 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     aimWidth: { label: '直接狙っている幅', cat: CA, min: 0, max: 0.12, unit: 'm', desc: '向きの線からのずれがこれ以内なら狙っているとみなす（小石の減点が消える）' },
     mouthR: { label: '開口部の範囲', cat: CA, min: 0, max: 0.12, unit: 'm', desc: 'いまの鋏の先（指の間）からこの距離以内の物を開口部にあるとみなす' },
     mouthBonus: { label: '開口部の優先', cat: CA, min: 0, max: 0.15, unit: 'm', desc: '開口部にある物の点数から引く分' },
-    holdLive: { label: '長押し中は生き物だけ', cat: CA, min: 0, max: 1, step: 1, desc: '1 = 押した瞬間は物・小石も挟めるが、空振りのまま長押ししている間は生き物だけを自動で挟む・腕を向ける（0 = 従来：物・小石にも）' },
-    touchPebbleAim: { label: '閉じたまま寄った時の小石の狙い', cat: CA, min: 0, max: 1, desc: '（長押し中は生き物だけ = 0 の時）閉じたまま歩いて届いた小石は、狙いの度合いがこれ以上の時だけ挟む（0 = どの小石も・1 = 開口部・線上の小石だけ）' },
+    holdLive: { label: '長押しの誤把持を防ぐ', cat: CA, min: 0, max: 1, step: 1, desc: '1 = 生き物を追い、手元の道具も挟む。小石と水草は押し直す。0 = 従来' },
+    touchPebbleAim: { label: '閉じたまま寄った時の小石の狙い', cat: CA, min: 0, max: 1, desc: '（長押しの誤把持を防ぐ = 0 の時）閉じたまま歩いて届いた小石は、狙いの度合いがこれ以上の時だけ挟む（0 = どの小石も・1 = 開口部・線上の小石だけ）' },
     assistR: { label: '狙いの補助の範囲', cat: CA, min: 0.3, max: 1.5, unit: 'm', desc: '閉じたまま近くの物へ腕を向ける' },
     pebbleNear: { label: '狙いの補助で小石を後回し', cat: CA, min: 0, max: 0.4, unit: 'm', desc: '補助で腕を向ける物を選ぶとき、小石の距離に足す分（小石しか無ければ小石へ向く）' },
     snap: { label: '吸着の強さ', cat: CA, min: 0, max: 1.5, desc: '狙いの補助で腕・体を近くの物へ向ける強さ（1 = 従来・0 = 向けない）' },
@@ -749,7 +749,7 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
   const pickStd: Record<string, number> = {};
   for (const id of Object.keys(pickOld)) pickStd[id] = P.defs.get(id)?.def ?? P.get(id);
   P.addBuiltin({ name: 'pick-old', label: '挟む候補：変更前（比較用）', cat: CA, desc: '距離で選ぶ・景色の小石に一律 4 cm 足す・閉じたまま寄るとどの物・小石も挟む', values: pickOld });
-  P.addBuiltin({ name: 'pick-std', label: '挟む候補：標準', cat: CA, desc: '鋏の向き・開口部を優先し、狙っていない小石は後回し。空振りのまま長押し中は生き物だけ', values: pickStd });
+  P.addBuiltin({ name: 'pick-std', label: '挟む候補：標準', cat: CA, desc: '鋏の向き・開口部を優先し、狙っていない小石は後回し。長押しで生き物と手元の道具を挟む', values: pickStd });
   for (const [n, v] of [['100', 1], ['50', 0.5], ['20', 0.2], ['10', 0.1]] as const) {
     P.addBuiltin({ name: `pebbles${n}`, label: `小石 ${n}%`, cat: '景色', desc: `景色の小石を ${n}%（100% = 変更前）`, values: { 'scene.pebbleDensity': v } });
   }

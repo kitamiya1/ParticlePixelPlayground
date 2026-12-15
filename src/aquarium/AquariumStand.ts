@@ -13,7 +13,7 @@ import { clamp } from '../core/math';
 import { ApartmentField, HOME_BOUNDS } from './ApartmentField';
 export { sdBox } from './aquaConst';
 import { TANK, sdBox } from './aquaConst';
-import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
+import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, returnFittings, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
 import { indentAttrs, SoftTop } from './AquaIndent';
 import { buildFieldProps, type FieldPropInst } from './AquaFieldProps';
 
@@ -438,8 +438,10 @@ export class AquaStand {
   readonly columns: { x: number; z: number; r: number; inner: number; top: number }[];
   /** 給水管の吐き出し口と向き */
   readonly hoseJets=new Map<string,import('./AquaCurrent').CurrentSource>();
-  readonly outlet: Vec3;
-  readonly outletDir: Vec3;
+  fittings: ReturnType<typeof returnFittings>;
+  get outlet(){ return this.fittings.end; }
+  get outletDir(){ return this.fittings.dir; }
+  get mainFlow(){ return this.hoseJets.size ? .8 : 1; }
   readonly apartment = new ApartmentField();
   /** 不透明な箱（水槽台・濾過槽の中のろ材・ポンプ・段・家具） */
   readonly opaque: BoxPart[] = [];
@@ -515,10 +517,7 @@ export class AquaStand {
     ], PIPE_R.fall);
     this.fall = new Pipe('fall', fP.pts, fP.inner, 0.08, 0.45);
     const rp = rP.pts;
-    this.outlet = rp[rp.length - 1];
-    const ol = rp[rp.length - 2];
-    const od = Math.hypot(this.outlet[0] - ol[0], this.outlet[1] - ol[1], this.outlet[2] - ol[2]) || 1;
-    this.outletDir = [(this.outlet[0] - ol[0]) / od, (this.outlet[1] - ol[1]) / od, (this.outlet[2] - ol[2]) / od];
+    this.fittings = returnFittings(rp,rP.inner);
     // 給水管の縦の部分（水槽の底を貫く区間。標準は retPts[4] → [5]）：上端は吐き出し口へ曲がる手前（角の丸めの分だけ下）
     const rc = returnColumn(rp);
     this.columns = [
@@ -769,6 +768,7 @@ export class AquaStand {
     }
     if (name==='ret') {
       this.ret = new Pipe('return',pts,inner,.07,.9);
+      this.fittings = returnFittings(pts,inner);
       const i=returnColumn(pts);
       Object.assign(this.columns[1],{x:pts[i][0],z:pts[i][2],r:this.ret.outer,inner,top:Math.max(pts[i][1],pts[i+1][1])-.9});
       return this.ret;
@@ -783,7 +783,13 @@ export class AquaStand {
 
   pipeWalls(x: number, y: number, z: number): number {
     if (this.lab) return Infinity;
-    return Math.min(this.drain.wall(x, y, z), this.ret.wall(x, y, z), this.fall.wall(x, y, z));
+    let d = Math.min(this.drain.wall(x, y, z), this.ret.wall(x, y, z), this.fall.wall(x, y, z));
+    const u = this.outletDir;
+    for (const {at,radius} of this.fittings.ports) {
+      const dx=x-at[0], dy=y-at[1], dz=z-at[2], h=dx*u[0]+dy*u[1]+dz*u[2];
+      d = Math.min(d, Math.max(Math.hypot(dx-h*u[0],dy-h*u[1],dz-h*u[2])-radius, h, -h-.32));
+    }
+    return d;
   }
 
   /**
@@ -995,10 +1001,12 @@ export class AquaStand {
     const o = this.outlet;
     const ox = x - o[0], oy = y - o[1], oz = z - o[2];
     const od = Math.hypot(ox, oy, oz);
-    if (!this.hoseJets.size && pk > 0.02 && od < 2.6 && oz > -0.3) {
-      const f = (1 - od / 2.6) * pk;
-      out.vz = 3.6 * f;
-      out.vy = 0.3 * f;
+    const u = this.outletDir;
+    if (pk > 0.02 && od < 2.6 && ox*u[0]+oy*u[1]+oz*u[2] > -0.3) {
+      const f = (1 - od / 2.6) * pk * this.mainFlow;
+      out.vx = u[0] * 3.6 * f;
+      out.vz = u[2] * 3.6 * f;
+      out.vy = (u[1] * 3.6 + 0.3) * f;
       out.k = 2.5 * f;
       return out;
     }

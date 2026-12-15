@@ -10,6 +10,7 @@ import { sdBox } from './aquaConst';
 import { furnitureStudies } from './HouseholdFurniture';
 import { kitStudies } from './StudyKits';
 import { modernStudies } from './StudyModern';
+import { PEDAL } from './AquaJoint';
 import { maintenanceStudies } from './StudyMaintenance';
 
 export interface StudyJoint {
@@ -130,7 +131,7 @@ function drawers(b:Assembly) {
 
 function pedalBin(b:Assembly) {
   b.plate(0,0,0,220,32,256,coal);
-  b.plate(0,9,147,113,14,63,steel);
+  b.plate(0,PEDAL.bottom,PEDAL.z,PEDAL.width,PEDAL.height,PEDAL.depth,steel);
   for(const s of sides){
     b.plate(112*s,31,0,12,291,270,mint);
     b.plate(0,31,128*s,214,291,14,mint);

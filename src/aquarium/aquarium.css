@@ -558,7 +558,9 @@ body.aqua #touch-ui.labels .tool::after { top: auto; bottom: calc(100% - var(--p
 #claw-marks .cl { --mc: 112, 214, 255; }
 #claw-marks .tip circle { fill: none; stroke: rgba(var(--mc), 0.95); stroke-width: 1.6; }
 #claw-marks .tip path { fill: none; stroke: rgba(var(--mc), 0.85); stroke-width: 1.4; stroke-linecap: round; }
-#claw-marks .tip.busy circle { fill: rgba(var(--mc), 0.45); }
+#claw-marks .tip.ready circle { stroke: white; stroke-width: 2; fill: rgba(var(--mc), .35); }
+#claw-marks .tip.busy circle { fill: rgba(var(--mc), .95); stroke: white; }
+#claw-marks .tip { filter: drop-shadow(0 1px 1px #15202e); }
 #claw-marks .shadow { fill: rgba(0, 0, 0, 0.28); stroke: rgba(var(--mc), 0.55); stroke-width: 1; }
 #claw-marks .drop { stroke: rgba(var(--mc), 0.55); stroke-width: 1.2; stroke-dasharray: 2 3; }
 #claw-marks .hint { fill: none; stroke: rgba(var(--mc), 0.8); stroke-width: 1.8; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
@@ -680,7 +682,15 @@ body.hud-editing #touch-ui *, body.hud-editing #focus-touch * { pointer-events: 
 #focus-touch .fzone.held { border-style: solid; border-width: 3px; }
 #focus-touch .fzone i { display: none; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.75); background: rgba(255, 255, 255, 0.14); pointer-events: none; }
-#focus-touch.four .fzone { display: block; }
+#focus-touch.four .fzone { display: block; --hand: #82dfff; }
+#focus-touch.four .fzone.R { --hand: #ffb565; }
+#focus-touch.four .fzone.held i { border-color: var(--hand); box-shadow: 0 0 0 3px #122334aa; }
+#focus-touch.four .fzone:is(.on,.held)::after {
+  content: ""; position: absolute; bottom: calc(8px + env(safe-area-inset-bottom)); left: 25%; width: 50%;
+  height: 5px; border-radius: 4px; box-shadow: 0 0 0 1px #0f2032bd;
+  background: linear-gradient(to right, var(--hand) calc(100% * var(--closed,1)), #19314396 0); pointer-events: none;
+}
+#focus-touch.four .fzone.held::after { box-shadow: 0 0 0 2px white, 0 0 0 3px #13283d; }
 #focus-touch.four .fstick, #focus-touch.four .flift, #focus-touch.four .fclose { display: none; }
 #focus-touch .flayout { position: fixed; left: 50%; transform: translateX(-50%); width: 64px; min-height: 40px; padding: 2px 4px; bottom: calc(162px + env(safe-area-inset-bottom));
   border-radius: 20px; pointer-events: auto; font-size: 12px; font-weight: 700; color: #fff; background: rgba(20, 30, 40, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); }

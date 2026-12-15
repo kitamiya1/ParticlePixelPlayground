@@ -97,8 +97,8 @@ export class FlexSystem {
         if(id==='pipe:ret#outlet'&&b.id.startsWith('flex:hose~')&&!this.world.stand.lab){
           const stand=this.world.stand;
           pin.update=v=>{
-            const points=stand.ret.pts;
-            for(let i=0;i<3;i++)v[i]=points[points.length-1][i];
+            const port=stand.fittings.ports.find(p=>p.id===b.id);
+            if(port)for(let i=0;i<3;i++)v[i]=port.at[i];
           };
           this.hoses.set(b,new ReturnHose(b,key==='to'));
         }

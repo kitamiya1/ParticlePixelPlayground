@@ -434,9 +434,10 @@ export class AquariumPlumbingFx {
           this.free.push({x:jet.x,y:jet.y,z:jet.z,vx:dx*jet.speed,vy:dy*jet.speed+.1,vz:dz*jet.speed,
             life:0,max:1.2,kind:0,size:.025+r()*.025,top:TANK.waterY-.03});
         }
-      } else if (r() < 0.35) {
-        const o = S.outlet;
-        this.free.push({ x: o[0] + (r() - 0.5) * 0.5, y: o[1] + (r() - 0.5) * 0.5, z: o[2] + 0.1, vx: (r() - 0.5) * 0.4, vy: 0.4 + r() * 0.3, vz: 2.4 + r() * 1.5, life: 0, max: 3, kind: 0, size: 0.03 + r() * 0.04, top: TANK.waterY - 0.03 });
+      }
+      if (r() < 0.35*S.mainFlow) {
+        const o = S.outlet, u = S.outletDir, speed = (2.4 + r()*1.5)*S.mainFlow;
+        this.free.push({ x: o[0] + u[0]*.1 + (r()-.5)*.35, y: o[1] + u[1]*.1 + (r()-.5)*.35, z: o[2] + u[2]*.1, vx: u[0]*speed + (r()-.5)*.4, vy: u[1]*speed + .4 + r()*.3, vz: u[2]*speed, life: 0, max: 3, kind: 0, size: 0.03 + r() * 0.04, top: TANK.waterY - 0.03 });
       }
     }
     let w = 0;

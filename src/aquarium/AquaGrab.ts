@@ -198,8 +198,7 @@ export const CLAW_TUNE = {
  * - touchPebbleAim：閉じたまま歩いて届いた物を挟み直すとき、小石はこの狙いの度合い（0..1）以上でないと挟まない（周りの小石に
  *   吸い付かない。0 = 従来どおりどの小石も）
  * - snap：吸着の強さ。狙いの補助で腕・体を物へ向ける強さ（1 = 従来・0 = 向けない）
- * - holdLive（2026-12-14）：1 = 押した瞬間は物・生き物・小石を挟めるが、空振りのまま長押ししている間は生き物（GrabCreature.alive）だけを
- *   自動で挟む・案内を出す・腕と体を向ける（生き物を追いかける途中で小石・物に吸い付かない）。0 = 従来（touchPebbleAim の小石の狙いだけ）
+ * - holdLive：空振り後も獲物を追う。道具は鋏先か狙いの線上だけで拾い、小石と水草は押し直す。
  */
 /**
  * 物（小石・貝殻・重い石・積み木…）の物理の全体の調整値（開発用設定ボード「物の物理」。ここの値が標準 = これまでの挙動）。
@@ -1497,7 +1496,7 @@ export class PropSystem {
     const dx = p[0] - crab.x, dy = p[1] - cy, dz = p[2] - crab.z, dl = Math.hypot(dx, dy, dz);
     const minD = crab.radius + pr.rm * 0.9;
     if (dl < minD && dl > 1e-5 && !pr.eating) {
-      const nx = dx / dl, ny = dy / dl, nz = dz / dl, push = minD - dl;
+      const nx = dx / dl, ny = dy / dl, nz = dz / dl, push = Math.min(minD - dl, PROP_TUNE.maxStep, dt * 1.2);
       p[0] += nx * push; p[1] += ny * push; p[2] += nz * push;
       const vn = v[0] * nx + v[1] * ny + v[2] * nz;
       if (vn < 0) {
@@ -1589,30 +1588,19 @@ export class PropSystem {
   // ---------------- 箱（積み木）：剛体 ----------------
 
   /**
-   * 箱の当たりを速く調べる下ごしらえ（1 つの小刻みに 1 回）：近くの箱（外接球が届く物だけ）と、地形の距離と向き
-   * （地形を平面で近似して、明らかに離れている点は正確に調べない）。
-   * 2026-12-05：長い物（いちばん長い半分の大きさが 0.3 を越える：エアストーンの円柱・長い板）は、中心に加えて長い軸の両側にも
-   * 近似の基準の点を置き、表面の点ごとにいちばん近い基準で近似する。基準から 0.35 より遠い点は近似せず正確に調べる。
-   * 以前は中心の 1 点だけで近似していたので、中心の下の床の平面が「端の横のガラス・管の壁」を隠し、円柱の端が壁に入っても
-   * 気づかず（正確に調べず）、ガラス・管を貫いた
+   * 小刻みごとに接触候補と地形までの距離を記録する。長い箱は両端寄りにも基準点を置く。
    */
   private prepFast(pr: Prop) {
     const F = this.fastS, c = pr.p, w = this.world;
-    F.cx = c[0]; F.cy = c[1]; F.cz = c[2];
     F.cand.length = 0;
     for (const b of this.boxes) if (b !== pr && Math.hypot(b.p[0] - c[0], b.p[1] - c[1], b.p[2] - c[2]) < b.rb * 1.75 + pr.rb * 1.75 + 0.05) F.cand.push(b);
     const d0 = w.staticContactSolid(c[0], c[1], c[2]);
-    F.d0 = d0;
     F.far = d0 > pr.rb * 1.8 + 0.08;
     F.n = 0;
     if (F.far) return;
-    const e = 0.03;
     const anchor = (x: number, y: number, z: number, d: number) => {
       const A = F.anc[F.n++];
       A[0] = x; A[1] = y; A[2] = z; A[3] = d;
-      A[4] = (w.staticContactSolid(x + e, y, z) - w.staticContactSolid(x - e, y, z)) / (2 * e);
-      A[5] = (w.staticContactSolid(x, y + e, z) - w.staticContactSolid(x, y - e, z)) / (2 * e);
-      A[6] = (w.staticContactSolid(x, y, z + e) - w.staticContactSolid(x, y, z - e)) / (2 * e);
     };
     anchor(c[0], c[1], c[2], d0);
     const S = pr.semi, ax = S[0] >= S[1] && S[0] >= S[2] ? 0 : S[1] >= S[2] ? 1 : 2;
@@ -1627,27 +1615,19 @@ export class PropSystem {
     }
   }
 
-  private readonly fastS = { on: false, cx: 0, cy: 0, cz: 0, d0: 0, far: false, cand: [] as Prop[], n: 0, anc: Array.from({ length: 3 }, () => new Float64Array(7)) };
+  private readonly fastS = { on: false, far: false, cand: [] as Prop[], n: 0, anc: Array.from({ length: 3 }, () => new Float64Array(4)) };
 
-  /** 地形（動かない物）までの距離（箱の小刻みの中では平面の近似で離れた点を飛ばす） */
+  /** 地形（動かない物）までの距離（箱の小刻みの中では距離の下限で離れた点を飛ばす） */
   private staticAt(x: number, y: number, z: number, need = 0.02): number {
     const F = this.fastS;
     if (F.on) {
       if (F.far) return 1e3;
-      // いちばん近い基準の点の平面で近似
-      let best: Float64Array | null = null, bd = Infinity;
+      // 床の接平面だけを見ると、角で別の壁を見落とす。基準点からの距離を引いた下限を使う。
       for (let i = 0; i < F.n; i++) {
-        const A = F.anc[i], dd = Math.hypot(x - A[0], y - A[1], z - A[2]);
-        if (dd < bd) {
-          bd = dd;
-          best = A;
-        }
-      }
-      if (best && bd < 0.35) {
-        const da = best[3] + best[4] * (x - best[0]) + best[5] * (y - best[1]) + best[6] * (z - best[2]);
-        // 平面の近似が十分離れていれば正確に調べない（曲がった地形・岩の角を見落とさないよう、基準から離れるほど広めに。
-        // need = これより近い面だけが要る：箱の面が既にこれより近ければ、地形は調べなくてよい）
-        if (da > need + 0.02 + 0.25 * bd) return da;
+        const A = F.anc[i];
+        if (A[3] <= need) continue;
+        const lower = A[3] - Math.hypot(x - A[0], y - A[1], z - A[2]);
+        if (lower > need) return lower;
       }
     }
     return this.world.staticContactSolid(x, y, z, 'live', undefined, this.bedAllowance);
@@ -1899,6 +1879,22 @@ export class PropSystem {
           }
         }
       }
+      // カニの体（球）：横から押されたら動く（軽い物だけ。上に乗っているときは押さない）
+      const cy = crab.y + crab.radius;
+      if (pr.mass < 1 && !pr.eating) {
+        const l = qinv(q, crab.x - p[0], cy - p[1], crab.z - p[2], this.tmpL);
+        const d = propSd(pr, l[0], l[1], l[2]);
+        if (d < crab.radius + 0.012) {
+          propNormalLocal(pr, l[0], l[1], l[2], tmp);
+          qrot(q, tmp[0], tmp[1], tmp[2], n);
+          if (Math.abs(n[1]) < 0.7) {
+            // 壁を解いた後に位置を飛ばさず、押し出す速度も移動上限・接触解決に通す。
+            const speed = Math.min(1.2, (crab.radius + 0.012 - d) / h);
+            const push = Math.max(0, speed + v[0] * n[0] + v[2] * n[2]);
+            v[0] -= n[0] * push; v[2] -= n[2] * push;
+          }
+        }
+      }
       // 速さの上限（1 刻みで大きさを越えない）
       const sp = Math.hypot(v[0], v[1], v[2]), vmax = (Math.min(...pr.semi) * 1.5) / h;
       if (sp > vmax) {
@@ -2059,20 +2055,6 @@ export class PropSystem {
         }
       }
       this.fastS.on = false;
-      // カニの体（球）：横から押されたら動く（軽い物だけ。上に乗っているときは押さない）
-      const cy = crab.y + crab.radius;
-      if (pr.mass < 1 && !pr.eating) {
-        const l = qinv(q, crab.x - p[0], cy - p[1], crab.z - p[2], this.tmpL);
-        const d = propSd(pr, l[0], l[1], l[2]);
-        if (d < crab.radius + 0.012) {
-          propNormalLocal(pr, l[0], l[1], l[2], tmp);
-          qrot(q, tmp[0], tmp[1], tmp[2], n);
-          if (Math.abs(n[1]) < 0.7) {
-            const push = crab.radius + 0.012 - d;
-            p[0] -= n[0] * push; p[2] -= n[2] * push;
-          }
-        }
-      }
       // 開いた鋏の先（球）：押す（点で押すので回る）
       for (const t of tips) {
         if (t.skip === pr) continue;
@@ -2258,10 +2240,14 @@ export interface GrabCreature {
    */
   readonly prey?: boolean;
   /**
-   * 生き物（魚・エビ・ゴカイ・イモリ・ザリガニ・巣穴の触角…）。空振りのまま挟むボタンを長押ししている間は、これだけを自動で挟む
-   * （CLAW_TUNE.holdLive。設備・水草・岩は押した瞬間だけ挟める）
+   * 生き物は追跡の対象。道具の長押しは手元だけで判定する。
    */
   readonly alive?: boolean;
+  /** 押した瞬間だけを受け付ける面（草・寝具など）と、操作点に手を添える物。 */
+  readonly manualOnly?: boolean;
+  readonly handle?: boolean;
+  readonly thinLine?: boolean;
+  readonly pair?: GrabCreature;
   /** 柔らかさ（0 = 硬い … 1 = 柔らかい。挟んだ指が食い込む・揺れる。省略 = 0.5） */
   readonly soft?: number;
   /** 接触の音の種類（省略 = 'soft'） */
@@ -2342,7 +2328,7 @@ export class FixedGrip implements GrabCreature {
     const p: V3 = [x-n[0]*d,y-n[1]*d,z-n[2]*d];
     if (Math.abs(w.contactSolid(...p)) > .035) return null;
     const support = w.stand.props.find(q => q.gripName && q.solid && Math.abs(q.sd(...p)) < .018);
-    if (propOnly && !support) return null;
+    if (support?.joint?.controlsAt(p) || (propOnly && !support)) return null;
     const name = support?.gripName ?? FIXED_NAME[w.surfaceMaterial(p[0]+n[0]*.02,p[1]+n[1]*.02,p[2]+n[2]*.02)];
     if (!name) return null;
     if (!this.held) this.name = name;
@@ -2512,12 +2498,21 @@ export class GrabSystem {
   /** 部位欠損（AquaLimbs）：このハサミが無い。挟めない・挟んでいた物は離す・案内を出さない */
   disabled = false;
 
-  /** 空振りのまま長押ししている間は生き物だけを挟む（CLAW_TUNE.holdLive。集中モードは直接狙った物を挟むので使わない） */
+  /** 空振り後は操作物の自動把持を手元に絞る */
   private get holdLive(): boolean {
-    return !this.focus && CLAW_TUNE.holdLive >= 0.5;
+    return CLAW_TUNE.holdLive >= 0.5;
   }
 
-  /** 離して 0.5 秒以内の物（開いた鋏の先で押さない：離した瞬間に鋏の先が物の中にあり、弾き飛ばしていた） */
+  /** 切り替えで引き継いだ保持をその手の新しい操作へ渡す。短いタップでも有効。 */
+  takeControl() {
+    this.carry = false;
+  }
+
+  keepGrip() {
+    this.carry = this.state === 'holding';
+  }
+
+  /** 離して 0.5 秒以内の物を、開いた鋏の先で押さない。 */
   get justReleased(): Prop | null {
     const L = this.lastRel;
     return L && L.t > 0.7 && L.target instanceof Prop ? L.target : null;
@@ -2529,7 +2524,7 @@ export class GrabSystem {
    */
   setMode(focus: boolean) {
     if (focus === this.focus) return;
-    this.carry = this.state === 'holding';
+    this.keepGrip();
     if (focus) {
       this.sq = this.state === 'holding' ? Math.min(1, this.c0 + 0.45) : 0;
       if (this.state === 'empty' || this.state === 'closing') {
@@ -2702,6 +2697,7 @@ export class GrabSystem {
 
   /** すぐ離す（瞬間移動・管に入った等）。kind = 離した理由（生き物が抜けたときは 'pop'） */
   release(kind: 'release' | 'slip' | 'pop' = 'release') {
+    this.carry = false;
     const was = this.state === 'holding' ? (this.target ?? this.creature) : null;
     if (was && kind !== 'pop') {
       this.lastRel = { target: was, t: 1.2 };
@@ -2760,6 +2756,12 @@ export class GrabSystem {
       const ax = at[0] - sh[0], ay = at[1] - sh[1], az = at[2] - sh[2], al = Math.hypot(ax, ay, az) || 1;
       const cos = (ax * fx0 + ay * fy0 + az * fz0) / (al * fl0);
       const A = aimOf(at, dm);
+      // 手元にあるか、鋏の向きと高さの両方が合う物だけ。遠くの道具へ自動で振り向かない。
+      if (live && !(t as GrabCreature).alive) {
+        const line = (t as GrabCreature).thinLine;
+        const near = (line ? .09 : .065) * this.reachK;
+        if (dm > near && (this.focus || A.direct < .3 || d > .15 * this.reachK)) return Infinity;
+      }
       let s = d + (this.focus ? 0 : 0.05 * (1 - cos)) + T.aimSide * A.side;
       if (T.mouthR > 0) s -= T.mouthBonus * clamp(1 - dm / T.mouthR, 0, 1);
       // 獲物（エビ・小魚・ゴカイ）を優先し、小石は選びにくく（周りの小石に狙いが吸われない）。直接狙った・開口部にある小石は減点しない
@@ -2777,7 +2779,7 @@ export class GrabSystem {
     const test = (pr: Prop) => {
       // もう 1 本の鋏が挟んでいる物は、もう 1 か所を挟める（両方のハサミで持つ）。挟もうとしている途中の物・3 本目は挟まない
       const o = this.other;
-      if (pr.fixed) return;
+      if (pr.fixed || (live && (isGravel(pr) || pr.kind === 'weed'))) return;
       if (pr.held && !(o && o.state === 'holding' && o.target === pr && pr.holders === 1)) return;
       if (o && o.state === 'closing' && o.target === pr) return;
       const rq = reach + (pr === quick ? 0.04 : 0);
@@ -2801,23 +2803,20 @@ export class GrabSystem {
         bestS = s;
       }
     };
-    // 長押し中（live）：物・小石は候補にしない
-    if (!live) {
-      for (const pr of this.props.props) test(pr);
-      for (const pr of this.ghosts()) test(pr);
-    }
+    for (const pr of this.props.props) test(pr);
+    for (const pr of this.ghosts()) test(pr);
     // 巣穴の生き物：見えている部分（挟める所の球）。初心者でも狙えるよう、物より少し遠くから挟める（CREATURE_BONUS）。
     // 比べるときは足した分を引く（同じ距離なら物より生き物を選ぶ）。集中モードは足さない（鋏の口の前の物だけ）
     for (const cr of this.creatures) {
       // もう 1 本の鋏が挟んでいる生き物は挟まない（ゴカイの 2 か所目は、ゴカイの側が別の窓口 grip2 を出す）
-      if (!cr.grabbable() || this.other?.creature === cr || (live && !cr.alive)) continue;
+      if (!cr.grabbable() || this.other?.creature === cr || (live && cr.manualOnly)) continue;
       // 構えた鋏の先にいちばん近い点。腕の付け根から届かなければ、付け根にいちばん近い点も試す（腕を伸ばして挟む）
       for (const o of this.focus ? [from] : [from, claw.shoulder]) {
         const n = cr.nearest(o, this.clawGap);
         if (!n) continue;
         const d0 = o === from ? n.d : (cr.nearest(from, this.clawGap)?.d ?? n.d);
         // （獲物：エビ・小魚・ゴカイは少し遠くから。集中モードは半分）
-        const bonus = (this.focus ? 0 : (cr.bonus ?? CLAW_TUNE.creatureBonus) + (cr === quick ? 0.04 : 0)) + (cr.prey ? CLAW_TUNE.preyReach * (this.focus ? 0.5 : 1) : 0);
+        const bonus = (this.focus ? (cr.thinLine ? .025 : 0) : (cr.bonus ?? CLAW_TUNE.creatureBonus) + (cr === quick ? 0.04 : 0)) + (cr.prey ? CLAW_TUNE.preyReach * (this.focus ? 0.5 : 1) : 0);
         const d = d0 - bonus;
         if (d0 > reach + bonus) continue;
         const dm = o === mouth ? n.d : (cr.nearest(mouth, this.clawGap)?.d ?? Infinity);
@@ -2826,9 +2825,9 @@ export class GrabSystem {
         // 獲物（エビ・小魚・ゴカイ）：届くかは体の中心ではなく、鋏の側の表面（中心から鋏へ 体の半径分）で調べる（表面には届くのに
         // 中心が腕の長さの外で挟めなかった。2026-11-29）
         let at: V3 = n.p;
-        if (cr.prey) {
+        if (cr.prey || cr.thinLine) {
           const ex = o[0] - n.p[0], ey = o[1] - n.p[1], ez = o[2] - n.p[2], el = Math.hypot(ex, ey, ez);
-          const rr = Math.max(0, Math.min(0.06, el - n.d));
+          const rr = Math.max(0, Math.min(cr.thinLine ? cr.rb : .06, el - n.d));
           if (el > 1e-4) at = [n.p[0] + (ex / el) * rr, n.p[1] + (ey / el) * rr, n.p[2] + (ez / el) * rr];
         }
         if (this.reachable(claw, at, (x, y, z) => (cr.nearest([x, y, z], this.clawGap)?.d ?? 1) > 0.03, CREATURE_ARM_EXTRA)) {
@@ -3067,7 +3066,7 @@ export class GrabSystem {
         // （閉じる時間を短くしても、鋏の先が物へ届くまでは reachWait 秒まで待つ：伸ばしている途中で空振りにしない）
         const taken = this.taken(pr, cr);
         const near = gp ? Math.hypot(claw.pinch[0] - gp[0], claw.pinch[1] - gp[1], claw.pinch[2] - gp[2]) : Infinity;
-        if (gp && !taken && near < 0.08 * this.reachK) {
+        if (gp && !taken && near < this.touchRange(cr, .08)) {
           this.onHold(pr, cr, claw);
         } else if (gp && !taken && this.closeT < CT + CLAW_TUNE.reachWait) {
           // まだ届いていない：触れる所（物の太さ）の手前で待つ
@@ -3110,10 +3109,21 @@ export class GrabSystem {
     }
   }
 
-  /** 物・生き物を、もう 1 本の鋏が先に挟んでしまったか（物は 2 本まで。生き物は 1 本だけ。岩・流木は両方でつかめる） */
+  /** 柔軟物は中心線に力を加えるが、鋏は円筒の表面に届けばよい。 */
+  private touchRange(cr: GrabCreature | null, range: number) {
+    return cr?.thinLine ? Math.max(range*this.reachK, cr.rb + .025*this.reachK) : range*this.reachK;
+  }
+
+  /** もう一方が先に挟んだ生き物と、両手で同じ所を挟む競合を除く。 */
   private taken(pr: Prop | null, cr: GrabCreature | null): boolean {
     if (pr) return pr.held && !(this.other?.target === pr && this.other.state === 'holding' && pr.holders === 1);
-    return !!cr && this.other?.holdingCreature === cr && cr !== this.fixed;
+    if (!cr || cr === this.fixed) return false;
+    const other = this.other?.holdingCreature;
+    if (other && cr.pair === other) {
+      const a = cr.gripPoint(), b = other.gripPoint();
+      return Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]) < .06 * this.reachK;
+    }
+    return other === cr;
   }
 
   /** 物の時間を進める要求（挟んでいれば、ばねでつなぐ。握る強さ・鋏の向き・挟んだときの向き） */
@@ -3157,13 +3167,20 @@ export class GrabSystem {
     if (this.state === 'idle') {
       this.close = s;
       this.gripNow = 0;
-      if (s > 0.06 && this.retryT <= 0) {
-        const c = this.pick(claw, claw.pinch, CLAW_TUNE.focusReach);
+      if (!blocked && raw > .06 && s > .06 && this.retryT <= 0) {
+        // 低い FPS でも閉じ始めを飛び越さない。空振り後に届いたら一度開き直す。
+        const retry = sq0 >= .3 && s >= sq0 && s >= raw;
+        const c = this.pick(claw, claw.pinch, CLAW_TUNE.focusReach, retry, retry && this.holdLive);
         if (c) {
-          // 指がまだ物より広く開いているときだけ（閉じきった指で物をすくい取らない）
           this.fitWidth(c.prop, c.creature);
-          if (s < Math.max(this.c0 + 0.03, 0.16)) this.beginClose(c, claw.pinch, claw, false);
-        } else if (s > 0.3) {
+          if ((retry && raw >= this.c0) || (!retry && sq0 < this.c0 + .03)) {
+            if (retry) {
+              this.sq = this.close = Math.max(.08, this.c0 - .2);
+              this.stats.touchGrabs++;
+            }
+            this.beginClose(c, claw.pinch, claw, false);
+          }
+        } else if (!retry && s > 0.3) {
           // 何も無い所で閉じた：岩・流木の面がすぐ前にあればつかむ
           const n = this.fixed.nearest(claw.pinch);
           if (n && n.d < CLAW_TUNE.focusReach * 0.7 && s < 0.5) this.beginClose({ prop: null, creature: this.fixed, d: n.d, at: n.p }, claw.pinch, claw, false);
@@ -3173,14 +3190,15 @@ export class GrabSystem {
     } else if (this.state === 'closing') {
       this.close = s;
       const pr = this.target, cr = this.creature;
-      if (s < 0.04) {
+      if (raw <= .04 || s < 0.04) {
         this.state = 'idle';
         this.target = null;
         this.creature = null;
       } else if (s >= this.c0) {
         const gp = pr ? this.props.toWorld(pr, this.local) : cr && cr.grabbable() ? cr.gripPoint() : null;
-        if (gp && !this.taken(pr, cr) && Math.hypot(claw.pinch[0] - gp[0], claw.pinch[1] - gp[1], claw.pinch[2] - gp[2]) < 0.06) this.onHold(pr, cr, claw);
-        else {
+        this.closeT += dt;
+        if (gp && !this.taken(pr, cr) && Math.hypot(claw.pinch[0] - gp[0], claw.pinch[1] - gp[1], claw.pinch[2] - gp[2]) < this.touchRange(cr, .06)) this.onHold(pr, cr, claw);
+        else if (!gp || this.taken(pr, cr) || this.closeT >= CLAW_TUNE.reachWait) {
           this.state = 'idle';
           this.retryT = 0.25;
           this.target = null;
@@ -3295,9 +3313,8 @@ export class GrabSystem {
     // 案内：押していない・閉じたまま空のとき、届く物（つかみ点に輪を出す）。届かないが近い物（狙いの補助）。
     // 集中モードは鋏の口のすぐ前の物（いま閉じると挟む物）だけ
     const free = (this.state === 'idle' || this.state === 'empty') && !blocked;
-    // （空振りのまま長押ししている間：生き物だけ。holdLive）
-    const live = this.state === 'empty' && this.holdLive;
-    const h = free ? (this.focus ? this.pick(claw, claw.pinch, CLAW_TUNE.focusReach) : this.pick(claw, anchor, CLAW_TUNE.grabReach * this.reachK, false, live)) : null;
+    const live = this.holdLive && (this.focus ? this.sq >= .3 && this.sq >= this.squeeze : this.state === 'empty');
+    const h = free ? (this.focus ? this.pick(claw, claw.pinch, CLAW_TUNE.focusReach, live, live) : this.pick(claw, anchor, CLAW_TUNE.grabReach * this.reachK, false, live)) : null;
     this.hint = h ? h.prop ?? h.creature : null;
     this.hintAt = h ? [h.at[0], h.at[1], h.at[2]] : null;
     this.near = free && !h && !this.focus ? this.findNear(crab, live) : null;

@@ -451,7 +451,12 @@ export function buildStandMeshes(world: AquariumWorld): StandMeshes {
   for (const h of holes) collar(mb, [h.x, DECK.y0 - 0.14, h.z], [0, 1, 0], h.r - 0.004, h.r + 0.17, 0.28, black, 0.4);
   const p0 = S.ret.pts[0], u0 = S.ret.tangentAt(0);
   collar(mb, [p0[0] + u0[0] * 0.12, p0[1] + u0[1] * 0.12, p0[2] + u0[2] * 0.12], u0, S.ret.outer, S.ret.outer + 0.16, 0.26, hex('#2f4a3a'), 0.75);
-  collar(mb, [S.outlet[0], S.outlet[1], S.outlet[2] - 0.12], S.outletDir, S.ret.outer, S.ret.outer + 0.1, 0.22, hex('#2f4a3a'), 0.8);
+  const back = (at: number[], distance: number) => at.map((v,i)=>v-distance*S.outletDir[i]) as [number,number,number];
+  collar(mb, back(S.outlet,.12), S.outletDir, S.ret.outer, S.ret.outer + .1, .22, hex('#2f4a3a'), .8);
+  for (const {at,radius} of S.fittings.ports) {
+    collar(mb, back(at,.16), S.outletDir, radius-.03, radius, .32, hex('#285755'), .8);
+    collar(mb, back(at,.043), S.outletDir, radius-.015, radius+.018, .065, hex('#bccdc8'), .85);
+  }
   // 排水管の下端の落水口（短い黒い筒の縁）
   const de = S.drain.pts[1];
   collar(mb, [de[0], de[1] + 0.12, de[2]], [0, 1, 0], S.drain.outer, S.drain.outer + 0.1, 0.24, black, 0.6);

@@ -5,6 +5,8 @@ import { Handle, handlePair } from './AquaHandle';
 import type { PropSystem } from './AquaGrab';
 import type { StudyJoint } from './StudyHousehold';
 
+// 踏み板の寸法は模型と荷重判定で共用する（mm）。
+export const PEDAL = { z:147, bottom:9, height:14, width:113, depth:63 };
 export type Blocker={x:number;y:number;z:number;r:number};
 type Box={min:V3;max:V3};
 type MeshData={pos:Float32Array;nrm:Float32Array;bone?:ArrayLike<number>|null};
@@ -30,6 +32,7 @@ export class FieldJoint {
   readonly unplace:M34;
   readonly scale:number;
   readonly box:Box;
+  private readonly pedalRadius:number;
   localBox:Box;
   value:number;
   readonly pull:V3=[0,0,0];
@@ -46,6 +49,7 @@ export class FieldJoint {
     this.placement=xfMatrix(xf,pivot);
     this.unplace=xfInverse(xf,pivot);
     this.scale=Math.min(...xf.s);
+    this.pedalRadius=mm*Math.max(...xf.s)*Math.hypot(PEDAL.width/2,PEDAL.depth/2,4);
     this.localBox=bounds();
     this.box=xfBox(this.localBox,this.placement);
     this.updateCenter();
@@ -53,8 +57,8 @@ export class FieldJoint {
     this.hands=handlePair(joint.label,this.center,[r,r,r],joint.axis==='slide'?'wood':'shell');
     if(kind==='pedalBin'||kind==='pencilTin'){
       const pedal=kind==='pedalBin', k=mm*this.scale;
-      this.press=new Handle(pedal?'踏み板':'留め金',this.world(pedal?[0,23,150]:[-22,16,37]),
-        pedal?[44*k,3*k,22*k]:[6*k,5*k,3*k]);
+      this.press=new Handle(pedal?'踏み板':'留め金',this.world(pedal?[0,PEDAL.bottom+PEDAL.height,PEDAL.z]:[-22,16,37]),
+        pedal?[PEDAL.width*k/2,3*k,PEDAL.depth*k/2]:[6*k,5*k,3*k]);
       this.hands.push(this.press);
     }
   }
@@ -98,16 +102,24 @@ export class FieldJoint {
     const [u,v,w]=mapPoint(this.unplace,x,y,z);
     return this.scale*this.movingDistance(u,v,w);
   }
+  // 動く面と取っ手のそばは固定の足掛かりとして二重に選ばない。
+  controlsAt(p:V3) {
+    return this.gap(...p)<.035 || this.hands.some(h=>(h.nearest(p)?.d ?? Infinity)<.12);
+  }
   private down(blockers:readonly Blocker[],props:PropSystem){
     const p=this.press!,c=p.center;
     if(this.kind==='pencilTin')return p.held;
     if(p.held && p.force[1]<-.25)return true;
-    const on=(x:number,y:number,z:number,r:number)=>Math.abs(x-c[0])<p.half[0]+r*.4 &&
-      Math.abs(z-c[2])<p.half[2]+r*.4 && Math.abs(y-c[1])<.085*this.scale;
+    const on=(x:number,y:number,z:number,r:number)=>{
+      const [u,v,w]=mapPoint(this.unplace,x,y,z);
+      const extra=r*.4/this.scale;
+      return Math.abs(u-this.origin[0])<PEDAL.width*mm/2+extra &&
+        Math.abs(w-this.origin[2]-PEDAL.z*mm)<PEDAL.depth*mm/2+extra &&
+        Math.abs(v-this.origin[1]-(PEDAL.bottom+PEDAL.height)*mm)<.085;
+    };
     if(blockers.some(b=>on(b.x,b.y-b.r,b.z,b.r)))return true;
     for(const q of props.props){
-      if(q.held||q.fixed||q.mass<=.008||Math.abs(q.p[0]-c[0])>p.half[0]+q.rb||
-        Math.abs(q.p[2]-c[2])>p.half[2]+q.rb||Math.abs(q.p[1]-c[1])>q.rb+.1)continue;
+      if(q.held||q.fixed||q.mass<=.008||dist(q.p,c)>q.rb+this.pedalRadius)continue;
       if(!q.field){
         if(on(q.p[0],props.lowest(q),q.p[2],q.rb))return true;
         continue;
