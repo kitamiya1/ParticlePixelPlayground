@@ -48,7 +48,8 @@
 //   既定は 'near'（docs/aquarium/free-dig-tunnel-cam/report.md の比較）。
 
 import { clamp, lerp, smoothstep } from '../core/math';
-import type { Input } from '../game/Input';
+import type { Input as GameInput } from '../game/Input';
+type Input = Pick<GameInput, 'dragDX' | 'dragDY' | 'wheel'>;
 import { TANK, type AquariumWorld } from './AquariumWorld';
 import { DECK, ROOM, type Region } from './AquariumStand';
 

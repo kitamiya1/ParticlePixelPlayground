@@ -152,6 +152,7 @@ export interface PlayerSave {
   camera: SaveCameraMode;
   /** 手持ちの砂（体積。0〜SaveContext.sandCap）と、いまの道具（版 2 から） */
   sand: number;
+  guestSand?: number;
   tool: SaveTool;
   /** 栄養（版 3 から） */
   nutrition: NutritionSave;
@@ -960,7 +961,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };
@@ -1076,7 +1077,8 @@ interface Backend {
   keys(): Promise<string[]>;
 }
 
-const DB_NAME = 'ppp-aquarium';
+// Keep all fallbacks, journals and tab conflict notifications in the same world as IndexedDB.
+const DB_NAME = new URLSearchParams(globalThis.location?.search).get('coop') === 'host' ? 'ppp-aquarium-coop' : 'ppp-aquarium';
 const STORE = 'saves';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -1202,14 +1204,14 @@ class IdbBackend implements Backend {
 
 /** localStorage：書き出し形式の文字列で入れる（同期の API なので、読む・比べる・書くの間にほかのタブの処理は入らない） */
 /** localStorage の保存先の鍵の頭（ppp-aquarium:current など。IndexedDB のときの引き継ぎでも読む） */
-const LS_PREFIX = 'ppp-aquarium:';
+const LS_PREFIX = DB_NAME + ':';
 
 class LocalBackend implements Backend {
   readonly kind = 'localStorage' as const;
   private readonly prefix = LS_PREFIX;
 
   static open(): LocalBackend {
-    const k = 'ppp-aquarium:test';
+    const k = LS_PREFIX + 'test';
     localStorage.setItem(k, '1');
     localStorage.removeItem(k);
     return new LocalBackend();
@@ -1297,10 +1299,10 @@ class MemoryBackend implements Backend {
 // current がほかのタブで進んでいたら使わず、「使わなかった進捗」として残して書き出せるようにする。
 // 控えも、ブラウザがページを止める前に書けることを保証するものではない（同期の書き込みは止められる前に終わりやすい、まで）。
 
-const JOURNAL_PREFIX = 'ppp-aquarium:journal';
+const JOURNAL_PREFIX = LS_PREFIX + 'journal';
 /** タブごとの控えの鍵（ppp-aquarium:journal:<タブの id>）。ほかのタブの控えを消さない */
-const JOURNAL_TAB = 'ppp-aquarium:journal:';
-const ORPHAN_KEY = 'ppp-aquarium:journal-orphan';
+const JOURNAL_TAB = JOURNAL_PREFIX + ':';
+const ORPHAN_KEY = JOURNAL_PREFIX + '-orphan';
 
 function journalKeys(): string[] {
   const out: string[] = [];
@@ -1402,7 +1404,7 @@ export class SaveStore {
   private constructor(private readonly be: Backend) {
     if (be.kind !== 'memory' && typeof BroadcastChannel !== 'undefined') {
       try {
-        this.channel = new BroadcastChannel('ppp-aquarium-save');
+        this.channel = new BroadcastChannel(DB_NAME + '-save');
         this.channel.onmessage = (e: MessageEvent) => {
           const m = e.data as { tab?: string; token?: string | null; rev?: number; savedAt?: number | null; removed?: boolean };
           if (!m || m.tab === this.tabId || m.token === this.knownToken) return;

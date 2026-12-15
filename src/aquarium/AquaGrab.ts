@@ -730,6 +730,8 @@ export interface PropStats {
   respawn: number;
 }
 
+type BodyContact = { x: number; y: number; z: number; radius: number };
+
 export class PropSystem {
   readonly props: Prop[] = [];
   readonly stats: PropStats = { steps: 0, awake: 0, maxSpeed: 0, deep: 0, respawn: 0 };
@@ -753,11 +755,12 @@ export class PropSystem {
    * 挟んでいる鋏で持ち上げられる物か：水中・空中の重さ（重さ × 重力）が、腕の力 × 持ち上げる力の割合 × 挟んでいる鋏の数 以下。
    * 持ち上げられない物は Prop.anchored（カニ自身の当たりに残す）
    */
-  liftable(pr: Prop): boolean {
+  liftable(pr: Prop, strength?: number): boolean {
     if (pr.fixed) return false;
     const level = this.world.waterLevelAt(...pr.p);
     const g = pr.field ? this.fieldGravity(pr) : lerp(PROP_TUNE.gAir, pr.spec.sinkG * PROP_TUNE.sink, smoothstep(level + pr.rm, level - pr.rm, pr.p[1]));
-    return pr.mass * g <= propArmForce(pr.mass) * CLAW_TUNE.lift * Math.max(1, pr.holders);
+    const lift = strength === undefined ? propArmForce(pr.mass) * Math.max(1, pr.holders) : propArmForce(pr.mass, strength);
+    return pr.mass * g <= lift * CLAW_TUNE.lift;
   }
   /** 箱の全体の外接箱（遠い点は箱を調べない） */
   private readonly bmin: V3 = [0, 0, 0];
@@ -1208,7 +1211,9 @@ export class PropSystem {
     crab: { x: number; y: number; z: number; radius: number; speed: number },
     holds: readonly HoldReq[],
     tips: readonly ClawTip[] = [],
+    partner?: BodyContact,
   ): HoldRes[] {
+    const bodies = partner ? [crab, partner] : [crab];
     const out: HoldRes[] = holds.map(() => ({ force: [0, 0, 0] as V3, stretch: 0, slide: 0 }));
     // 同じ物を 2 本の鋏で挟むこともある（両方のハサミで持つ）。その物の刻みの中で両方のばねを掛ける
     const byProp = new Map<Prop, number[]>();
@@ -1221,9 +1226,9 @@ export class PropSystem {
     // 砂流による移動・除去も含めて、形が変わった範囲だけ起こす。
     const changed = w.dig.takeChanged();
     if (changed) this.wakeBox(changed.min, changed.max, undefined, 0.45);
-    const cy = crab.y + crab.radius;
-    for (const pr of this.props) {
+    for (const crab of bodies) for (const pr of this.props) {
       if (pr.awake || pr.fixed) continue;
+      const cy = crab.y + crab.radius;
       const d = Math.hypot(pr.p[0] - crab.x, pr.p[1] - cy, pr.p[2] - crab.z);
       // （箱は面までの距離で：体が押すのは面から 1.2 cm の所から。外接球で測ると、平たい石の横に立っているだけで毎フレーム起きて
       //   重かった（検証エリアの出発点で 2 枚 × 約 1.8 ms））
@@ -1231,9 +1236,11 @@ export class PropSystem {
       // 開いた鋏の先が触れそう
       else for (const t of tips) if (t.skip !== pr && Math.hypot(pr.p[0] - t.p[0], pr.p[1] - t.p[1], pr.p[2] - t.p[2]) < pr.rb + t.r + 0.03 && (!pr.field || surfaceDist(pr, t.p[0], t.p[1], t.p[2]) < t.r)) pr.wake();
     }
-    for (const h of holds) {
-      h.prop.wake();
-      h.prop.anchored = !this.liftable(h.prop);
+    for (const [prop, indices] of byProp) {
+      prop.wake();
+      // When bodies differ, sum the actual arms, including growth and leverage.
+      const strength = partner ? indices.reduce((n, i) => n + (holds[i].armStrength ?? 1), 0) : undefined;
+      prop.anchored = !this.liftable(prop, strength);
     }
     // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。
     // 抵抗 = 水の抵抗 × 流れの速さ、摩擦 = 摩擦の係数 × 沈む強さ（重い石・エアストーン自身は起きない＝毎回起きて眠るを繰り返さない）
@@ -1290,8 +1297,8 @@ export class PropSystem {
             };
           })
           : null;
-        if (pr.box) this.stepBox(pr, SUB, hs, crab, tips);
-        else this.stepProp(pr, SUB, hs, crab, tips);
+        if (pr.box) this.stepBox(pr, SUB, hs, bodies, tips);
+        else this.stepProp(pr, SUB, hs, bodies, tips);
       }
       this.collideProps();
       if (this.boxes.length) this.boxBounds();
@@ -1425,7 +1432,7 @@ export class PropSystem {
   }
 
   /** 1 刻み（楕円体の物）。挟んでいれば、ばねの力（物にかけた力）と伸びを hs の out へ足す */
-  private stepProp(pr: Prop, dt: number, hs: HoldStep[] | null, crab: { x: number; y: number; z: number; radius: number }, tips: readonly ClawTip[]) {
+  private stepProp(pr: Prop, dt: number, hs: HoldStep[] | null, bodies: readonly BodyContact[], tips: readonly ClawTip[]) {
     const w = this.world, S = pr.spec;
     const p = pr.p, v = pr.v;
     const anchor = hs !== null && hs.length > 0;
@@ -1492,10 +1499,11 @@ export class PropSystem {
     p[2] += v[2] * dt;
     qintegrate(pr.q, pr.w, dt);
     // カニの体（球）から押し出す
-    const cy = crab.y + crab.radius;
-    const dx = p[0] - crab.x, dy = p[1] - cy, dz = p[2] - crab.z, dl = Math.hypot(dx, dy, dz);
-    const minD = crab.radius + pr.rm * 0.9;
-    if (dl < minD && dl > 1e-5 && !pr.eating) {
+    for (const crab of bodies) {
+      const cy = crab.y + crab.radius;
+      const dx = p[0] - crab.x, dy = p[1] - cy, dz = p[2] - crab.z, dl = Math.hypot(dx, dy, dz);
+      const minD = crab.radius + pr.rm * 0.9;
+      if (dl >= minD || dl <= 1e-5 || pr.eating) continue;
       const nx = dx / dl, ny = dy / dl, nz = dz / dl, push = Math.min(minD - dl, PROP_TUNE.maxStep, dt * 1.2);
       p[0] += nx * push; p[1] += ny * push; p[2] += nz * push;
       const vn = v[0] * nx + v[1] * ny + v[2] * nz;
@@ -1807,7 +1815,7 @@ export class PropSystem {
    * 戻す）→ 前の刻みとの差から速さと角速度を決める（位置に基づく剛体：Müller ほか 2020 の XPBD の剛体）。
    * ほかの箱は動かない物として当たる（片側だけ押す）。下の箱を引き抜くと上の箱は支えを失って落ちる・傾く（重心が外れれば倒れる）
    */
-  private stepBox(pr: Prop, dt: number, hs: HoldStep[] | null, crab: { x: number; y: number; z: number; radius: number }, tips: readonly ClawTip[]) {
+  private stepBox(pr: Prop, dt: number, hs: HoldStep[] | null, bodies: readonly BodyContact[], tips: readonly ClawTip[]) {
     const S = pr.spec, p = pr.p, v = pr.v, wv = pr.w, q = pr.q;
     const N = pr.field ? 1 : 2, h = dt / N;
     const r: V3 = [0, 0, 0], f: V3 = [0, 0, 0], n: V3 = [0, 0, 0], tmp: V3 = [0, 0, 0];
@@ -1880,8 +1888,8 @@ export class PropSystem {
         }
       }
       // カニの体（球）：横から押されたら動く（軽い物だけ。上に乗っているときは押さない）
-      const cy = crab.y + crab.radius;
-      if (pr.mass < 1 && !pr.eating) {
+      if (pr.mass < 1 && !pr.eating) for (const crab of bodies) {
+        const cy = crab.y + crab.radius;
         const l = qinv(q, crab.x - p[0], cy - p[1], crab.z - p[2], this.tmpL);
         const d = propSd(pr, l[0], l[1], l[2]);
         if (d < crab.radius + 0.012) {
@@ -2777,10 +2785,9 @@ export class GrabSystem {
       return s;
     };
     const test = (pr: Prop) => {
-      // もう 1 本の鋏が挟んでいる物は、もう 1 か所を挟める（両方のハサミで持つ）。挟もうとしている途中の物・3 本目は挟まない
+      // 同じ個体のもう一方が閉じる途中なら待つ。別個体とはそれぞれ届いた点で同時に閉じられる。
       const o = this.other;
       if (pr.fixed || (live && (isGravel(pr) || pr.kind === 'weed'))) return;
-      if (pr.held && !(o && o.state === 'holding' && o.target === pr && pr.holders === 1)) return;
       if (o && o.state === 'closing' && o.target === pr) return;
       const rq = reach + (pr === quick ? 0.04 : 0);
       // 遠い物は楕円体の距離を測らない（景色の小石は数百個ある）
@@ -2789,6 +2796,7 @@ export class GrabSystem {
       if (d > rq) return;
       // 付け根からつかみ点までの間に固体（ガラス・岩・砂）が無い
       const l = this.props.surfaceLocal(pr, from[0], from[1], from[2]);
+      if (this.occupied(pr, l)) return;
       const gp = this.props.toWorld(pr, l);
       // 両方で持つとき：もう 1 本のつかみ点のすぐそばは挟まない（鋏どうしが重ならない）
       if (o && o.target === pr && o.state === 'holding') {
@@ -2809,7 +2817,7 @@ export class GrabSystem {
     // 比べるときは足した分を引く（同じ距離なら物より生き物を選ぶ）。集中モードは足さない（鋏の口の前の物だけ）
     for (const cr of this.creatures) {
       // もう 1 本の鋏が挟んでいる生き物は挟まない（ゴカイの 2 か所目は、ゴカイの側が別の窓口 grip2 を出す）
-      if (!cr.grabbable() || this.other?.creature === cr || (live && cr.manualOnly)) continue;
+      if (!cr.grabbable() || this.reserved(cr) || (live && cr.manualOnly)) continue;
       // 構えた鋏の先にいちばん近い点。腕の付け根から届かなければ、付け根にいちばん近い点も試す（腕を伸ばして挟む）
       for (const o of this.focus ? [from] : [from, claw.shoulder]) {
         const n = cr.nearest(o, this.clawGap);
@@ -2863,7 +2871,7 @@ export class GrabSystem {
       best = { target, at: [at[0], at[1], at[2]], d };
     };
     const scan = (pr: Prop) => {
-      if (pr.held || pr.fixed || Math.hypot(pr.p[0] - cx, pr.p[2] - cz) > CLAW_TUNE.assistR + pr.rb) return;
+      if ((pr.held && (!this.partners.length || this.occupied(pr))) || pr.fixed || Math.hypot(pr.p[0] - cx, pr.p[2] - cz) > CLAW_TUNE.assistR + pr.rb) return;
       consider(pr, pr.p);
     };
     if (!live) {
@@ -2871,7 +2879,7 @@ export class GrabSystem {
       for (const pr of this.ghosts()) scan(pr);
     }
     for (const cr of this.creatures) {
-      if (!cr.grabbable() || (live && !cr.alive)) continue;
+      if (!cr.grabbable() || this.partners.some(hand => hand.creature === cr) || (live && !cr.alive)) continue;
       const n = cr.nearest([cx, cy, cz], this.clawGap);
       if (n) consider(cr, n.p);
     }
@@ -2993,6 +3001,24 @@ export class GrabSystem {
   }
   /** もう 1 本の鋏（左右で同じ物・生き物を挟まない） */
   other: GrabSystem | null = null;
+  /** Another body can reach a different point on the same object. Keep its two hands
+   * separate from "other" (the other claw on this body). */
+  partners: readonly GrabSystem[] = [];
+
+  private occupied(pr: Prop, point?: V3) {
+    if (!pr.held) return false;
+    let known = this.other?.holding === pr ? 1 : 0;
+    for (const hand of this.partners) {
+      if (hand.holding !== pr) continue;
+      if (point && Math.hypot(point[0]-hand.local[0], point[1]-hand.local[1], point[2]-hand.local[2]) < .06) return true;
+      known++;
+    }
+    return !known || known !== pr.holders;
+  }
+
+  private reserved(cr: GrabCreature) {
+    return this.other?.creature === cr || this.partners.some(hand => hand.creature === cr);
+  }
 
   /**
    * 1 フレームの前半：押している・離した・閉じ具合の状態を進め、挟んでいる物のばねの要求を返す（物の時間は進めない。
@@ -3116,8 +3142,9 @@ export class GrabSystem {
 
   /** もう一方が先に挟んだ生き物と、両手で同じ所を挟む競合を除く。 */
   private taken(pr: Prop | null, cr: GrabCreature | null): boolean {
-    if (pr) return pr.held && !(this.other?.target === pr && this.other.state === 'holding' && pr.holders === 1);
+    if (pr) return this.occupied(pr, this.local);
     if (!cr || cr === this.fixed) return false;
+    if (this.partners.some(hand => hand.holdingCreature === cr)) return true;
     const other = this.other?.holdingCreature;
     if (other && cr.pair === other) {
       const a = cr.gripPoint(), b = other.gripPoint();
@@ -3264,6 +3291,7 @@ export class GrabSystem {
       this.fAnchor = fa;
       // 鋏の側の値（腕の力・体の上で滑らない摩擦・引かれる時のカニの重さ・指の開き）を生き物へ
       const sqz = this.focus ? this.gripNow : clamp(this.squeeze, 0, 1);
+      HOLD_CTX.reach = this.reachK;
       HOLD_CTX.arm = GRIP_FORCE * CLAW_TUNE.arm * this.armStrength;
       HOLD_CTX.friction = GRIP_FORCE * CLAW_TUNE.grip * CLAW_TUNE.pinch * this.gripCapacity * 1.6 * gripFriction(sqz);
       HOLD_CTX.crabMass = this.crabMass(crab);

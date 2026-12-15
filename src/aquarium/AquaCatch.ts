@@ -794,6 +794,13 @@ export class LifeGrab implements GrabCreature {
   get vigor(): number { return this.held ? this.staminaOf(this.held) : 1; }
 
   grabbable(): boolean {
+    // Another crab may have secured this fish while our claw was still closing.
+    const c = this.cand?.c;
+    if (!this.held && c && this.life.caught.has(c.c) &&
+      !(c.kind === 'fish' && this.partner?.held?.c === c.c && !this.partner.secondary)) {
+      this.cand = null;
+      return false;
+    }
     return true;
   }
 

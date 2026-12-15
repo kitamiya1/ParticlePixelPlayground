@@ -19,6 +19,9 @@ import { AquaCompareBoard } from './AquaCompareBoard';
 import '../style.css';
 import './aquarium.css';
 import './aqua-status.css';
+import { hostMode } from './coop/Link';
+import { installRoom } from './coop/Host';
+import { besideRod, Partner } from './coop/Partner';
 import { clamp, hex, smoothstep } from '../core/math';
 import { Input } from '../game/Input';
 import { DEFAULT_SETTINGS, type RenderSettings } from '../settings';
@@ -249,7 +252,7 @@ async function boot() {
     uiPrefs.set({ crabSkin: selected });
   }
 
-  const devOn = !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
+  const devOn = !hostMode && !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
       Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:trial-'))) {
     (await import('./HouseholdTrial')).registerHousehold();
@@ -1260,7 +1263,11 @@ async function boot() {
   input.onPress('KeyG', () => creative?.mode ? toggleCreativeCollision() : toggleTool());
   // 盛った砂で仲間を埋めない（仲間の体のまわりには盛らない）
   // 挟める物も埋めない（盛った砂の中に閉じ込めない）
+  let room: ReturnType<typeof installRoom> = null;
+  let visitorSand = 0;
+  const partnerSand = () => room?.member?.crab.sandHeld ?? visitorSand;
   crab.fillBlockers = () => [
+    ...(room?.member ? [room.member.blocker] : []),
     ...(buddy.found || buddy.examined ? [{ x: buddy.x, y: buddy.y + 0.15, z: buddy.z, r: 0.3 }] : []),
     ...props.props.filter(p => !p.field).map((p) => ({ x: p.p[0], y: p.p[1], z: p.p[2], r: p.rb + 0.04 })),
     // 操作していない個体・繁殖相手も埋めない
@@ -1273,7 +1280,7 @@ async function boot() {
   // 時間をかけて落ちる・流れる通常の砂（AquaSand.SandFlow。2026-12-04）：落ちている粒・積もる待ち・返す砂（owed）は手持ちに数えない
   const sandFlow = new SandFlow(world, () => saver.markDirty(), () => [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }, ...crab.fillBlockers()]);
   sandFlowRef.cur = sandFlow;
-  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + sandFlow.owed + sandBack.pending + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
+  crab.sandElsewhere = () => Math.max(0, fallErode.stats.removed - fallErode.stats.placed) + sandFlow.owed + sandBack.pending + partnerSand() + lineage.recs.reduce((a, r) => a + (r.body ? Math.max(0, r.body.sand) : 0), 0);
 
   // （レイアウトの大きさで測る：ページが拡大されたまま画面を見えている範囲へ置き直している間も、描画の大きさは変えない）
   let observation: import('./AquaObservationWindow').ObservationWindow | undefined;
@@ -1367,6 +1374,7 @@ async function boot() {
     sandFlow.activateBox([TANK.minX, -Infinity, TANK.minZ], [TANK.maxX, Infinity, TANK.maxZ], 0);
     // 手持ちの砂と道具（版 1 のデータは migrate で 0・掘る）
     crab.sandHeld = d.player.sand;
+    if (hostMode) visitorSand = d.player.guestSand ?? 0;
     crab.tool = d.player.tool;
     const tf = performance.now();
     await view.digFx.flushAllAsync((done, total) => (loading.textContent = `掘った穴を復元しています… ${done} / ${total} 区画`));
@@ -1447,6 +1455,8 @@ async function boot() {
     lineage.initFirst();
     if (population.count('sawagani') >= 2) lineage.placeMate();
   }
+  const firstRod = hostMode && !noSave && loaded.status === 'empty' ? blocks.find(p => p.kind === 'rod') ?? null : null;
+  if (firstRod) besideRod(crab, camera, firstRod, -1);
   diag(`save loaded store=${store.kind} status=${loaded.status} prims=${restoreInfo.prims} sand=${crab.sandHeld.toFixed(2)} flush=${restoreInfo.flushMs.toFixed(0)}ms at ${(performance.now() - t0).toFixed(0)}ms`);
   showTool();
   // 第 10 段階（救済）：手持ちの砂を、地形から「掘って手元にあるはずの量」と見比べ、少なければ戻す（以前の版の持てる量の上限 4 で
@@ -1516,7 +1526,7 @@ async function boot() {
     // 世代と識別子は SaveStore が書くときに付ける
     rev: 0,
     saveId: '',
-    player: { tank: tanks.idAt(crab.x, crab.y + crab.radius, crab.z), x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
+    player: { tank: tanks.idAt(crab.x, crab.y + crab.radius, crab.z), x: crab.x, y: crab.y, z: crab.z, heading: crab.heading, camera: camera.mode, sand: Math.max(0, crab.sandHeld), ...(hostMode ? { guestSand: Math.max(0, partnerSand()) } : {}), tool: crab.tool, nutrition: eat.nutrition.toSave(), growth: growthSave(), limbs: limbs.toSave() },
     progress: { visited: [...tracker.visited], flags: { ...flags, [FLAG_EXAMINED]: buddy.saveData().examined } },
     tanks: gatherTanks(),
     buddies: [buddy.saveData().save, ...worms.toSave()],
@@ -3087,6 +3097,22 @@ async function boot() {
     });
   };
   // ---------------- 性能の計測・開発用設定ボード・画質 ----------------
+  if (!IS_APP && !noSave) {
+    room = installRoom(menu, async body => {
+      const model = body === 'shore' ? await (await import('./crabLab/Playable')).playable(new URLSearchParams({ play: body })) : null;
+      return () => new Partner({
+        world, view, props, life, fresh, host: crab, hands: [grab, grabL], mergeTow,
+        fixtures: [...equip.grabbables, ...air.grabbables, ...lighting.rockers.values(), ...lighting.remotes.values()],
+        moved: () => saver.markMoved(),
+      }, body, model, firstRod, visitorSand);
+    }, guest => {
+      world.dig.measureStep(Infinity);
+      tanks.finishMeasures();
+      visitorSand = Math.max(0, guest.crab.sandHeld);
+      guest.dispose();
+      saver.markImportant();
+    }, toast);
+  }
   const perf = new PerfMonitor(view.renderer.getContext());
   view.renderer.info.autoReset = false;
   const drawStats = { calls: 0, tris: 0, points: 0 };
@@ -4641,6 +4667,8 @@ async function boot() {
       const reqR = grab.pre(dt, grabHeld, crab, rig);
       const reqL = grabL.pre(dt, grabHeldL, crab, rig.left);
       const reqs = [reqR, reqL].filter((r) => r !== null);
+      const partner = room?.member;
+      if (partner && room) partner.before(dt, room.controls(), reqs);
       // 集中モード：開いている鋏の先で物を押せる（挟んでいる物は押さない）
       // （集中モードに入り切っている間だけ：戻るときに鋏がいつもの構えへ戻る途中で、横の物を払い飛ばさない）
       const tips = focus.on && focus.w > 0.95 ? [
@@ -4653,11 +4681,14 @@ async function boot() {
       if (dt > 0 && death.t < 0 && molt.t < 0 && !creative?.mode && !fieldEd?.active) computer?.press(tips);
       const carryRider = fieldRider(world, props, crab, dt, rig.feet ?? undefined);
       fractures.updateMaterials();
-      const res = props.updateMany(dt, crab, reqs, tips);
+      const res = props.updateMany(dt, crab, reqs, tips, partner?.crab);
       const carried = carryRider?.();
       if (syncFieldBodies() || [...fractures.pieces.keys()].some(p => p.awake && Math.hypot(...p.v, ...p.w) > 0.005)) saver.markMoved();
       for (const e of fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
-        for (const { request, piece, point } of e.grips) (request === reqR ? grab : grabL).transferHold(e.old.body, piece, point);
+        for (const { request, piece, point } of e.grips) {
+          const hand = request === reqR ? grab : request === reqL ? grabL : partner?.owner(request);
+          hand?.transferHold(e.old.body, piece, point);
+        }
         fractureView.split(e);
         if (!audio.hit('crush')) {
           audio.tear();
@@ -4668,6 +4699,7 @@ async function boot() {
       const none = { force: [0, 0, 0] as [number, number, number], stretch: 0, slide: 0 };
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
+      partner?.after(dt, reqs, res);
       flex.step(dt, crab, tips);
       if(flex.puff)audio.bubble(undefined,.22);
       if (flex.changing) saver.markMoved();
@@ -4680,6 +4712,7 @@ async function boot() {
       FOOD_KIND.pellet.nutrition = EQUIP_TUNE.pelletNutri;
       const blockers = [{ x: crab.x, y: crab.y + crab.radius, z: crab.z, r: crab.radius }];
       if(!buddy.absent&&buddy.found)blockers.push({x:buddy.x,y:buddy.y+.1,z:buddy.z,r:.1});
+      if (partner) blockers.push(partner.blocker);
       equip.update(dt,blockers);
       if(equip.moved)saver.markMoved();
       for (const e of equip.drain()) {
@@ -4925,6 +4958,12 @@ async function boot() {
       soundscape.update(crab, world, playTime, tracker.current?.kind === 'hidden', enemy.tug.force > 0, camera.yaw, camera.pose.pos, lineage.npcs, rig);
     }
     followLab?.();
+    if (room?.member) {
+      const hide = view.hideBody, near = view.near;
+      room.draw(view, settings, time);
+      view.hideBody = hide;
+      view.near = near;
+    }
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);
     if (album?.open) album.frame(canvas);
     observation?.draw();
@@ -5275,7 +5314,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { room, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS });
 }
 
 // 読み込み表示を先に描画させてから重い生成処理に入る

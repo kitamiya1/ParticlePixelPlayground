@@ -1,0 +1,140 @@
+// The invitation and reply travel through a private messenger, never a room directory.
+export const bodies = {
+  adult: 'サワガニ・成体', young: 'サワガニ・幼体', large: 'サワガニ・大柄', shore: 'イソガニ・成体',
+};
+export type Body = keyof typeof bodies;
+export const hostMode = new URLSearchParams(globalThis.location?.search).get('coop') === 'host';
+export const joinUrl = 'aquarium.html?coop=join';
+export const channelName = 'claws-v1';
+
+export interface Signal {
+  id: string;
+  internet: boolean;
+  description: RTCSessionDescriptionInit;
+  body?: Body;
+}
+
+const limit = 32768;
+const prefix = 'crab1.';
+export async function pack(signal: Signal) {
+  const bytes = new TextEncoder().encode(JSON.stringify(signal));
+  if (bytes.length > limit) throw Error('接続情報が長すぎます。不要なネットワークを切ってやり直してください。');
+  const compress = typeof CompressionStream !== 'undefined';
+  const data = compress ? new Uint8Array(await new Response(
+    new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate')),
+  ).arrayBuffer()) : bytes;
+  return prefix + (compress ? 'z' : 's') + btoa(String.fromCharCode(...data))
+    .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export async function unpack(text: string, type: 'offer' | 'answer'): Promise<Signal> {
+  const error = Error(type === 'offer' ? '招待リンク全体を貼ってください。' : 'この招待への返信コードを貼ってください。');
+  try {
+    const code = text.trim().split('#').pop()!;
+    if (code.length > limit * 1.5 || !code.startsWith(prefix)) throw error;
+    const bytes = Uint8Array.from(atob(code.slice(prefix.length + 1).replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+    let stream = new Blob([bytes]).stream();
+    if (code[prefix.length] === 'z') stream = stream.pipeThrough(new DecompressionStream('deflate'));
+    const reader = stream.getReader(), decoded = new Uint8Array(limit);
+    let n = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (n + value.length > limit) { void reader.cancel(); throw error; }
+      decoded.set(value, n);
+      n += value.length;
+    }
+    const { id, description, internet, body } = JSON.parse(new TextDecoder().decode(decoded.subarray(0, n)));
+    const sdp = description.sdp;
+    if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || typeof internet !== 'boolean' ||
+      description.type !== type || typeof sdp !== 'string' || !sdp.startsWith('v=0') ||
+      sdp.match(/^m=/gm)?.length !== 2 || !/^m=video /m.test(sdp) || !/^m=application /m.test(sdp) ||
+      (type === 'answer' && (typeof body !== 'string' || !Object.hasOwn(bodies, body)))) throw error;
+    return { id, internet, description: { type, sdp }, body };
+  } catch { throw error; }
+}
+
+export function createPeer(internet: boolean) {
+  if (!globalThis.RTCPeerConnection) throw Error('このブラウザは WebRTC に対応していません。');
+  return new RTCPeerConnection({ iceServers: internet ? [{ urls: 'stun:stun.l.google.com:19302' }] : [] });
+}
+
+// Non-trickle ICE. Include all candidates in a single message in each direction.
+export async function describe(peer: RTCPeerConnection) {
+  await peer.setLocalDescription();
+  if (peer.iceGatheringState !== 'complete') await new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      peer.removeEventListener('icegatheringstatechange', check);
+      resolve();
+    };
+    const check = () => { if (peer.iceGatheringState === 'complete') finish(); };
+    const timer = setTimeout(finish, 5000);
+    peer.addEventListener('icegatheringstatechange', check);
+  });
+  const desc = peer.localDescription;
+  if (!desc?.sdp.includes('a=candidate:')) throw Error('接続先を取得できません。通信環境とブラウザの許可を確認してください。');
+  return desc.toJSON() as RTCSessionDescriptionInit;
+}
+
+export function shareCode(field: HTMLTextAreaElement, copy: HTMLButtonElement, share: HTMLButtonElement) {
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      copy.textContent = 'コピー済み';
+    } catch {
+      field.focus();
+      field.select();
+      copy.textContent = '選択中・手動でコピー';
+    }
+  };
+  share.hidden = !navigator.share;
+  share.onclick = () => { void navigator.share({ text: field.value }).catch(() => {}); };
+}
+
+export const stop = () => ({ x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
+  run: false, jump: false, work: false, fill: false, aimX: 0, aimY: 0 });
+export type Controls = ReturnType<typeof stop>;
+
+// Full state, never a remote DOM event or a world mutation. Lost releases heal on the next packet.
+export class Receiver {
+  state = stop();
+  private sequence = -1;
+  private last = 0;
+  private windowStart = 0;
+  private received = 0;
+
+  accept(raw: unknown, time: number) {
+    if (time - this.windowStart >= 1000) { this.received = 0; this.windowStart = time; }
+    if (++this.received > 90 || typeof raw !== 'string' || raw.length > 512) return false;
+    let p;
+    try { p = JSON.parse(raw); } catch { return false; }
+    if (!p || !Number.isSafeInteger(p.seq) || p.seq <= this.sequence) return false;
+    const next = stop();
+    for (const key of ['right','left','work','jump','run','fill'] as const) {
+      if (typeof p[key] !== 'boolean') return false;
+      next[key] = p[key];
+    }
+    for (const key of ['x','y','aimX','aimY','dx','dy','zoom'] as const) {
+      if (!Number.isFinite(p[key])) return false;
+      const bound = key === 'dx' || key === 'dy' ? 180 : key === 'zoom' ? 3 : 1;
+      const delta = key === 'dx' || key === 'dy' || key === 'zoom' ? this.state[key] : 0;
+      next[key] = Math.max(-bound, Math.min(bound, p[key] + delta));
+    }
+    const len = Math.max(1, Math.hypot(next.x, next.y));
+    next.x /= len;
+    next.y /= len;
+    this.state = next;
+    this.sequence = p.seq;
+    this.last = time;
+    return true;
+  }
+
+  read(now: number) {
+    const s = this.state;
+    if (now - this.last > 500) return { ...stop(), left: s.left, right: s.right, fill: s.fill };
+    const frame = { ...s };
+    s.dx = s.dy = s.zoom = 0;
+    return frame;
+  }
+}
