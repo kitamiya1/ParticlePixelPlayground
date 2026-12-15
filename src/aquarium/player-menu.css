@@ -92,7 +92,7 @@ body.aqua:not(.sea-boot) #loading {
 .sea-choice strong::after { content:"  ›" }
 .sea-range { display:grid; grid-template-columns:1fr auto; align-items:center; padding:9px 17px }
 .sea-range input { grid-column:1/-1; accent-color:#ff946c; height:25px; touch-action:pan-y }
-.sea-playing #menu :is(.audio-btn,.help-btn,.coop) { display:none }
+.sea-playing #menu :is(.audio-btn,.help-btn) { display:none }
 .sea-playing #menu .sea-pause { width:44px; min-height:42px; font:bold 18px/1 sans-serif; background:#063238df; align-self:flex-end }
 .sea-hint {
   position:fixed; top:max(18%,85px); left:50%; transform:translate(-50%,-4px); opacity:0;

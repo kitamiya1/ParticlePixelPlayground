@@ -1,5 +1,5 @@
 import { listen, postSignal } from './AutoReply';
-import { describe, pack, unpack, type Body } from './Link';
+import { describe, pack, unpack, type SeatId } from './Link';
 import { stereo } from './Voice';
 
 // Only for peers who both opted into signaling. Exchange the recovery secret over
@@ -16,7 +16,7 @@ export class Recovery {
   private busy = false;
   private until = 0;
   private lastId = '';
-  constructor(private peer: RTCPeerConnection, private key: string, private guest?: Body) {}
+  constructor(private peer: RTCPeerConnection, private key: string, private guest?: SeatId) {}
 
   stop() {
     this.epoch++;

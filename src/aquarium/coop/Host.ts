@@ -2,7 +2,8 @@ import type { RenderSettings } from '../../settings';
 import type { AquariumRenderer } from '../AquariumRenderer';
 import { SAND } from '../AquariumDig';
 import { Stream } from './Stream';
-import { workshopHome, maxGuests, mailbox, bodies, channelName, createPeer, describe, hostMode, joinUrl, pack, Receiver, shareCode, unpack, type Body } from './Link';
+import { workshopHome, maxGuests, mailbox, isTravel, seatLabel, tripChannel, channelName, createPeer, describe, hostMode, joinUrl, pack, Receiver, shareCode, unpack, type SeatId } from './Link';
+import { passport, type Passport } from './Visit';
 import type { Partner } from './Partner';
 import type { CrabController } from '../CrabController';
 import type { AquaCamera } from '../AquaCamera';
@@ -23,6 +24,7 @@ interface Session {
   lastPacket: number;
   serial: number;
   nextStatus: number;
+  trip?: RTCDataChannel;
   shared: boolean;
   row: HTMLElement;
   state: HTMLElement;
@@ -30,19 +32,20 @@ interface Session {
 
 const failed = '直接接続できません。別の Wi-Fi かモバイル回線で新しい招待を試してください。';
 
-export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boolean) => Promise<() => Partner>,
+export function installRoom(menu: HTMLElement, prepare: (body: SeatId, resume: boolean, visitor?:Passport) => Promise<() => Partner>,
   leave: (partner: Partner) => void, toast: (text: string) => void,
-  scene: { members: Partner[]; crab: CrabController; camera: AquaCamera; world: AquariumWorld }) {
+  scene: { members: Partner[]; crab: CrabController; camera: AquaCamera; world: AquariumWorld;
+    visits: { routes:string[]; visitWith:(c:CrabController,index:number,edit:boolean)=>string } | null }) {
   const trial = new URLSearchParams(location.search).get('trial');
   const button = document.createElement('button');
   button.className = 'menu-btn coop';
-  button.textContent = hostMode ? '招待' : '協力';
+  button.textContent = '招待';
   menu.append(button);
   const dialog = document.createElement('dialog');
   dialog.className = 'crab-room';
   dialog.innerHTML = `
     <header><strong>みんなの水槽</strong><button aria-label="閉じる">×</button></header>
-    <p>${workshopHome ? 'この工作机とカニの成長は、水槽とは別にこの端末に保存します。' : trial ? '協力用の試し場です。工作や配置は再読み込みで元に戻ります。' : 'この端末に協力用の世界を保存します。一人用の続きはそのまま残ります。'}</p>
+    <p>${workshopHome ? 'この工作机とカニの成長は、水槽とは別にこの端末に保存します。' : trial ? '協力用の試し場です。工作や配置は再読み込みで元に戻ります。' : hostMode ? '以前の協力用の水槽をこの端末に保存します。' : '今遊んでいる世界に招きます。地形や工作の変更はこの水槽に残ります。'}</p>
     <section id="participants"></section>
     <div id="network-options">
       <label id="auto-reply"><input type="checkbox"> 短い招待・自動返信・回線復旧を使う</label>
@@ -65,6 +68,8 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
       <label>1　このリンクを友人1人に送る<textarea readonly rows="2" aria-label="招待リンク"></textarea></label>
       <div><button id="copy">コピー</button><button id="share">共有</button><button id="manual" hidden>長いリンクに戻す</button></div>
       <label>2　自動返信を待つか、友人の返信をここに貼る<textarea rows="2" maxlength="49152" autocomplete="off" spellcheck="false" aria-label="返信コード"></textarea></label>
+      <label><input type="checkbox" id="allow-work" ${hostMode?'checked':''}> 共同作業を許可する</label>
+      <small>オフなら移動と見学のみ。オンにすると掘削・把持・食事・工作ができます。参加後も変更できます。</small>
       <button class="sea" id="accept">この友人と遊ぶ</button>
     </section>
     <label id="stream-mode">友人への映像　<select aria-label="配信画質">
@@ -76,7 +81,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
     <button id="end" hidden>招待を取り消す</button>
     <p>${trial === 'machines' ? '電池を右鋏で挟み、工作ボタン（U）で固定。友人は車体の近くで正転を選べます。' :
       trial ? '左右の鋏で別々の把持点を操作できます。' :
-      '最初の友人はサワガニの成体がおすすめ。ホストは右鋏（E）、友人は左鋏（Q）で棒を挟み、一緒に後退します。'}
+      '共同作業では、別々の鋏で同じ物を挟んで一緒に運べます。'}
       ホストの画面は開いたままにしてください。</p>
     <p><a href="aquarium.html?coop=host${trial ? '' : '&trial=machines&home=1'}">${trial ? '保存できる協力用の水槽へ' : 'みんなの工作机へ（別に保存）'}</a></p>
     <footer><a href="aquarium.html">一人用に戻る</a><a href="${joinUrl}">招待から参加</a></footer>`;
@@ -85,12 +90,8 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
   find('header button').onclick = () => dialog.close();
   dialog.onkeydown = e => e.stopPropagation();
   button.onclick = () => dialog.showModal();
-  if (!hostMode) {
-    find('#network-options').hidden = find('#stream-mode').hidden = true;
-    find('#invite').innerHTML = '<a class="sea" href="aquarium.html?coop=host">協力用の世界を開く</a>';
-    find('footer a').remove();
-    return null;
-  }
+  const allow = find<HTMLInputElement>('#allow-work');
+  if (!hostMode) find('footer a').remove();
   const issue = find<HTMLButtonElement>('#issue'), accept = find<HTMLButtonElement>('#accept');
   const end = find('#end'), status = find('[role=status]');
   const [invite, reply] = dialog.querySelectorAll('textarea');
@@ -136,19 +137,22 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
     s.pc.close();
     s.stream.close();
     leave(p);
-    toast(bodies[p.body]+' が退出しました');
+    if (!live.size) panel.stop();
+    toast(p.label+' が退出しました');
     status.textContent = note;
     refresh();
   };
   const tick = () => {
     const now = performance.now();
     for (const [p,s] of live) {
+      if (s.trip?.readyState==='open' && s.trip.bufferedAmount<1024)
+        s.trip.send(JSON.stringify({earned:p.earned}));
       const gap = now-s.lastPacket;
       if (gap > 45000) { drop(p,'応答がありません。もう一度招待してください。'); continue; }
       if (!s.receiver.away) s.recovery?.check(gap);
       const state = gap > 2000 ? '再接続中' : s.receiver.away ? '離席中' :
         s.stream.label + (s.stream.rtt ? ' ・ '+s.stream.rtt+' ms' : '');
-      s.state.textContent = bodies[p.body]+'　'+state;
+      s.state.textContent = p.label+'　'+state;
     }
   };
   let timer = window.setInterval(tick,1000);
@@ -165,6 +169,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
   issue.onclick = async () => {
     if (cancel || live.size >= maxGuests) return;
     issue.disabled = true;
+    allow.checked = hostMode;
     status.textContent = '接続先を調べています…';
     const online = internet.checked, relay = online && auto.checked;
     let pc: RTCPeerConnection | undefined, stream: Stream | undefined;
@@ -209,7 +214,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
           const response = await unpack(text,'answer');
           if (accept.disabled || cancel !== finish || response.id !== id || response.internet !== online) return;
           reply.value = text;
-          status.textContent = bodies[response.body!]+' から返信が届きました。';
+          status.textContent = seatLabel(response.body!)+' から返信が届きました。';
           if (!dialog.open) dialog.showModal();
           accept.focus();
           box?.postMessage('received');
@@ -269,12 +274,30 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
           if (answer.id !== id || answer.internet !== online) throw Error('別の招待への返信です。');
           if (members.some(p=>p.body===answer.body)) throw Error('このカニは参加中です。別のカニで返信してください。');
           status.textContent = '友人のカニを準備しています…';
-          const spawn = await prepare(answer.body!,!!answer.resume);
+          const seat = answer.body!, editable = allow.checked;
+          const service = peer.createDataChannel(tripChannel);
+          const trip = isTravel(seat) ? service : undefined;
+          const identity = trip && new Promise<Passport | Error>(resolve=>{
+            trip.onmessage = e=>{
+              trip.onmessage = null;
+              if (typeof e.data!=='string' || e.data.length>4096) return resolve(Error('個体情報が長すぎます。'));
+              try { resolve(passport(JSON.parse(e.data))); } catch { resolve(Error('個体の情報を確認できません。')); }
+            };
+            trip.onclose = ()=>closed('旅の通信が終了しました。');
+          });
           if (cancel !== finish) return;
-          channel.onopen = () => {
+          channel.onopen = async () => {
             if (cancel !== finish || member) return;
-            try { member = spawn(); } catch {
-              finish('合流できません。広い場所で招待し直してください。');
+            try {
+              const visitor = await identity;
+              if (visitor instanceof Error) throw visitor;
+              if (cancel !== finish) return;
+              const spawn = await prepare(seat,!!answer.resume,visitor);
+              if (cancel !== finish) return;
+              member = spawn();
+              member.editable = editable;
+            } catch (err) {
+              finish('合流できません。'+(err as Error).message);
               return;
             }
             const p = member, row = document.createElement('div');
@@ -282,14 +305,42 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
             const state = document.createElement('span'), kick = document.createElement('button');
             kick.textContent = '退出';
             kick.onclick = () => drop(p,'通信を終了しました。');
-            row.append(state,kick);
+            const permission = document.createElement('button');
+            const update = () => {
+              permission.textContent = p.editable ? '共同作業' : '見学中';
+              permission.setAttribute('aria-pressed',String(p.editable));
+              permission.title = p.editable ? '見学に切り替える' : '共同作業を許可する';
+            };
+            permission.onclick = () => {
+              p.editable = !p.editable;
+              update();
+              status.textContent = p.label+' を'+(p.editable?'共同作業':'見学')+'に切り替えました。';
+            };
+            update();
+            row.append(state,permission,kick);
             rows.append(row);
-            const s: Session = { pc:peer, channel, stream:video, receiver:new Receiver(), lastPacket:performance.now(),
+            const s: Session = { pc:peer, trip, channel, stream:video, receiver:new Receiver(), lastPacket:performance.now(),
               serial:0, nextStatus:0, shared:false, row, state };
             if (relay && answer.auto) {
               s.key = secret();
               s.recovery = new Recovery(peer,s.key);
             }
+            let nextMove = 0;
+            const openService = () => {
+              if (scene.visits) service.send(JSON.stringify({routes:scene.visits.routes.slice(0,128)}));
+            };
+            if (service.readyState==='open') openService(); else service.onopen=openService;
+            service.onmessage = e=>{
+              if (!live.has(p) || service.readyState!=='open') return;
+              if (trip && e.data==='return') {
+                trip.send(JSON.stringify({earned:p.earned,done:true}));
+                service.onmessage = null;
+              } else if (scene.visits && performance.now()>=nextMove && typeof e.data==='string' &&
+                         e.data.length<10 && /^go:(-?[0-9]{1,3})$/.test(e.data)) {
+                nextMove = performance.now()+750;
+                p.visit(Number(e.data.slice(3)),scene.visits.visitWith);
+              }
+            };
             members.push(p);
             live.set(p,s);
             channel.onmessage = e => {
@@ -298,7 +349,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
             };
             video.setMode(Number(mode.value));
             panel.stop();
-            finish(bodies[p.body]+' と接続しました。',true);
+            finish(p.label+' と接続しました。',true);
             tick();
             toast(status.textContent!);
             dialog.close();
@@ -317,7 +368,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
   };
   let cursor = 0;
   refresh();
-  dialog.showModal();
+  if (hostMode) dialog.showModal();
   return {
     members,
     get member() { return members[0] ?? null; },
@@ -333,7 +384,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
       mix?.update(now,[{ id:'host', crab, yaw:camera.yaw, away:document.hidden, effect:+panel.effect.value,
         levels:panel.levels.map(n=>n*Number(panel.volume.value)/100) }, ...members.map(p=>{
         const { receiver, lastPacket } = live.get(p)!;
-        return { id:p.body, crab:p.crab, yaw:p.camera.yaw, away:receiver.away || now-lastPacket>2000,
+        return { id:p.body, species:p.ability.id, crab:p.crab, yaw:p.camera.yaw, away:receiver.away || now-lastPacket>2000,
           effect:receiver.state.effect, levels:receiver.state.voice };
       })]);
       // Stagger independent cameras. Advance the simulation only once. Never hold up controls for video.
@@ -357,13 +408,13 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body, resume: boo
           stream.capture(view.renderer.domElement,[...marks,...(mix?.marks(p.body,view) ?? [])]);
         }
         if (now < s.nextStatus || channel.readyState !== 'open' || channel.bufferedAmount >= 1024) continue;
-        s.nextStatus = now+100;
+        s.nextStatus = now+(active.length===1 ? 60 : 100);
         const prop = p.sharing;
         if (prop && !s.shared) toast('共同運搬中・'+prop.name);
         s.shared = !!prop;
         const [r,l] = p.hands, c = p.crab;
         channel.send(JSON.stringify({ ...p.prompt, ...p.status, left:l.held?.name, right:r.held?.name, shared:s.shared,
-          frame:++s.serial, ack:receiver.ack, quality:stream.label, rtt:stream.rtt,
+          editable:p.editable, frame:++s.serial, ack:receiver.ack, quality:stream.label, rtt:stream.rtt,
           key:s.key, peers:members.map(m=>m.body), sound:p.sound, wet:c.submerged, speed:c.speed, step:c.stridePhase,
           ground:c.grounded || c.climbing, material:world.surfaceMaterial(c.x,c.y,c.z), radius:c.radius,
           sand:Math.floor(Math.max(0,c.sandHeld)/SAND.unit)+'杯', full:c.sandFull }));

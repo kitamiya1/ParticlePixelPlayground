@@ -14,6 +14,7 @@ import './habitat.css';
 
 type Context={
   tanks:TankSpace; world:AquariumWorld; crab:CrabController; lineage:Lineage; models:HabitatCrabs;
+  visitors:()=>CrabController[];
   props:PropSystem; items:Prop[]; flags:Record<string,boolean>; water:()=>Habitat;
   observe:(key:string,action:'planted'|'harvest'|'seen'|'tended'|'visited')=>void;
   home:Garden; record:WorldLife; now:()=>number; toast:(text:string)=>void; dirty:()=>void;
@@ -74,6 +75,7 @@ export function mountVisits(menu:HTMLElement,d:Context) {
       if(d.world.contactSolid(p[0],p[1]+r,p[2])<r*.93)continue;
       if(keep && Math.hypot(p[0]-keep[0],p[2]-keep[2])<r+c.radius+.22)continue;
       if(Math.hypot(p[0]-c.x,p[2]-c.z)<r+c.radius+.18) continue;
+      if(d.visitors().some(n=>Math.hypot(p[0]-n.x,p[1]+r-n.y-n.radius,p[2]-n.z)<n.radius+r+.15))continue;
       if(lineage.blockers().some(n=>Math.hypot(p[0]-n.x,p[2]-n.z)<n.r+r+.22))continue;
       return p;
     }
@@ -254,5 +256,26 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     }
   }
   special.hidden=bury.hidden=true;
-  return {update,open,get paused(){return dialog.open;}};
+  function visitWith(guest:CrabController,index:number,edit:boolean) {
+    if (index<0) {
+      const tank=tanks.at(guest.x,guest.y+guest.radius,guest.z);
+      if (!edit || !tank) return '共同作業の許可を受けて、別の水槽の中で使えます';
+      const g=tank.garden;
+      if (index===-1) g.light=!g.light;
+      else if (index===-2 || index===-3) g.temperature=Math.max(6,Math.min(32,g.temperature+(index===-2?1:-1)));
+      else return '';
+      tank.adjust();
+      d.dirty();
+      return label(tank)+'　'+g.temperature+'℃ ・ 灯り '+(g.light?'ON':'OFF');
+    }
+    if (index>=destinations.length) return '';
+    const t=destinations[index], p=landing(t,guest.radius);
+    if (!p) return 'この体が入る足場がありません';
+    tanks.finishMeasures();
+    guest.teleport(p[0],p[2],p[1]);
+    guest.region=d.world.regionAt(guest.x,guest.y+guest.radius,guest.z);
+    return label(t)+'　'+waterName(t);
+  }
+  return {update,open,get paused(){return dialog.open;}, visitWith,
+    routes:destinations.map(t=>label(t).slice(0,30)+' ・ '+waterName(t))};
 }

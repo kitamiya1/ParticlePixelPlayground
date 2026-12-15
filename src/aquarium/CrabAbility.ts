@@ -58,7 +58,7 @@ export class CrabAbility {
     return dx*Math.sin(h)+dz*Math.cos(h) > Math.hypot(dx,dz)*(1-this.guard);
   };
 
-  private unload(){
+  unload(){
     const p=this.cargo;
     if(!p) return;
     this.cargo=null;

@@ -26,6 +26,11 @@
 .crab-room #relay input { width: 100%; box-sizing: border-box; padding: 8px; background: #091f2b; color: white;
   border: 1px solid #557e80; border-radius: 8px; font-size: 16px; user-select: text; }
 .crab-room .visitor { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.crab-room .visitor span { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.crab-room .visitor button { flex: none; font-size: 14px; padding: 6px 10px; }
+.crab-room .visitor button[aria-pressed=true] { color: #92f1cb; border-color: #92f1cb; }
+.crab-room #destinations { padding: 12px 0; border-bottom: 1px solid #457577; }
+#lagoon #destinations button { display: block; margin: 6px 0 0; width: 100%; text-align: left; }
 .crab-room .voices { padding: 12px 0; border-block: 1px solid #457577; }
 .crab-room .voices label, .crab-room #game-level { font-size: 14px; }
 .crab-room input[type=range] { width: 100%; display: block; accent-color: #90edcf; height: 26px; touch-action: pan-y; }

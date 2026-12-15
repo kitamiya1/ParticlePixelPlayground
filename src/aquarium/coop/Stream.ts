@@ -94,8 +94,10 @@ export class Stream {
       if (this.stopped) return;
       let ms = 0;
       this.limited = false;
+      let loss = false;
       report.forEach(s => {
         if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') ms = (s.currentRoundTripTime ?? 0)*1000;
+        if (s.type==='remote-inbound-rtp' && s.kind==='video' && s.fractionLost>.04) loss = true;
         if (s.type !== 'outbound-rtp' || s.kind !== 'video') return;
         const count = s.framesEncoded - this.sent;
         const seconds = s.totalEncodeTime - this.encoded;
@@ -105,7 +107,7 @@ export class Stream {
           (count > 0 && seconds/count > .029);
       });
       this.rtt = Math.round(ms);
-      this.policy.sample(fps, ms, this.limited);
+      this.policy.sample(fps, ms, this.limited || loss);
     } catch { /* Statistics are optional. */ }
     finally { this.checking = false; }
   }

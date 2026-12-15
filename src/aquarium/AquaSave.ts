@@ -1112,7 +1112,12 @@ function readWorldLife(value:unknown,ctx:SaveContext,owner?:string):WorldLife|un
   if(Array.isArray(w.visitors)) for(const v of w.visitors.slice(0,16)){
     if(v && key(v.owner) && key(v.individual) && v.owner!==owner && ctx.tankIds.has(v.tank) &&
         !visitors.some(x=>x.owner===v.owner && x.individual===v.individual))
-      visitors.push({owner:v.owner,individual:v.individual,tank:v.tank});
+    {
+      const p=v.last;
+      const last=p && [p.x,p.y,p.z,p.heading].every(Number.isFinite) && inBox(p.x,p.y,p.z,ctx.worldBox)
+        ? {x:p.x,y:p.y,z:p.z,heading:p.heading} : undefined;
+      visitors.push({owner:v.owner,individual:v.individual,tank:v.tank,world:key(v.world)?v.world:undefined,last});
+    }
   }
   const bag=Array.isArray(w.bag)?w.bag.slice(0,12).filter(isCutting).map(({kind,water})=>({kind,water})):[];
   return {layout:w.layout,visitors,bag};
@@ -1170,6 +1175,7 @@ function conflictOf(cur: unknown): CommitResult {
 class IdbBackend implements Backend {
   readonly kind = 'indexeddb' as const;
   private constructor(private readonly db: IDBDatabase) {}
+  close() { this.db.close(); }
 
   static open(name: string): Promise<IdbBackend> {
     return new Promise((res, rej) => {
@@ -1518,6 +1524,26 @@ export class SaveStore {
   }
 
   /** memory = true：保存しない（自動検証で前のページの状態を持ち込まない ?nosave） */
+  // Read-only projection. Match load()'s journal generation without consuming or promoting it.
+  static async departure(slot: WorldSlot | 'coop' | 'habitats') {
+    const name = slot === 'coop' || slot === 'habitats' ? 'ppp-aquarium-' + slot
+      : slot === 1 ? 'ppp-aquarium' : 'ppp-aquarium-world-' + slot;
+    const db = await IdbBackend.open(name);
+    try {
+      const current = await db.get('current') as SaveData | undefined;
+      let latest: Journal | null = null;
+      const fallback = await new LocalBackend(name + ':').get('current') as SaveData | undefined;
+      if (fallback && (!current || fallback.savedAt > current.savedAt)) return;
+      for (const key of journalKeys(name + ':journal:')) {
+        const j = readJournal(key);
+        if (j && j.saveId!==current?.saveId && j.bases.includes(saveToken(current)) &&
+            (!latest || j.savedAt>latest.savedAt)) latest = j;
+      }
+      const data = latest ? decodeSaveFile(latest.data) as SaveData : current;
+      if (data?.format===SAVE_FORMAT && data.version===SAVE_VERSION && data.saveId) return data;
+    } finally { db.close(); }
+  }
+
   static async open(opts: { memory?: boolean; slot?: WorldSlot } = {}): Promise<SaveStore> {
     if (opts.memory) return new SaveStore(new MemoryBackend());
     const name = !hostMode && opts.slot && opts.slot !== 1 ? DB_NAME + '-world-' + opts.slot : DB_NAME;

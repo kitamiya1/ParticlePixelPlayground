@@ -6,6 +6,7 @@ import { nickname, remoteInput, type Seat } from './Voice';
 
 export interface Listener {
   id: Seat;
+  species?: string;
   crab: Pick<CrabController, 'x' | 'y' | 'z' | 'radius' | 'submerged'>;
   yaw: number;
   levels: number[];
@@ -49,7 +50,8 @@ function speaker(ctx: AudioContext, track: MediaStreamTrack) {
     output: bright,
     update(person: Listener, now: number) {
       const size = Math.min(1.55, Math.max(.55, person.crab.radius/.24));
-      const tone = person.id === 'shore' ? .76 : person.id === 'fiddler' ? 1.22 : person.id === 'soldier' ? 1.42 : 1;
+      const id = person.species ?? person.id;
+      const tone = id==='shore' ? .76 : id==='fiddler' ? 1.22 : id==='soldier' ? 1.42 : id==='giant' ? .7 : 1;
       const k = person.effect/100;
       shell.frequency.setTargetAtTime(1540*tone/size,ctx.currentTime,.04);
       shell.gain.setTargetAtTime(5.5*k,ctx.currentTime,.04);
