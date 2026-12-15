@@ -1,3 +1,4 @@
+import { benchLayout } from './MachineBench';
 import published from './fieldStandard.json';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 
@@ -64,7 +65,7 @@ export interface FieldLayout {
 const query = new URLSearchParams(globalThis.location?.search);
 const trial = query.get('trial');
 // 生き物とカニの検証場は同じ平地・同じ実寸を使う。
-export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'workshop' || trial === 'lab' ? trial : null;
+export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'machines' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
@@ -91,6 +92,7 @@ export function baseLayout(): FieldLayout {
   if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
   const layout = emptyLayout();
   layout.note = '比較用・未確定 ' + FIELD_TRIAL;
+  if(FIELD_TRIAL==='machines')return benchLayout(layout);
   if(FIELD_TRIAL==='workshop'){
     // 床に広げた手入れ道具。配置は試走タブにだけ保持する。
     layout.objects['tank:comparison']={deleted:true};

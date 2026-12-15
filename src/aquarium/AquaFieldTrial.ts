@@ -3,6 +3,7 @@ import { FIELD_TRIAL, SCHOOL_WATER, mapPoint, type V3 } from './AquaField';
 import { defineFieldProp } from './AquaFieldProps';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 import type { CrabDimensions } from './AquaCrabBody';
+import { machineStart } from './MachineBench';
 import { socket } from './AquaPlugs';
 import { housePoint } from './aquaConst';
 import { planPoint } from './ApartmentPlan';
@@ -44,7 +45,7 @@ export function prepareTrial() {
   if(FIELD_TRIAL==='desk') registerDesk();
   const shoal=FIELD_TRIAL==='shoal';
   const id=shoal ? ({fresh:'sawagani',brackish:'fiddler',marine:'swimmer'} as const)[SCHOOL_WATER]
-    : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'||FIELD_TRIAL==='workshop'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
+    : FIELD_TRIAL==='nursery'||FIELD_TRIAL==='household'||FIELD_TRIAL==='machines'||FIELD_TRIAL==='workshop'?'sawagani':FIELD_TRIAL==='desk'?'redhand':FIELD_TRIAL==='reef'?'swimmer':'fiddler';
   const candidate=shoal ? studyById('home',new URLSearchParams(location.search).get('fish')??'home:tetra') : undefined;
   const row=studyById('home','home:'+id)!;
   const m=row.morph;
@@ -88,6 +89,7 @@ export function prepareTrial() {
       return d;
     },
     start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
+      if(FIELD_TRIAL==='machines')return machineStart;
       if(FIELD_TRIAL==='workshop'){
         const start=new URLSearchParams(location.search).get('start');
         if(start==='hose')return [-4.73,world.contactSurfaceBelow(-4.73,5.4,-2.57)+.04,-2.57];

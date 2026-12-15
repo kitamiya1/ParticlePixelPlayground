@@ -407,6 +407,7 @@ function readBottomFish(v: unknown, ctx: SaveContext): BottomSave[] {
 }
 
 /** 設備の検証（版 9。形が違う所は初期状態へ戻す：設備の状態で読み込みを失敗させない） */
+import { readMachines } from './MachineSystem';
 function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave | null {
   if (v === null || v === undefined) return null;
   const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -456,7 +457,7 @@ function readEquip(v: unknown, ctx: SaveContext, warnings: string[]): EquipSave 
     Object.entries(v.lights).filter(([id, value]) => typeof value === 'boolean' && /^equip:[a-zA-Z0-9_-]+(~[0-9]+)?$/.test(id))
   ) as NonNullable<EquipSave['lights']> : undefined;
   return {
-    sw,openings,plugs,
+    sw,openings,plugs,machines:readMachines(v.machines),
     ...(lights ? { lights } : {}),
     ...(flex ? { flex } : {}),
     bag: bagOk ? { x: B.x as number, z: B.z as number, phi: Math.min(Math.max(B.phi as number, 0), Math.PI / 2), open: B.open === true, left: Math.max(0, Math.min(1000, Math.round(B.left as number))) } : { x: NaN, z: NaN, phi: 0, open: false, left: -1 },
