@@ -345,6 +345,8 @@ export class MeshCells {
 export class InstLod {
   private readonly attrs: string[];
   private prev = new Uint8Array(64);
+  /** 前の apply で詰めた直後の元の束の版（instanceMatrix.version）。同じなら書き手がまだ書き直していない */
+  private applied = -1;
   readonly detail: number[];
 
   constructor(readonly base: THREE.InstancedMesh, readonly lods: THREE.InstancedMesh[], detail: number[], readonly radius: number) {
@@ -358,6 +360,7 @@ export class InstLod {
 
   /** 使わない（変更前の方式）：粗い束を描かない */
   off() {
+    this.applied = -1;
     for (const m of this.lods) {
       m.count = 0;
       m.visible = false;
@@ -366,6 +369,11 @@ export class InstLod {
 
   apply(view: ScaleView) {
     const B = this.base, n = B.count;
+    // 前の apply の後に書き手（updateCreatures など）が束を書き直していない：中身は前の apply で詰めた後の形（B.count = 近い段の数だけ。
+    // 全部が粗い段なら 0）。もう一度振り分けると、粗い段へ移した個体が元の束に無いので消える。前の振り分けのまま描く
+    // （物理の刻みが進まない補間のフレーム render(between) は生き物を書かない。120 Hz の画面では 1 フレームおきにメダカが消えて点滅した。2026-12-15）
+    if (B.visible && B.instanceMatrix.version === this.applied) return;
+    this.applied = -1;
     for (const m of this.lods) m.count = 0;
     if (!B.visible || n === 0) {
       for (const m of this.lods) m.visible = false;
@@ -416,6 +424,7 @@ export class InstLod {
     });
     B.instanceMatrix.needsUpdate = true;
     for (const a of this.attrs) (B.geometry.getAttribute(a) as THREE.InstancedBufferAttribute).needsUpdate = true;
+    this.applied = B.instanceMatrix.version;
   }
 }
 
