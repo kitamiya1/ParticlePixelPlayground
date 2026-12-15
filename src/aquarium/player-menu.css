@@ -1,5 +1,5 @@
 /* 水中の明るさが変わっても文字の周辺は深い緑に保つ */
-body.sea-boot > :not(#app,#gpu-overlay,.sea-menu), body.sea-boot #loading { visibility:hidden }
+body.sea-boot > :not(#app,#gpu-overlay,.sea-menu,#aqua-hub), body.sea-boot #loading { visibility:hidden }
 body.sea-boot #view { filter:brightness(1.24) saturate(1.13) }
 body.sea-boot #app::after {
   content:""; position:absolute; inset:0; pointer-events:none;
@@ -50,6 +50,7 @@ body.aqua:not(.sea-boot) #loading {
 }
 .sea-title-main { margin-left:clamp(25px,7vw,150px); width:clamp(260px,25vw,400px); padding:14px 0 }
 .sea-logo { text-align:center; margin-bottom:clamp(23px,6vh,68px) }
+.sea-logo,.sea-menu header h2 { touch-action:manipulation }
 .sea-mark { color:var(--coral); width:clamp(58px,6vw,84px); margin:auto; filter:drop-shadow(0 3px 4px #001a2055) }
 .sea-mark svg { display:block; width:100% }
 .sea-logo h1 { margin:6px 0 10px; font:700 clamp(54px,5.35vw,86px)/1.19 "Yu Mincho","Hiragino Mincho ProN",serif; letter-spacing:.05em; white-space:nowrap }

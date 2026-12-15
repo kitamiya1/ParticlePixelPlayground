@@ -1,6 +1,8 @@
 import type { AquaAudio } from './AquaAudio';
 import './player-menu.css';
 
+import { hub } from './hub/access';
+
 // タイトルと休憩を同じ操作で巡る。dialog の外はゲーム画面ごと inert にする。
 export function element<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, cls = '', text = '') {
   const el = document.createElement(tag);
@@ -89,6 +91,7 @@ export class PlayerMenu {
   }
   /** 選択を決めた A や Menu を本編の最初の入力にしない。 */
   poll() {
+    if (hub.open) return true;
     const open = this.root.open;
     if (!open && !this.held) return false;
     const now = new Set<string>();

@@ -514,4 +514,7 @@ export function mountStudio(editor:FieldEditor,playing:boolean){
   window.addEventListener('pagehide',()=>{gestures.cancel();checkpoint();});
   if(!restore())message('タップで選択 ・ 長押しで候補 ・ 2本指で移動とズーム',6200);
   render();
+  const initialPanel=new URLSearchParams(location.search).get('panel');
+  if(initialPanel==='terrain')command('地形');
+  if(initialPanel==='save')command('制作');
 }

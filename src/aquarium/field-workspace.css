@@ -1,4 +1,4 @@
-body.studio-edit > :not(#studio,#app,script,style,.field-studio,.landscape-editor),body.studio-edit #app > :not(#view,#loading){display:none!important}
+body.studio-edit > :not(#studio,#app,script,style,.field-studio,.landscape-editor,#aqua-hub,#aqua-hub-key),body.studio-edit #app > :not(#view,#loading){display:none!important}
 body.studio-edit:not(.landscaping) #view{pointer-events:none}
 #studio,#studio-back {
   --sea:#102b31ee;--mint:#9cf1d5;--ink:#102d30;--line:#c9ffff2e;

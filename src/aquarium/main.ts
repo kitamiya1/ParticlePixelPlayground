@@ -112,6 +112,7 @@ import { ClawFocus, ClawMarks, emptyCtl, FocusTouch, FOCUS_SCHEME_LABEL, FTOUCH_
 import { addBlocks, blocksToSave, floorRect, resetBlocks, restoreBlocks } from './AquaBlocks';
 import { DevParams, devModeFromUrl, setDevMode } from '../dev/DevParams';
 import { DevBoard, secretGesture } from '../dev/DevBoard';
+import { hub, openHub } from './hub/access';
 import { PerfMonitor } from '../dev/PerfMonitor';
 import { LOOK, LOOK_CATS, migrateLightingParams, registerLookTunables } from './AquaLook';
 import { DebugOverlay, DebugTools, registerDebugViews, type DebugCtx } from './AquaDebug';
@@ -271,7 +272,8 @@ async function boot() {
   const lineageTrial = !IS_APP && !ARCHIVE && !FIELD_TRIAL && !hostMode && !meshUi && !practice && !encounter &&
     !crabTrial && !FIELD.test && !FIELD.local && params.has('lineagetrial');
   const journeyTrial=visitWorld && params.has('nosave') && !hostMode && !IS_APP;
-  const noSave = STUDIO || params.has('editor') || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
+  const tool = !IS_APP && !FIELD_TRIAL && !visitWorld && !hostMode && !meshUi && !crabTrial && !STUDIO ? params.get('tools') : null;
+  const noSave = !!tool || STUDIO || params.has('editor') || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
   const explicitTitle = location.search === '?title';
   const titleRoute = !noSave && !hostMode && (!location.search || explicitTitle) && !await selftestP;
@@ -300,7 +302,7 @@ async function boot() {
     uiPrefs.set({ crabSkin: selected });
   }
 
-  const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (STUDIO || !!trial || labTrial || devModeFromUrl());
+  const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (STUDIO || !!trial || labTrial || !!tool || devModeFromUrl());
   // 配布キットの水草（未配置の原型と、配置データの株）。読み込みは置いた種だけ（KitPlantView）
   registerKitPlants();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
@@ -312,7 +314,7 @@ async function boot() {
   }
   // 開発操作の影響は終了後も世界に残るため、このページを開き直すまで通常の記録を止める。
   let lifeRecordingStop: string | null = encounter ? '岩陰の稽古' : practice ? '仲間の試し場' : FIELD.local || FIELD.test ? '個人用の配置' : trial ? '配置と体型の比較' : labTrial ? '生き物検証場' : null;
-  const dev = new DevParams(labTrial ? 'aquarium-lab' : trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, storage: labTrial ? null : undefined, migrate: migrateLightingParams });
+  const dev = new DevParams(labTrial ? 'aquarium-lab' : trial ? 'aquarium-trial' : 'aquarium', { enabled: devOn, storage: labTrial || tool ? null : undefined, migrate: migrateLightingParams });
   play?.register(dev);
   const model = { kind: 0, legacyScale: baseCreatureSize('sawagani') };
   const sawagani = sawaganiSettings();
@@ -4846,7 +4848,9 @@ async function boot() {
   const board = devOn && !STUDIO
     ? new DevBoard(dev, perf, {
         playerSettings: () => audioMenu.toggle(true),
-        temporary: !!trial || labTrial, initialCategory: play ? 'カニの移動' : 'カメラ',
+        temporary: !!trial || labTrial || !!tool,
+        initialCategory: tool && dev.categories().includes(params.get('category') ?? '') ? params.get('category')! : play ? 'カニの移動' : 'カメラ',
+        openHub: IS_APP ? undefined : openHub,
         tuneActions: cat => cat === LOOK_CATS.light ? lightActions : [],
         tuneNote: (cat) => {
           if (cat === LOOK_CATS.post) return 'ピクセル解像度（ドットの大きさ）・画面の解像度の上限は「描画と電力」にあります';
@@ -4903,7 +4907,7 @@ async function boot() {
       })
     : null;
   if (labTrial && board) {
-    if (!play && !LANDSCAPE_LAB) board.openTab(params.has('flex') ? 'flex' : 'creatures');
+    if ((!play || params.has('species')) && !LANDSCAPE_LAB) board.openTab(params.has('flex') ? 'flex' : 'creatures');
     lighting.set('fish', true);
   }
   if (LANDSCAPE_LAB && board && fieldEd && !FIELD.test && !FIELD.local) {
@@ -4925,7 +4929,10 @@ async function boot() {
     // 反映後のリロードは通常のプレイで開始する。
     const url = new URL(location.href);
     url.searchParams.delete('editor');
+    url.searchParams.delete('tools');
     history.replaceState(history.state, '', url);
+  } else if (tool && board) {
+    board.openRegisteredTab(tool);
   }
   readyToReturn = true;
   if(archiveLog){
@@ -4949,8 +4956,9 @@ async function boot() {
     input.onPress('KeyB',archive.beam);
     input.onPress('KeyN',archive.warp);
   }
-  // 画面の左上を素早く 5 回たたく：開発者モードへ入る（再読み込み）/ 隠したボードを出す
-  secretGesture(() => {
+  // ブラウザの通常プレイでは hub/access が再読み込みなしで総合メニューを開く。
+  if (board || IS_APP) secretGesture(() => {
+    if (hub.open) return;
     if (!devOn) {
       if (explicitTitle) return;
       setDevMode(true);
@@ -5022,6 +5030,7 @@ async function boot() {
     }
     syncCrabModel();
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
+    if (hub.open && !room?.member) return;
     const slow = hitStop > 0 ? 0.25 : 1;
     if (hitStop > 0) hitStop -= Math.min(dtRaw, 0.05);
     // 最初の描画は loop の前にも通る。開始・再開を決めたボタンは離すまでゲームへ渡さない。
@@ -6088,8 +6097,9 @@ async function boot() {
       board?.setState('min');
     };
     if(play){
-      creatureLab!.start(new URLSearchParams({water:play.id==='soldier'?'brackish':'marine'}));
+      creatureLab!.start(new URLSearchParams({water:params.get('water') || (play.id==='soldier'?'brackish':'marine')}));
       play.start(world,crab,creatureLab!,resetCamera,view);
+      if (params.has('species')) creatureLab!.start(params);
     }else{
       crab.heading=0;
       resetCamera();
@@ -6098,7 +6108,7 @@ async function boot() {
       });
     }
     setSamples?.(crab,fractures,fractureView);
-    if(play?.id==='fiddler'||play?.id==='swimmer') creatureLab!.lure(play.id==='fiddler'?'fish':'shrimp');
+    if(!params.has('species') && (play?.id==='fiddler'||play?.id==='swimmer')) creatureLab!.lure(play.id==='fiddler'?'fish':'shrimp');
   }
   if (encounter) {
     board?.setState('min');
@@ -6130,6 +6140,14 @@ async function boot() {
   }
   loading.remove();
   if (returnNote) toast(returnNote);
+  hub.release = releaseForPanel;
+  hub.beforeLeave = async () => {
+    if (room?.member && !confirm('移動すると通信が終了します。移動しますか？')) return false;
+    if (noSave) return true;
+    if (store.kind !== 'memory' && !store.conflict && await saver.flush()) return true;
+    alert('保存できなかったため移動を中止しました。セーブ画面でバックアップをご確認ください。');
+    return false;
+  };
   if (front && hints) {
     front.options.apply(false);
     front.attach(menu, {

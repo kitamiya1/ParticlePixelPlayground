@@ -24,6 +24,7 @@ interface TuneAction {
 export interface DevBoardOpts {
   /** 一時的な配置比較では端末のボード位置を引き継がず、小さく始める。 */
   temporary?: boolean;
+  openHub?: () => void;
   initialCategory?: string;
   playerSettings?: () => void;
   /** 不具合報告に入れるゲームの状態 */
@@ -96,6 +97,7 @@ export class DevBoard {
         ${(o.extraTabs ?? []).filter(t => ['creatures','field'].includes(t.id)).map(t => `<button type="button" data-t="${t.id}">${t.id === 'creatures' ? '検証場' : 'フィールド'}</button>`).join('')}
         <select class="db-tools" aria-label="開発ツール">
           <option value="" disabled>ツール</option>
+          ${o.openHub ? '<option value="hub">開発メニュー</option>' : ''}
           ${o.playerSettings ? '<optgroup label="プレイヤー"><option value="player">音とプレイ設定</option></optgroup>' : ''}
           <optgroup label="開発・診断"><option value="perf">性能</option><option value="rec">記録</option><option value="hist">履歴</option><option value="io">入出力</option></optgroup>
           ${(o.extraTabs ?? []).filter(t => !['creatures','field'].includes(t.id)).map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
@@ -164,7 +166,8 @@ export class DevBoard {
     category.onchange = () => this.choose(category.value);
     this.root.querySelector<HTMLSelectElement>('.db-tools')!.onchange = e => {
       const value = (e.target as HTMLSelectElement).value;
-      if (value === 'player') { this.setState('min'); o.playerSettings?.(); }
+      if (value === 'hub') o.openHub?.();
+      else if (value === 'player') { this.setState('min'); o.playerSettings?.(); }
       else this.openTab(value);
     };
     this.root.addEventListener('keydown', e => {
@@ -189,6 +192,11 @@ export class DevBoard {
   }
 
   // ---------------- 画面の状態 ----------------
+
+  openRegisteredTab(id: string) {
+    const known = [...this.root.querySelectorAll<HTMLElement>('.db-body > section')].some(el => el.dataset.t === id);
+    this.openTab(known ? id : 'tune');
+  }
 
   openTab(tab: Tab) {
     this.remember();
