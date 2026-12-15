@@ -11,6 +11,7 @@ export interface CrabRemnant {
   dimensions: CrabDimensions;
   bones: number[][];
   off: [number, number, number];
+  paddle?: boolean;
   lowPoly?: SawaganiSettings;
   skin?: RealSkinColor;
   pal?: PalSpec;
@@ -55,5 +56,5 @@ export function readCrabRemnant(value: unknown): CrabRemnant | undefined {
     ? { c: v.pal.c, k: v.pal.k, ...(Array.isArray(v.pal.p) && v.pal.p.length === 4 && v.pal.p.every(Number.isFinite) && v.pal.p[0] >= 0 && v.pal.p[0] <= 3
       ? { p: v.pal.p } : {}) } : undefined;
   return { scale: v.scale, dimensions: readCrabDevelopment({ dimensions: v.dimensions }).dimensions, bones: v.bones, off: v.off,
-    lowPoly: remnantLowPoly(v.lowPoly), skin, pal };
+    ...(v.paddle === true ? {paddle:true} : {}), lowPoly: remnantLowPoly(v.lowPoly), skin, pal };
 }

@@ -1,7 +1,18 @@
 // 個体の素質・獲得した能力・身体寸法。値は標準個体に対する倍率。
 type Parameter = { label: string; min: number; max: number };
 
+// 左右とも前から後ろへ。足場探索と同じ順で、骨番号は保存しない。
+export const LEG_BUILD = ["legL0","legL1","legL2","legL3","legR0","legR1","legR2","legR3"] as const;
+export type LegBuild = typeof LEG_BUILD[number];
 export const CRAB_DIMENSIONS = {
+  legL0: { label: '左第1歩脚の太さ補正', min: 1, max: 1.14 },
+  legL1: { label: '左第2歩脚の太さ補正', min: 1, max: 1.14 },
+  legL2: { label: '左第3歩脚の太さ補正', min: 1, max: 1.14 },
+  legL3: { label: '左第4歩脚の太さ補正', min: 1, max: 1.14 },
+  legR0: { label: '右第1歩脚の太さ補正', min: 1, max: 1.14 },
+  legR1: { label: '右第2歩脚の太さ補正', min: 1, max: 1.14 },
+  legR2: { label: '右第3歩脚の太さ補正', min: 1, max: 1.14 },
+  legR3: { label: '右第4歩脚の太さ補正', min: 1, max: 1.14 },
   size: { label: '全身の大きさ', min: 0.55, max: 1.35 },
   shellThickness: { label: '甲羅の厚さ', min: 1, max: 1.24 },
   legLength: { label: '歩脚の長さ', min: 1, max: 1.24 },
@@ -82,11 +93,20 @@ export function readCrabDevelopment(value?: unknown): CrabDevelopment {
   };
 }
 
+export function legWidth(d: CrabDimensions | undefined, i: number) {
+  return Math.min(CRAB_DIMENSIONS.legThickness.max,(d?.legThickness ?? 1)*(d?.[LEG_BUILD[i]] ?? 1));
+}
+export function legSupport(d: CrabDimensions | undefined, start=0, end=8) {
+  let total=0;
+  for (let i=start;i<end;i++) total+=legWidth(d,i);
+  return total/(end-start);
+}
+
 /** 全身の倍率による質量変化は既存の物理式に任せ、腕・鋏の体積差だけを加える。 */
 export function limbBulk(d?: CrabDimensions): number {
   const arm = (side: ClawSide) => (d?.[`armLength${side}`] ?? 1) * (d?.[`armThickness${side}`] ?? 1) ** 2;
   const claw = (side: ClawSide) => (d?.[`clawSize${side}`] ?? 1) ** 3;
   return 1 + 0.04 * (arm('L') + arm('R') - 2) + 0.05 * (claw('L') - 1) + 0.07 * (claw('R') - 1)
     + 0.35 * ((d?.shellThickness ?? 1) - 1)
-    + 0.15 * ((d?.legLength ?? 1) * (d?.legThickness ?? 1) ** 2 - 1);
+    + 0.15 * ((d?.legLength ?? 1) * legSupport(d) ** 2 - 1);
 }

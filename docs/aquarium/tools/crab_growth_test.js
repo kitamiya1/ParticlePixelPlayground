@@ -39,7 +39,9 @@ export async function testCrabGrowth(a = window.__aqua) {
   const first = lineage.activeId;
   const section = document.querySelector('#dev-board section[data-t=growth]');
   a.board.setState('open');
-  document.querySelector('#dev-board button[data-t=growth]').click();
+  const tools = document.querySelector('#dev-board select.db-tools');
+  tools.value='growth';
+  tools.dispatchEvent(new Event('change'));
   const standard = a.captureBody().growth;
   assert(standard.molts === 0 && growthSize(standard) === 1, '標準の体格');
   const savedLegacy = save.gather();
