@@ -77,7 +77,8 @@ import { SAVE_FORMAT, SAVE_VERSION, SaveStore, type LoadResult, type SaveContext
 import { AutoSaver, SaveMenu } from './AquaSaveUi';
 import { HELP_KEY, HelpPanel } from './AquaHelp';
 import { statusIndividual, statusMultipliers } from './AquaCrabStatus';
-import { breedStatsText, compareBreeding, GENE_TUNE, heredityRows, TRAIT_KEYS, TRAITS } from './AquaGenetics';
+import { ENCOUNTERS, encounter as familyVisitor, meet, markTrail, retrace, workLabel, STOCK, type Trail } from './AquaHeritage';
+import { AWAKEN, pairOptions, emerging, expressTrait, breedStatsText, compareBreeding, GENE_TUNE, heredityRows, TRAIT_KEYS, TRAITS } from './AquaGenetics';
 import { STATUS_KEY, StatusPanel } from './AquaStatusUi';
 import { ViewportGuard } from './AquaViewport';
 import { AquaHud } from './AquaHud';
@@ -136,7 +137,7 @@ import { initialLinks, benchMode } from './MachineBench';
 import { FlexSystem } from './AquaFlexSystem';
 import { AirView } from './AquaAirView';
 import { EquipView } from './AquaEquipView';
-import { readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
+import { LEG_BUILD, readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import { bodyClawShape, crabBodyMesh } from './CrabBodyGeometry';
 import { mountCrabDevelopment } from './AquaCrabDevelopmentUi';
 import { ABILITY, ABILITY_LABEL, growthSize, Growth, GROWTH_MUL, GROWTH_TUNE, JUV_TUNE, MOLT_AT, type AbilityKey, type GrowthSave } from './AquaGrowth';
@@ -253,7 +254,9 @@ async function boot() {
      (FIELD_TRIAL==='workshop' && params.get('start')==='pedal' && params.get('friends')==='pedal')) ? params.get('friends')! : '';
   const encounter = !IS_APP && !ARCHIVE && !meshUi && !practice && !crabTrial && !FIELD.local && !FIELD.test &&
     (!FIELD_TRIAL || labTrial) && params.has('encounter');
-  const noSave = ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
+  const lineageTrial = !IS_APP && !ARCHIVE && !FIELD_TRIAL && !hostMode && !meshUi && !practice && !encounter &&
+    !crabTrial && !FIELD.test && !FIELD.local && params.has('lineagetrial');
+  const noSave = lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
   const explicitTitle = location.search === '?title';
   const titleRoute = !noSave && !hostMode && (!location.search || explicitTitle) && !await selftestP;
@@ -299,6 +302,10 @@ async function boot() {
   let modelDirty = false;
   registerCrabModelTunables(dev, model, sawagani, () => { modelDirty = true; });
   // 脱皮・成長（AquaGrowth）：体の大きさは 従来モデルの形の「全体の大きさ」× 成長の倍率（脱皮の演出の間は旧 → 新へ段階的に）
+  if (lineageTrial) {
+    Object.assign(GROWTH_TUNE,{softTime:2,moltTime:1.8});
+    Object.assign(BREED_TUNE,{interval:2,hatch:3});
+  }
   const growth = new Growth();
   growth.applyMul();
   let growthScale = 1;
@@ -317,12 +324,12 @@ async function boot() {
   const lowPolyScale = () => dimensions().size ?? 1;
   // 開発用のローポリ比較と配置試作には通常プレイの選択を重ねない。
   const playerSkin = (): CrabSkin => model.kind === 1 ? 'legacy' : selected;
-  const readShape = () => play ? play.shape(effScale(), dimensions()) : playerSkin() !== 'legacy' ? skins.real!.shape(effScale(), dimensions()) : bodyClawShape(
+  const readShape = () => play ? play.shape(effScale(), dimensions()) : playerSkin() !== 'legacy' ? skins.real!.shape(effScale(), dimensions(), ABILITY.swimLegs) : bodyClawShape(
     model.kind === 1 ? scaleCrabShape(sawaganiShape(sawagani), lowPolyScale()) : scaledLegacyShape(effScale()),
     dimensions(),
   );
   const sawaganiKey = () => JSON.stringify(sawagani);
-  const meshKey = () => JSON.stringify([model.kind === 1 ? sawaganiKey() : effScale(), dimensions(), playerSkin()]);
+  const meshKey = () => JSON.stringify([model.kind === 1 ? sawaganiKey() : effScale(), dimensions(), playerSkin(), ABILITY.swimLegs]);
   let shape = readShape();
   let legacyMesh: ReturnType<typeof buildCrabMesh> | null = null;
   let sawaganiMesh: { key: string; mesh: ReturnType<typeof buildSawaganiMesh> } | null = null;
@@ -335,8 +342,9 @@ async function boot() {
   /** モデルごとの三角ポリゴン数（開発用設定ボード：モデルの調整の欄・描画と電力） */
   const remnantMesh = (pose: CrabRemnant) => pose.skin && skins.real
     ? skins.real.mesh(pose.skin === 'blue') : crabBodyMesh(pose.lowPoly
-    ? buildSawaganiMesh(pose.lowPoly, sawaganiShape(pose.lowPoly)) : readLegacyMesh(), pose.scale, pose.dimensions);
+    ? buildSawaganiMesh(pose.lowPoly, sawaganiShape(pose.lowPoly)) : readLegacyMesh(), pose.scale, pose.dimensions, pose.paddle);
   const saveRemnant = (bones: Matrix4[], d: CrabDimensions, scale: number, active: boolean): CrabRemnant => ({
+    ...(active && ABILITY.swimLegs ? {paddle:true} : {}),
     bones: bones.map(b => b.toArray()), dimensions: { ...d }, scale, off: [0, 0, 0],
     lowPoly: active && model.kind === 1 ? remnantLowPoly(sawagani) : undefined,
     skin: active && model.kind !== 1 && selected !== 'legacy' ? selected : undefined,
@@ -353,7 +361,7 @@ async function boot() {
     if (skin !== 'legacy') return skins.real!.mesh(skin === 'blue');
     return model.kind === 1
       ? crabBodyMesh(readSawaganiMesh(), lowPolyScale(), dimensions())
-      : crabBodyMesh(trial?.mesh ?? readLegacyMesh(), effScale(), dimensions());
+      : crabBodyMesh(trial?.mesh ?? readLegacyMesh(), effScale(), dimensions(), ABILITY.swimLegs);
   };
 
   const world = new AquariumWorld();
@@ -782,14 +790,14 @@ async function boot() {
   const lineage = new Lineage({
     world, view, light: lighting.sample,
     shapeFor: (size, d) => bodyClawShape(scaledLegacyShape(model.legacyScale * size), d),
-    triFor: (size, d) => {
+    triFor: (size, d, paddle) => {
       const k = (model.legacyScale * size).toFixed(3);
       let t = npcTris.get(k);
       if (!t) {
         const m = readLegacyMesh(), sc = Number(k);
         npcTris.set(k, (t = { ...m, pos: m.pos.map((v) => v * sc) }));
       }
-      return crabBodyMesh(t, 1, d);
+      return crabBodyMesh(t, 1, d, paddle);
     },
     lodFor: npcLodFor,
     foe: () => (enemy.cf.present ? { x: enemy.cf.x, z: enemy.cf.z } : null),
@@ -809,7 +817,14 @@ async function boot() {
     if (!recordingLife() || (id === lineage.activeId && death.t >= 0)) return;
     const record = id === lineage.activeId ? lineage.active : lineage.rec(id);
     if (!record || record.test) return;
+    const feet = (id === lineage.activeId ? rig : lineage.npcs.get(id)?.rig)?.feet;
     eachPeriod(record.life, p => {
+      if (feet) for (let i=0;i<8;i++) {
+        if (feet.missing[i]) continue;
+        const foot=feet.feet[i];
+        const effort=mode==='swim' ? (i%4===3 ? 1 : .15) : foot?.valid && !foot.swing ? 1 : 0;
+        if (effort) addTotal(p.support??={},LEG_BUILD[i],distance*effort);
+      }
       addTotal(p.distance, mode, distance);
       if (mode === 'climb') p.ascent = (p.ascent ?? 0) + ascent;
       if (mode === 'swim') p.againstCurrent = (p.againstCurrent ?? 0) + against;
@@ -823,6 +838,7 @@ async function boot() {
     if (!record) return;
     eachPeriod(record, p => { p[kind] += volume; if (side) addTotal(clawWork(p, side), 'sand', volume * load); });
     lifeEnv.work(record, crab, volume * load * 4);
+    if (inHomeTank()) markTrail(lineage.heritage,lineage.activeId,tracker.current?.id ?? '',kind,crab,volume);
   };
   const lifeEnv = new LifeEnvironment((x, y, z) => {
     const auxiliary = tanks.at(x, y, z);
@@ -842,7 +858,7 @@ async function boot() {
   const lifeTransport = new LifeTransport();
   let resistanceTime = 0;
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く。
-  function npcLodFor(size: number, d?: CrabDimensions): TriMesh[] {
+  function npcLodFor(size: number, d?: CrabDimensions, paddle=false): TriMesh[] {
     if (!legacyLods) return [];
     const k = (model.legacyScale * size).toFixed(3);
     let t = npcLods.get(k);
@@ -850,7 +866,7 @@ async function boot() {
       const sc = Number(k);
       npcLods.set(k, (t = legacyLods.map((m) => ({ ...m, pos: m.pos.map((v) => v * sc) }))));
     }
-    return t.map(m => crabBodyMesh(m, 1, d));
+    return t.map(m => crabBodyMesh(m, 1, d, paddle));
   }
   lodJobs.push(
     () => (legacyLods = keepCoarse(readLegacyMesh(), [withCellScale(2, buildCrabMesh), withCellScale(3.5, buildCrabMesh)])),
@@ -1094,7 +1110,7 @@ async function boot() {
     + (touch ? '左右の鋏を同時に上へスワイプして保持' : '<kbd>Y</kbd> 長押し')
     + '。集中時は両腕を外へ上げて鋏を開きます。</li>';
   const statusHelp = skinHelp + '<li>個体記録：右上の「個体記録」（PC は <kbd>U</kbd>、パッドは LB+Menu）で開きます。個体や期間を選んで姿・能力・生活履歴を確認できます。パッドでは十字キーの左右で個体、A で期間、上下でスクロール、B で閉じます。</li>';
-  const breedHelp = `<li>繁殖：脱皮 ${BREED_TUNE.minMolts} 回目以降、殻が硬くなり栄養がたまったら、ほかのカニか青い野生のサワガニのそばで「繁殖」（PC は <kbd>P</kbd>、パッドは LB+A）。両親の特徴から継がせたいものを選ぶと、子に伝わる確率が上がります。相手が卵を抱え、やがて小さな子ガニが生まれます。子は親が入れないすき間を通れ、立ち止まると底の餌をついばみます。</li>`;
+  const breedHelp = `<li>繁殖：脱皮 ${BREED_TUNE.minMolts} 回目以降、殻が硬くなり栄養がたまったら、ほかのカニか青い野生のサワガニのそばで「繁殖」（PC は <kbd>P</kbd>、パッドは LB+A）。岩の洞窟、水草の森、岩の柱、浅瀬の高台でも新しい相手に出会えます。異種継承はゲーム独自です。選んだ特徴は生まれつき、または暮らしに応じて脱皮で現れます。親が卵を抱え、やがて小さな子ガニが生まれます。子は親が入れないすき間を通れ、立ち止まると底の餌をついばみます。</li>`;
   const helpFull = touch
     ? `<ul><li>ボタンの絵：地面から上への矢印 ジャンプ、流れる線と » ダッシュ、くぼみへ↓と砂粒 掘る（砂山へ↓ は盛る。食事ボタンは水草を挟んでいる間 切れ目 = ちぎる・根と↑ = 抜く）、カニのハサミ 挟む（閉じた絵 = 挟んでいる）、いまの視点の絵 視点の切り替え、小さな横長 掘る ↔ 盛る。「🔊」の欄の「ボタンの名前を表示」で名前も出せる</li><li>左スティック：移動。ダッシュ：長押しで走行、素早く2回で入力方向へ加速（方向なしは正面）</li><li>ジャンプ：水中で跳ぶ（長押し＝遊泳。陸では低く跳び、地上ジャンプ能力があれば高く遠くへ跳べる。壁では離れる）</li><li>脱皮：栄養がたまると右上に「脱皮する」が出る。押すと脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>主水槽の淡水の底で「仲間」からザリガニを呼べます。鋏を引いたら横へかわすか、空の鋏を先に閉じて受ける。仲間には「救助に同行」を頼めます。遭遇時に近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟みます。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li>${breedHelp}<li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li>${statusHelp}<li>壁登り：岩・流木・土の壁へスティックを倒し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。張り出しで脚を広げて踏ん張ったら壁側へ引き返す。許可された面は逆さでも歩ける。ジャンプで壁から離れる</li><li>掘る：押している間 前の砂を掘る。押したまま指をずらすと、その向き（上・下・左右・斜め）を掘る。掘りながらスティックで好きな向きへ動ける</li><li>盛る：「掘る」ボタンの上の切り替えで「盛る」にすると、同じボタンで手持ちの砂を置ける（押している間 少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>画面ドラッグ：視点の回転。2 本指：カメラのズーム</li><li>視点：短く押すと 三人称 → 肩越し → 自由追従 → ガラス越し（水槽の外から地下の穴を観察）→ 箱庭 → 三人称 の順に切り替わり、切り替えた視点の名前が少しだけ出る。長押しで視点の一覧（いまの視点に印。押したまま指を滑らせて離すか、たたいて選ぶ。「従来」も一覧から）</li><li>挟む：1 回たたくと右のハサミを閉じ（ボタンが明るく「離す」になる）、もう一度たたくと開く。閉じたままジャンプ・ダッシュ・移動・視点の操作ができる。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほど大きくしなって抵抗し、カニが引き戻される。離すとビヨーンと戻る。引くだけでは抜けない：引っ張りすぎるとハサミが滑る。挟んだまま食事ボタン（ちぎる / 抜くの絵になる）を押すと、高い所を挟んだテープ状の葉・有茎草はちぎれ、それ以外は引っ張っている間だけ根元から抜ける。抜いた・ちぎった草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる（暴れて逃げることもある）。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。閉じたまま近くの物へ寄ると、ハサミがそちらを向いて挟む。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>左のハサミ：スティックの上の小さい「挟む」（たたくと閉じる / もう一度で開く）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li>ハサミ集中モード：右上の「集中」で入る（「通常へ」で戻る）。カニはその場に留まり、左のスティック = 左の腕・右のスティック = 右の腕。それぞれのスティックの上の外側のボタンを押している間 そのハサミを閉じる（人差し指で押せる。「🔊」の欄でたたいて切り替える方式にもできる）。スティックの内側の細いつまみを上下にずらすと高さ。「動かし方」で腕の動かし方を切り替え。「視点」で 見下ろす ↔ 一人称（カニの目線）。画面のドラッグ 視点・2 本指 ズーム。「4本指」では左右それぞれ2本を一緒に動かして腕を操作。つまむと挟み、広げるか両方離すと放す。1本だけ残すと左は歩行、右は視点。挟んでいる物は通常へ戻っても保持し、左右のボタンで放せる。たたいて切り替える方式では、スティックを素早くたたくとその側のハサミを開閉できる（2 本の親指だけで遊べる）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る（逆で反時計回り）。挟んでいる間はボタンとスティックの輪が太くなる</li><li>引っこ抜く：巣穴から見えている触角を「挟む」で挟み（閉じたまま穴へ近づくと、ハサミが触角を向く）、スティックで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎるとハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく</li><li>食べる：ハサミで挟んだまま「食べる」ボタンを押している間、口元へ運んで少しずつ食べる（長押しで次の餌も食べる。離すと今の一口で止まる。「挟む」を開くと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに「挟む」を開けば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>仲間：右上のボタンで「呼ぶ（同行）/ 自由に暮らす」を切り替え</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li>右上の「？」：この説明</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・両手で持ち上げ（X＋右スティックで掘る向き）、RB+X 食べる・ちぎる、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首（画面に沿う方式では奥行きと手首）、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li>左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録など（× で閉じる）</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`
     : `<ul><li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Shift</kbd> 走る</li><li><kbd>Space</kbd> 水中でジャンプ（長押し＝遊泳。陸では低く跳び、地上ジャンプ能力があれば高く遠くへ跳べる。壁では離れる）</li><li><kbd>N</kbd> または右上の「脱皮する」：栄養がたまると脱皮して大きくなる（古い殻は抜け殻として残る。殻が柔らかい間は狭い所・細い管を通れる）</li><li>主水槽の淡水の底で「仲間」からザリガニを呼べます。鋏を引いたら横へかわすか、空の鋏を先に閉じて受ける。仲間には「救助に同行」を頼めます。遭遇時に近づくと威嚇し、ハサミで脚・ハサミ・甲羅を挟みます。逆へ引く（走ると強い）・岩や流木をもう一方のハサミでつかむ・ザリガニのハサミを挟み返すと振りほどける。自分より小さな穴・すき間・岩陰へ逃げ込めば追ってこられない。挟まれた脚・ハサミは <kbd>T</kbd>（スマホは右上の「自切」・パッドは LB+Y）で切り離して逃げられる。甲羅を挟まれたまま口元へ引き寄せられると食べられてしまう（生きている別のカニを選んで続ける。全部いなくなっても、新しいカニで同じ水槽から続く）。失った部位は次の脱皮で戻る（大きくなれない段階でも、少し食べれば再生の脱皮ができる。両方のハサミが無い間は、掘るボタンを押していると口で底の餌をついばむ）</li>${breedHelp}<li>カニの切り替え：右上の「カニ」（PC：<kbd>L</kbd>・パッド：LB+X）で一覧を開き、選ぶとその個体を操作する（元のカニはその場で暮らす。脱皮中・挟まれている間・管の中などでは切り替えられない）</li>${statusHelp}<li>壁登り：岩・流木・土の壁へ押し続けると張り付く（壁へ＝上、手前＝下、左右＝横。離すとその場で止まる）。張り出しで脚を広げて踏ん張ったら壁側へ引き返す。許可された面は逆さでも歩ける。ジャンプで壁から離れる</li><li><kbd>F</kbd> 長押し：掘る（押したままマウスを動かすと上下左右・斜めを狙う。掘りながら <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で好きな向きへ動ける）</li><li>右ボタンを押したままドラッグ：その向きを掘る</li><li><kbd>G</kbd> 掘る ↔ 盛る の切り替え。盛るのときは <kbd>F</kbd> 長押しで手持ちの砂を置く（少しずつ積もる。黄緑の輪 = 置ける所、赤 = 置けない）。砂は掘ると集まる（左上の「砂」。上限あり）</li><li>ドラッグ：視点回転　ホイール：ズーム</li><li><kbd>V</kbd> 次の視点（三人称 → 肩越し → 自由追従 → ガラス越し → 箱庭。ガラス越しはガラス際まで掘った穴を外から観察）。<kbd>V</kbd> 長押しで視点の一覧（<kbd>1</kbd>〜<kbd>6</kbd> かクリックで選ぶ・<kbd>Esc</kbd> で閉じる）　<kbd>C</kbd> 肩越し ↔ 三人称　<kbd>R</kbd> スタート地点へ</li><li><kbd>E</kbd> 押している間：右のハサミを閉じて、届く所の小石・貝殻を挟む（離すと放す）。景色の小石・貝殻はどれでも挟める。水草の茎・葉も挟める（引っ張るほどしなって抵抗し、離すとビヨーンと戻る。引くだけでは抜けない。挟んだまま <kbd>J</kbd> で、高い所を挟んだ葉はちぎれ、それ以外は引っ張りながらなら根元から抜ける。抜いた草は運べる）。エビ・小魚も、ゆっくり近づいて素早く挟めば捕まえられる。押したままマウスを動かすと腕（ハサミ）の向きを右・左・上・下へ変えられる。挟んだまま歩く・泳ぐと引っ張られてついてくる。重い石は持ち上がらず引きずる（大きな石・岩・流木は動かず、カニの方が引き戻される）。ふだんは輪や名前を出さない（触れて・挟んでみると、動き・重さ・音で分かる。「🔊」の欄の「案内を出す」で、挟める所の輪・物の名前を出せる）</li><li>引っこ抜く：巣穴から見えている触角を <kbd>E</kbd> で挟み、押したまま <kbd>S</kbd> などで後ろへ下がって引っ張る（押しているだけでは抜けない）。暴れているときに引きすぎる（<kbd>Shift</kbd> で急に引く等）とハサミが滑る（震えたら少しゆるめる）。力が抜けた隙に引くと出てくる。離すと穴へ戻っていく　<kbd>B</kbd> 仲間を呼ぶ / 自由に暮らす（右上のボタンでも。以前の <kbd>Q</kbd> は左のハサミになった）</li><li><kbd>Q</kbd> 押している間：左のハサミで挟む（<kbd>E</kbd> の右と同じ。押したままマウスを動かすと左の腕だけ向きを変える）。左右で別々の物も、1 つの物の 2 か所も挟める</li><li><kbd>Tab</kbd> ハサミ集中モード（右上の「集中」でも。<kbd>Tab</kbd> / <kbd>Esc</kbd> で戻る）：カニはその場に留まり、左右の腕を別々に動かす。<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 左の腕・<kbd>Q</kbd> / <kbd>E</kbd> 左の高さ（画面に沿う方式では奥行き）・<kbd>Z</kbd> / <kbd>X</kbd> 左の手首・左 <kbd>Shift</kbd> 押している間 左を閉じる。マウス 右の腕（方向キーでも。Enter で挟み、PageUp / PageDown で高さ。画面に沿う方式では奥行き）・左ボタン 押している間 右を閉じる・右ボタンを押したまま上下 右の高さ（左右で手首）。中ボタンのドラッグ 視点・ホイール ズーム・<kbd>M</kbd> 腕の動かし方（面に沿う / 床に沿う＋高さ / 画面に沿う）・<kbd>V</kbd> 視点（見下ろす ↔ 一人称）。挟んでいる物は切り替えても落とさない（押し直すまで持っている）。腕を伸ばしきった向きへ押し続けると体が寄り、右を手前・左を奥へ押すと体が時計回りに回る</li><li>食べる：左右のハサミで挟んだまま <kbd>J</kbd>を押している間、口元へ運んで少しずつ食べる（長押しで次の餌も食べる。離すと今の一口で止まる。<kbd>E</kbd> を離すと食べかけを落とす）。藻（岩・流木をつかんだまま押すと、そこの苔をむしる）・ちぎった水草・捕まえたエビ / 小魚・引き抜いたゴカイを食べられる。捕まえた生き物は、食べずに <kbd>E</kbd> を離せば逃がせる。小石・貝殻は口元で確かめて押し戻す。仲間は食べない。食べると左上の「栄養」が増える（減らない）</li><li>右上の「セーブ」：進捗は自動で保存（書き出し・読み込み・初期状態に戻す）</li><li><kbd>H</kbd> または右上の「？」：この説明の表示 / 非表示</li><li>ゲームパッド（標準の割り当て。開発用設定ボードの「パッド」で変えられる）：左スティック 移動、右スティック 視点、LT / RT 左右のハサミ（押している間。押し込むほど強く握る）、LB を押したまま右スティック ハサミの手動照準（A 方式。B 方式ではトリガーを押している間ハサミが視点の向きへ）、RB ダッシュ、A ジャンプ、B ハサミ集中モード ↔ 通常、X 掘る・盛る・両手で持ち上げ（X＋右スティックで掘る向き）、RB+X 食べる・ちぎる、Y 掘る ↔ 盛る、L3 短押し 肩越し ↔ 三人称、R3 視点リセット、十字キー 上下 ズーム・左右 カメラの方式。集中モード：左右のスティック 左右の腕、LB / RB を押したまま 高さと手首（画面に沿う方式では奥行きと手首）、L3 を押している間 左スティック 体の移動・右スティック 視点（挟んだまま）、A 前へ短く走る、Y 腕の動かし方、L3 短押し 一人称 ↔ 見下ろし、十字キー左右 左右の把持ロック。View 仲間、Menu 説明</li><li>右上の「🔊」：音と設定（消音・音量、操作ボタンの大きさ・濃さ、カメラの方式、歩き方（接地 IK / 従来）と接地の診断、水草のかき分け、案内の表示、画質と電力（スマホが熱いときは省電力）、操作ボタンの配置の編集。最初に画面に触れると音が出せるようになる）</li><li><kbd>I</kbd> または左上の「詳細」：区画・発見の数・FPS・画面の倍率の記録などの表示 / 非表示</li></ul><p class="hint">光る石・湧く泡をたよりに、隠れた場所を探そう。見晴らしの良い所で立ち止まると景色を眺めます。水面の丸い穴は、水槽の下へ続いている（体が小さいうちだけ通れる）。濾過槽のポンプ室の吸い込み口からは、管を通って滝の上へ戻れる。岸辺の斜面の砂は深く、トンネルを掘れる</p>`;
@@ -1699,7 +1715,7 @@ async function boot() {
     allowed:()=>death.t<0 && molt.t<0 && !creative?.mode && !fieldEd?.active && !crabPanel.isOpen,
   }, 'data' in loaded ? loaded.data?.lineage.friends : undefined);
   const saveMenu = new SaveMenu(menu, { saver, ctx: saveCtx, bootNote, toast, onSaved: () => audio.cue('save', .28) });
-  if (encounter || practice || meshUi || crabTrial || labTrial || FIELD.local || FIELD.test) {
+  if (lineageTrial || encounter || practice || meshUi || crabTrial || labTrial || FIELD.local || FIELD.test) {
     saver.suspended = true;
     saveMenu.button.style.display = 'none';
   }
@@ -1735,7 +1751,7 @@ async function boot() {
     }
   }
   updateHomeTime(playTime);
-  if (encounter || trial || labTrial || practice) help.show('closed');
+  if (lineageTrial || encounter || trial || labTrial || practice) help.show('closed');
   if (meshUi || crabTrial) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
@@ -1901,6 +1917,12 @@ async function boot() {
         growth.development = plan.development;
         growth.adultSize = plan.adultSize;
       }
+      const expressed = plan && !molt.regenOnly ? expressTrait(lineage.active.genes,ABILITY,lineage.active.life.sinceMolt) : undefined;
+      if (expressed) {
+        plan!.reasons = ['暮らしから発現　'+ABILITY_LABEL[expressed], ...plan!.reasons.slice(0,1)];
+        toast('眠っていた特徴が現れた　'+ABILITY_LABEL[expressed]);
+        modelDirty=true;
+      }
       molt.to = growth.size;
       molt.regen = enemy.regenerate(eat.nutrition.total);
       growth.soft = 1;
@@ -1982,6 +2004,18 @@ async function boot() {
   let openingAlbum = false;
   const statusPanel = new StatusPanel(statusBtn, { tank: tankName, spot: spotName,
     companion: id => lineage.npcs.get(id),
+    rename: (id,name)=>{
+      const r=lineage.rec(id);
+      if (!r || !name || name.length>24) return false;
+      r.name=name;
+      saver.markImportant();
+      return true;
+    },
+    rest: id=>{
+      if (!lineage.rest(id)) return false;
+      saver.markImportant();
+      return true;
+    },
     album: IS_APP || meshUi ? undefined : async row => {
       if (openingAlbum || album?.open) return;
       openingAlbum = true;
@@ -2042,6 +2076,11 @@ async function boot() {
       if (!active || molt.t < 0) {
         const plan = planMolt(r.id, g, r.life, l.lost.length ? LIMB_TUNE.regenNutrition : 0);
         const next = { ...g, juv: Math.max(0, (g.juv ?? 0) - 1), soft: 1, adultSize: plan.adultSize, development: plan.development };
+        const latent = emerging(r.genes,g.abilities,r.life.sinceMolt);
+        if (latent) {
+          next.abilities = {...g.abilities,[latent]:true};
+          plan.reasons=['次に発現　'+ABILITY_LABEL[latent], ...plan.reasons.slice(0,1)];
+        }
         const nutrition = active ? eat.nutrition.total : r.body!.nutrition.total;
         const need = g.juv ? JUV_TUNE.need : MOLT_AT[g.molts];
         const balance = need === undefined ? moltNutrition(r.life) : nutrition;
@@ -2061,6 +2100,15 @@ async function boot() {
     });
     const dead = lineage.dead.filter(r => !r.test).slice().reverse()
       .map(r => ({ ...statusIndividual(r, 'dead', r, lineage.colorOf(r.abilities)), heredity: heredityRows(r, r.development, r.abilities, id => lineage.nameOf(id)) }));
+    for (const row of [...live,...dead]) {
+      const book = lineage.heritage;
+      const place = (t:Trail)=>t.spot ? spotName(t.spot) : 'メイン水槽';
+      row.memories = [
+        ...book.meetings.filter(m=>m.by===row.id).map(m=>spotName(m.spot)+'で'+lineage.nameOf(m.visitor)+'に出会った'),
+        ...book.trails.filter(t=>t.followed.includes(row.id)).map(t=>place(t)+'で'+lineage.nameOf(t.by)+'の'+workLabel(t)+'の跡をたどった'),
+        ...book.trails.filter(t=>t.by===row.id && t.volume>=.015).map(t=>place(t)+'の'+workLabel(t)+(t.followed.length?'　'+t.followed.map(id=>lineage.nameOf(id)).join('、')+'が訪れた':'')),
+      ].slice(0,10);
+    }
     audio.cue('record', .28);
     statusPanel.open([...live, ...dead], lineage.activeId, lifeRecordingStop ? 'このページでは生活履歴の計測を停止しています。' : null);
     return true;
@@ -2098,22 +2146,23 @@ async function boot() {
     const size = act ? growth.size : bodySize(g);
     const c = lineage.colorOf(g.abilities);
     const n = lineage.npcs.get(r.id);
-    const par = r.parent ? lineage.nameOf(r.parent) ?? '（いない）' : null;
+    const par = r.life.parentIds.map(id=>lineage.nameOf(id) ?? '記録なし').join(' × ');
     return {
       id: r.id,
       name: `${r.name}${r.test ? '（テスト用）' : ''}`,
-      tag: act ? '操作中' : undefined,
+      tag: act ? '操作中' : r.resting ? '巣ごもり中' : undefined,
       lines: [
         `第 ${r.gen} 世代${par ? `（親：${par}）` : ''}・${stageText(g)}・体 ${size.toFixed(2)} 倍`,
         `${traitText(g.abilities)}・欠損：${lostText(lost)}${g.soft > 0 ? `・殻が柔らかい ${Math.round(g.soft * 100)}%` : ''}${lineage.eggOf(r.id) ? '・卵を抱えている' : ''}`,
+        ...(r.genes?.latent ? ['眠る特徴　'+ABILITY_LABEL[r.genes.latent.key]+'　'+AWAKEN[r.genes.latent.key].hint] : []),
         ...(n ? [`いま：${NPC_MODE_LABEL[n.mode]}・ここから ${Math.hypot(n.x - crab.x, n.z - crab.z).toFixed(1)} m`] : []),
       ],
-      look: { color: mixColor(c.c, c.k), size, lost, ...(r.colors ? { pal: r.colors.map((x) => mixColor(x, PAL_TUNE.k)) as [number, number, number] } : {}) },
+      look: { color: mixColor(c.c, c.k), size, lost, dimensions:g.development?.dimensions, pattern:r.pattern, paddle:g.abilities.swimLegs, ...(r.colors ? { pal: r.colors.map((x) => mixColor(x, PAL_TUNE.k)) as [number, number, number] } : {}) },
     };
   };
   const listNote = () => {
     const eggs = lineage.eggs.map((e) => `${e.carrier === 'mate' ? '野生の相手' : lineage.nameOf(e.carrier) ?? e.carrier}の卵：あと ${Math.ceil(Math.max(0, e.t))} 秒`);
-    return `${lineage.recs.length} / ${Math.round(BREED_TUNE.cap)} 匹${eggs.length ? `・${eggs.join('・')}` : ''}${lineage.full ? '・上限のため繁殖できません' : ''}`;
+    return `${lineage.recs.filter(r=>!r.resting).length} / ${Math.round(BREED_TUNE.cap)} 匹（巣ごもりを除く）${eggs.length ? `・${eggs.join('・')}` : ''}${lineage.full ? '・巣ごもり中の個体と交代すると今のカニが休みます' : ''}`;
   };
   /** 切り替えられない理由（できるなら null）：状態の切り替えの途中は待つ */
   const whyNoSwitch = (): string | null => {
@@ -2151,6 +2200,10 @@ async function boot() {
       toast(`いまは切り替えられない（${why}）`);
       return false;
     }
+    if (lineage.rec(id)?.resting && lineage.full && (lineage.eggOf(lineage.activeId) || lineage.active.test)) {
+      toast('抱卵中やテスト中は、巣ごもり中のカニと交代できません');
+      return false;
+    }
     // 入力・把持・食事・集中モードを切り替える前の状態へ戻す（挟んでいた物はその場に落とす）。砂の量を測っている途中なら測り終える
     world.dig.measureStep(Infinity);
     tanks.finishMeasures();
@@ -2161,6 +2214,7 @@ async function boot() {
     touchUi?.setGrabLatched(false);
     touchUi?.setGrabLatched(false, 'L');
     const ok = lineage.switchTo(id, captureBody, (_r, b) => applyBody(b));
+    if (!ok) toast('この個体にはいま交代できません');
     if (ok) {
       toast(`${lineage.active.name}を操作します（${stageText(growth)}・${KIND_LABEL[kindOf(ABILITY)]}）`);
       if (!lineage.active.test) saver.markDirty();
@@ -2184,17 +2238,40 @@ async function boot() {
   crabsBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   crabsBtn.addEventListener('click', openCrabList);
   input.onPress('KeyL', openCrabList);
-  const breedInfo = () => ({ molts: growth.molts, juv: growth.juv, soft: growth.soft, molting: molt.t >= 0, total: eat.nutrition.total, x: crab.x, z: crab.z, radius: crab.radius });
+  const breedInfo = () => ({ molts: growth.molts, juv: growth.juv, soft: growth.soft, molting: molt.t >= 0, total: eat.nutrition.total, x: crab.x, y: crab.y, z: crab.z, radius: crab.radius });
   /**
    * 繁殖（2026-12-11）：そばにいる条件を満たしたカニ（操作していない個体）か野生の繁殖相手と。継がせたい特殊能力を両親の特徴から 1 つ選べる
    * （おまかせも可）。子の遺伝情報は産卵の時点で確定する（AquaGenetics.conceive）。force = 条件・距離を無視（開発用設定ボード）
    */
-  const openBreed = (force = false) => {
-    if (crabPanel.isOpen) return;
+  const openBreed = (force = false, selectedId?:string) => {
+    if (crabPanel.isOpen || statusPanel.isOpen || death.t>=0 || molt.t>=0) return;
     const b = breedInfo();
-    const partner = (force ? lineage.partners(b).find((p) => !lineage.eggOf(p.id)) : null) ?? lineage.nearPartner(b);
+    const contacts = force ? lineage.partners(b) : inHomeTank() ? lineage.contacts(b) : [];
+    if (!force && !selectedId && (contacts.length!==1 || !contacts[0]?.npc || lineageTrial)) {
+      const rows:PanelRow[]=contacts.map(p=>{
+        const v=familyVisitor(p.id);
+        const why=lineage.whyNotBreed(b,false,p);
+        return {
+          id:p.id, name:p.name, tag:v ? STOCK[v.species] : '近くにいる',
+          lines:[
+            ...(v ? [v.hint, ABILITY_LABEL[v.signature]+'　'+spotName(lineage.heritage.meetings.find(m=>m.visitor===v.id)!.spot)
+              +(v.species!=='sawagani'?'で出会った系統・異種継承は創作':'で出会った')] : [traitText(lineage.sourceOf(p.id)?.abilities)]),
+            why ?? '子の特徴を選ぶ',
+          ],
+          look:v ? {color:v.colors[0],pal:v.colors,pattern:v.pattern,lost:[],size:1,paddle:v.signature==='swimLegs',dimensions:v.genes?.innate}
+            : p.rec ? rowOf(p.rec).look : {color:KIND_TUNE.mateColor,size:1,lost:[]},
+        };
+      });
+      if (inHomeTank()) for (const v of ENCOUNTERS) if (!contacts.some(p=>p.id===v.id)) {
+        rows.push({id:'find-'+v.id,name:'まだ見ぬカニ',disabled:true,lines:[v.places.slice(0,2).map(spotName).join('・')+'を探そう']});
+      }
+      crabPanel.open('一族の出会い',rows,id=>openBreed(false,id),!inHomeTank() ? 'メイン水槽に戻ってから繁殖できます。'
+        : '近くのカニや、一族が出会った相手を選べます。遊泳脚と鉤爪は同じ脚先を使うので、どちらか一つ。');
+      return;
+    }
+    const partner = force ? contacts.find(p=>!lineage.eggOf(p.id)) : selectedId ? contacts.find(p=>p.id===selectedId) : contacts[0];
     if (!partner) {
-      toast(force ? '繁殖相手がいません' : '繁殖の相手（ほかのカニか、青い体の野生のサワガニ）のそばへ行こう');
+      toast('相手のそばへ行こう');
       return;
     }
     const why = lineage.whyNotBreed(b, force, partner);
@@ -2204,23 +2281,34 @@ async function boot() {
     }
     const self = lineage.sourceOf(lineage.activeId, growth.toSave([])), other = lineage.sourceOf(partner.id);
     if (!self || !other) return;
+    const visitor=familyVisitor(partner.id);
     const offered = TRAIT_KEYS.filter((k) => self.abilities[k] || other.abilities[k]);
     const owners = (k: AbilityKey) => [self, other].filter((p) => p.abilities[k]).map((p) => p.name).join('と');
     const rows: PanelRow[] = offered.map((k) => ({
       id: k,
       name: `${ABILITY_LABEL[k]}を継がせたい`,
-      lines: [TRAITS[k].desc, `${owners(k)}が持つ。選ぶと約 ${Math.round(GENE_TUNE.chosen * 100)}% で受け継ぐ${TRAITS[k].misfit ? `（${TRAITS[k].misfit}ときは働かない）` : ''}`],
-      look: { color: k === 'sandBridge' ? mixColor(KIND_TUNE.sandColor, KIND_TUNE.sandTint) : mixColor(0xffffff, 0), size: JUV_TUNE.size0, lost: [] },
+      lines: [TRAITS[k].desc, owners(k)+'の特徴。約 '+Math.round(GENE_TUNE.chosen*100)+'% で生まれつき発現。体格と空き枠が合えば、眠る特徴も「'+AWAKEN[k].hint+'」ことで脱皮時に現れる。'],
+      look: { color: mixColor(0xffffff, 0), size: .85, lost: [], paddle:k==='swimLegs',pal:visitor?.colors,pattern:visitor?.pattern },
     }));
+    if (GENE_TUNE.slots>=2) for (const pair of pairOptions(self,other)) {
+      rows.push({id:pair.id,tag:'二つの特徴',name:ABILITY_LABEL[pair.keep]+' ＋ '+ABILITY_LABEL[pair.learn],
+        lines:[ABILITY_LABEL[pair.keep]+'を残し、'+ABILITY_LABEL[pair.learn]+'を眠る特徴として継ぐ。',
+          '「'+AWAKEN[pair.learn].hint+'」と成長脱皮で発現。体格に合う特徴だけが残ります。']});
+    }
     rows.push({ id: 'auto', name: 'おまかせ（選ばない）', lines: [offered.length ? `両親の特徴は 片親だけなら約 ${Math.round(GENE_TUNE.oneParent * 100)}%・両親なら約 ${Math.round(GENE_TUNE.bothParents * 100)}% で受け継ぐ` : '両親とも特殊能力を持っていない。素質・形・体色は両親から受け継ぐ'] });
+    if (selectedId) rows.push({id:'back',name:'相手を選び直す',lines:[]});
     rows.push({ id: 'cancel', name: 'やめる', lines: [] });
     crabPanel.open(`${partner.name}との繁殖`, rows, (id) => {
       if (id === 'cancel') return;
+      if (id === 'back') { openBreed(); return; }
+      if (!force && (self.id!==lineage.activeId || !inHomeTank() || death.t>=0 || molt.t>=0)) return;
       if (force) dbgStop('繁殖の強制');
       const egg = lineage.breed(breedInfo(), partner, growth.toSave([]), id === 'auto' ? null : id, force);
+      if (!egg) toast('相手や自分の状態が変わりました。もう一度選んでください');
       if (egg && !egg.test) saver.markImportant();
       showCrabsBtn();
-    }, `親：${lineage.active.name} × ${partner.name}。卵は${partner.name}が抱え、約 ${Math.round(BREED_TUNE.hatch)} 秒で子ガニ 1 匹が生まれます。子の素質・形・体色・特徴は産卵の時点で決まります`, 0);
+    }, self.name+' × '+partner.name+'　'+(visitor && visitor.species!=='sawagani'?'異種継承はゲーム独自。子はサワガニの体型。':'')
+      +(visitor ? self.name : partner.name)+'が卵を抱き、約'+Math.round(BREED_TUNE.hatch)+'秒で孵化。特徴は最大'+GENE_TUNE.slots+'つ。', 0);
   };
   /** 開発用設定ボードのテスト操作で自動保存を止める（dbgCtx は後で作る） */
   let dbgStop: (why: string) => void = () => {};
@@ -2331,6 +2419,7 @@ async function boot() {
     if (!r || !r.body || !n || id === lineage.activeId) return false;
     const p = n.pose();
     const remnant = saveRemnant(p.bones, n.dimensions ?? {}, n.size * model.legacyScale, false);
+    if (n.ctrl.bodyGrowth.paddle) remnant.paddle=true;
     remnant.pal = lineage.palOf(r) ?? undefined;
     corpses.add({ id: r.id, name: r.name, size: n.size * model.legacyScale, miss: p.miss, colors: r.colors, remnant }, p, [n.x, n.y + n.radius * 0.8, n.z]);
     sandBack.give(n.x, n.z, Math.max(0, r.body.sand));
@@ -2344,6 +2433,35 @@ async function boot() {
   breedBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   breedBtn.addEventListener('click', () => openBreed());
   input.onPress('KeyP', () => openBreed());
+  if (lineageTrial) {
+    const {lifestyles,simulateSeason}=await import('./AquaGenerationTrial');
+    for (const v of ENCOUNTERS) meet(lineage.heritage,lineage.activeId,v.places[0]);
+    const fast=document.createElement('button');
+    fast.type='button';
+    fast.className='menu-btn molt';
+    fast.textContent='育成体験・保存なし';
+    fast.onpointerdown=e=>e.stopPropagation();
+    fast.onclick=()=>{
+      if (crabPanel.isOpen || statusPanel.isOpen) return;
+      const why=whyNoSwitch();
+      if (why || grab.held || grabL.held || limbs.anyLost) { toast(why ?? '持ち物を置き、欠けた部位を再生してから試せます'); return; }
+      const rows=Object.entries(lifestyles).map(([id,name])=>({id,name,lines:[]}));
+      crabPanel.open('どんな暮らしを試す？',rows,id=>{
+        if (whyNoSwitch() || limbs.anyLost) return;
+        const g=growth.toSave([]);
+        simulateSeason(id as keyof typeof lifestyles,lineage.active,g,eat.nutrition,
+          (body,size)=>growthSnapshot(body,limbs.toSave(),size),BREED_TUNE.minMolts);
+        growth.restore(g);
+        setGrowthScale(growth.size);
+        modelDirty=true;
+        lineage.active.breedCd=0;
+        toast(lineage.active.name+'が成長。個体記録で比較しよう');
+        openBreed();
+      },'食事と活動を再現し、繁殖できる成体まで脱皮します。相手と特徴を選ぶと3秒で孵化。「カニ」で子に交代して繰り返せます。');
+    };
+    menu.insertBefore(fast,breedBtn);
+  }
+  let trailCheck = 0;
   let nearMateWas = '';
   /** 毎フレーム：繁殖の印・卵 / 孵化の知らせ・一覧の表示の更新 */
   let panelRefreshT = 0;
@@ -2358,7 +2476,7 @@ async function boot() {
       showCrabsBtn();
     }
     const b = breedInfo(), partner = lineage.nearPartner(b), near = partner?.id ?? '';
-    breedBtn.style.display = partner && !crabPanel.isOpen ? '' : 'none';
+    breedBtn.style.display = (partner || lineageTrial || (lineage.heritage.meetings.length && inHomeTank())) && !crabPanel.isOpen ? '' : 'none';
     if (partner && near !== nearMateWas) {
       const why = lineage.whyNotBreed(b, false, partner);
       toast(why ? `繁殖の相手：${partner.name}（${why}）` : `繁殖の相手：${partner.name}。${touch ? '「繁殖」' : 'P キー / 「繁殖」'}で繁殖できる`);
@@ -4889,7 +5007,7 @@ async function boot() {
       growth.paused = crab.region === 'sump' || crab.region === 'drain' || crab.region === 'return'
         || (crab.region === 'stand' && crab.x > SUMP.minX && crab.x < SUMP.maxX && crab.z > SUMP.minZ && crab.z < SUMP.maxZ && crab.y < SUMP.rimY + 0.1);
       growth.update(dt);
-      growth.applyMul();
+      growth.applyMul((+limbs.has('L3') + +limbs.has('R3')) * .5);
       {
         // （管を通れるかは管の内径と体の当たり判定で決まる。ここでは口をふさいでいる間の流れを弱めるだけ）
         const pr = growth.passRadius(crab.radius), S = world.stand;
@@ -5176,6 +5294,17 @@ async function boot() {
       onFreshEvents();
       stirSources(dt);
       if (dt > 0 && recordingLife()) {
+        if (activeLife() && inHomeTank() && (trailCheck-=dt)<=0) {
+          trailCheck=.6;
+          const book=lineage.heritage;
+          if (book.trails.length && lineage.active.gen>1 && crab.grounded && crab.speed>.05) {
+            const trail=retrace(book,lineage.activeId,lineage.ancestors(lineage.activeId),crab);
+            if (trail) {
+              toast((lineage.nameOf(trail.by) ?? '先祖')+'の'+workLabel(trail)+'の跡をたどった');
+              saver.markImportant();
+            }
+          }
+        }
         for (const r of lineage.recs) {
           if (r.test) continue;
           const controller = r.id === lineage.activeId ? (death.t < 0 && (molt.t < 0 || molt.shed) ? crab : undefined) : lineage.npcs.get(r.id)?.ctrl;
@@ -5195,6 +5324,13 @@ async function boot() {
           recordVisit(p, 'spots', e.spot.parent);
         });
         if (!labTrial) showBanner(e.spot, e.first, e.parentFirst);
+        if (activeLife() && inHomeTank() && !ARCHIVE && !FIELD_TRIAL) {
+          const guest=meet(lineage.heritage,lineage.activeId,e.spot.id);
+          if (guest) {
+            toast(guest.name+'に出会った。「繁殖」で'+ABILITY_LABEL[guest.signature]+'の系統を選べます');
+            saver.markImportant();
+          }
+        }
         if (e.first) {
           saver.markImportant();
           if (!labTrial) {
@@ -5508,7 +5644,7 @@ async function boot() {
   }
   lodJobs.length = 0;
   view.attachInstLods(lodInst);
-  for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions));
+  for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions, !!nc.ctrl.bodyGrowth.paddle));
   diag(`lod meshes ${(performance.now()-lodStart).toFixed(0)}ms (before play)`);
   // 水槽灯の照度格子（発光面からの直射・遮光・一次反射）も遊び始める前に焼き切る。
   // 通常のフレームの分割（1 フレーム約 3 ms）に任せると、最初の数秒は水槽の中が本来の 1/4 ほどの暗さで、焼き終えた瞬間に明るくなる。

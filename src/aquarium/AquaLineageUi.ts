@@ -1,7 +1,8 @@
 // 操作するカニの一覧・繁殖の種類の選択（2026-12-03）。PC（クリック・↑↓・Enter・Esc）・スマホ（タップ）・ゲームパッド（十字キー / 左スティック・A・B）。
 // 外見は 2D の小さな絵（体色・体の大きさ・失った脚 / ハサミ）。開いている間、main はカニの操作とパッドの通常の割り当てを止める。
 
-import type { CrabDimensions } from './AquaCrabBody';
+import type { CrabPattern } from './AquaGenetics';
+import { legWidth, type CrabDimensions } from './AquaCrabBody';
 
 export interface PanelRow {
   id: string;
@@ -9,7 +10,7 @@ export interface PanelRow {
   /** 2 行目以降（世代・成長段階・能力・欠損・状態） */
   lines: string[];
   /** 外見：体色（0xRRGGBB）・体の大きさ（初期のカニ = 1）・失った部位の id（L0..R3・clawL・clawR）。無ければ絵を出さない */
-  look?: { color: number; size: number; lost: readonly string[]; pal?: [number, number, number]; dimensions?: CrabDimensions };
+  look?: { color: number; size: number; lost: readonly string[]; pal?: [number, number, number]; dimensions?: CrabDimensions; pattern?: CrabPattern; paddle?: boolean };
   /** 操作中などの印 */
   tag?: string;
   disabled?: boolean;
@@ -36,11 +37,11 @@ export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look
   const col = hex(look.pal ? look.pal[0] : look.color), colC = hex(look.pal ? look.pal[1] : look.color), colL = hex(look.pal ? look.pal[2] : look.color);
   g.strokeStyle = colL;
   g.lineCap = 'round';
-  g.lineWidth = Math.max(1.5, 2.6 * s * (d?.legThickness ?? 1));
   // 歩脚（左 L0..L3・右 R0..R3。前から後ろへ）
   for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
     const id = `${side < 0 ? 'L' : 'R'}${i}`;
     if (look.lost.includes(id)) continue;
+    g.lineWidth = Math.max(1.5,2.6*s*legWidth(d,i+(side<0?0:4)));
     const a = (-0.55 + i * 0.42) * Math.PI * 0.5;
     const x0 = cx + side * rx * 0.85, y0 = cy + Math.sin(a) * ry * 0.7;
     const leg = s * (d?.legLength ?? 1);
@@ -50,6 +51,12 @@ export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look
     g.lineTo(x1, y1);
     g.lineTo(x2, y2);
     g.stroke();
+    if (look.paddle && i === 3) {
+      g.fillStyle=colL;
+      g.beginPath();
+      g.ellipse(x2, y2, 3*s, 6*s, -.58*side, 0, Math.PI*2);
+      g.fill();
+    }
   }
   // ハサミ（体の前 = 上）
   for (const side of [-1, 1]) {
@@ -74,6 +81,23 @@ export function drawCrab(cv: HTMLCanvasElement, look: NonNullable<PanelRow['look
   g.beginPath();
   g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   g.fill();
+  if (look.pattern) {
+    const {kind,seed,strength,scale}=look.pattern;
+    g.save();
+    g.clip();
+    g.globalAlpha=strength;
+    g.fillStyle='#fff3cd';
+    if (kind===2) {
+      for (let i=-1;i<=1;i++) g.fillRect(cx-rx,cy+ry*.58*i,rx*2,1.8*s);
+    } else {
+      for (let i=0;i<Math.round(scale*.55);i++) {
+        g.beginPath();
+        g.arc(cx+rx*Math.cos(seed+i*1.7)*.9,cy+ry*Math.sin(seed+i*3.7)*.9,(kind===1?1.2:2.9)*s,0,Math.PI*2);
+        g.fill();
+      }
+    }
+    g.restore();
+  }
   g.fillStyle = 'rgba(255,255,255,0.18)';
   g.beginPath();
   g.ellipse(cx - rx * 0.2, cy - ry * 0.3, rx * 0.5, ry * 0.35, 0, 0, Math.PI * 2);
@@ -136,6 +160,7 @@ export class LineagePanel {
     this.render();
     this.isOpen = true;
     this.el.classList.add('show');
+    this.el.scrollTop = 0;
     this.padPrev = [];
   }
 

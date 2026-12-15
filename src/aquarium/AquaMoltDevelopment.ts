@@ -1,4 +1,4 @@
-import { CRAB_ABILITIES, CRAB_DIMENSIONS, readCrabDevelopment } from './AquaCrabBody';
+import { LEG_BUILD, CRAB_ABILITIES, CRAB_DIMENSIONS, readCrabDevelopment } from './AquaCrabBody';
 import { FOOD_KIND, FOOD_KINDS, type FoodKind } from './AquaEat';
 import { GROWTH_TUNE, type GrowthSave } from './AquaGrowth';
 import { LIGHT_BANDS, WATER_BANDS, type CrabLifeRecord } from './AquaLifeRecord';
@@ -100,6 +100,8 @@ export function planMolt(id: string, body: GrowthBody, life: CrabLifeRecord, reg
   score('legStrength', walk + climb * 0.45 + digging * 0.32 + combat * 0.3, 0);
   score('legLength', movement * 0.52, 1);
   score('legThickness', walk * 0.26 + climb * 0.45 + digging * 0.23, 0);
+  // 同じ足で踏み続けても飽和。全脚の配分が食事の予算を奪いすぎないよう分ける。
+  for (const key of LEG_BUILD) score(key, .115 * saturation(p.support?.[key] ?? 0, 6), 0);
   score('climb', climb, 0);
   score('swim', swim + T.effect * (p.underwaterFish ?? 0) / Math.max(1, nutrition), 0);
   score('dig', digging, 0);

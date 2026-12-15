@@ -2,6 +2,8 @@ import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
+import { LEG_BUILD } from './AquaCrabBody';
+import { readHeritage } from './AquaHeritage';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
 import type { Materials, MoltChange } from './AquaMoltDevelopment';
 // 水槽探検のセーブ（ゲームロジック側。Three.js に依存しない）。
@@ -542,7 +544,7 @@ function readLifePeriod(v: Record<string, unknown>): LifePeriod {
   }
   const bands = [...LIGHT_BANDS, ...WATER_BANDS];
   return {
-    claw, dietMax: lifeTotals(v.dietMax, FOOD_KINDS), localWork: lifeTotals(v.localWork, bands), localFood: lifeTotals(v.localFood, bands),
+    support: lifeTotals(v.support, LEG_BUILD), claw, dietMax: lifeTotals(v.dietMax, FOOD_KINDS), localWork: lifeTotals(v.localWork, bands), localFood: lifeTotals(v.localFood, bands),
     chewWork: lifeNumber(v.chewWork), underwaterFish: lifeNumber(v.underwaterFish), narrow: lifeNumber(v.narrow),
     ascent: lifeNumber(v.ascent), againstCurrent: lifeNumber(v.againstCurrent), resistance: lifeNumber(v.resistance),
     seconds: lifeNumber(v.seconds), food, light: lifeTotals(v.light, LIGHT_BANDS), water: lifeTotals(v.water, WATER_BANDS),
@@ -679,6 +681,7 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
       life: readLife(c.life, { id, parent, born }, playTime, id === active ? nutrition : body?.nutrition, id === active ? growth : body?.growth),
       ...readColors(c.colors),
       ...readHeredity(c),
+      ...(body && c.resting === true ? {resting:true} : {}),
       ...(body ? { body } : {}),
     });
   }
@@ -718,7 +721,8 @@ function readLineage(v: unknown, ctx: SaveContext, playTime: number, nutrition: 
     ? { v: Math.min(1e3, B.v as number), x: B.x as number, z: B.z as number } : null;
   const friends = readFriends(v.friends, crabs, ctx.spotIds);
   const mateSand = typeof v.mateSand === 'number' && Number.isFinite(v.mateSand) && v.mateSand > 0 && v.mateSand <= ctx.sandCap * 4 ? v.mateSand : 0;
-  return { active, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs,
+  const heritage = readHeritage(v.heritage, new Set([...crabs,...dead].map(c=>c.id)));
+  return { active, heritage, next: Math.max(1, Math.round(num(v.next, 'lineage.next', 1, 1e6))), crabs, mate, dead, corpses: readCorpses(v.corpses, ctx), sandBack, eggs,
     ...(friends.length ? { friends } : {}), ...(mateSand ? { mateSand } : {}) };
 }
 

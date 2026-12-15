@@ -1,4 +1,5 @@
 import type { StatusIndividual } from './AquaCrabStatus';
+import { encounter } from './AquaHeritage';
 import { WILD_MATE } from './AquaGenetics';
 
 type Relative = Pick<StatusIndividual,'id'|'name'|'generation'|'state'|'parentIds'>;
@@ -14,7 +15,7 @@ export function familyOf(current: Relative, all: readonly Relative[]) {
   const parents=(r:Relative)=>[...new Set(r.parentIds)].filter(id=>id && id!==r.id).slice(0,2);
   const kin=(id:string):Kin=>{
     const record=index.get(id);
-    const name=record?.name ?? (id===WILD_MATE.id || id==='mate' ? WILD_MATE.name : '記録のない親');
+    const name=record?.name ?? encounter(id)?.name ?? (id===WILD_MATE.id || id==='mate' ? WILD_MATE.name : '記録のない親');
     return {id,name,record};
   };
   const up=parents(current).map(kin);

@@ -1,3 +1,4 @@
+import { sociable } from './AquaHeritage';
 import { NPC_TUNE, ORDERS, type CrabOrder, type Lineage, type NpcCrab } from './AquaLineage';
 import { FILL, SAND } from './AquariumDig';
 import { bracing, guardArm } from './AquaDuel';
@@ -97,7 +98,7 @@ export class AquaFriends {
     return rec && !rec.test && this.d.recording() ? rec.life : undefined;
   }
   traits(n:NpcCrab) {
-    const social = n.id==='mate' || n.id.charCodeAt(n.id.length-1)%2===0;
+    const social = sociable(n.id);
     const c=n.ctrl;
     const skill = c.abilities.sandBridge ? '固め砂' : c.bodyGrowth.armL+c.bodyGrowth.armR>2.1 ? '力もち' : n.size<.9 ? '小回り' : '散歩好き';
     return { social, text: (social?'人なつこい':'慎重')+'・'+skill+'・鋏'+(+c.digLeft + +c.digRight)+'本' };

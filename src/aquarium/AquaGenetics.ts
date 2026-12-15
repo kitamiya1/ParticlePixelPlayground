@@ -8,6 +8,8 @@
 //   世代を重ねても素質は上限の手前で落ち着き、育成の上限（planMolt の limit）も種のハード上限を越えない。
 // - 獲得した寸法・欠損は子の形へ直接写さない。生まれつきの形（innate）だけを両親から受け継ぎ、幼体の範囲（INNATE_BAND）に収める。
 // - 特殊能力は ABILITY のキー。体の条件（fits）と、同じ部位を使う特徴の組（group）があり、相反する特徴は同時に持たない。枠は GENE_TUNE.slots。
+import { isStock, offspringBody, STOCK, type Stock } from './AquaHeritage';
+import type { LifePeriod } from './AquaLifeRecord';
 import { CRAB_ABILITIES, CRAB_DEVELOPMENT, CRAB_DIMENSIONS, readCrabDevelopment, type CrabDevelopment, type CrabDimensions } from './AquaCrabBody';
 import { aptitudeOf, MOLT_DEVELOPMENT, type Trait } from './AquaMoltDevelopment';
 import { ABILITY, ABILITY_LABEL, GROWTH_TUNE, type AbilityKey } from './AquaGrowth';
@@ -77,6 +79,9 @@ export const MUTATION_LABEL: Record<MutationKind, string> = { color: '体色', p
 
 /** 個体の遺伝の記録（保存する。家系図と個体記録の表示に使う） */
 export interface CrabGenes {
+  /** 実際に受け継いだ種の系統。描画には子の基本体型を使用する。 */
+  ancestry?: Stock[];
+  latent?: { key: AbilityKey; from: string[] };
   /** 両親の ID（野生の相手も含む。死亡個体の ID も残す） */
   parents: string[];
   egg: string;
@@ -100,6 +105,7 @@ export interface ChildGenes {
 
 /** 親として使う記録（生存・死亡・野生の個体） */
 export interface GeneSource {
+  species?: Stock;
   id: string;
   name: string;
   gen: number;
@@ -169,17 +175,32 @@ const mixRgb = (a: number, b: number, t: number) => {
 };
 
 /** 特徴を子の体へ入れられるか（体の条件・同じ組・枠） */
-function canCarry(key: AbilityKey, innate: CrabDimensions, carried: readonly string[], T = GENE_TUNE): boolean {
+export function canCarry(key: AbilityKey, innate: CrabDimensions, carried: readonly string[], T = GENE_TUNE): boolean {
   const spec = TRAITS[key];
   if (carried.includes(key) || carried.length >= Math.max(0, Math.round(T.slots))) return false;
   if (carried.some(k => TRAITS[k as AbilityKey]?.group === spec.group)) return false;
   return !spec.fits || spec.fits(innate);
 }
 
+// 一族で既に発現した特徴を残し、別の親の特徴を暮らしで引き出す組み合わせ。
+export function pairOptions(a: GeneSource, b: GeneSource) {
+  const choices: { id:string; keep:AbilityKey; learn:AbilityKey }[]=[];
+  for (const [family,other] of [[a,b],[b,a]]) {
+    if (family.gen<2) continue;
+    for (const keep of traitsOf(family)) for (const learn of traitsOf(other)) {
+      const id='pair/'+keep+'/'+learn;
+      if (TRAITS[keep].group!==TRAITS[learn].group && !choices.some(c=>c.id===id)) choices.push({id,keep,learn});
+    }
+  }
+  return choices;
+}
+
 /**
  * 子の遺伝情報を決める（産卵の時点で 1 回だけ呼ぶ）。choice = 継がせたい特殊能力（null = おまかせ）
  */
 export function conceive(a: GeneSource, b: GeneSource, egg: string, choice: string | null, T = GENE_TUNE): ChildGenes {
+  const body = offspringBody(a.species ?? 'sawagani', b.species ?? 'sawagani');
+  if (!body) throw new Error('この組み合わせに対応する子の体型がありません');
   const [p1, p2] = [a, b].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   const rnd = geneRandom(`${p1.id}|${p2.id}|${egg}|${choice ?? ''}`);
   const weight = () => T.weightLo + (T.weightHi - T.weightLo) * rnd();
@@ -217,10 +238,14 @@ export function conceive(a: GeneSource, b: GeneSource, egg: string, choice: stri
     return false;
   };
   let chosen: CrabGenes['chosen'];
-  const pick = choice && offered.includes(choice as AbilityKey) ? (choice as AbilityKey) : null;
-  if (pick) chosen = { key: pick, ok: tryTrait(pick, T.chosen) };
+  const pair = T.slots>=2 ? pairOptions(p1,p2).find(c=>c.id===choice) : undefined;
+  const pick = pair?.learn ?? (choice && offered.includes(choice as AbilityKey) ? (choice as AbilityKey) : null);
+  if (pair) {
+    tryTrait(pair.keep,1);
+    chosen={key:pair.learn,ok:false};
+  } else if (pick) chosen = { key: pick, ok: tryTrait(pick, T.chosen) };
   const rest = offered.filter(k => k !== pick).map(k => ({ k, r: rnd() })).sort((x, y) => x.r - y.r).map(x => x.k);
-  for (const k of rest) tryTrait(k, from(k).length > 1 ? T.bothParents : T.oneParent);
+  if (!pair) for (const k of rest) tryTrait(k, from(k).length > 1 ? T.bothParents : T.oneParent);
 
   // 体色：部位ごとにどちらかの親の色を選び、もう一方を少し混ぜる。両親とも元の色なら元の色のまま
   let colors: [number, number, number] | undefined;
@@ -265,7 +290,7 @@ export function conceive(a: GeneSource, b: GeneSource, egg: string, choice: stri
     }
   }
   // まれな突然変異：両親に無い特殊能力（体に合い、空いた枠と組がある候補から）
-  if (rnd() < T.rareMutation) {
+  if (!pair && rnd() < T.rareMutation) {
     const fit = TRAIT_KEYS.filter(k => !offered.includes(k) && canCarry(k, innate, carried, T));
     if (fit.length) {
       const k = fit[Math.floor(rnd() * fit.length) % fit.length];
@@ -283,13 +308,36 @@ export function conceive(a: GeneSource, b: GeneSource, egg: string, choice: stri
     }
   }
 
+  // 選んだ形質が抽選から外れても、使える場所があれば暮らしによって発現可能。
+  const latent = pick && !chosen?.ok && canCarry(pick, innate, traits.map(t => t.key), T)
+    ? { key: pick, from: from(pick) } : undefined;
+  const ancestry = [...new Set([body, ...[p1,p2].flatMap(p => p.genes?.ancestry ?? [p.species ?? 'sawagani'])])];
   const abilities: Record<string, boolean> = {};
   for (const k of Object.keys(ABILITY)) abilities[k] = traits.some(t => t.key === k);
   return {
-    genes: { parents: [p1.id, p2.id], egg, innate: { ...innate }, traits, ...(chosen ? { chosen } : {}), mutations },
+    genes: { parents: [p1.id, p2.id], ...(ancestry.length > 1 ? { ancestry } : {}), ...(latent ? {latent} : {}), egg, innate: { ...innate }, traits, ...(chosen ? { chosen } : {}), mutations },
     development: readCrabDevelopment({ aptitude, acquired: {}, dimensions: innate }),
     abilities, ...(colors ? { colors } : {}), ...(pattern ? { pattern } : {}),
   };
+}
+
+export const AWAKEN: Record<AbilityKey, { hint:string; used:(p: LifePeriod)=>boolean }> = {
+  swimLegs: { hint:'水中を泳ぐ', used:p => (p.distance.swim ?? 0) > .4 },
+  climbHooks: { hint:'壁や岩に登る', used:p => (p.distance.climb ?? 0) > .2 },
+  sandBridge: { hint:'砂を掘るか盛る', used:p => p.dug+p.filled > 0 },
+  landJump: { hint:'陸を歩く', used:p => (p.localWork?.land ?? 0) > .3 },
+};
+export function emerging(g: CrabGenes | undefined, abilities: Record<string, boolean>, period: LifePeriod) {
+  const key = g?.latent?.key;
+  if (g && key && canCarry(key, g.innate, TRAIT_KEYS.filter(k => abilities[k])) && AWAKEN[key].used(period)) return key;
+}
+export function expressTrait(g: CrabGenes | undefined, abilities: Record<string, boolean>, period: LifePeriod) {
+  const key = emerging(g, abilities, period);
+  if (!key || !g?.latent) return;
+  abilities[key] = true;
+  g.traits.push(g.latent);
+  delete g.latent;
+  return key;
 }
 
 /** 素質の平均（0〜1 の尺度）。比較の要約に使う */
@@ -359,7 +407,9 @@ export function heredityRows(rec: { id: string; parent?: string | null; life: { 
     const t = g?.traits.find(x => x.key === k);
     return `${ABILITY_LABEL[k]}${t ? `（${t.from.length ? t.from.map(name).join('・') : '生まれつき'}から）` : ''}`;
   }).join('、') : 'なし']);
-  if (g?.chosen) rows.push(['選んだ特徴', `${ABILITY_LABEL[g.chosen.key as AbilityKey] ?? g.chosen.key}：${g.chosen.ok ? '受け継いだ' : '受け継がなかった'}`]);
+  if (g?.ancestry) rows.push(['系統（創作）', g.ancestry.map(s=>STOCK[s]).join(' × ') + '　サワガニの体型']);
+  if (g?.latent) rows.push(['眠る特徴', ABILITY_LABEL[g.latent.key] + '　' + AWAKEN[g.latent.key].hint + 'と次の成長脱皮で発現']);
+  if (g?.chosen) rows.push(['選んだ特徴', `${ABILITY_LABEL[g.chosen.key as AbilityKey] ?? g.chosen.key}：${g.chosen.ok ? '生まれつき' : abilities[g.chosen.key] ? '暮らしから発現' : g.latent ? '素質として継承' : '受け継がなかった'}`]);
   const ranked = TRAITS_ALL.map(k => ({ k, v: aptitudeOf(rec.id, d, k) })).sort((x, y) => y.v - x.v);
   const label = (k: Trait) => CRAB_DEVELOPMENT.aptitude[k].label;
   rows.push(['得意な素質', ranked.slice(0, 3).map(x => `${label(x.k)} ${x.v.toFixed(2)}`).join('、')]);
@@ -391,7 +441,7 @@ export function readGenes(v: unknown): CrabGenes | undefined {
   }
   const traits: CrabGenes['traits'] = [];
   if (Array.isArray(v.traits)) for (const t of v.traits.slice(0, 8)) {
-    if (isObj(t) && typeof t.key === 'string' && t.key in TRAITS && !traits.some(x => x.key === t.key)) {
+    if (isObj(t) && typeof t.key === 'string' && Object.hasOwn(TRAITS,t.key) && !traits.some(x => x.key === t.key)) {
       traits.push({ key: t.key, from: ids(t.from, 2).map(x => x.slice(0, 16)) });
     }
   }
@@ -403,9 +453,15 @@ export function readGenes(v: unknown): CrabGenes | undefined {
     }
   }
   const c = v.chosen;
+  const ancestry = Array.isArray(v.ancestry) ? [...new Set(v.ancestry.slice(0,3).filter(isStock))] : [];
+  const l = v.latent;
+  const key = isObj(l) ? TRAIT_KEYS.find(k=>k===l.key) : undefined;
+  const latent = key && isObj(l) && isObj(c) && c.key===key && !c.ok && canCarry(key, innate, traits.map(t=>t.key))
+    ? { key, from: ids(l.from,2).map(x=>x.slice(0,16)) } : undefined;
   return {
+    ...(ancestry.length ? {ancestry} : {}), ...(latent ? {latent} : {}),
     parents: ids(v.parents, 2), egg: typeof v.egg === 'string' ? v.egg.slice(0, 32) : '', innate, traits,
-    ...(isObj(c) && typeof c.key === 'string' && c.key in TRAITS ? { chosen: { key: c.key, ok: c.ok === true } } : {}), mutations,
+    ...(isObj(c) && typeof c.key === 'string' && Object.hasOwn(TRAITS,c.key) ? { chosen: { key: c.key, ok: c.ok === true } } : {}), mutations,
   };
 }
 
