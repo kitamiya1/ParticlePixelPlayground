@@ -6,17 +6,19 @@
 
 ## 遊び方
 
+[9種の固有能力と検証場（生態資料・操作・効果）](crab-abilities.md) ／ [保存なしで開始](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=soldier)
+
 上の種名を選び、操作種や体格を変更する。切り替えると検証場を再起動し、持っていた物や途中の脱皮を引き継がない。「向き固定」は通常移動の自動旋回を止める。側面・背面へ動かして速さを比べられる。壁・物への向き合わせと集中モードは本編に従う。
 
-移動は左スティックまたは WASD、ダッシュは画面ボタンまたは Shift、右鋏は「挟む」または E、左鋏は「左で挟む」または Q。画面上の固有動作はもう一度押すと解除する。両手を使う作業、把持、登攀、脱皮を優先。潜砂は砂地で停止し、両鋏が使えるときに選ぶ。移動で砂から出る。ジャンプは各種で使える。
+移動は左スティックまたは WASD、ダッシュは画面ボタンまたは Shift、右鋏は「挟む」または E、左鋏は「左で挟む」または Q。画面上の固有動作はもう一度押すと解除する。把持中もイソガニの踏ん張り、背負い脚での運搬、右鋏で挟んだ材料の破砕を使える。潜砂は砂地で停止し、両鋏が使えるときに選ぶ。移動で砂から出る。ジャンプは各種で使える。
 
 | 操作種 | 比較甲幅 | 接地 | 固有動作 |
 |---|---:|---:|---|
 | [シオマネキ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=fiddler) | 35 mm | 4対 | 右大鋏の招き。左右で手の届く範囲と挟める太さが違う |
 | ガザミ [原本色](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=swimmer)・[青色](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=swimmer&color=blue) | 150 mm | 3対 | 遊泳ボタンまたは水中ジャンプ長押しで遊泳。左右の方向で鋏の構えが反転。潜砂も可 |
-| [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=sponge) | 100 mm | 2対 | 前後主体。後方2対を背負う姿勢にする |
+| [カイカムリ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=sponge) | 100 mm | 2対 | 前後主体。後方2対で軽い物を支え、両鋏を自由に使う |
 | [イソガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=shore) | 28 mm | 4対 | 脚を張って踏ん張る |
-| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=box) | 120 mm | 4対 | 盾状の鋏を寄せ、短い歩脚を甲の下に畳む。修正後の歩行モーションは実機OK。造形全体と防御姿勢は未承認 |
+| [トラフカラッパ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=box) | 120 mm | 4対 | 盾状の鋏を寄せて正面を守る。砂地で潜砂。修正後の歩行モーションは実機OK。造形全体と防御姿勢は未承認 |
 | [ミナミコメツキガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=soldier) | 10 mm | 4対 | 前歩き、左右交互の採餌姿勢、回転しながらの潜砂 |
 | [スベスベマンジュウガニ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=mosaic) | 45 mm | 4対 | クラシック系の太い鋏を体の前に収納 |
 | [タスマニアキングクラブ](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?trial=lab&nosave&play=giant) | 200 mm | 4対 | 右の大鋏を顔の前に構え、開いて溜めてから一気に噛み合わせる。2026-12-14 追加の独自造形。[制作記録](crab-giant.md) |
@@ -25,9 +27,9 @@
 
 - ブラウザの `aquarium.html?trial=lab&nosave&play=種ID` だけで [Playable.ts](../../src/aquarium/crabLab/Playable.ts) を読み込む。操作する1種だけの写真と可動データをロード。生き物検証場のメモリ保存先を使い、自動保存と生活記録を止める。ミナミコメツキガニの初期水質は汽水、他7種は海水。[検証場](creature-lab/report.md)の平坦な砂地から、脚を広げられる開始地点を選ぶ。ユーザー制作フィールドの開始位置、個体数、正式な生息域やセーブ形式は変更しない。
 - 基準はサワガニ25 mm = 0.58 wu。甲幅と標本幅は `STUDY_SCALE` を参照し、ガザミは側棘込み。小柄80%・標準・大柄115%は操作比較用の倍率。脱皮成長と個体差を重ねて、元データから頂点と支点を再計算する。体の衝突球、接地目標、登攀、左右の把持点、失った部位・殻・遺体に同じ縮尺を渡す。歩脚は節端・節間と厚みを調べ、接地候補を同じ IK で解き直す。甲の多点判定やメッシュ全頂点での保証は行わない。
-- 入力と物理は `CrabController`、足場は `CrabFeet`、姿勢は `CrabRig`、左右の把持は `GrabSystem`。比較室の方向別速度を体軸の角度で補間し、本編の速度、成長、牽引、接地、水中抵抗を適用する。走行時は本編の歩走比で逆転しないよう補正。左右の腕力・把持力は、対応する基準鋏との指長比の平方根を0.5〜2倍に制限したゲーム用の値。生体の力の実測ではない。大型種は両鋏とも上限に達し、タスマニアキングクラブの大鋏と小鋏が同じ力になる。[共通システムの改善課題](open-issues.md)。
+- 入力と物理は `CrabController`、足場は `CrabFeet`、姿勢は `CrabRig`、左右の把持は `GrabSystem`。比較室の方向別速度を体軸の角度で補間し、本編の速度、成長、牽引、接地、水中抵抗を適用する。走行時は本編の歩走比で逆転しないよう補正。左右の腕力・把持力は、対応する基準鋏との指長比の平方根を0.5〜2倍に制限したゲーム用の値。生体の力の実測ではない。強い側が上限を超えると両側を同率で縮め、タスマニアキングクラブでも左右差を残す。[共通システムの改善課題](open-issues.md)。
 - 背負い脚と遊泳脚は地上の支持数・歩脚欠損の補正から外す。ガザミは遊泳脚が1本なら推進を半減、両方失えば新しい遊泳を開始できない。上下移動とスタミナは本編、傾きと櫂の周期は実速度に合わせる。把持中は手と物の接点を優先する。
-- 潜砂は砂面判定と姿勢・表示の連携。物理の中心は表面に保つ。砂量の増減、隠蔽効果、背負い物の物理支持、群れの自律行動、採餌姿勢からの栄養付与には未接続。掘削・食事は既存の操作で行う。検証個体を通常の繁殖・系譜に追加しない。
+- 潜砂は砂面判定と姿勢・表示の連携。物理の中心は表面に保つ。砂量を増減させず、視認距離を縮める。背負い、採餌、群行の範囲は[固有能力](crab-abilities.md)に記載。掘削・食事の従来操作も残す。検証個体を通常の繁殖・系譜に追加しない。
 
 ## 実機レビュー反映（PR #148 の後）
 

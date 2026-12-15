@@ -7,6 +7,7 @@ import { housePoint, MAIN_TANK_FIELD_ID } from './aquaConst';
 import { TankSpace } from './AquaTankSpace';
 import { tankBox, tankPlacements } from './AquaTankPlacement';
 import { addFieldBodies, bodyMotion, bodyPose, fieldRider, poseChanged } from './AquaFieldBodies';
+import { CrabAbility, actions } from './CrabAbility';
 import { addPackingFoam } from './AquaFoam';
 import { FractureSystem } from './AquaFracture';
 import { FractureView } from './AquaFractureView';
@@ -235,6 +236,9 @@ async function boot() {
   const play = labTrial && params.has('play') ? await (await import('./crabLab/Playable')).playable(params) : null;
   const trial = FIELD_TRIAL && FIELD_TRIAL !== 'lab' && !meshUi && !IS_APP ? (await import('./AquaFieldTrial')).prepareTrial() : null;
   const crabTrial = !IS_APP && !meshUi && !FIELD_TRIAL && params.has('crabtrial');
+  const abilityTrial=!!play || labTrial && params.get('play')==='sawagani';
+  const ability=play?.skill ?? new CrabAbility('sawagani');
+  let showStone:((width:number,active:boolean,buried:boolean,note:string)=>void)|undefined;
   const soundTrial = !IS_APP && params.has('soundtrial');
   const noSave = soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || !!FIELD_TRIAL || params.has('nosave');
   const storeP = SaveStore.open({ memory: noSave });
@@ -393,6 +397,7 @@ async function boot() {
     props.add('lab-light','pebble',-8,5,6,1,0);
     props.add('lab-heavy','stone',-9,5,6,1.2,0);
   } else PROPS.forEach(([x, z, kind, s, yaw], i) => props.add(`${kind}${i}`, kind, x, z, 6, s, yaw));
+  const setSamples=abilityTrial ? (await import('./crabLab/AbilityTrial')).trialSamples(ability.id,props,world) : undefined;
   // エアレーションのエアストーン（AquaAir。2026-12-04）：挟んで運べる円柱の物。描画の種類ごとのメッシュに入れるため、描画を作る前に足す
   const airStone = props.add('airstone', 'airstone', -1.6, -9.0, 6, 1, 0.35);
   // 積み木・物理パズルの検証エリア（箱の物。保存する：版 4）
@@ -729,6 +734,7 @@ async function boot() {
   ], population);
   const limbs = enemy.limbs;
   if (play) {
+    enemy.defense=ability;
     limbs.supportRows = play.support;
     limbs.applyMul();
     enemy.applyLimbs();
@@ -2220,9 +2226,11 @@ async function boot() {
       if(!audio.hit('switch',.38,pan))audio.clawTouch('shell',pan,.48);
       saver.markImportant();
     });
-  input.onPress('KeyU',()=>machineUI?.act());
-  input.onPress('KeyO',()=>machineUI?.act(true));
+  input.onPress('KeyU',()=>abilityTrial?ability.toggle():machineUI?.act());
+  input.onPress('KeyO',()=>abilityTrial?ability.sand():machineUI?.act(true));
   const pad = new AquaGamepad(input, {
+    speciesSkill:abilityTrial?ability.toggle:undefined,
+    speciesSand:ability.canBury?ability.sand:undefined,
     machine:next=>machineUI?.act(next)??false,
     toggleTool: () => creative?.mode ? toggleCreativeCollision() : toggleTool(),
     toggleCreative: devOn ? () => toggleCreative() : undefined,
@@ -4016,7 +4024,7 @@ async function boot() {
     clawR: { state: grab.state, held: grab.held?.name ?? null }, clawL: { state: grabL.state, held: grabL.held?.name ?? null },
     enemyHold: enemy.cf.claws.some((k) => k.hold), fpsCap: effectiveFpsCap(), autoLevel: autoQ.level, quality: uiPrefs.prefs.quality, scaleOn: SCALE.on,
   });
-  Object.assign(debug, { fractures, fractureView, population, lighting, fixtures, LIGHT_TUNE });
+  Object.assign(debug, { ability, fractures, fractureView, population, lighting, fixtures, LIGHT_TUNE });
   const syncCreativeUi = () => {
     const active = !!creative?.mode;
     camera.creativePose = active ? creative!.pose : null;
@@ -4606,7 +4614,14 @@ async function boot() {
       rig.displayTarget = shape.articulate && !moltOn && !working && !inFocus && !grabHeld && !grabHeldL
         && !grab.busy && !grabL.busy && (input.isDown('KeyY') || touchUi?.displayHeld) ? 1 : 0;
       const handsBusy = moltOn || working || inFocus || grabHeld || grabHeldL || grab.busy || grabL.busy || eat.feedW > .01;
-      const swim = play?.prepare(dt, crab, rig, limbs, world, handsBusy, !!rig.displayTarget, Math.hypot(mv.x,mv.y)>.05);
+      const moving=Math.hypot(mv.x,mv.y)>.05;
+      const ctx={props,graze,stopped:moltOn||death.t>=0,right:grab.holding,dig:working&&crab.tool!=='fill',jump:input.isJumpHeld(),
+        freeL:!grabHeldL&&!grabL.busy,freeR:!grabHeld&&!grab.busy};
+      const swim=play?.prepare(dt,crab,rig,limbs,world,handsBusy,!!rig.displayTarget,moving,ctx);
+      if(!play && (abilityTrial || !FIELD_TRIAL && !meshUi && (ctx.dig || ability.flipping))){
+        ability.update(dt,crab,rig,limbs,world,handsBusy,moving,ctx);
+        showStone?.(crabMm(),false,false,ability.note);
+      }
       rig.lifting = working && !!grab.held && !!grabL.held;
       rig.liftStrain = Math.max(grab.strain, grabL.strain);
       rig.workBlocked = working && !rig.lifting && !crab.digRight && !crab.digLeft;
@@ -4701,6 +4716,8 @@ async function boot() {
       const reqR = grab.pre(dt, grabHeld, crab, rig);
       const reqL = grabL.pre(dt, grabHeldL, crab, rig.left);
       const reqs = [reqR, reqL].filter((r) => r !== null);
+      const rear=ability.rearGrip(crab,dt);
+      if(rear) reqs.push(rear);
       const partner = room?.member;
       if (partner && room) partner.before(dt, room.controls(), reqs);
       // 集中モード：開いている鋏の先で物を押せる（挟んでいる物は押さない）
@@ -4722,7 +4739,8 @@ async function boot() {
       const res = props.updateMany(dt, crab, reqs, tips, partner?.crab);
       const carried = carryRider?.();
       if (syncFieldBodies() || [...fractures.pieces.keys()].some(p => p.awake && Math.hypot(...p.v, ...p.w) > 0.005)) saver.markMoved();
-      for (const e of fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
+      const crushed=ability.crush(crab,rig,reqR,reqs,fractures,props);
+      for (const e of crushed?[crushed]:fractures.step(dt, reqs, res, focus.on && focus.w > 0.95)) {
         for (const { request, piece, point } of e.grips) {
           const hand = request === reqR ? grab : request === reqL ? grabL : partner?.owner(request);
           hand?.transferHold(e.old.body, piece, point);
@@ -4892,7 +4910,12 @@ async function boot() {
       }
       rig.updateDisplay(crab, effScale(), GROWTH_MUL.armL, GROWTH_MUL.armR,
         !moltOn && !working && !grab.held && !grabL.held && (inFocus || rig.displayTarget > 0));
-      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display };
+      if(ability.signal>0){
+        rig.display.power=Math.max(rig.display.power,Math.min(1,ability.signal*GROWTH_MUL.armR));
+        rig.display.size=effScale()*1.55;
+        rig.display.heading=crab.heading;
+      }
+      const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display, concealment:ability.concealment };
       tanks.update(dt, threat);
       view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
       if (life.update(dt, threat, dt, equip.lightOn, partner?.threat)) saver.markMoved();
@@ -5308,14 +5331,25 @@ async function boot() {
       }
     }
   }
-  if (play) {
-    creatureLab!.start(new URLSearchParams({ water: play.id==='soldier'?'brackish':'marine' }));
-    play.start(world, crab, creatureLab!, () => {
+  if (abilityTrial) {
+    const resetCamera=() => {
       setView('tps');
       camera.frameSubject(crab, clamp((innerWidth < innerHeight ? 3.6 : 2.35)*effScale(), 1.55, 9.6), .96);
       hud.setOpen(false, false);
       board?.setState('min');
-    });
+    };
+    if(play){
+      creatureLab!.start(new URLSearchParams({water:play.id==='soldier'?'brackish':'marine'}));
+      play.start(world,crab,creatureLab!,resetCamera,view);
+    }else{
+      crab.heading=0;
+      resetCamera();
+      showStone=(await import('./crabLab/PlayControls')).mountPlayControls('sawagani',actions,false,crabMm(),{
+        special:ability.toggle,sand:ability.sand,lock:()=>false,resetCamera,lure:kind=>creatureLab!.lure(kind),
+      });
+    }
+    setSamples?.(crab,fractures,fractureView);
+    if(play?.id==='fiddler'||play?.id==='swimmer') creatureLab!.lure(play.id==='fiddler'?'fish':'shrimp');
   }
   // 最初の描画にはバッファ転送など初回だけの費用がある。最初の1枚まで
   // 準備画面を保ち、その時間を次の刻みの追い付き処理に使わない。

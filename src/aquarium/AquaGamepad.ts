@@ -11,6 +11,8 @@ import { PAD_TUNE, PadResolver, radialDead, SRC_LS, SRC_RS, type PadFrame, type 
 const CREATIVE_ACTIONS = new Set(['move', 'look', 'jump', 'run', 'zoomIn', 'zoomOut', 'camClose', 'creative', 'toolToggle']);
 
 export interface PadActions {
+  speciesSkill?: () => void;
+  speciesSand?: () => void;
   machine?: (next:boolean)=>boolean;
   toggleTool: () => void;
   /** カメラの方式を次 / 前へ */
@@ -202,6 +204,7 @@ export class AquaGamepad {
     const focus = this.focus;
     const style = T.clawStyle;
     const f = this.frame = this.map.resolve(raw, focus ? 'focus' : 'normal', dt, (id) =>
+      (id === 'speciesSkill' && !this.act.speciesSkill) || (id === 'speciesSand' && !this.act.speciesSand) ||
       (id === 'creative' && !this.act.toggleCreative) || (id === 'clawAim' && style !== 0) ||
       (creative && !CREATIVE_ACTIONS.has(id)));
     const vec = (id: string) => {
@@ -299,6 +302,8 @@ export class AquaGamepad {
     I.armAimExtra = style === 0 && Math.hypot(aim.x, aim.y) > 0 ? { x: aim.x * T.aimSens, y: aim.y * T.aimSens * (T.aimInvY ? -1 : 1) } : null;
     this.hffL = style === 1 && (this.clawL || this.lockL);
     this.hffR = style === 1 && (this.clawR || this.lockR);
+    if (fired('speciesSkill')) this.act.speciesSkill?.();
+    if (fired('speciesSand')) this.act.speciesSand?.();
     if (fired('toolToggle') && !this.act.machine?.(false)) this.act.toggleTool();
     if (fired('camClose')) this.act.toggleClose?.();
     if (fired('camPrev')) this.act.cycleView(-1);

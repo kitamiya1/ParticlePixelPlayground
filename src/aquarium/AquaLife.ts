@@ -155,11 +155,12 @@ export const STRAND_TUNE = { cycle: 2.4, weaken: 25, minVigor: 0.12, hop: 4.2, g
 /** カニの位置（体の中心） */
 function nearer(a: Threat, b: Threat | undefined, p: { x: number; y: number; z: number }) {
   if (!b) return a;
-  const d = (c: Threat) => (c.x-p.x)**2 + (c.y-p.y)**2 + (c.z-p.z)**2;
+  const d = (c: Threat) => ((c.x-p.x)**2 + (c.y-p.y)**2 + (c.z-p.z)**2) / (1-(c.concealment??0))**2;
   return d(b) < d(a) ? b : a;
 }
 
 export interface Threat {
+  concealment?: number;
   display?: Display;
   x: number;
   y: number;
@@ -650,7 +651,7 @@ export class AquaLife {
       const resting = f.act === 'rest';
       const show = DISPLAY_TUNE.fish * perceivedDisplay(t.display, ex, ey, ez, f.heading);
       const alarmGain = show * (.95 + .22 * Math.cos(seed)) * (.93 / L);
-      const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) + 1.65 * alarmGain;
+      const fr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakFish : LIFE_TUNE.fleeFish) * (resting ? 0.75 : 1) * (1-(t.concealment??0)) + 1.65 * alarmGain;
       f.alertT = ed < fr ? (f.alertT ?? 0) + dtF * (1 + 3 * alarmGain) : 0;
       let alarm = Math.max(0, (f.alarm ?? 0) - dtF * 0.1);
       let fear = 0;
@@ -884,7 +885,7 @@ export class AquaLife {
       const ex = s.x - t.x, ez = s.z - t.z, ey = s.y - t.y;
       const ed = Math.hypot(ex, ey, ez);
       const show = DISPLAY_TUNE.shrimp * perceivedDisplay(t.display, ex, ey, ez, s.heading);
-      const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) + 1.9 * show / size;
+      const sr = ((t.speed ?? 9) < LIFE_TUNE.sneakSpeed ? LIFE_TUNE.sneakShrimp : LIFE_TUNE.fleeShrimp) * (1-(t.concealment??0)) + 1.9 * show / size;
       s.alertT = ed < sr ? (s.alertT ?? 0) + dt * (1 + 4 * show) : 0;
       if (this.redBee) {
         // レッドビーの習性で行動を選ぶ（AquaRedBee）。当たり・底・住みかは下の今の処理のまま

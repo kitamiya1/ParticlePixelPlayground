@@ -112,6 +112,8 @@ const GRIP_PARTS: readonly CrayPartId[] = ['clawL', 'clawR', ...LEG_IDS, 'body',
 
 /** main が毎フレーム渡すカニの状態 */
 export interface CrabSense {
+  concealment?: number;
+  deflect?: (id: CrabPartId, x: number, z: number) => boolean;
   display?: Display;
   x: number;
   y: number;
@@ -771,7 +773,7 @@ export class Crayfish {
     const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - this.heading), Math.cos(Math.atan2(dx, dz) - this.heading)));
     const moving = c.speed > 0.4;
     const feel = d < T.feel * s + c.r;
-    const sightR = T.sight * (moving ? 1 : 0.55);
+    const sightR = T.sight * (moving ? 1 : 0.55) * (1 - (c.concealment ?? 0));
     const inView = ang < T.fov && d < sightR;
     const heard = moving && c.speed > 2.5 && d < T.hear;
     if (!feel && !inView && !heard) return false;
@@ -1218,7 +1220,7 @@ export class Crayfish {
     let best: { id: CrabPartId; d: number } | null = null;
     const reach = 0.16 * this.s * CRAY_TUNE.clawSize;
     for (const p of c.parts) {
-      if (other.hold === p.id) continue;
+      if (other.hold === p.id || c.deflect?.(p.id, this.x, this.z)) continue;
       const d = Math.hypot(p.p[0] - tip[0], p.p[1] - tip[1], p.p[2] - tip[2]) - p.r;
       if (d < reach && (!best || d < best.d)) best = { id: p.id, d };
     }
