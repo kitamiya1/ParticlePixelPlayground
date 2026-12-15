@@ -119,7 +119,7 @@ export function deliver(id: string, link: string, received: () => void) {
 
 export const stop = () => ({ x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
   run: false, jump: false, work: false, fill: false, action: 0, aimX: 0, aimY: 0,
-  focus: false, eat: false, show: false, molt: false, away: false, rx: 0, ry: 0, liftL: 0, liftR: 0, rollL: 0, rollR: 0 });
+  focus: false, eat: false, show: false, bury: false, molt: false, away: false, rx: 0, ry: 0, liftL: 0, liftR: 0, rollL: 0, rollR: 0 });
 export type Controls = ReturnType<typeof stop>;
 
 // Full state, never a remote DOM event or a world mutation. Lost releases heal on the next packet.
@@ -142,7 +142,7 @@ export class Receiver {
     // The signed number refers only to the choice displayed by the host (negative = cycle).
     if (!Number.isSafeInteger(p.action)) return false;
     next.action = p.action;
-    for (const key of ['right','left','work','jump','run','fill','focus','eat','show','molt','away'] as const) {
+    for (const key of ['right','left','work','jump','run','fill','focus','eat','show','bury','molt','away'] as const) {
       if (typeof p[key] !== 'boolean') return false;
       next[key] = p[key];
     }

@@ -45,7 +45,7 @@ document.body.innerHTML = `
     <section class="precision" id="left-pad"><button id="raiseL">左腕 ↕<small>ひねり ↔</small></button></section>
     <section class="precision" id="right-pad"><button id="raiseR">右腕 ↕<small>ひねり ↔</small></button></section>
     <div id="left-tools">
-      <button id="run">走る</button><button id="show">構え</button>
+      <button id="run">走る</button><button id="show">構え</button><button id="bury" hidden>潜砂</button>
       <button id="molt" hidden>脱皮</button>
     </div>
     <aside>
@@ -57,7 +57,7 @@ document.body.innerHTML = `
       <header><strong>友人のカニを操作</strong><button>閉じる</button></header>
       <p>左半分で歩き、右半分で視点を動かします。鋏はタップで保持・解除。「掘る」と「食べる」「構え」は長押し。成長に必要な栄養は左上に表示します。</p>
       <p>集中中は左右の画面でそれぞれの腕を動かせます。腕のボタンを上下にずらして高さを、左右にずらして手首を調整します。</p>
-      <p>PC　移動 WASD、鋏 Q / E、作業 F、切替 G、食事 J、構え Y、工作 U / O、集中 Tab。</p>
+      <p>PC　移動 WASD、鋏 Q / E、作業 F、切替 G、食事 J、構え・固有動作 Y、潜砂 B、工作 U / O、集中 Tab。</p>
       <p>集中中　左腕 WASD・右腕 矢印、持ち上げ Q / E・PageDown / PageUp、ひねり Z / X・N / M、握る 左Shift・Enter。</p>
     </dialog>
   </div>`;
@@ -71,9 +71,9 @@ const traits: Record<Body,string> = {
   adult: '最初の共同運搬におすすめ。左鋏で棒を挟んでみましょう。',
   young: '狭いすき間を通れる幼体。砂地で休んで栄養を取り、脱皮で大きくなれます。',
   large: '成体から3回脱皮。長い腕と力を活かして重い物を支えます。',
-  shore: 'イソガニの標本。構えると縞のある脚を広げます。',
+  shore: '歩脚で踏ん張って重い物の引きに耐えます。鋏を使いながら支えられます。',
   fiddler: '右の大鋏と左の小鋏を使い分けます。構えると招きます。',
-  soldier: '小さな体と細い鋏で、かくれた場所を探索できます。',
+  soldier: '小型で狭い場所に入れます。静かな砂地で採餌や潜砂ができます。',
 };
 const scans: Partial<Record<Body,string>> = {
   shore: '7fead18e47bc467a9a91f933ac807b26', fiddler: '290ed6a2d8b74bf491662aad3ecb0465', soldier: '24c2366329c64f5f9b0158cb0562b17d',
@@ -129,7 +129,7 @@ const send = () => {
     liftL: controls.liftL + key('KeyE')-key('KeyQ'), liftR: controls.liftR + key('PageUp')-key('PageDown'),
     rollL: controls.rollL + key('KeyX')-key('KeyZ'), rollR: controls.rollR + key('KeyM')-key('KeyN'),
     run: controls.run || keys.has('ShiftLeft') || keys.has('ShiftRight'),
-    eat: controls.eat || keys.has('KeyJ'), show: controls.show || keys.has('KeyY'),
+    eat: controls.eat || keys.has('KeyJ'), show: controls.show || keys.has('KeyY'), bury: controls.bury || keys.has('KeyB'),
     jump: controls.jump || keys.has('Space'), work: controls.work || keys.has('KeyF') };
   const compact = JSON.stringify(snapshot, (_,v) => typeof v === 'number' ? Math.round(v*1000)/1000 : v);
   const now = performance.now();
@@ -224,6 +224,8 @@ answer.onclick = async () => {
         clearTimeout(expiry);
         form.hidden = true;
         get('#species').textContent = bodies[body];
+        get('#show').textContent = body === 'shore' ? '踏ん張る' : body === 'soldier' ? '採餌' : body === 'fiddler' ? '招き' : '構え';
+        get('#bury').hidden = body !== 'soldier';
         try { localStorage.setItem('crab:last-body',body); } catch { /* Optional preference. */ }
         stage.hidden = false;
         output.textContent = bodies[body] + ' ・ 映像を待っています…';
@@ -314,7 +316,7 @@ function relax(transmit: boolean | Event = true) {
   keys.clear();
   controls = { ...stop(), left: controls.left, right: controls.right, fill: controls.fill, focus: controls.focus };
   for (const i of stage.querySelectorAll('i')) i.hidden = true;
-  for (const name of ['work','jump','run','show','eat','raiseL','raiseR']) get('#'+name).classList.remove('on');
+  for (const name of ['work','jump','run','show','bury','eat','raiseL','raiseR']) get('#'+name).classList.remove('on');
   if (transmit) send();
 }
 window.addEventListener('blur', relax);
@@ -326,7 +328,7 @@ document.addEventListener('visibilitychange', () => {
     if (video.srcObject && video.paused) void video.play().catch(() => {});
   }
 });
-for (const name of ['steer','look','work','jump','eat','show','raiseL','raiseR'] as const) {
+for (const name of ['steer','look','work','jump','eat','show','bury','raiseL','raiseR'] as const) {
   const el = get('#'+name);
   const stick = el.querySelector('i');
   let x = 0, y = 0, pointer = -1;

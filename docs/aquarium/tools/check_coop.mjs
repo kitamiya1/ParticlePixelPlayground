@@ -223,13 +223,33 @@ try {
     await host.locator('.menu-btn.coop').click();
     await paired('shore');
     assert.equal(await host.evaluate(() => window.__aqua.room.member.body), 'shore');
+    await guest.keyboard.down('y');
+    await host.waitForFunction(() => window.__aqua.room.member.crab.footing > 1, null, { timeout: 5000 });
+    await guest.keyboard.up('y');
+    await host.waitForFunction(() => window.__aqua.room.member.crab.footing === 1, null, { timeout: 5000 });
     await exit();
     for (const body of ['fiddler','soldier']) {
       await host.locator('.menu-btn.coop').click();
       await paired(body);
+      if (body === 'soldier') {
+        await host.evaluate(() => {
+          const a = window.__aqua;
+          a.room.member.crab.teleport(a.world.spawn.x + 1.5,a.world.spawn.z + 1.5);
+        });
+        await host.waitForFunction(() => window.__aqua.room.member.crab.grounded);
+      }
       await guest.keyboard.down('y');
-      await host.waitForFunction(() => window.__aqua.room.member.rig.displayTarget > 0, null, { timeout: 5000 });
+      await host.waitForFunction(id => {
+        const p = window.__aqua.room.member;
+        return id === 'fiddler' ? p.ability.signal > .1 && p.rig.display.power > 0 : p.eat.nutrition.total > 0;
+      }, body, { timeout: 5000 });
       await guest.keyboard.up('y');
+      if (body === 'soldier') {
+        await guest.keyboard.down('b');
+        await host.waitForFunction(() => window.__aqua.room.member.ability.depth > .2, null, {timeout: 4500});
+        await guest.keyboard.up('b');
+      }
+      console.log('固有動作', body);
       await exit();
     }
     const saved = await host.evaluate(async () => {

@@ -14,6 +14,7 @@ import { buildCrabMesh } from '../AquariumBuild';
 import type { AquariumRenderer } from '../AquariumRenderer';
 import type { AquariumWorld } from '../AquariumWorld';
 import { CrabController } from '../CrabController';
+import { CrabAbility, type AbilityContext } from '../CrabAbility';
 import { ClawFocus, emptyCtl } from '../AquaClawFocus';
 import { EatSystem, type EatTarget } from '../AquaEat';
 import type { Resident } from '../AquaSave';
@@ -58,6 +59,9 @@ export class Partner {
   mesh: Mesh;
   readonly focus: ClawFocus;
   readonly growth = new Growth();
+  readonly ability: CrabAbility;
+  private showing = false;
+  private burying = false;
   readonly eat = new EatSystem();
   private readonly prey: LifeGrab[];
   private eating = false;
@@ -116,6 +120,7 @@ export class Partner {
     rod: Prop | null, sand: number, resident: Resident | undefined, resume: boolean) {
     const { world, view, props, host, hands, life, fresh } = shared;
     // Do not call Growth.restore/applyMul: their output is the host's global ability table.
+    this.ability = model?.skill ?? new CrabAbility('sawagani');
     const stage = this.growth;
     stage.molts = resident?.molts ?? (body === 'large' ? 3 : 0);
     stage.juv = resident?.juv ?? (body === 'young' ? 2 : 0);
@@ -210,7 +215,8 @@ export class Partner {
     return { stage: growth.stage, nutrition: Math.floor(eat.nutrition.total), need: this.model ? null : growth.nextAt(),
       ready: !this.model && growth.canMolt(eat.nutrition.total), focus: this.focus.on, soft: growth.soft > 0,
       message: performance.now() < this.until ? this.message : eat.phase === 'chew' ? '食事中' :
-        crab.digAim.active && crab.tool === 'fill' && !crab.digAim.fillOk ? '盛る位置を変えてみよう' : '' };
+        crab.digAim.active && crab.tool === 'fill' && !crab.digAim.fillOk ? '盛る位置を変えてみよう' :
+          this.showing || this.burying ? this.ability.note : '' };
   }
 
   private notice(text: string) {
@@ -286,7 +292,8 @@ export class Partner {
   get blocker() { return blocker(this.crab); }
   get threat() {
     const c = this.crab;
-    return { x: c.x, y: c.y + c.radius, z: c.z, speed: c.speed };
+    return { x: c.x, y: c.y + c.radius, z: c.z, speed: c.speed,
+      display: this.rig.display, concealment: this.ability.concealment };
   }
   get sharing() {
     return this.hands.find(hand => hand.holding && this.shared.hands.some(h => h.holding === hand.holding))?.holding;
@@ -322,7 +329,22 @@ export class Partner {
       rig.liftStrain = Math.max(r.strain, l.strain);
       this.busy = input.focus || this.eating || input.work || input.right || input.left || r.busy || l.busy;
       rig.displayTarget = input.show && !this.busy ? 1 : 0;
-      this.model?.prepare(dt, c, rig, this.limbs, world, this.busy, input.show, !!(input.x || input.y));
+      const moving = Math.hypot(input.x, input.y) > .05 && !input.focus;
+      const ctx: AbilityContext = {
+        props, freeL: !input.left && !l.busy, freeR: !input.right && !r.busy, right: r.holding,
+        stopped: this.eating, jump: input.jump, dig: input.work && !input.fill && !input.focus && !this.eating,
+        graze: amount => { this.eat.nutrition.add('algae', amount); this.shared.changed(); },
+      };
+      // Use the species implementation, without mounting its local keyboard or lab UI.
+      if (this.model) {
+        if (input.show && !this.showing) this.ability.toggle();
+        if (!input.show) this.ability.active = false;
+        if (input.bury && !this.burying) this.ability.sand();
+        if (!input.bury) this.ability.bury = false;
+        this.model.prepare(dt, c, rig, this.limbs, world, this.busy, input.show, moving, ctx);
+      } else if (ctx.dig || this.ability.flipping) this.ability.update(dt,c,rig,this.limbs,world,this.busy,moving,ctx);
+      this.showing = input.show;
+      this.burying = input.bury;
       const near = (input.right ? r.near : null)?.at ?? (input.left ? l.near : null)?.at;
       const aiming = Math.hypot(input.aimX, input.aimY) > .15;
       const target = near && !r.held && !l.held && !aiming ? { x: near[0], z: near[2] } : null;
@@ -402,6 +424,13 @@ export class Partner {
     if (carried) rig.update(0, c);
     else rig.reaimGrip();
     this.model?.finish(dt, c, rig, this.busy);
+    const size = this.model?.scale ?? baseCreatureSize('sawagani') * this.growth.size;
+    rig.updateDisplay(c, size, c.bodyGrowth.armL, c.bodyGrowth.armR, !this.busy);
+    if (this.ability.signal > 0) {
+      rig.display.power = Math.max(rig.display.power, Math.min(1,this.ability.signal*c.bodyGrowth.armR));
+      rig.display.size = size*1.55;
+      rig.display.heading = c.heading;
+    }
     this.mesh.matrix.copy(rig.root);
     this.mesh.matrixWorld.copy(rig.root);
   }
