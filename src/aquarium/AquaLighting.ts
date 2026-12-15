@@ -18,6 +18,11 @@ export const LIGHT_TUNE = {
   roomPower: 1.22, roomColor: 0xfff2e1, roomRange: 4.2,
   windowPower: .28, windowColor: 0x91b7ed, windowRange: 2.5,
   response: 1, threshold: .30,
+  /**
+   * 夜の部屋（家の時計がある本編だけ）：nightRoom = 夜にカニから離れた部屋で画面補正（lowLightFloor）を弱める割合。
+   * nightNear = 足元の見やすさをそのまま保つ半径（m。半分の距離までは昼と同じ、そこから外へ弱める）
+   */
+  nightRoom: .62, nightNear: 1.8,
   showSources: false,
 };
 

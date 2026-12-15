@@ -127,7 +127,11 @@ export function stir(kind: StirKindId, x: number, y: number, z: number, power: n
   }
   if (stirQueue.length >= 64) stirQueue.shift();
   stirQueue.push({ kind, x, y, z, power, ...opt });
+  for (const watch of stirWatchers) watch(kind, x, y, z, power);
 }
+
+/** 攪拌を知りたい側（舞った粒に寄る魚：AquaLife.stirred）。描画の砂煙りとは別に、起きた時に呼ぶ */
+export const stirWatchers: ((kind: StirKindId, x: number, y: number, z: number, power: number) => void)[] = [];
 
 /** StirMotion.check の追加の情報 */
 export interface MotionOpts {
