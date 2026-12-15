@@ -1,7 +1,7 @@
 import { FISH_KINDS, SPECIES, HABITAT_LABEL } from '../AquaPopulation';
 
 type Choices = Record<string, string>;
-type Control = { key: string; label: string; options: Choices; when?: [string,string[]] };
+type Control = { key: string; label: string; options: Choices; when?: [string,string[]]; unless?: string };
 export interface Entry {
   id: string;
   group: string;
@@ -24,6 +24,7 @@ const crabs = {sawagani:'サワガニ',fiddler:'シオマネキ',swimmer:'ガザ
 const play = choose('play','操作するカニ',crabs);
 const blue = (key:string)=>choose('color','ガザミの体色',{'':'原本',blue:'青'},[key,['swimmer']]);
 const creatures:Choices = {'':'指定なし'};
+const fish=Object.fromEntries(Object.entries(FISH_KINDS).map(([id,s])=>[id,s.name]));
 for (const [id,s] of Object.entries(SPECIES)) if (id!=='sawagani') creatures[id]=id==='fish'?'メダカ':s.name;
 for (const [id,s] of Object.entries(FISH_KINDS)) if (!['medaka','dojou'].includes(id)) creatures[id]=s.name;
 const machines = start({car:'模型車と電池',ride:'乗車・試運転',loose:'ばらの部品',lift:'滑車と荷台',raft:'いかだ'});
@@ -51,7 +52,7 @@ lab('lab','生き物検証場','出現種と水域を選択。適さない水域
   choose('count','数（単独種を除く）',numbers(Array.from({length:12},(_,i)=>i+1)),['species',Object.keys(creatures).filter(Boolean)]),
   choose('size','大きさ',{'1':'標準','2':'2 倍','0.5':'半分','1.5':'1.5 倍'},['species',Object.keys(creatures).filter(Boolean)]),
   choose('again','出現方法',{'1':'新しく出す','':'近くへ移動'},['species',Object.keys(creatures).filter(Boolean)]),
-  choose('closeup','カメラ',{'':'通常','1':'接写'},['species',['newt','snail']])
+  {...choose('closeup','カメラ',{'':'通常','1':'接写'},['species',['newt','snail']]),unless:'play'}
 ]);
 lab('play','カニの操作・固有能力','体格・歩行・遊泳・採餌を比べる','?trial=lab&nosave&field=standard',[
   play,blue('play'),choose('individual','個体差',{'':'標準',small:'小柄',large:'大柄'},['play',Object.keys(crabs).slice(1)])
@@ -69,7 +70,7 @@ lab('desk','机上の比較','アカテガニと身の回りの小物','?trial=d
 lab('nursery','飼育比較・手帳','エビの繁殖・水草の移植。飼育手帳だけ記録','?trial=nursery&field=standard',[],'別保存');
 lab('nursery-test','飼育比較・体験','手帳を使わず隔離・給餌・離席を試す','?trial=nursery&nosave');
 lab('models','本編モデルの比較','魚・エビ・旧モデルを切り替え','?nosave',[
-  choose('kitfish','小魚',Object.fromEntries(Object.entries(FISH_KINDS).map(([id,s])=>[id,s.name]))),
+  choose('kitfish','小魚',fish),
   choose('kittex','テクスチャ上限',{'':'標準',256:'256',1024:'1024',2048:'2048'}),
   choose('redbee','レッドビー',{'':'標準',prev:'前版',off:'簡易'}),
   ...['loach','newt','kawanina','pebbles'].map((k,i)=>choose(k,['ドジョウ','イモリ','カワニナ','小石'][i],{'':'標準',old:'旧版'}))
@@ -96,10 +97,13 @@ room('crab','カニ比較室','造形・歩脚・固有動作を観察','crab-la
 room('rig','サワガニ骨格比較','スキン・歩行を同時表示','crab-lab.html?skins',[choose('action','動き',{'':'停止',walk:'歩く'})]);
 room('real','リアル系の資料','アカテガニの造形を確認','crab-lab.html?species=akategani&real');
 room('model','生き物比較室','モデルの質感・動き・群れの負荷','model-lab.html',[
-  choose('id','展示',{batch:'生き物一括',fish1215:'魚の一括比較',tenaga:'テナガエビ',crayfish:'ザリガニ',kawanina:'カワニナ',star:'イトマキヒトデ',aori:'アオリイカ',newt:'イモリ','redbee-life':'レッドビーの暮らし','medaka-swim':'メダカの泳ぎ',...Object.fromEntries(Object.entries(FISH_KINDS).map(([id,s])=>[id,s.name])),redbee:'レッドビー',glasscat:'グラスキャット'}),
+  choose('id','展示',{batch:'生き物一括',fish1216:'魚の一括比較・12/16',fish1215:'魚の一括比較・12/15',tenaga:'テナガエビ',crayfish:'ザリガニ',kawanina:'カワニナ',star:'イトマキヒトデ',aori:'アオリイカ',newt:'イモリ','redbee-life':'レッドビーの暮らし','medaka-swim':'メダカの泳ぎ',...fish,redbee:'レッドビー',glasscat:'グラスキャット'}),
   choose('pixel','ピクセル表示',{'':'そのまま','3':'細かい','5':'本編に近い','8':'遠景'}),
   choose('count','個体数',{'':'展示に従う',...numbers([1,8,16,64,256])}),choose('size','縮尺',{same:'同じ大きさ',real:'実寸'}),
   choose('motion','動作',{swim:'遊泳',turn:'旋回',pivot:'方向転換',dart:'急進',still:'静止'}),
+  choose('flow','水流',{'0':'なし','0.8':'弱い','2':'中','4':'強い','8':'激しい'},['id',['medaka-swim']]),
+  choose('dir','流れの方向',{'':'右','270':'左','0':'手前','180':'奥','45':'斜め'},['id',['medaka-swim']]),
+  choose('turb','乱れ',{'0':'なし','0.3':'弱い','0.8':'強い'},['id',['medaka-swim']]),
   choose('night','時間',{ '':'昼','1':'夜'},['id',['medaka-swim']])
 ]);
 room('mesh','観察窓・モデル比較','メッシュと SDF の見え方','mesh-ui.html');
@@ -147,7 +151,7 @@ for (const [tab,name,hint] of [
   ['equip','設備','配管・エア・電源の確認'],['flex','柔軟物の設定','素材と挙動を調整'],
   ['pad','パッド','ボタンとスティックを確認'],['io','設定の入出力','調整値の JSON とプリセット'],
   ['hist','設定履歴','この起動中の変更を確認']
-]) dev(tab,name,hint,'?nosave&tools='+tab,tab==='tune'?[choose('category','分類',Object.fromEntries(
+]) dev('board-'+tab,name,hint,'?nosave&tools='+tab,tab==='tune'?[choose('category','分類',Object.fromEntries(
   ['描画と電力','照明','景色','物の物理','穴掘り・盛り土','砂煙り・濁り','滝・水流','カメラ','カニの移動','カニの脚・歩行','つかむ力','生き物の挙動','デバッグ表示'].map(s=>[s,s])
 ))]:[]);
 dev('diag','起動診断','読み込みとフレームの診断ログ','?nosave&diag');

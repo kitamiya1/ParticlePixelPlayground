@@ -11,7 +11,7 @@ nav a { color: var(--muted); margin-left: 10px; }
 .bar[hidden] { display: none; }
 .bar label { color: var(--muted); font-size: 13px; }
 select, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
-#subject { font-weight: 600; }
+#subject { font-weight: 600; min-width:0; max-width:100%; }
 #stage { position: relative; width: 100%; touch-action: none; }
 #lab { display: block; width: 100%; border-radius: 8px; background: #0f2a33; }
 #lab.pixel { image-rendering: pixelated; }

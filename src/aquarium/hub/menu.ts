@@ -148,9 +148,9 @@ export function showHub(disable:()=>void) {
       form.replaceChildren();
       const labels:string[]=[];
       const active=new Set<string>();
-      for (const {key,label,options,when} of entry.controls) {
+      for (const {key,label,options,when,unless} of entry.controls) {
         if (when && !when[1].includes(values[when[0]])) continue;
-        if (key==='closeup' && values.play) continue;
+        if (unless && values[unless]) continue;
         active.add(key);
         const select=node(node(form,'label','',label),'select');
         select.name=key;

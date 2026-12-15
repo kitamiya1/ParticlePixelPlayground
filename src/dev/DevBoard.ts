@@ -166,7 +166,10 @@ export class DevBoard {
     category.onchange = () => this.choose(category.value);
     this.root.querySelector<HTMLSelectElement>('.db-tools')!.onchange = e => {
       const value = (e.target as HTMLSelectElement).value;
-      if (value === 'hub') o.openHub?.();
+      if (value === 'hub') {
+        (e.target as HTMLSelectElement).value = this.tab;
+        o.openHub?.();
+      }
       else if (value === 'player') { this.setState('min'); o.playerSettings?.(); }
       else this.openTab(value);
     };

@@ -1,8 +1,11 @@
+import { IS_APP } from '../AquaPlatform';
+
 // 小さな入口だけを常駐させ、一覧と画面は初回の操作時に読む。
 const enabledKey = 'aqua.hub.active';
-const browser = window.top === window && !('__TAURI_INTERNALS__' in window);
+const browser = window.top === window && !IS_APP;
 let shortcut: HTMLButtonElement | undefined;
 let observer: MutationObserver | undefined;
+let modals: MutationObserver | undefined;
 let loading = false;
 export const hub = {
   open: false,
@@ -13,6 +16,7 @@ export const hub = {
 function disable() {
   try { sessionStorage.removeItem(enabledKey); } catch { /* このページだけ */ }
   observer?.disconnect();
+  modals?.disconnect();
   shortcut?.remove();
   shortcut = undefined;
 }
@@ -40,12 +44,15 @@ function enable() {
     if (hub.open) return;
     const target = Array.from(document.querySelectorAll('dialog[open]')).at(-1) ?? document.body;
     if (b.parentElement !== target) target.append(b);
+    // ゲーム中の HUD 全体の書き換えは監視しない。
+    observer?.disconnect();
+    observer?.observe(document.body,{childList:true});
+    if (target!==document.body) observer?.observe(target,{childList:true});
   };
+  observer = new MutationObserver(()=>{ if (!b.isConnected) place(); });
+  modals=new MutationObserver(place);
+  modals.observe(document.body,{attributes:true,subtree:true,attributeFilter:['open']});
   place();
-  observer = new MutationObserver(changes => {
-    if (!b.isConnected || changes.some(c=>c.type==='attributes' && c.target instanceof HTMLDialogElement)) place();
-  });
-  observer.observe(document.body,{childList:true,attributes:true,subtree:true,attributeFilter:['open']});
 }
 
 export async function openHub() {

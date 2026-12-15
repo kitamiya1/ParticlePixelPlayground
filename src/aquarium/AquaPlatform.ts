@@ -8,10 +8,12 @@
 /** アプリ版（Tauri）の中で動いているか */
 export const IS_APP = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-/** 保存なしのカニ比較・生き物検証場では、HUD・端末設定の変更もタブの外へ出さない。 */
+// エディターは初期化後に起動用のパラメータを消す。
+const temporaryTools = new URLSearchParams(globalThis.location?.search).has('tools');
+/** 一時調整・保存なしのカニ比較・生き物検証場では、HUD・端末設定の変更もタブの外へ出さない。 */
 export function savePreference(key: string, value: string) {
   const query = new URLSearchParams(globalThis.location?.search);
-  if (!IS_APP && (query.has('crabtrial') || query.has('soundtrial') || query.get('trial') === 'lab')) return;
+  if (!IS_APP && (temporaryTools || query.has('crabtrial') || query.has('soundtrial') || query.get('trial') === 'lab')) return;
   localStorage.setItem(key, value);
 }
 

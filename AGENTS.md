@@ -4,3 +4,4 @@
 フィールドに新しい物を足すときの共通登録の方法は [docs/aquarium/field-editor/registry.md](docs/aquarium/field-editor/registry.md)。
 
 実装・修正時は[自主的な品質改善](CLAUDE.md#自主的な品質改善)に従い、関連する不具合の発見・修正と操作確認まで行う。
+開発機能や起動条件の追加・変更時は[開発メニュー](docs/aquarium/dev-hub.md)にも登録する。
