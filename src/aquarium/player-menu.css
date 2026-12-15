@@ -1,0 +1,135 @@
+/* 水中の明るさが変わっても文字の周辺は深い緑に保つ */
+body.sea-boot > :not(#app,#gpu-overlay,.sea-menu), body.sea-boot #loading { visibility:hidden }
+body.sea-boot #view { filter:brightness(1.24) saturate(1.13) }
+body.sea-boot #app::after {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse 53% 92% at 71% -19%,#c9fff347,transparent),
+    linear-gradient(116deg, transparent 40%,#a8ffeb10 44%, transparent 46%,#feffce12 49%,transparent 55%,#b6fff412 62%,transparent 66%);
+}
+.sea-arrival {
+  position:absolute; z-index:1; left:50%; top:50%; transform:translate(-50%,-115%);
+  font:700 clamp(32px,6vw,58px)/1.4 "Yu Mincho",serif; color:#fff5da; letter-spacing:.1em; white-space:nowrap; text-align:center;
+}
+.sea-arrival svg { display:block; margin:auto; width:68px; color:#ff946c; animation:sea-float 3s ease-in-out infinite }
+@keyframes sea-float { 50% { transform:translateY(-6px) } }
+body.sea-boot .sea-arrival { display:none }
+.sea-arrival + #loading { padding-top:95px; text-align:center }
+@media (prefers-reduced-motion:reduce) { .sea-arrival svg { animation:none } }
+body.aqua:not(.sea-boot) #loading {
+  background:radial-gradient(ellipse at 65% 0%,#195958,#062d36 60%,#031f26);
+  color:#fff6d9; letter-spacing:.12em; font-size:14px;
+}
+.sea-menu {
+  --paper:#fff6dd; --foam:#a3e6d8; --deep:#0b3438; --coral:#ff946c;
+  --t:max(18px,env(safe-area-inset-top)); --b:max(18px,env(safe-area-inset-bottom));
+  position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
+  color:var(--paper); padding:var(--t) max(14px,env(safe-area-inset-right)) var(--b) max(14px,env(safe-area-inset-left));
+  margin:0; border:0; background:rgba(1,22,27,.48); font:500 16px/1.55 "Yu Gothic UI","Hiragino Sans",Meiryo,sans-serif;
+  user-select:none; -webkit-user-select:none; touch-action:pan-y; overscroll-behavior:contain;
+}
+.sea-menu::backdrop { background:transparent }
+.sea-menu[open] { display:grid; place-items:center }
+.sea-menu :is(button,a) {
+  min-height:46px; display:flex; align-items:center; gap:13px; border:0; cursor:pointer; text-decoration:none;
+  text-align:left; color:inherit; font:inherit; letter-spacing:.055em; border-radius:13px; padding:10px 17px;
+  touch-action:manipulation; background:#e0fff510; transition:background .15s,color .15s;
+}
+.sea-menu svg:not(.sea-mark svg), .sea-time svg {
+  width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; flex:none;
+}
+.sea-menu button:disabled { color:#bfd1ce90; cursor:default }
+.sea-menu :is(button:enabled,a):is(:hover,:focus-visible) { color:#082e32; background:var(--paper) }
+.sea-menu :focus-visible { outline:2px solid var(--coral); outline-offset:2px }
+.sea-menu .danger { color:#ffb59a }
+.sea-menu .sea-sheet :is(button:enabled,a):hover:not(:focus) { background:#e2fff527; color:var(--paper) }
+.sea-menu .sea-sheet button:focus { outline:2px solid var(--coral); outline-offset:2px }
+.sea-menu.sea-title {
+  display:grid; justify-items:start; text-shadow:0 2px 10px #001e21;
+  background:linear-gradient(90deg,#021f28eb,#00252c9c 27%,transparent 66%),linear-gradient(0deg,#001c235c,transparent 22%);
+  animation:sea-arrive .8s ease-out;
+}
+.sea-title-main { margin-left:clamp(25px,7vw,150px); width:clamp(260px,25vw,400px); padding:14px 0 }
+.sea-logo { text-align:center; margin-bottom:clamp(23px,6vh,68px) }
+.sea-mark { color:var(--coral); width:clamp(58px,6vw,84px); margin:auto; filter:drop-shadow(0 3px 4px #001a2055) }
+.sea-mark svg { display:block; width:100% }
+.sea-logo h1 { margin:6px 0 10px; font:700 clamp(54px,5.35vw,86px)/1.19 "Yu Mincho","Hiragino Mincho ProN",serif; letter-spacing:.05em; white-space:nowrap }
+.sea-caption { display:flex; align-items:center; gap:13px; font-size:clamp(12px,1.1vw,16px); color:var(--paper); letter-spacing:.25em }
+.sea-caption::before,.sea-caption::after { content:""; height:1px; flex:1; background:currentColor; opacity:.7 }
+.sea-title nav { display:grid; gap:clamp(3px,.85vh,11px) }
+.sea-title nav button {
+  font-size:clamp(16px,1.45vw,21px); font-weight:600; padding:8px 12%; min-height:clamp(46px,6.4vh,64px); gap:19px;
+  background:transparent; border-radius:100px; text-shadow:inherit; letter-spacing:.13em;
+}
+.sea-title nav button:is(:first-child,:hover,:focus) { background:var(--paper); color:var(--deep); text-shadow:none }
+.sea-title nav:has(button:not(:first-child):is(:hover,:focus)) button:first-child:not(:focus-visible) { background:transparent; color:inherit; text-shadow:inherit }
+.sea-title nav button::after { content:""; width:7px; height:7px; border:solid currentColor; border-width:2px 2px 0 0; transform:rotate(45deg); margin-left:auto; opacity:0 }
+.sea-title nav button:is(:first-child,:hover,:focus)::after { opacity:1 }
+.sea-tools,.sea-time { position:absolute; display:flex; align-items:center; gap:9px; right:max(26px,env(safe-area-inset-right)) }
+.sea-tools { top:var(--t) }
+.sea-tools button { background:#092d37b5; color:#fffbee; border-radius:30px; min-width:46px; font-size:14px; gap:9px }
+.sea-tools button:first-child { padding:0; justify-content:center }
+.sea-time { bottom:var(--b); font-size:14px; color:#fff8e7; font-variant-numeric:tabular-nums }
+.sea-menu.sea-watch { background:none; padding:0 }
+.sea-watch button { width:100%; height:100%; justify-content:center; opacity:0; outline:0 }
+.sea-menu.sea-depart[open] { display:flex; flex-direction:column; align-items:center; justify-content:center; background:#042b33; animation:sea-arrive .42s ease-in }
+.sea-menu:not([open]) { display:none !important }
+.sea-depart .sea-mark { margin:0 }
+.sea-sheet {
+  width:min(100%,490px); max-height:100%; min-height:0; display:flex; flex-direction:column;
+  border-radius:26px; background:linear-gradient(145deg,#12474bf7,#06272ffb); border:1px solid #b6f5d84f;
+  box-shadow:0 20px 70px #031a2066; overflow:hidden; animation:sea-rise .22s ease-out;
+}
+.sea-sheet header { display:flex; align-items:center; gap:17px; padding:14px 18px; border-bottom:1px solid #cdf7e72b }
+.sea-sheet h2 { font-size:20px; letter-spacing:.07em; margin:0; font-weight:600 }
+.sea-sheet .sea-back { background:transparent; font-size:14px; gap:3px; padding:4px 9px; color:var(--foam) }
+.sea-body { display:flex; flex-direction:column; overflow-y:auto; overscroll-behavior:contain; padding:18px 24px 25px; gap:8px; touch-action:pan-y; scrollbar-color:#619387 transparent }
+.sea-body > * { flex:none }
+.sea-body p,.sea-body a { font-size:14px; line-height:1.85; margin:5px 4px 9px; color:#d8ede4; overflow-wrap:anywhere }
+.sea-body a { margin:0; color:var(--foam); text-decoration:underline; text-underline-offset:4px }
+.sea-body strong { margin-left:auto; font-weight:600; font-size:15px }
+.sea-world { flex-wrap:wrap }
+.sea-world small { font-size:13px; opacity:.84 }
+.sea-choice strong::after { content:"  ›" }
+.sea-range { display:grid; grid-template-columns:1fr auto; align-items:center; padding:9px 17px }
+.sea-range input { grid-column:1/-1; accent-color:#ff946c; height:25px; touch-action:pan-y }
+.sea-playing #menu :is(.audio-btn,.help-btn,.coop) { display:none }
+.sea-playing #menu .sea-pause { width:44px; min-height:42px; font:bold 18px/1 sans-serif; background:#063238df; align-self:flex-end }
+.sea-hint {
+  position:fixed; top:max(18%,85px); left:50%; transform:translate(-50%,-4px); opacity:0;
+  width:max-content; max-width:min(65vw,430px); border-radius:20px; padding:10px 18px; transition:.45s;
+  pointer-events:none; text-align:center; font-size:15px; line-height:1.65; color:#fff6dd; background:#07272dcc;
+}
+.sea-hint.show { opacity:1; transform:translate(-50%,0) }
+body.sea-playing #app { animation:sea-arrive .6s ease-out }
+@keyframes sea-arrive { from { opacity:0 } }
+@keyframes sea-rise { from { opacity:.3; transform:translateY(9px) } }
+@media (orientation:portrait) {
+  .sea-menu.sea-title { justify-items:center; background:linear-gradient(#00262ccb,transparent 38%,transparent 48%,#00262cf5 85%); }
+  .sea-title-main { margin:0; padding:0; display:flex; height:100%; flex-direction:column; justify-content:space-between; width:min(78vw,330px); gap:12px }
+  .sea-logo { margin:5vh 0 0 }
+  .sea-logo h1 { font-size:clamp(42px,12vw,68px) }
+  .sea-title nav { gap:1px }
+  .sea-title nav button { justify-content:center; padding:6px 18%; min-height:44px; font-size:16px; gap:14px }
+  .sea-tools { right:max(14px,env(safe-area-inset-right)); top:var(--t); gap:6px }
+  .sea-tools button { width:44px; padding:0; justify-content:center }
+  .sea-tools span { display:none }
+  .sea-time { top:var(--t); left:18px; height:44px; right:auto; bottom:auto }
+  .sea-sheet h2 { font-size:18px }
+  .sea-body { padding:14px }
+  .sea-body button { font-size:15px }
+  .sea-hint { font-size:13px; left:41%; max-width:56vw; top:24%; padding:8px 12px }
+}
+@media (max-height:600px) and (orientation:landscape) {
+  .sea-menu { --t:max(8px,env(safe-area-inset-top)); --b:max(8px,env(safe-area-inset-bottom)) }
+  .sea-title-main { padding:0; width:240px; margin-left:4vw }
+  .sea-logo { margin:0 0 9px; display:flex; align-items:center; gap:8px }
+  .sea-logo h1 { font-size:38px; margin:0 }
+  .sea-mark { width:49px; margin:0 }
+  .sea-caption { display:none }
+  .sea-title nav { gap:0 }
+  .sea-title nav button { min-height:43px; font-size:15px; padding:5px 10% }
+  .sea-sheet header { padding:4px 15px }
+  .sea-body { padding:12px 16px }
+  .sea-hint { top:22%; max-width:52vw; font-size:13px; padding:7px 15px }
+}
+@media (prefers-reduced-motion:reduce) { .sea-menu, .sea-menu *,body.sea-playing #app,.sea-hint { animation:none!important; transition:none } }

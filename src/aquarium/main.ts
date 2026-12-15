@@ -28,6 +28,8 @@ import { AquaFriends, FRIEND_TUNE } from './AquaFriends';
 import { FriendPanel } from './FriendPanel';
 import { clamp, hex, smoothstep } from '../core/math';
 import { Input } from '../game/Input';
+import { AquaFront, BRAND } from './AquaFront';
+import { AquaHints } from './AquaHints';
 import { DEFAULT_SETTINGS, type RenderSettings } from '../settings';
 import { aquariumPost, aquariumPixelScale } from './AquaPixel';
 import { isTouchDevice, TouchControls, touchIcon } from '../ui/TouchControls';
@@ -248,9 +250,20 @@ async function boot() {
      (FIELD_TRIAL==='machines' && benchMode==='lift' && params.get('friends')==='lift') ||
      (FIELD_TRIAL==='workshop' && params.get('start')==='pedal' && params.get('friends')==='pedal')) ? params.get('friends')! : '';
   const noSave = !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
-  const storeP = SaveStore.open({ memory: noSave });
+  // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
+  const explicitTitle = location.search === '?title';
+  const titleRoute = !noSave && !hostMode && (!location.search || explicitTitle) && !await selftestP;
+  const storeP = titleRoute ? null : SaveStore.open({ memory: noSave });
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const loading = document.getElementById('loading')!;
+  if (titleRoute) {
+    const emblem = document.createElement('div');
+    emblem.className = 'sea-arrival';
+    emblem.innerHTML = BRAND.mark;
+    emblem.append(BRAND.name);
+    loading.before(emblem);
+    document.title = BRAND.name;
+  }
   const settings = gameSettings();
   const diagMode = params.has('diag');
   const uiPrefs = new UiPrefStore(diagMode ? { guides: true } : {}, !noSave);
@@ -264,7 +277,7 @@ async function boot() {
     uiPrefs.set({ crabSkin: selected });
   }
 
-  const devOn = !hostMode && !meshUi && !crabTrial && (!!trial || labTrial || devModeFromUrl());
+  const devOn = !hostMode && !meshUi && !crabTrial && !explicitTitle && (!!trial || labTrial || devModeFromUrl());
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
     (await import('./MachineParts')).registerMachineParts();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
@@ -1151,7 +1164,10 @@ async function boot() {
   // 肩越し ↔ 三人称（C キー・ゲームパッドの L3 短押し。ガラス越し・箱庭からは肩越しへ）
   const toggleClose = () => creative?.mode ? toggleCreativeCamera() : setView(camera.view === 'close' ? camera.style : 'close');
   input.onPress('KeyC', toggleClose);
-  input.onPress('KeyH', () => help?.toggle());
+  input.onPress('KeyH', () => {
+    if (!front || help?.state !== 'closed') help?.toggle();
+    else front.pause(true);
+  });
   // 自切（外敵に挟まれた脚・ハサミを切り離す）
   input.onPress('KeyT', () => enemy.autotomy());
   input.onPress('KeyI', () => hud.toggle());
@@ -1242,7 +1258,8 @@ async function boot() {
     document.body.classList.add('touch');
   }
   // 初めて遊ぶとき（説明を閉じたことが無い）は、ボタンの名前をしばらく出す（説明を閉じてから 12 秒で消える）
-  let coachT = touch && localStorage.getItem(HELP_KEY) !== 'closed' ? Infinity : 0;
+  let coachT = 0;
+  if (touch) try { coachT = localStorage.getItem(HELP_KEY) === 'closed' ? 0 : Infinity; } catch { coachT = Infinity; }
   uiPrefs.onChange((p) => {
     touchUi?.setLook(p.btnScale, p.btnAlpha);
     touchUi?.setLabels(p.labels || coachT > 0);
@@ -1364,14 +1381,91 @@ async function boot() {
     // 旧単室の端で保存したデータも検証を通し、復元時に足場を調べる。
     worldBox: { min: [Math.min(-80, ROOM.minX), ROOM.minY - 1, Math.min(-42, ROOM.minZ)], max: [Math.max(80, ROOM.maxX), Math.max(48, ROOM.ceilY), Math.max(80, ROOM.maxZ)] },
   };
+  const front = titleRoute && !devOn ? new AquaFront(audio, uiPrefs, input) : null;
+  let choice: import('./TitleWorlds').StartGame | undefined;
+  if (front) {
+    // 復元・自動保存・生活記録より前。通常の描画資源で魚、エビ、気泡を動かす。
+    const preview = new AquaCamera(world);
+    preview.placeBehind(crab);
+    rig.update(0, crab);
+    const startLight = performance.now();
+    lighting.refresh();
+    while (lighting.tankUpdating && performance.now() - startLight < 8000) {
+      lighting.refresh();
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    }
+    await gpu.start();
+    const titleSettings = { ...settings, dither:settings.dither*.28, colorLevels:Math.max(18,settings.colorLevels) };
+    const initialDpr = view.dprCap;
+    view.dprCap = uiPrefs.prefs.quality === 'power' ? 1 : Math.min(1.5,devicePixelRatio);
+    resize();
+    // 主水槽中央を泳ぐ群れに視線をゆっくり寄せる。先頭の一匹を急に追わない。
+    let t = 0, schoolX = crab.x, schoolY = crab.y + 1.6, schoolZ = crab.z - 4;
+    choice = await front.title(saveCtx, (dt, seconds) => {
+      if (!gpu.canRender) return;
+      t += dt;
+      const clock = houseClock(seconds);
+      lighting.windowGain = clock.windowGain;
+      lighting.windowTint = clock.windowTint;
+      view.nightDim = clock.night;
+      view.lowLightFloor = .625 + clock.windowGain * .2;
+      lighting.refresh();
+      roomLightsView.update();
+      const drift = front.options.drift ? t : 0;
+      const portrait = innerWidth < innerHeight;
+      const sweep = smoothstep(.08,.88,(1 - Math.cos(drift * .085)) / 2);
+      let x = 0, y = 0, z = 0, weight = 0;
+      for (const f of life.fish) {
+        if (!life.fishActive(f) || f.z > crab.z - .7) continue;
+        const w = 1 / (1 + (f.x - crab.x)**2 + (f.z - crab.z + 4)**2);
+        x += f.x*w; y += f.y*w; z += f.z*w; weight += w;
+      }
+      if (weight > 0) {
+        const blend = 1 - Math.exp(-dt*.52);
+        schoolX += (x/weight - schoolX)*blend;
+        schoolY += (y/weight - schoolY)*blend;
+        schoolZ += (z/weight - schoolZ)*blend;
+      }
+      const angle = .75 - .57 * sweep;
+      const radius = (portrait ? 2.25 : 2.6) - sweep*.8;
+      const dx = Math.sin(angle), dz = Math.cos(angle);
+      const offset = portrait ? 0 : -.68;
+      const pose = preview.pose;
+      const rise = Math.min(TANK.waterY - .45, schoolY + .6) - crab.y;
+      pose.pos = [crab.x + dx*radius, crab.y + .77 + (rise - .77)*sweep, crab.z + dz*radius];
+      pose.target = [crab.x + dz*offset + clamp(schoolX-crab.x,-3,3)*sweep,
+        crab.y + (portrait ? .07 : .65)*(1-sweep) + (schoolY-crab.y-.3)*sweep,
+        crab.z - dx*offset + (schoolZ-crab.z)*sweep];
+      pose.fov = portrait ? 59 : 49;
+      const threat = {x:crab.x,y:crab.y + crab.radius,z:crab.z,speed:0,display:rig.display,concealment:0};
+      life.update(dt,threat,dt,equip.lightOn);
+      bottomLife.update(dt,threat,equip.lightOn,[]);
+      rig.update(dt,crab);
+      air.update(dt);
+      airView?.update(dt);
+      if (audio.ready) soundscape.update(crab,world,seconds,false,false,angle,pose.pos,lineage.npcs,rig);
+      view.render(titleSettings,preview,crab,t,dt);
+    });
+    view.dprCap = initialDpr;
+    resize();
+    input.releaseAll();
+    coachT = touch && choice.hints ? 12 : 0;
+    touchUi?.setLabels(uiPrefs.prefs.labels || coachT > 0);
+  }
   loading.textContent = '保存データを読み込んでいます…';
-  const store = await storeP;
+  const store = choice?.store ?? await (storeP ?? SaveStore.open());
   const tLoad = performance.now();
   let loaded: LoadResult;
   try {
     loaded = await store.load(saveCtx);
   } catch (e) {
     loaded = { status: 'corrupt', error: (e as Error).message };
+  }
+  if (choice && (loaded.status === 'corrupt' || choice.fresh !== (loaded.status === 'empty') || store.conflict)) {
+    front!.m.page('保存先を再確認', () => location.reload());
+    front!.m.note('記録が更新されたか、読み取れませんでした。上書きせずに停止しました。');
+    front!.m.button('タイトルへ戻る', () => location.reload());
+    return;
   }
   const loadMs = performance.now() - tLoad;
   let created = Date.now();
@@ -1589,6 +1683,10 @@ async function boot() {
   }
   // 右上の「？」（セーブの後ろ）と説明の欄
   help = new HelpPanel(menu, { touch, brief: helpBrief, full: helpFull });
+  if (front) {
+    help.show('closed');
+    help.playerControls(front.options.key);
+  }
   const browserHome = !IS_APP && !crabTrial && !meshUi && !devOn && !FIELD.test;
   const showHome = browserHome ? help.addHome(returnToStart) : null;
   let lastHomeMinute = -1;
@@ -2262,7 +2360,7 @@ async function boot() {
       if(!audio.hit('switch',.38,pan))audio.clawTouch('shell',pan,.48);
       saver.markImportant();
     });
-  input.onPress('KeyU',()=>abilityTrial?ability.toggle():machineUI?.act());
+  if (abilityTrial || machineUI) input.onPress('KeyU',()=>abilityTrial?ability.toggle():machineUI?.act());
   input.onPress('KeyO',()=>abilityTrial?ability.sand():machineUI?.act(true));
   const pad = new AquaGamepad(input, {
     speciesSkill:abilityTrial?ability.toggle:undefined,
@@ -2277,7 +2375,7 @@ async function boot() {
     },
     toggleClose,
     toggleBuddy,
-    toggleHelp: () => help?.toggle(),
+    toggleHelp: () => front ? front.pause() : help?.toggle(),
     toast,
     toggleFocus: () => setFocus(!focus.on),
     cycleScheme: () => cycleScheme(),
@@ -4387,6 +4485,7 @@ async function boot() {
   // 画面の左上を素早く 5 回たたく：開発者モードへ入る（再読み込み）/ 隠したボードを出す
   secretGesture(() => {
     if (!devOn) {
+      if (explicitTitle) return;
       setDevMode(true);
       location.reload();
     } else board?.setState('open');
@@ -4415,6 +4514,7 @@ async function boot() {
       hardness: Math.round(100 * (1 - growth.soft)), nutrition: eat.nutrition.total, next: growth.nextAt(),
     }), () => { input.releaseAll(); pad.clear(); }, () => statusPanel.isOpen || crabPanel.isOpen || death.t >= 0 || picker.isOpen);
   }
+  const hints = front && choice && new AquaHints(front, touch, choice.fresh ? choice.hints : null, created, choice.slot);
   let grabHeldLNow = false;
   let time = 0;
   let last = performance.now();
@@ -4453,9 +4553,13 @@ async function boot() {
     // 抜けた瞬間の「間」（hitStop の間だけ時間を 1/4 に）
     const slow = hitStop > 0 ? 0.25 : 1;
     if (hitStop > 0) hitStop -= Math.min(dtRaw, 0.05);
-    if (!album?.open) statusPanel.pollPad(dtRaw, pad.index);
-    if (!statusPanel.isOpen && !debug.freeze && !creative?.mode) crabPanel.pollPad();
-    if (!statusPanel.isOpen && !statusPanel.padHold && !fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
+    // 最初の描画は loop の前にも通る。開始・再開を決めたボタンは離すまでゲームへ渡さない。
+    if (!front?.m.blockPad) {
+      if (!album?.open) statusPanel.pollPad(dtRaw, pad.index);
+      if (!statusPanel.isOpen && !debug.freeze && !creative?.mode) crabPanel.pollPad();
+      if (!statusPanel.isOpen && !statusPanel.padHold && !fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
+    }
+    if (front?.paused) return;
     if (creative?.mode && !fieldEd?.active) {
       creative.step(Math.min(dtRaw, 0.05), input);
       equip.updatePower(dtRaw);
@@ -5033,6 +5137,11 @@ async function boot() {
         lastPos = { x: crab.x, y: crab.y, z: crab.z };
         saver.markMoved();
       }
+      if (hints?.on && bannerT <= 0 && help?.state === 'closed' && !crabPanel.isOpen && !statusPanel.isOpen && molt.t < 0 && death.t < 0) {
+        hints.update(dt, { life: lineage.active.life.lifetime, held: !!grab.held || !!grabL.held, sand:crab.sandHeld,
+          focus:focus.on, ready:canGrowMolt(), looking:!!input.dragDX || !!input.dragDY || pad.looking,
+          pad:pad.looking || !!input.padMove.x || !!input.padMove.y || pad.clawL || pad.clawR });
+      }
       saver.update(dt);
     }
     // 開発用設定ボードの一時停止中もカメラは動かせる
@@ -5231,6 +5340,11 @@ async function boot() {
       last = stepT = Math.max(last, now);
       return;
     }
+    if (front?.m.poll()) {
+      last = stepT = Math.max(last, now);
+      stepAcc = 0;
+      return;
+    }
     if (observation?.paused()) {
       last = stepT = Math.max(last, now);
       observation.redrawPaused(drawPausedWorld);
@@ -5337,7 +5451,7 @@ async function boot() {
   selftest.mode = await selftestP;
   if (selftest.mode) diag(`selftest ${selftest.mode}`);
   skipPrepare = selftest.mode === 'noprepare';
-  await gpu.start();
+  if (!front) await gpu.start();
   gpu.attach(
     {
       // 控え（同期）を書いてから保存先へ。保存しない設定（?nosave）なら書かずに成功扱い。競合中は書かない（false = 自動の読み込み直しをしない）
@@ -5437,7 +5551,22 @@ async function boot() {
     tick(STEP);
     diag(`first draw ${(performance.now()-first).toFixed(0)}ms`);
   }
+  document.querySelector('.sea-arrival')?.remove();
   loading.remove();
+  if (front && hints) {
+    front.options.apply(false);
+    front.attach(menu, {
+      pauseAllowed: () => !computer?.open && !picker.isOpen && !statusPanel.isOpen && !crabPanel.isOpen && !hudLayout?.isEditing
+        && !document.querySelector('dialog[open]') && !album?.open && !saveMenu.panel.classList.contains('show') && !audioMenu.panel.classList.contains('show') && help?.state === 'closed',
+      release: () => { input.releaseAll(); input.consume(); pad.clear(); document.exitPointerLock?.(); },
+      flush: () => store.kind === 'memory' ? Promise.resolve(false) : saver.flush(),
+      file: () => saveMenu.exportFile(), savePanel: () => saveMenu.toggle(true),
+      more: () => { help?.playerControls(front.options.key); help?.toggle(); },
+      layout: hudLayout ? () => hudLayout.edit(focus.on ? 'focus' : 'normal') : undefined,
+      guide: () => hints.guide(), hints: () => hints.on, toggleHints: () => hints.toggle(),
+      molt: () => startMolt(), canMolt: () => canGrowMolt(),
+    });
+  }
   /** 起動から最初のフレームまで（生成 + 保存データの読み込み・復元） */
   const bootMs = performance.now() - t0;
   diag(`boot done ${bootMs.toFixed(0)}ms gpu=${gpu.state}`);
@@ -5492,6 +5621,8 @@ async function boot() {
 setTimeout(() => {
   boot().catch((e) => {
     const l = document.getElementById('loading');
+    document.querySelector<HTMLDialogElement>('.sea-menu[open]')?.close();
+    document.body.classList.remove('sea-boot');
     if (l) l.textContent = `初期化に失敗しました：${(e as Error).message}`;
     throw e;
   });

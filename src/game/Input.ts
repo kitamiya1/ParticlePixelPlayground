@@ -144,23 +144,28 @@ export class Input {
   /** すべて終わらせたときに呼ぶ（TouchControls の見た目を戻す等） */
   private readonly resetHooks: (() => void)[] = [];
 
+  /** ゲーム側で指定する物理キー → 標準操作の対応。ほかの画面には適用しない。 */
+  keyMap: Readonly<Record<string, string>> = {};
+
   constructor(private readonly surface: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
-      if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !this.isRunning()) this.runPress();
-      this.keys.add(e.code);
-      if (!e.repeat && this.actionAllowed?.(e.code) !== false) this.actions.get(e.code)?.();
+      const code = this.keyMap[e.code] ?? e.code;
+      if (!e.repeat && (code === 'ShiftLeft' || code === 'ShiftRight') && !this.isRunning()) this.runPress();
+      this.keys.add(code);
+      if (!e.repeat && this.actionAllowed?.(code) !== false) this.actions.get(code)?.();
       // F を押したときのマウスの位置を、照準の基準にする
-      if (e.code === 'KeyF' && !this.fOrigin) this.fOrigin = { ...this.mouse };
-      if (e.code === 'KeyE' && !this.eOrigin) this.eOrigin = { ...this.mouse };
-      if (e.code === 'KeyQ' && !this.qOrigin) this.qOrigin = { ...this.mouse };
-      if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code) || (e.code === 'Tab' && this.trapTab)) e.preventDefault();
+      if (code === 'KeyF' && !this.fOrigin) this.fOrigin = { ...this.mouse };
+      if (code === 'KeyE' && !this.eOrigin) this.eOrigin = { ...this.mouse };
+      if (code === 'KeyQ' && !this.qOrigin) this.qOrigin = { ...this.mouse };
+      if (['Space', 'ArrowUp', 'ArrowDown'].includes(code) || (code === 'Tab' && this.trapTab)) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-      if (e.code === 'KeyF') this.fOrigin = null;
-      if (e.code === 'KeyE') this.eOrigin = null;
-      if (e.code === 'KeyQ') this.qOrigin = null;
+      const code = this.keyMap[e.code] ?? e.code;
+      this.keys.delete(code);
+      if (code === 'KeyF') this.fOrigin = null;
+      if (code === 'KeyE') this.eOrigin = null;
+      if (code === 'KeyQ') this.qOrigin = null;
     });
     // マウスの位置（ボタンを押していなくても追う。F の照準に使う）と動き（集中モードの右の鋏。ポインターを固定している間も届く）
     window.addEventListener('pointermove', (e) => {
