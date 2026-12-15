@@ -1,7 +1,7 @@
 import { deliver, shareCode, unpack } from './Link';
 import './coop.css';
 
-document.title = 'ふたりの水槽 ｜ 返信';
+document.title = 'みんなの水槽 ｜ 返信';
 document.body.className = 'crab-guest';
 document.body.innerHTML = `<main class="crab-room">
   <header><strong>友人からの返信</strong></header>

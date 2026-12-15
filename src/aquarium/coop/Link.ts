@@ -8,9 +8,13 @@ const page = new URLSearchParams(globalThis.location?.search);
 export const hostMode = page.get('coop') === 'host';
 export const workshopHome = hostMode && page.get('trial') === 'machines' && page.get('home') === '1' && !page.has('start');
 export const joinUrl = 'aquarium.html?coop=join';
-export const channelName = 'claws-v2';
+export const channelName = 'claws-v3';
 
+export const maxGuests = 3;
+export const seats = ['host', ...Object.keys(bodies)] as const;
 export interface Signal {
+  taken?: Body[];
+  auto?: boolean;
   id: string;
   internet: boolean;
   description: RTCSessionDescriptionInit;
@@ -19,7 +23,7 @@ export interface Signal {
 }
 
 const limit = 32768;
-const prefix = 'crab2.';
+const prefix = 'crab3.';
 export async function pack(signal: Signal) {
   const bytes = new TextEncoder().encode(JSON.stringify(signal));
   if (bytes.length > limit) throw Error('接続情報が長すぎます。不要なネットワークを切ってやり直してください。');
@@ -48,31 +52,37 @@ export async function unpack(text: string, type: 'offer' | 'answer'): Promise<Si
       decoded.set(value, n);
       n += value.length;
     }
-    const { id, description, internet, body, resume } = JSON.parse(new TextDecoder().decode(decoded.subarray(0, n)));
+    const { id, description, internet, body, resume, taken, auto } = JSON.parse(new TextDecoder().decode(decoded.subarray(0, n)));
     const sdp = description.sdp;
     if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || typeof internet !== 'boolean' ||
       description.type !== type || typeof sdp !== 'string' || !sdp.startsWith('v=0') ||
-      sdp.match(/^m=/gm)?.length !== 2 || !/^m=video /m.test(sdp) || !/^m=application /m.test(sdp) ||
+      sdp.match(/^m=/gm)?.length !== 3 || !/^m=audio /m.test(sdp) || !/^m=video /m.test(sdp) || !/^m=application /m.test(sdp) ||
       (type === 'answer' && (typeof body !== 'string' || !Object.hasOwn(bodies, body)))) throw error;
-    return { id, internet, description: { type, sdp }, body, resume: resume === true };
+    return { id, internet, description: { type, sdp }, body, resume: resume === true, auto: auto === true,
+      taken: Array.isArray(taken) ? Object.keys(bodies).filter(k => taken.includes(k)) as Body[] : [] };
   } catch { throw error; }
 }
 
-export function createPeer(internet: boolean) {
+export function createPeer(internet: boolean, turn?: RTCIceServer) {
   if (!globalThis.RTCPeerConnection) throw Error('このブラウザは WebRTC に対応していません。');
-  return new RTCPeerConnection({ iceServers: internet ? [{ urls: 'stun:stun.l.google.com:19302' }] : [] });
+  const iceServers: RTCIceServer[] = internet ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
+  if (internet && turn) iceServers.push(turn);
+  return new RTCPeerConnection({ iceServers });
 }
 
 // Non-trickle ICE. Include all candidates in a single message in each direction.
 export async function describe(peer: RTCPeerConnection) {
   await peer.setLocalDescription();
-  if (peer.iceGatheringState !== 'complete') await new Promise<void>(resolve => {
+  // During an ICE restart the previous generation can still report "complete"
+  // for one task, while the new local description has no candidates yet.
+  const ready = () => peer.iceGatheringState === 'complete' && peer.localDescription?.sdp.includes('a=candidate:');
+  if (!ready()) await new Promise<void>(resolve => {
     const finish = () => {
       clearTimeout(timer);
       peer.removeEventListener('icegatheringstatechange', check);
       resolve();
     };
-    const check = () => { if (peer.iceGatheringState === 'complete') finish(); };
+    const check = () => { if (ready()) finish(); };
     const timer = setTimeout(finish, 5000);
     peer.addEventListener('icegatheringstatechange', check);
   });
@@ -117,7 +127,7 @@ export function deliver(id: string, link: string, received: () => void) {
   box.postMessage(link);
 }
 
-export const stop = () => ({ x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
+export const stop = () => ({ camera: 0, voice: seats.map(() => 100), effect: 55, x: 0, y: 0, dx: 0, dy: 0, zoom: 0, right: false, left: false,
   run: false, jump: false, work: false, fill: false, action: 0, aimX: 0, aimY: 0,
   focus: false, eat: false, show: false, bury: false, molt: false, away: false, rx: 0, ry: 0, liftL: 0, liftR: 0, rollL: 0, rollR: 0 });
 export type Controls = ReturnType<typeof stop>;
@@ -142,6 +152,12 @@ export class Receiver {
     // The signed number refers only to the choice displayed by the host (negative = cycle).
     if (!Number.isSafeInteger(p.action)) return false;
     next.action = p.action;
+    const percent = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100;
+    if (!Number.isSafeInteger(p.camera) || p.camera < 0 || !percent(p.effect) ||
+        !Array.isArray(p.voice) || p.voice.length !== seats.length || !p.voice.every(percent)) return false;
+    next.camera = p.camera;
+    next.voice = p.voice;
+    next.effect = p.effect;
     for (const key of ['right','left','work','jump','run','fill','focus','eat','show','bury','molt','away'] as const) {
       if (typeof p[key] !== 'boolean') return false;
       next[key] = p[key];

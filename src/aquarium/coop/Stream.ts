@@ -26,6 +26,7 @@ export class Quality {
 export class Stream {
   private policy = new Quality();
   private mode = -1;
+  private viewers = 1;
   private applied = -1;
   private next = 0;
   private last = 0;
@@ -41,7 +42,16 @@ export class Stream {
   private ctx = this.output.getContext('2d', { alpha: false })!;
   readonly media: MediaStream;
   private sender: RTCRtpSender;
-  private get level() { return this.mode < 0 ? this.policy.level : this.mode; }
+  private get level() {
+    const target = this.mode < 0 ? this.policy.level : this.mode;
+    return Math.min(target, this.viewers >= 3 ? 1 : 2);
+  }
+
+  budget(count: number) {
+    if (count === this.viewers) return;
+    this.viewers = count;
+    this.applied = -1;
+  }
   get label() { return presets[this.level].name; }
 
   constructor(private peer: RTCPeerConnection, initial: HTMLCanvasElement) {
@@ -100,16 +110,17 @@ export class Stream {
     finally { this.checking = false; }
   }
 
-  due(now: number) {
+  due(now: number, available: boolean) {
     this.frames++;
     if (now - this.base >= 2000) {
       void this.stats(this.frames * 1000 / (now-this.base));
       this.base = now;
       this.frames = 0;
     }
-    if (now < this.next - 1) return false;
+    if (!available || now < this.next - 1) return false;
     const preset = presets[this.level];
-    const period = 1000/preset.fps;
+    const fps = Math.min(preset.fps, Math.floor(48/this.viewers));
+    const period = 1000/fps;
     this.next = Math.max(now, this.next + period);
     if (now-this.last > period*2) this.next = now+period;
     this.last = now;
@@ -117,20 +128,30 @@ export class Stream {
       const params = this.sender.getParameters();
       if (params.encodings.length) {
         this.applied = this.level;
-        params.encodings[0].maxBitrate = preset.bitrate;
-        params.encodings[0].maxFramerate = preset.fps;
+        params.encodings[0].maxBitrate = Math.min(preset.bitrate, Math.floor(3200000/this.viewers));
+        params.encodings[0].maxFramerate = fps;
         void this.sender.setParameters(params).catch(() => {});
       }
     }
     return true;
   }
 
-  capture(src: HTMLCanvasElement, marks: { x: number; y: number; label: string; held: boolean }[]) {
+  capture(src: HTMLCanvasElement, marks: { x: number; y: number; label: string; held: boolean; speaking?: boolean }[]) {
     this.size(src);
     const { ctx, output: { width, height } } = this;
     ctx.drawImage(src, 0, 0, width, height);
     for (const m of marks) {
       const x = m.x * width / src.clientWidth, y = m.y * height / src.clientHeight;
+      if (m.speaking) {
+        ctx.font = 'bold '+Math.max(13,height/34)+'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#052932';
+        ctx.strokeText(m.label,x,y);
+        ctx.fillStyle = '#93ffdc';
+        ctx.fillText(m.label,x,y);
+        continue;
+      }
       const radius = Math.max(6, height/48);
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI*2);

@@ -148,6 +148,7 @@ export interface NutritionSave {
 
 export interface Resident {
   body: Body;
+  sand?: number;
   x: number; y: number; z: number; heading: number;
   molts: number; juv: number; soft: number;
   nutrition: NutritionSave;
@@ -770,7 +771,8 @@ function readCrabVisitors(value: unknown, ctx: SaveContext) {
     try {
       const x = num(v.x, 'visitor.x'), y = num(v.y, 'visitor.y'), z = num(v.z, 'visitor.z');
       if (!inBox(x, y, z, ctx.worldBox)) continue;
-      result.push({ body: v.body as Body, x, y, z, heading: num(v.heading, 'visitor.heading'),
+      result.push({ body: v.body as Body, x, y, z,
+        sand: v.sand === undefined ? undefined : num(v.sand, 'visitor.sand', 0, ctx.sandCap * 4), heading: num(v.heading, 'visitor.heading'),
         molts: Math.floor(num(v.molts, 'visitor.molts', 0, 5)), juv: Math.floor(num(v.juv, 'visitor.juv', 0, 3)),
         soft: num(v.soft, 'visitor.soft', 0, 1), nutrition: readNutrition(v.nutrition) });
     } catch { /* Retain all other residents. */ }
@@ -993,7 +995,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };

@@ -98,7 +98,7 @@ try {
     await quality.selectOption('-1');
     await host.locator('.crab-room header button').click();
     await guest.locator('#help').tap();
-    await guest.locator('#guide button').tap();
+    await guest.locator('#guide header button').tap();
     const start = await position();
     await Promise.all([host.keyboard.down('e'), guest.locator('#left').tap()]);
     await host.waitForFunction(() => window.__aqua.room.member?.sharing?.kind === 'rod', null, { timeout: 7500 });
@@ -209,7 +209,7 @@ try {
       for (let i=0; i<30; i++) {
         hands.forEach((h,j) => h.pre(dt, true, bodies[j], tips[j]));
         hands.forEach((h,j) => h.post(dt, bodies[j], tips[j], { force:[0,0,0], stretch:0 }));
-        a.flex.step(dt, a.crab, [], p.crab);
+        a.flex.step(dt, a.crab, [], [p.crab]);
       }
       const paired = hands.every(h => tube.grips.includes(h.held)) && hands[0].held !== hands[1].held;
       hands[0].release();
