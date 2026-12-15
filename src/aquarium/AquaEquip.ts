@@ -19,7 +19,7 @@
 import { clamp } from '../core/math';
 import { CLAW_TUNE, clawSpring, GRIP_FORCE, Prop, type GrabCreature, type PropSystem, type V3 } from './AquaGrab';
 import { makePlugs, type Appliance, type PlugState } from './AquaPlugs';
-import type { Blocker, FieldJoint } from './AquaJoint';
+import type { Blocker, FieldJoint, JointPhase } from './AquaJoint';
 import { GROWTH_MUL } from './AquaGrowth';
 import { TANK } from './aquaConst';
 import { CABINET, POWER_STRIP, RACK, ROOM, SUMP, sdBox, type AquaStand, type Box, type Mover } from './AquariumStand';
@@ -77,7 +77,7 @@ const OUTLET_DEVICE = (i: number): OutletDevice => (i === POWER_STRIP.plug ? 'pu
 export type EquipEvent =
   | { kind: 'switch'; i: number; on: boolean; device: OutletDevice; at: V3 }
   | { kind: 'plug'; at: V3; label:string; slot:number }
-  | { kind: 'joint'; at: V3; stop:boolean }
+  | { kind: 'joint'; at: V3; phase:JointPhase; joint:FieldJoint }
   | { kind: 'thud'; at: V3; power: number }
   | { kind: 'rip'; at: V3 }
   | { kind: 'spill'; at: V3; n: number }
@@ -809,7 +809,7 @@ export class Equip {
   }
 
   moved=false;
-  private jointSound=(at:V3,stop:boolean)=>this.events.push({kind:'joint',at,stop});
+  private jointSound=(at:V3,phase:JointPhase,joint:FieldJoint)=>this.events.push({kind:'joint',at:[...at],phase,joint});
 
   /** 出来事を取り出す（main が音・表示へ） */
   drain(): EquipEvent[] {

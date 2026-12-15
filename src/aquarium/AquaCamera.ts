@@ -434,6 +434,16 @@ export class AquaCamera {
     this.crabHidden = hidden;
   }
 
+  // 操作した点と動く部分が離れている時だけ、一呼吸ぶん全体を映す。
+  // 通常の壁判定を通し、視点入力・集中・その場を離れる操作を優先する。
+  private reaction = {t:0,w:0,height:0,x:0,z:0};
+  reveal(at:V3, moving:V3, c:CrabController){
+    const height=moving[1]-at[1];
+    if(height<2 || this.mode!=='adventure'||this.style!=='tps'||this.close||this.work||
+      Math.hypot(at[0]-c.x,at[2]-c.z)>2 || Math.abs(at[1]-c.y)>1)return;
+    Object.assign(this.reaction,{t:2.55,height,x:c.x,z:c.z});
+  }
+
   update(dt: number, input: Input, c: CrabController) {
     dt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0;
     this.sanitize(c);
@@ -448,6 +458,12 @@ export class AquaCamera {
     if (this.autoRotate && this.mode === 'diorama') o.yaw += dt * 0.12;
     const touched = input.dragDX !== 0 || input.dragDY !== 0 || input.wheel !== 0;
     this.userT = touched ? 0 : this.userT + dt;
+    const reaction=this.reaction;
+    if(!reaction.w && !reaction.t)reaction.height=0;
+    if(reaction.t>0 && (touched || this.close || this.work || this.mode!=='adventure' ||
+        Math.hypot(c.x-reaction.x,c.z-reaction.z)>1.2))reaction.t=0;
+    reaction.t=Math.max(0,reaction.t-dt);
+    reaction.w=clamp(reaction.w+dt*(reaction.t>0?1.5:-1.65),0,1);
     this.stillT = c.state === 'idle' && c.grounded ? this.stillT + dt : 0;
     // 見晴らし：止まって 1.2 秒・視点を触らず 1.5 秒で、眺めの向きへ回り込む
     const v = this.vista;
@@ -497,6 +513,7 @@ export class AquaCamera {
       fz = lerp(fz, Wk[2] - c.z, ww);
       fy = lerp(fy, Wk[1] - (c.y + 0.3), ww);
     }
+    fy+=reaction.height*1.47*smoothstep(0,1,reaction.w);
     this.target.x += (c.x + n[0] * lift + fx - this.target.x) * kf;
     this.target.y += (c.y + 0.3 + n[1] * lift + fy - this.target.y) * kf;
     this.target.z += (c.z + n[2] * lift + fz - this.target.z) * kf;
@@ -802,7 +819,9 @@ export class AquaCamera {
       const want = P.pos;
       const dx = want[0] - base[0], dy = want[1] - base[1], dz = want[2] - base[2];
       const len = Math.hypot(dx, dy, dz);
-      const vmax = (this.sees(base, crab) ? SMOOTH.see : SMOOTH.hidden) * dt;
+      // 全景へ引くときも戻すときも、演出の移動距離に合わせる。通常の上限ではふたが映る前に復帰する。
+      const rate=this.reaction.height*3.7;
+      const vmax = Math.max(this.sees(base, crab) ? SMOOTH.see : SMOOTH.hidden,rate) * dt;
       if (len > vmax) {
         let k = vmax / len;
         let q: V3 = [base[0] + dx * k, base[1] + dy * k, base[2] + dz * k];
@@ -917,10 +936,11 @@ export class AquaCamera {
     const w = this.world;
     const region = this.region;
     const T: V3 = [this.target.x, this.target.y, this.target.z];
-    const Z = Math.min(o.zoom, ZOOM_MAX[region]);
+    const overview=smoothstep(0,1,this.reaction.w);
+    const Z = Math.min(lerp(o.zoom,Math.max(o.zoom,this.reaction.height*2.72),overview), ZOOM_MAX[region]);
     const yaw = o.yaw;
     // 引っこ抜き：少し上から見下ろす（カニの体の向こうの穴と生き物が見える。床・天井の調べはこの仰角で行う）
-    const op = Math.min(o.maxPitch, o.pitch + this.focusPitch * this.focusW);
+    const op = Math.min(o.maxPitch, lerp(o.pitch,1.21,overview) + this.focusPitch * this.focusW);
     if (this.style === 'free') return this.freePose(c, dt, T, Z, yaw, op);
     this.cutThrough = false;
 

@@ -16,6 +16,7 @@ import { attrOf, registerField, unregisterField } from './AquaField';
 export class FlexSystem {
   readonly bodies=new Map<string,FlexBody>();
   readonly stats={physics:0,draw:0,nodes:0,sleeping:0,steps:0};
+  puff=false;
   private readonly hoses=new Map<FlexBody,ReturnHose>();
   private readonly views=new Map<FlexBody,FlexView>();
   private readonly contacts=new FlexContacts();
@@ -120,6 +121,7 @@ export class FlexSystem {
   }
   add(b:FlexBody) {
     if(b.id.startsWith('flex:')) this.connect(b);
+    if(b.bulb)this.hoses.set(b,new ReturnHose(b,true));
     b.enabled=this.enabled;
     this.bodies.set(b.id,b);
     if(b.layers===2){
@@ -214,7 +216,10 @@ export class FlexSystem {
       if(b.sleeping) s.sleeping++;
     }
     this.solving=undefined;
-    for(const hose of this.hoses.values())hose.update(this.world,this.hoses.size);
+    this.puff=false;
+    for(const hose of this.hoses.values()){
+      if(hose.update(this.world,Math.max(1,this.world.stand.fittings.ports.length),dt))this.puff=true;
+    }
     s.steps++;
     s.physics+=(performance.now()-start-s.physics)*.05;
   }

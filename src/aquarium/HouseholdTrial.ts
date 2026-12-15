@@ -69,7 +69,7 @@ export function registerHousehold() {
       ? {axis:'x',pivot:[0,0,0],amount:172,grip:[0,0,-96],label:'液晶側'}
       : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
     const mass=portable[id];
-    const attrs:FieldAttr[]=joint?[{key:'opening',kind:'num',label:joint.label+'の開き具合',min:0,max:100,step:1,unit:'%',def:0}]:[];
+    const attrs:FieldAttr[]=joint?[{key:'opening',kind:'num',label:joint.label+(id==='phone'?'の折りたたみ量':'の開き具合'),min:0,max:100,step:1,unit:'%',def:0}]:[];
     if(joint)attrs.push(
       {key:'handleDrag',kind:'num',label:'取っ手の抵抗',min:0,max:24,step:.1,def:joint.axis==='slide'?4:id==='fridgeFine'?6:1.2},
       {key:'handleSpring',kind:'bool',label:'手を離すと閉じる',def:id==='pedalBin'||joint.axis==='lift'},
@@ -87,8 +87,8 @@ export function registerHousehold() {
         mass?'標準は固定。「固定する」を外して反映すると物性と把持が有効。':
           id==='spareRing'?'鋏でつかめる素焼きのろ材。':joint?'本体は固定。':'プレイ中は固定。',
         equipment.includes(id)||['飼育設備','家電','PC・電子機器'].includes(group)?'模型のため通電・通水なし。':'',
-        joint?'開き具合は初期値。固定時は鋏で取っ手を動かせます。':'',
-        id==='pencilTin'?'留め金を片方で押さえ、もう片方でふたを上げます。':id==='pedalBin'?'踏み板に物を置いても開きます。':'',
+        id==='phone'?'0%で平らに開き、100%で折りたたみます。':joint?'開き具合は初期値。固定時は鋏で取っ手を動かせます。':'',
+        id==='pencilTin'?'留め金を片方で押すとふたが開きます。もう片方で縁を持つと開き加減を調整できます。':id==='pedalBin'?'踏み板に物を置いても開きます。':'',
       ].join(''),
       attrs,
       ops:{rot:[true,true,true],scale:[true,true,true],create:true,del:true,dup:true},
@@ -98,7 +98,8 @@ export function registerHousehold() {
         const xf=pose(joint,initial);
         const forward=xfMatrix(xf,pivot), inverse=xfInverse(xf,pivot);
         const parts=[...b.parts,...b.panels];
-        const boxes=parts.map(p=>p.bone?xfBox(p.box,forward):p.box);
+        let shift=0;
+        const boxes=parts.map(p=>p.bone===1?xfBox(p.box,forward):p.box);
         const bound=(side:'min'|'max')=>origin.map((v,i)=>v+mm*Math[side](...boxes.map(box=>box[side][i]))) as V3;
         const bounds=()=>({min:bound('min'),max:bound('max')});
         const box=bounds();
@@ -111,20 +112,28 @@ export function registerHousehold() {
           let d=Infinity;
           for(let i=0;i<parts.length;i++) {
             const p=parts[i], {min,max}=boxes[i];
-            if(moving&&!p.bone)continue;
+            if(moving&&p.bone!==1)continue;
             if(u<min[0]-d||u>max[0]+d||v<min[1]-d||v>max[1]+d||w<min[2]-d||w>max[2]+d)continue;
-            d=Math.min(d,local&&p.bone?p.sdf(...local):p.sdf(u,v,w));
+            d=Math.min(d,local&&p.bone===1?p.sdf(...local):p.sdf(u,v-(p.bone===2?shift:0),w));
           }
           return d*mm;
         };
         return {
           box,color:0xffffff,
           articulate:joint&&!movable?(edit,center)=>new FieldJoint(id,joint,initial,Number(a('handleDrag')),!!a('handleSpring'),
-            origin,edit,center,forward,bounds,open=>{
+            origin,edit,center,forward,bounds,(open,dy)=>{
+              shift=dy;
               const next=pose(joint,open);
               forward.set(xfMatrix(next,pivot));
               inverse.set(xfInverse(next,pivot));
-              for(let i=0;i<parts.length;i++)if(parts[i].bone)boxes[i]=xfBox(parts[i].box,forward);
+              for(let i=0;i<parts.length;i++){
+                const part=parts[i];
+                if(part.bone===1)boxes[i]=xfBox(part.box,forward);
+                if(part.bone===2){
+                  const {min,max}=part.box;
+                  boxes[i]={min:[min[0],min[1]+dy,min[2]],max:[max[0],max[1]+dy,max[2]]};
+                }
+              }
             },(x,y,z)=>distance(x,y,z,true),()=>mesh??=b.finish()):undefined,
           model:kitSource('home:'+id)?{id:'home:'+id,origin,joint:forward,mm:length}:undefined,
           anchors:joint?{grip:toWorld(...mapPoint(forward,...joint.grip))}:undefined,
@@ -137,7 +146,7 @@ export function registerHousehold() {
             const tri=mesh??=b.finish(), base=mb.vertexCount;
             const m=xfMatrix(edit,center), n=xfInverse(edit,center);
             for(let k=0;k<tri.pos.length;k+=3) {
-              const moved=tri.bone?.[k/3];
+              const moved=tri.bone?.[k/3]===1;
               const pt:V3=[tri.pos[k],tri.pos[k+1],tri.pos[k+2]];
               const position=mapPoint(m,...toWorld(...(moved?mapPoint(forward,...pt):pt)));
               let x=tri.nrm[k],y=tri.nrm[k+1],z=tri.nrm[k+2];

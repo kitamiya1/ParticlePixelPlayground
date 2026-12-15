@@ -19,6 +19,9 @@ export interface StudyJoint {
   /** 回転は度、直線は正面または上へのストローク (mm)。 */
   amount: number;
   grip: Point;
+  bar?: { half:Point; radius:number };
+  /** 引き出し・取り外し式のふたで同じ方向へ力を伝えるもう一つの手掛かり。 */
+  second?: {at:Point; half:Point; radius:number};
   label: string;
 }
 
@@ -31,19 +34,19 @@ const tau=2*Math.PI;
 export class Assembly extends StudyParts {
   trim=true;
   readonly panels: { box: { min: Point; max: Point }; bone: number; sdf: (x:number,y:number,z:number)=>number }[]=[];
-  private moving:[number,number][]=[];
+  private moving:[number,number,number][]=[];
   // 底面の中央、幅、高さ、奥行き。可動部はボーン1にまとめる。
-  plate(x:number,y:number,z:number,w:number,h:number,d:number,color:number,moving=false) {
+  plate(x:number,y:number,z:number,w:number,h:number,d:number,color:number,moving:boolean|2=false) {
     const first=this.mb.vertexCount;
     const box={min:[x-w/2,y,z-d/2] as Point,max:[x+w/2,y+h,z+d/2] as Point};
     this.panels.push({box,bone:Number(moving),sdf:(u,v,w)=>sdBox(u,v,w,box)});
     if(this.trim&&Math.min(w,h,d)>=3&&Math.max(w,h,d)>=35)trimmedPanel(this.mb,box.min,box.max,color,color===oak||color===teak);
     else flatBox(this.mb,box,()=>rgb(color),1);
-    if(moving)this.moving.push([first,this.mb.vertexCount]);
+    if(moving)this.moving.push([first,this.mb.vertexCount,Number(moving)]);
   }
   finish(){
     const tri=buildCrabMesh(this.parts,this.mb);
-    for(const [a,b] of this.moving)tri.bone!.fill(1,a,b);
+    for(const [a,b,bone] of this.moving)tri.bone!.fill(bone,a,b);
     return tri;
   }
 }
@@ -122,6 +125,8 @@ function drawers(b:Assembly) {
       b.plate(s*55,y+124,213,12,16,26,teak,top);
     }
     b.rod([-62,y+132,228],[62,y+132,228],11,11,coal,top?1:0);
+    // 板の上端を保護する丸縁。閉じても天板との9mmのすき間に収まる。
+    if(top)b.rod([-220,766,180],[220,766,180],4,4,teak,1);
     if(top)for(let k=0;k<3;k++){
       b.block([-99,y+42+k*35,29],[100,18,98],13,[mint,white,blue][k],1);
       b.plate(99,y+24+k*15,68,138,14,148,[teak,cream,red][k],true);
@@ -130,8 +135,14 @@ function drawers(b:Assembly) {
 }
 
 function pedalBin(b:Assembly) {
-  b.plate(0,0,0,220,32,256,coal);
-  b.plate(0,PEDAL.bottom,PEDAL.z,PEDAL.width,PEDAL.height,PEDAL.depth,steel);
+  // 前壁の下も台輪まで面を揃える。踏み板の付け根だけ下を通す。
+  b.plate(0,0,-7,220,10,242,coal);
+  b.plate(0,10,0,220,22,270,coal);
+  for(const s of sides)b.plate(84*s,0,124,52,10,22,coal);
+  // 滑り止めの付いた踏み板と根元のヒンジ。可動部2は押し下げる側。
+  b.plate(0,PEDAL.bottom,PEDAL.z,PEDAL.width,PEDAL.height,PEDAL.depth,coal,2);
+  for(let i=-2;i<=2;i++)b.plate(0,PEDAL.bottom+PEDAL.height,154+i*8,105,1,5,i===2?sun:steel,2);
+  for(const x of [-45,45])b.plate(x,0,132,12,14,15,coal);
   for(const s of sides){
     b.plate(112*s,31,0,12,291,270,mint);
     b.plate(0,31,128*s,214,291,14,mint);
@@ -161,8 +172,13 @@ function pencilTin(b:Assembly) {
   for(let j=0;j<3;j++)b.plate(-49,34,-8+7*j,34-j*5,.7,2,teak,true);
   b.plate(0,9,36,24,21,5,steel,true);
   b.plate(0,9,40,24,5,6,white,true);
-  b.plate(-22,10,35,14,12,6,steel);
-  b.plate(-22,12,39,10,8,3,sun);
+  // 銀の爪を受ける台と、手前に張り出した黄色の押しボタン。
+  b.plate(-22,4,36,18,10,6,coal);
+  b.plate(-22,20,35,14,11,3,steel,true);
+  b.plate(-22,19,36,10,2,4,coal,true);
+  b.plate(-22,12,38,16,6,10,0xffda25,2);
+  for(const dx of [-5,0,5])b.plate(-22+dx,18,39,2,1,7,cream,2);
+  for(const x of [-64,64])b.rod([x-12,25,-34],[x+12,25,-34],3,3,steel);
 }
 
 function capsuleStand(b:Assembly) {
@@ -349,15 +365,16 @@ function strawHat(b:Assembly){
 export type HouseholdRow=[string,string,Study['group'],string,number,string,(b:Assembly)=>void,StudyJoint?];
 const rows:HouseholdRow[]=[
   ['microwave','横開きの電子レンジ','家電','幅',488,'網のある扉の奥に丸皿。左の軸で庫内を開く。',microwave,
-    {axis:'y',pivot:[-243,0,197],amount:-99,grip:[110,138,228],label:'扉'}],
+    {axis:'y',pivot:[-243,0,197],amount:-99,grip:[110,138,228],bar:{half:[0,64,0],radius:11},label:'扉'}],
   ['cooker','三合炊きの炊飯器','家電','幅',220,'湯気の抜け穴と内ぶた、黒い内釜。',cooker,
     {axis:'x',pivot:[0,148,-105],amount:-94,grip:[0,161,110],label:'ふた'}],
   ['drawers','三段の引き出し','家具','幅',550,'布を重ねた引き出しと、奥に指がかかる取っ手。',drawers,
-    {axis:'slide',pivot:[0,0,0],amount:273,grip:[0,657,228],label:'上段'}],
+    {axis:'slide',pivot:[0,0,0],amount:273,grip:[0,657,228],bar:{half:[62,0,0],radius:11},
+      second:{at:[0,766,180],half:[220,0,0],radius:4},label:'上段'}],
   ['pedalBin','ふた付きゴミ箱','生活用品','幅',240,'踏み板と後ろの軸。中は空洞。',pedalBin,
     {axis:'x',pivot:[0,332,-135],amount:-96,grip:[0,340,140],label:'ふた'}],
   ['pencilTin','缶の筆箱','生活用品','幅',190,'名札のついたふた。長さの違う色鉛筆が四本。',pencilTin,
-    {axis:'x',pivot:[0,25,-34],amount:-116,grip:[0,14,40],label:'ふた'}],
+    {axis:'x',pivot:[0,25,-34],amount:-116,grip:[0,11.5,40],bar:{half:[9,0,0],radius:3},label:'ふた'}],
   ['capsuleStand','カプセル玩具機','生活用品','高さ',540,'窓越しに見える色とりどりのカプセル。つまみを手で回す形の試作。',capsuleStand,
     {axis:'z',pivot:[65,141,166],amount:-360,grip:[92,141,210],label:'つまみ'}],
   ['mediaBench','テレビとローボード','家具','台の幅',1050,'低い木の台。棚に並ぶケースと再生機。',mediaBench],
@@ -369,7 +386,7 @@ const rows:HouseholdRow[]=[
   ['sandals','玄関のスリッパ','生活用品','全長',266,'甲の布の下は通り抜けられる形。底は二枚重ね。',sandals],
   ['bioRings','リングろ材','飼育用品','一個の外径',16,'中心を水が抜ける素焼きの筒。',bioRings],
   ['nurseryBox','隔離用の小箱','飼育設備','ふたの幅',160,'仕切りと通水のすき間。背面の二つの爪で縁に掛ける。',nurseryBox,
-    {axis:'x',pivot:[0,90,-47],amount:-106,grip:[0,94,37],label:'ふた'}],
+    {axis:'x',pivot:[0,90,-47],amount:-106,grip:[0,94,37],bar:{half:[10,0,0],radius:4},label:'ふた'}],
   ['bow','飾りリボン','生活用品','幅',27,'左右で赤の濃さが違う小さなリボン。装着候補。',bow],
   ['strawHat','小さな麦わら帽子','生活用品','つばの直径',32,'帯に小さな貝飾りを付けた夏の帽子。装着候補。',strawHat],
   ...maintenanceStudies,

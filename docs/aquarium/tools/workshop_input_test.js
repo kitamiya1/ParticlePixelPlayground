@@ -18,16 +18,38 @@ export function run(device='keys', a=window.__aqua) {
     if(start==='hose'){
       const hose=a.flex.bodies.get('flex:hose~1');
       step(90);
-      key('KeyE');step(16);
-      check(!a.grab.held,'離れた場所で吸着');
-      key('KeyW');
-      for(let i=0;i<36 && !a.grab.held;i++)step(1);
-      key('KeyW',false);
-      check(hose.grips.includes(a.grab.held),'空振りから給水ホース');
+      key('KeyE');step(12);
+      check(hose.grips.includes(a.grab.held) && hose.squeeze>0 && a.world.stand.hoseJets.get(hose.id)?.speed>0,'ゴム球を握って水を吹く');
       tap('Tab');key('KeyE',false);step(10);
       check(hose.grips.includes(a.grab.held),'ホースを集中へ持ち込む');
       tap('Tab');step(5);tap('KeyE');step(8);free();
-      return 'ホースに歩み寄る・保持・解放';
+      return '掃除スポイトの手押し・保持・解放';
+    }
+    if(start==='drawer'||start==='door'){
+      const drawer=start==='drawer';
+      const joint=a.equip.joints.get('prop:trial-'+(drawer?'drawers':'serviceBox'));
+      const before=joint.value;
+      if(drawer)key('KeyQ');
+      key('KeyE');step(18);
+      if(drawer)check([a.grab,a.grabL].every(g=>joint.hands.includes(g.held)),'丸縁に両手が届く');
+      else check(a.flex.bodies.get('flex:rope~1').grips.includes(a.grab.held),'扉のひもの先に届く');
+      key('KeyS');step(drawer?36:90);
+      key('KeyS',false);key('KeyE',false);key('KeyQ',false);step(5);
+      check(joint.value>before+.01,'後退して手前に引く');
+      free();
+      return drawer?'丸縁の両手引き':'ひもの張りと扉';
+    }
+    if(start==='pedal'){
+      const bin=a.equip.joints.get('prop:trial-pedalBin');
+      key('KeyW');
+      for(let i=0;i<100 && !bin.controlShift;i++)step(1);
+      key('KeyW',false);step(90);
+      const lid=a.view.project(...bin.center),foot=a.view.project(...bin.press.center);
+      check(bin.value===1 && bin.controlShift<0,'歩いて踏み込む');
+      check([lid,foot].every(p=>p && p.x>0 && p.x<innerWidth && p.y>0 && p.y<innerHeight),'ふたと足元が画面に入る');
+      key('KeyS');step(40);key('KeyS',false);step(150);
+      check(bin.value===0 && bin.controlShift===0,'降りて閉じる');
+      return '踏み込み・画角・復帰';
     }
     check(start==='tin' && tin.value===0,'筆箱の開始位置で実行');
     if(device==='keys'){
@@ -73,7 +95,7 @@ export function run(device='keys', a=window.__aqua) {
       button('.flayout');step(40);
       try {
         check(a.focusTouch.root.classList.contains('four'),'4本指へ切替');
-        // 左右とも空のまま閉じてから目標へ動かす。
+        // 左右を同時につまみ、少しずつ位置を合わせて右だけ持ち上げる。
         for(let i=1;i<=4;i++)zone('down',i,i%2?175:275);
         const move=(lx,rx,ly,ry)=>{
           for(let i=1;i<=4;i++)send(i<3?'.fzone.L':'.fzone.R','move',i,

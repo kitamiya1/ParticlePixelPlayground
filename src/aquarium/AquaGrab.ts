@@ -2262,7 +2262,7 @@ export interface GrabCreature {
    * 見えている部分のうち from にいちばん近い点と、そこから表面までの距離（挟めないときは null）。
    * gap = 鋏の開ききった指の間（世界）。体の部位ごとの太さで挟めるかを決める生き物は、これより太い所を選ばない
    */
-  nearest(from: readonly number[], gap?: number): { p: V3; d: number } | null;
+  nearest(from: readonly number[], gap?: number): { p: V3; d: number; radius?:number } | null;
   /** 鋏を伸ばす所（世界。挟んでいる間のつかみ点。挟もうとしている間は狙った点） */
   gripPoint(): readonly number[];
   /** 狙う点を決める（鋏を閉じ始めた。at = nearest の点） */
@@ -2827,7 +2827,7 @@ export class GrabSystem {
         let at: V3 = n.p;
         if (cr.prey || cr.thinLine) {
           const ex = o[0] - n.p[0], ey = o[1] - n.p[1], ez = o[2] - n.p[2], el = Math.hypot(ex, ey, ez);
-          const rr = Math.max(0, Math.min(cr.thinLine ? cr.rb : .06, el - n.d));
+          const rr = Math.max(0, Math.min(cr.thinLine ? n.radius ?? cr.rb : .06, el - n.d));
           if (el > 1e-4) at = [n.p[0] + (ex / el) * rr, n.p[1] + (ey / el) * rr, n.p[2] + (ez / el) * rr];
         }
         if (this.reachable(claw, at, (x, y, z) => (cr.nearest([x, y, z], this.clawGap)?.d ?? 1) > 0.03, CREATURE_ARM_EXTRA)) {

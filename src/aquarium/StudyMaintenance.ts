@@ -168,8 +168,8 @@ export const maintenanceStudies:HouseholdRow[]=[
   ['siphon','水換え用の蛇腹ホース','飼育設備','外径',32,'両端の吸い口と、途中の橙色の手押し球。水換えの休止中。',siphon],
   ['landingNet','平置きの小型魚網','飼育設備','全長',330,'網目の透けた袋と二本の芯線。柄の後ろに吊り輪。',landingNet],
   ['serviceBox','水槽台下の道具箱','家具','幅',440,'すのこ扉の内側に一枚の棚板。取っ手の裏にも隙間がある。',serviceBox,
-    {axis:'y',pivot:[-200,0,145],amount:-96,grip:[152,150,174],label:'左開き扉'}],
+    {axis:'y',pivot:[-200,0,145],amount:-96,grip:[152,150,174],bar:{half:[0,38,0],radius:7},label:'左開き扉'}],
   ['canister','外部式フィルター','飼育設備','本体外径',166,'整備中の見本。ろ材かご三段と二つのホース口。ヘッドは上に取り外す。',canister,
-    {axis:'lift',pivot:[0,0,0],amount:145,grip:[0,322,47],label:'ヘッド'}],
+    {axis:'lift',pivot:[0,0,0],amount:145,grip:[0,322,47],bar:{half:[42,0,0],radius:6},label:'ヘッド'}],
   ['spareRing','予備のろ材','飼育設備','外径',16,'空洞のある素焼きのリング。水換えの試作で一個ずつ運べる。',b=>b.tube([0,8,0],8,16,4,ivory)],
 ];

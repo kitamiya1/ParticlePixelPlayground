@@ -441,7 +441,7 @@ export class AquaStand {
   fittings: ReturnType<typeof returnFittings>;
   get outlet(){ return this.fittings.end; }
   get outletDir(){ return this.fittings.dir; }
-  get mainFlow(){ return this.hoseJets.size ? .8 : 1; }
+  get mainFlow(){ return this.fittings.ports.length && this.hoseJets.size ? .8 : 1; }
   readonly apartment = new ApartmentField();
   /** 不透明な箱（水槽台・濾過槽の中のろ材・ポンプ・段・家具） */
   readonly opaque: BoxPart[] = [];

@@ -47,9 +47,10 @@ function attrs(kind:Fabric):FieldAttr[]{
     {key:'shape',kind:'enum',label:'初期形状',def:curtain?2:0,options:line?[[0,'直線'],[1,'弧'],[2,'垂直']]:[[0,'平置き'],[1,'ひだ'],[2,'吊り下げ']]},
     {key:'fix',kind:'enum',label:'固定',def:curtain?4:0,options:[[0,'なし'],[1,'始点'],[2,'終点'],[3,'両端'],...(!line?[[4,'上辺'] as const]:[])]},
   );
+  if(kind==='hose') props.push({key:'bulb',kind:'bool',label:'手押し式の掃除スポイト',def:false,desc:'両端を外して水中で使用。橙のゴム球をつまむと反対側から水を吹く。'});
   if(line) {
     for(const [key,label] of [['from','始点'],['to','終点']]){
-      props.push({key,label:label+'の接続先',kind:'text',def:'',desc:'任意の可動物の ID または 設備ID#接続名（例 prop:trial-drawers#grip、軟質ホースの給水は pipe:ret#outlet）。空欄で座標を使用。'});
+      props.push({key,label:label+'の接続先',kind:'text',def:'',desc:'任意の可動物の ID または 設備ID#接続名（例 prop:trial-drawers#grip）。空欄で座標を使用。'});
     }
     props.push(point('start','始点の移動'),point('end','終点の移動'),point('middle','中央の移動'));
     for(const i of [1,2]) props.push(number('pin'+i,'途中固定 '+i+'（長さの比、0で無効）',0,0,.99),point('offset'+i,'固定点 '+i+' の移動'));
@@ -105,7 +106,10 @@ export function makeFlex(kind:Fabric,id:string,xf:FieldXf=IDENT,l=FIELD.layout) 
       width:vector(hang?vec(0,-W,0):vec(0,0,W)),depth:pad?vector(vec(0,mat.thickness,0)):undefined,
       slack:!pad && shape!==0?1.12:1,spacing:pad?.26:.17};
   }
-  return new FlexBody(id,base.name,mat,pattern);
+  const bulb=kind==='hose' && L>=1.2 && !fixed.length && attrOf(id,'bulb',false,l);
+  const body=new FlexBody(id,bulb?'掃除スポイト':base.name,mat,pattern);
+  if(bulb){body.bulb=true;body.bounds()}
+  return body;
 }
 
 function preview(body:FlexBody){

@@ -60,7 +60,7 @@ export function prepareTrial() {
       const current=new URLSearchParams(location.search).get('start')||'tin';
       title.textContent='道具の試し場';
       for(const [key,label] of [['tin','筆箱と留め金'],['door','ひも付き収納扉'],['pedal','踏み板とろ材'],
-        ['plug','電源タップ'],['hose','給水ホース'],['box','隔離箱'],['drawer','三段引き出し']]){
+        ['plug','電源タップ'],['hose','掃除スポイト'],['box','隔離箱'],['drawer','三段引き出し']]){
         const link=document.createElement('a');
         link.href='?trial=workshop&start='+key;
         link.textContent=label;
@@ -90,7 +90,7 @@ export function prepareTrial() {
     start(world:AquariumWorld,tanks:TankSpace):V3|undefined {
       if(FIELD_TRIAL==='workshop'){
         const start=new URLSearchParams(location.search).get('start');
-        if(start==='hose')return [1.55,world.contactSurfaceBelow(1.55,5.4,-4.94)+.04,-4.94];
+        if(start==='hose')return [-4.73,world.contactSurfaceBelow(-4.73,5.4,-2.57)+.04,-2.57];
         if(start==='plug'){
           const [x,y,z]=socket(2);
           return [x+.64,y-.18,z];
@@ -98,7 +98,7 @@ export function prepareTrial() {
         if(start==='pedal')return [-31,-11.97,-.15];
         if(start==='box')return [-23,-11.97,5.1];
         if(start==='door')return [-36.62,-11.97,-.92];
-        if(start==='drawer')return [-31.12,-12+806*mm,15.7];
+        if(start==='drawer')return [-31.12,-12+765*mm,18.32];
         return [-23.25,-11.97,-1.66];
       }
       if (FIELD_TRIAL === 'household') {

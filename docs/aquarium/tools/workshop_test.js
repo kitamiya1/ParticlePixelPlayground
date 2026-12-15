@@ -2,7 +2,7 @@
 // await (await import('/docs/aquarium/tools/workshop_test.js')).run()
 import { validateSave } from '/src/aquarium/AquaSave.ts';
 import { GrabSystem, Prop, HOLD_CTX, PROP_TUNE } from '/src/aquarium/AquaGrab.ts';
-import { FIELD_TRIAL, FIELD_REG, anchorOf } from '/src/aquarium/AquaField.ts';
+import { FIELD_TRIAL, FIELD_REG } from '/src/aquarium/AquaField.ts';
 import { FIELD_PROP_DEFS } from '/src/aquarium/AquaFieldProps.ts';
 
 export function run(a=window.__aqua){
@@ -38,7 +38,10 @@ export function run(a=window.__aqua){
     check(tin.value===1&&world.contactSolid(-23,-12+31*.0232,-3)>.16,'筆箱の開口');
     tin.set(0);
     check(world.contactSolid(-23,-12+31*.0232,-3)<0,'蓋と当たり判定');
-    results.push('筆箱・留め金');
+    grip(tin.press);tick();tin.press.onRelease();tick(100);
+    check(tin.value===1,'片手で押してすぐ放した留め金');
+    tin.set(0);
+    results.push('筆箱・留め金・片手開き');
     const d=part('drawers'),[r,l]=d.hands;
     d.set(0);grip(r,.1);HOLD_CTX.arm=3;
     pull(r,0,0,.1);tick(5);
@@ -52,12 +55,14 @@ export function run(a=window.__aqua){
     grip(h);pull(h,.1,0,0);clone.step(t,[],props,()=>{});
     check(h.center[0]>x&&was===d.value,'回転した別個体');
     check(FIELD_REG.get(id('drawers')).attrs.some(a=>a.key==='handleDrag'),'抵抗の登録');
-    results.push('両腕・回転・独立性');
-    const bin=part('pedalBin'),p=bin.press.center;
+    const endGrip=h.nearest([h.center[0],h.center[1],h.center[2]+1.3]);
+    check(endGrip && endGrip.d<.01 && clone.hands[2].span,'回転後の長い横棒と上縁');
+    results.push('両腕・回転・独立性・端の把持');
+    const bin=part('pedalBin'),p=bin.press.center,y=p[1]+.21;
     // 踏み板の手前から壁へ押す。旧処理では最初の1刻みで壁内へ約 .29 飛んでいた。
     for (const z of [-1.69,-1.55]) {
-      props.place(ring,[-31,-11.276,z],ring.homeQ);
-      const body={x:-31,y:-11.516,z:z+.15,radius:.24,speed:0};
+      props.place(ring,[-31,y,z],ring.homeQ);
+      const body={x:-31,y:y-.24,z:z+.15,radius:.24,speed:0};
       for(let i=0;i<24;i++){
         const before=ring.p[2];
         props.updateMany(t/2,body,[]);
@@ -101,20 +106,23 @@ export function run(a=window.__aqua){
     check(light.slot===2&&d.value===d.initial,'旧形式');
     e.restore(saved);results.push('保存・破損・旧形式');
     const update=()=>flex.step(t,crab,[]);
-    update();check(jet().speed>0&&anchorOf('pipe:ret','outlet').every((v,i)=>v===hose.pos[0][i]),'給水口');
-    const {outlet,outletDir,ret,fittings}=world.stand,port=fittings.ports.find(p=>p.id===hose.id);
-    const off=port.at.map((v,i)=>v-outlet[i]),along=off.reduce((s,v,i)=>s+v*outletDir[i],0);
-    const radial=Math.hypot(...off.map((v,i)=>v-along*outletDir[i]));
-    check(radial-port.radius>=ret.inner && radial-port.radius<ret.outer && along>0,'継手と管壁の接続');
-    const pinch=b=>{
-      const h=b.grips[0],p=b.pos[Math.floor(b.pos.length/2)];
+    update();
+    check(!world.stand.fittings.ports.length && !hose.pins.length &&
+      world.stand.mainFlow===1 && !jet().speed,'戻り管に余計な分岐・常時吐水がない');
+    const pinch=(b,i=Math.floor(b.pos.length/2))=>{
+      const h=b.grips[0],p=b.pos[i];
       h.aim(p);h.onGrab();h.stepHeld(t,p,p);update();return h;
     };
-    const hp=pinch(hose);check(!jet().speed,'ホースの止水');hp.onRelease();update();
-    check(jet().speed>0 && world.stand.mainFlow>0,'分岐の通水再開・主流');
+    const hp=pinch(hose);check(!jet().speed,'首を持つだけでは水は出ない');hp.onRelease();
+    e.setPower('pump',false);e.updatePower(100);
+    const bulb=pinch(hose,2);
+    check(jet().speed>0 && hose.squeeze>0,'濾過停止中の手押し');
+    for(let i=0;i<24;i++)update();
+    check(!jet().speed,'握り続けても水は出切る');
+    bulb.onRelease();for(let i=0;i<35;i++)update();
+    check(hose.squeeze===0 && !jet().speed,'ゴム球の復帰');
     const tp=pinch(tube);check(!air.tubeFlow,'エアを絞る');tp.onRelease();update();check(air.tubeFlow===1,'エア復帰');
-    e.setPower('pump',false);e.updatePower(100);update();check(!jet().speed,'ポンプ連動');
-    results.push('給水・止水・エア');
+    results.push('掃除スポイト・独立水流・エア');
     return results;
   }finally{
     Object.assign(HOLD_CTX,old);

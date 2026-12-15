@@ -4097,16 +4097,16 @@ async function boot() {
     }
     if(FIELD_TRIAL==='workshop'){
       const hints:Record<string,string>={
-        hose:'青緑のホースは先を持って向きを変える。途中を強く挟むと水が止まります。',
+        hose:'水中の掃除スポイト。橙の球をつまむと先から水が出ます。',
         plug:'プラグを上に抜き、空き口の上で押し下げる。赤いスイッチは手前側。',
         pedal:'踏み板に乗るか、ろ材を置く。ふたの縁も挟めます。',
-        drawer:'上段の横棒を挟んで後ずさり。両方の鋏で引くと力が合わさります。',
+        drawer:'上段の丸い縁か横棒を挟んで後ずさり。両方の鋏で引くと力が合わさります。',
         door:'引き手のひもを挟んで後ろへ。扉は左の軸で開きます。',
         box:'隔離箱のふたの手前を挟んで持ち上げる。',
       };
-      const hint=hints[params.get('start')??'']??'左で黄色い留め金、右で銀の縁を挟む。集中で右を上げて放す（PageUp／RB＋右↑、画面に沿う時は右を上へ）。';
+      const hint=hints[params.get('start')??'']??'黄色いボタンを左でつまむ（Q／LT）。';
       trial.workshopMenu(hint);
-      setTimeout(()=>toast('道具の試し場・保存なし。'+hint),1500);
+      setTimeout(()=>guideToast(hint),1500);
     } else if (FIELD_TRIAL === 'household') {
       const hint=params.get('start')==='floor' ? '白い棚に向かって登り、天板で左へ。橙のマットから主槽へ。'
         : params.get('start')==='hose' ? '青緑のホースを伝って隣の槽へ。床からは白い棚の側面を登れます。'
@@ -4175,8 +4175,13 @@ async function boot() {
       camera.adventure.zoom = school ? 7.8 : Math.min(7.8, 3.2 * trial.scale);
       if(FIELD_TRIAL==='workshop'){
         camera.adventure.yaw=params.get('start')==='plug'?Math.PI/2:0;
-        camera.adventure.pitch=.55;
-        camera.adventure.zoom=2.7;
+        const start=params.get('start')??'tin';
+        const shots:Record<string,[number,number]>={
+          hose:[.9,5.4],tin:[.64,3.65],drawer:[.88,7],box:[.78,5.6],door:[.42,5.8],pedal:[.62,3.15]
+        };
+        const [pitch,zoom]=shots[start]??[.55,2.7];
+        camera.adventure.pitch=pitch;
+        camera.adventure.zoom=zoom;
         lighting.set('fish',true);
       }
       if (FIELD_TRIAL === 'household') {
@@ -4664,6 +4669,7 @@ async function boot() {
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
       flex.step(dt, crab, tips);
+      if(flex.puff)audio.bubble(undefined,.22);
       if (flex.changing) saver.markMoved();
       lifeTransport.update(activeLife(), grab.holding, grabL.holding, dt, grab, grabL, crab);
       enemy.stepCrayBody(dt);
@@ -4690,7 +4696,15 @@ async function boot() {
           guideToast(e.slot<0?e.label+'のプラグを抜いた':e.label+'を'+(e.slot+1)+'口目に接続・'+(equip.switches.rockers[e.slot].on?'入':'切'));
           saver.markImportant();
         } else if(e.kind==='joint'){
-          audio.clawTouch(e.stop?'shell':'wood',pan,e.stop ? .55 : .3);
+          const {phase,joint}=e;
+          const wood=joint.joint.axis==='slide' || joint.joint.axis==='y';
+          if(phase==='press'||phase==='release'){
+            if(!audio.hit('switch',phase==='press'?.54:.27,pan,phase==='press'?1.05:.85))audio.click(phase==='press');
+            if(phase==='press' && joint.press && !inFocus)camera.reveal(joint.press.center,joint.center,crab);
+          }else if(phase==='blocked')audio.clawTouch(wood?'wood':'shell',pan,.42,.65);
+          else if(phase==='move')audio.clawTouch(wood?'wood':'shell',pan,.55,.45);
+          else if(!audio.hit(wood?'touch-wood':'touch-shell',phase==='closed'?.74:.62,pan,phase==='closed'?.7:1.16))
+            audio.clawTouch(wood?'wood':'shell',pan,.92,.7);
           saver.markDirty();
         } else if (e.kind === 'thud') {
           if (!audio.hit('bagThud', .3 + e.power * .4, pan)) audio.clawTouch('wood', pan, Math.min(1, 0.4 + e.power));

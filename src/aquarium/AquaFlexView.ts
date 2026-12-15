@@ -45,7 +45,8 @@ export class FlexView {
     for(let i=0;i<n;i++){
       const seam=!line && (i%cols===0 || i%cols===cols-1 || Math.floor(i/cols)%rows===0 || Math.floor(i/cols)%rows===rows-1);
       const tint=seam?.78:.96+.04*Math.sin(i*13.31);
-      for(let k=0;k<3;k++) col[3*i+k]=((rgb>>(16-8*k))&255)*tint;
+      const pigment=b.bulb?0x429899:rgb;
+      for(let k=0;k<3;k++) col[3*i+k]=((pigment>>(16-8*k))&255)*tint;
       misc[2*i]=210;
     }
     g.setAttribute('aColor',new THREE.BufferAttribute(col,3,true));
@@ -146,7 +147,7 @@ export class FlexView {
       }
     }
     let px=0,py=1,pz=0,s=0;
-    const al=this.geo.getAttribute('aAlong');
+    const al=this.geo.getAttribute('aAlong'), colors=this.geo.getAttribute('aColor');
     for(let i=0;i<n;i++){
       const a=pts[Math.max(i-1,0)],p=pts[i],q=pts[Math.min(i+1,n-1)];
       let x=q[0]-a[0],y=q[1]-a[1],z=q[2]-a[2];
@@ -161,14 +162,24 @@ export class FlexView {
       }
       px/=len;py/=len;pz/=len;
       s+=Math.hypot(p[0]-a[0],p[1]-a[1],p[2]-a[2]);
+      const node=Math.floor(i/sub), t=i/sub-node, next=Math.min(node+1,src.length-1);
+      const rad=b.bulb ? b.radiusAt(node)*(1-t)+b.radiusAt(next)*t : b.radius;
+      const bulb=b.bulb && b.arc[node]*(1-t)+b.arc[next]*t<.72;
+      const band=b.bulb && !bulb && (i/sub<5.8 || i>=n-sub-1);
       for(let j=0;j<sides;j++){
         const k=i*sides+j,t=j*2*Math.PI/sides,c=Math.cos(t),sn=Math.sin(t);
         const nx=c*px+sn*(y*pz-z*py),ny=c*py+sn*(z*px-x*pz),nz=c*pz+sn*(x*py-y*px);
         this.normal.setXYZ(k,nx,ny,nz);
-        this.position.setXYZ(k,p[0]+b.radius*nx,p[1]+b.radius*ny,p[2]+b.radius*nz);
+        this.position.setXYZ(k,p[0]+rad*nx,p[1]+rad*ny,p[2]+rad*nz);
+        if(b.bulb){
+          if(bulb)colors.setXYZ(k,1,.48,.12);
+          else if(band)colors.setXYZ(k,.97,.89,.65);
+          else colors.setXYZ(k,.26,.6,.6);
+        }
         al?.setX(k,s);
       }
     }
+    if(b.bulb)colors.needsUpdate=true;
     if(al) al.needsUpdate=true;
     this.geo.setDrawRange(0,(n-1)*sides*6);
   }

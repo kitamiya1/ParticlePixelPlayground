@@ -136,7 +136,7 @@ export class FlexPairs {
   private count=0;
 
   private insert(b:FlexBody,i:number){
-    const p=b.pos[i],r=b.radius;
+    const p=b.pos[i],r=b.radiusAt(i);
     let entry=this.points[this.count];
     if(!entry) this.points.push(entry={body:b,i,checked:0});
     else {entry.body=b;entry.i=i;}
@@ -153,7 +153,7 @@ export class FlexPairs {
         // 面の一つ先までは辺とせん断で結ばれている。離れた折り返しだけを押し分ける。
         if(a===b && (!b.selfContact || (Math.abs(i%b.cols-j%b.cols)<=1 && Math.abs(Math.floor(i/b.cols)-Math.floor(j/b.cols))<=1))) continue;
         other.checked=this.count;
-        const q=a.pos[j],dx=p[0]-q[0],dy=p[1]-q[1],dz=p[2]-q[2],rr=r+a.radius;
+        const q=a.pos[j],dx=p[0]-q[0],dy=p[1]-q[1],dz=p[2]-q[2],rr=r+a.radiusAt(j);
         const dd=dx*dx+dy*dy+dz*dz;
         if(dd>=rr*rr) continue;
         // 複数のセルで同じ対を解かない。位置補正は履歴にも足し、
@@ -346,6 +346,18 @@ export class FlexBody {
     this.bounds();
   }
   get selfContact(){ return this.mat.form==='sheet' && this.mat.wrinkle>0; }
+  // 水中の掃除スポイト。先端からの弧長でゴム球と口の形を共有する。
+  bulb=false;
+  squeeze=0;
+  bulbWeight(i:number){
+    return this.bulb ? Math.max(0,1-((this.arc[i]-.36)/.38)**2) : 0;
+  }
+  radiusAt(i:number){
+    if(!this.bulb)return this.radius;
+    if(i===0)return .008;
+    if(i===this.pos.length-1)return this.radius*1.24;
+    return this.radius+this.bulbWeight(i)*.144*(1-.42*this.squeeze);
+  }
   get radius(){ return this.layers>1 ? .035 : this.mat.thickness*.5; }
   get held(){ return this.grips[0].held || this.grips[1].held; }
   wake() { this.sleeping=false; this.rest=0; }
@@ -358,7 +370,7 @@ export class FlexBody {
     this.paired=true;
   }
   bounds() {
-    const {min,max}=this.box,r=this.radius;
+    const {min,max}=this.box,r=this.bulb?this.radius+.144:this.radius;
     min.fill(Infinity); max.fill(-Infinity);
     for(const p of this.pos) for(let k=0;k<3;k++){
       min[k]=Math.min(min[k],p[k]-r); max[k]=Math.max(max[k],p[k]+r);
@@ -389,11 +401,12 @@ export class FlexBody {
       const a=this.pos[e.a],b=this.pos[e.b],u=b[0]-a[0],v=b[1]-a[1],w=b[2]-a[2];
       const t=clamp(((x-a[0])*u+(y-a[1])*v+(z-a[2])*w)/(u*u+v*v+w*w||1),0,1);
       const dx=a[0]+u*t-x,dy=a[1]+v*t-y,dz=a[2]+w*t-z,d=dx*dx+dy*dy+dz*dz;
-      if(d>=best) continue;
-      best=d; out.a=e.a; out.b=e.b; out.t=t; out.w=0;
+      const gap=this.bulb ? Math.sqrt(d)-(1-t)*this.radiusAt(e.a)-t*this.radiusAt(e.b) : d;
+      if(gap>=best)continue;
+      best=gap; out.a=e.a; out.b=e.b; out.t=t; out.w=0;
       out.p[0]=dx+x; out.p[1]=dy+y; out.p[2]=dz+z;
     }
-    out.d=Math.sqrt(best)-this.radius;
+    out.d=this.bulb?best:Math.sqrt(best)-this.radius;
     return out;
   }
   // パッドは上面でカニや可動物を支える。下に潜り込むときは裏面も同じ格子を参照する。
@@ -435,7 +448,7 @@ export class FlexBody {
     }
   }
   private contact(i:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[]) {
-    const p=this.pos[i],o=this.prev[i],r=this.radius,n=this.planes[i];
+    const p=this.pos[i],o=this.prev[i],r=this.radiusAt(i),n=this.planes[i];
     const d=n.scan(w,p[0],p[1],p[2],r);
     this.supported[i]=d<r+.001;
     if(d<r) {
@@ -452,8 +465,8 @@ export class FlexBody {
     if(this.layers===2 && Math.abs(p[1]+r-crab.y)<.055 && Math.hypot(p[0]-crab.x,p[2]-crab.z)<crab.radius)
       this.project(p,o,0,-1,0,.009*(1-this.mat.hardness));
     if(!this.held) for(const t of tips) this.ball(p,o,t.p[0],t.p[1],t.p[2],t.r+r);
-    this.propsAt(p,o,props,grid.at(p[0],p[1],p[2]));
-    this.propsAt(p,o,props,grid.big);
+    this.propsAt(p,o,props,grid.at(p[0],p[1],p[2]),r);
+    this.propsAt(p,o,props,grid.big,r);
   }
   private project(p:V3,o:V3,x:number,y:number,z:number,pen:number) {
     const vn=Math.min(0,(p[0]-o[0])*x+(p[1]-o[1])*y+(p[2]-o[2])*z);
@@ -467,9 +480,9 @@ export class FlexBody {
     const d=Math.sqrt(l);
     this.project(p,o,u/d,v/d,w/d,Math.min(.07,r-d));
   }
-  private propsAt(p:V3,o:V3,props:PropSystem,list:Prop[]){
+  private propsAt(p:V3,o:V3,props:PropSystem,list:Prop[],r:number){
     for(const pr of list) {
-      const r=this.radius,x=p[0],y=p[1],z=p[2];
+      const x=p[0],y=p[1],z=p[2];
       if(length(p,pr.p)>pr.rb+r+.025) continue;
       const d=props.surfaceDist(pr,x,y,z);
       if(d>r+.015) continue;
@@ -482,7 +495,7 @@ export class FlexBody {
   private midContact(w:AquariumWorld){
     // 節点の間にも接触を置き、薄いガラスや縁のすり抜けを抑える。
     for(let i=0;i<this.mids.length;i++){
-      const a=this.pos[i],b=this.pos[i+1],plane=this.mids[i],r=this.radius;
+      const a=this.pos[i],b=this.pos[i+1],plane=this.mids[i],r=(this.radiusAt(i)+this.radiusAt(i+1))*.5;
       const d=plane.scan(w,(a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5,r);
       if(d>=r) continue;
       const n=plane.normal,pen=Math.min(.05,r-d);
@@ -535,7 +548,7 @@ export class FlexBody {
     // 活動時はまとめて8刻み解かず毎回2刻み。休止中は分散して外力だけ調べる。
     if(this.sleeping) {
       if(!this.clock.step(dt,!this.visible&&dist>2?2:tier,this.pos.length,frame)) return;
-      const r=this.radius,cy=crab.y+crab.radius;
+      const r=this.bulb?this.radius+.144:this.radius,cy=crab.y+crab.radius;
       let hit=false;
       if(dist<crab.radius || tips.length) for(const p of this.pos){
         const dx=p[0]-crab.x,dy=p[1]-cy,dz=p[2]-crab.z;
@@ -687,7 +700,12 @@ export class FlexGrip implements GrabCreature {
   get grip(){ return clawGrip(); }
   get soft(){ return 1-this.body.mat.hardness*.75; }
   get mass(){ return this.anchored ? undefined : this.body.mat.mass; }
-  get rb(){ return this.body.radius; }
+  get rb(){
+    const b=this.body,g=this.link;
+    return b.bulb && g ? (1-g.t)*b.radiusAt(g.a)+g.t*b.radiusAt(g.b) : b.radius;
+  }
+  get bulbGrip(){return this.held && this.body.bulb &&
+    Math.max(this.body.bulbWeight(this.link.a),this.body.bulbWeight(this.link.b))>.2}
   thick(){ return this.body.layers>1 ? .08 : 2*this.rb; }
   grabbable(){ return this.body.enabled; }
   nearest(from:readonly number[],gap=Infinity){
@@ -695,7 +713,7 @@ export class FlexGrip implements GrabCreature {
     if(boxGap(b.box,from[0],from[1],from[2])>1.5 || (b.rows===1 && Math.min(.06,this.thick()*(1-.6*this.soft))>gap)) return null;
     const s=b.closest(from[0],from[1],from[2]);
     if(this.pair.held && length(this.pair.gripPoint(),s.p)<.06)return null;
-    return {p:[...s.p] as V3,d:Math.max(0,s.d)};
+    return {p:[...s.p] as V3,d:Math.max(0,s.d),radius:b.bulb?length(from,s.p)-s.d:b.radius};
   }
   aim(at:readonly number[]){
     this.body.closest(at[0],at[1],at[2],this.link);

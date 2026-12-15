@@ -99,6 +99,9 @@ export function baseLayout(): FieldLayout {
     const put=(id:string,t:V3,a:Record<string,number|boolean>={})=>{
       layout.objects['prop:trial-'+id]={t,a:{climbMode:1,climbAngle:100,...a}};
     };
+    // 作業中の床。既設の本の山や円柱のバケツと、手に取れる実物を二重に置かない。
+    for(const id of ['box:books1','box:books2','cyl:bucket']) layout.objects[id]={deleted:true};
+    put('bucket',[11.6,0,8.3]);
     put('pencilTin',[-23,-12,-3]);
     put('pedalBin',[-31,-12,-5]);
     put('serviceBox',[0,0,1]);
@@ -110,8 +113,8 @@ export function baseLayout(): FieldLayout {
     put('thread',[-28,-11.98,1],{fixed:false});
     put('capsule',[-28,-11.38,2.65],{fixed:false});
     put('book',[-31,-11.98,4.5],{fixed:false,mass:.36});
-    layout.clones.push({src:'flex:hose',id:'flex:hose~1',t:[1.5,3.66,-6.8],r:[0,-90,0],
-      a:{length:2.8,from:'pipe:ret#outlet',thickness:.18}});
+    layout.clones.push({src:'flex:hose',id:'flex:hose~1',t:[-4.03,2.04,-4.08],r:[0,64,0],
+      a:{length:2.45,bulb:true,thickness:.14,buoyancy:.54}});
     layout.clones.push({src:'flex:rope',id:'flex:rope~1',t:[-36.47,-10.49,-1.96],
       a:{shape:2,length:4.02,end:[0,.72,1.62],from:'prop:trial-serviceBox#grip',thickness:.1,mass:.09}});
     return layout;
