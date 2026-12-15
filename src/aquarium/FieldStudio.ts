@@ -10,7 +10,7 @@ let drafts = '', publisher = '';
 const date = (t:number|string) => new Date(t).toLocaleString('ja-JP');
 const errorText = (e:unknown) => e instanceof Error ? e.message : '通信・保存状態を確認してください';
 
-export function openStudio(current:()=>FieldLayout,restore:(data:string,base:string)=>void,play:()=>void) {
+export function openStudio(current:()=>FieldLayout,restore:(data:string,base:string)=>void,play:()=>void,landscape:()=>void) {
   if (!FIELD_STUDIO || document.querySelector('.field-studio')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'field-studio';
@@ -254,6 +254,7 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
       message('「'+item.name+'」を保存しました。履歴から復元できます。');
     },true);
     action('履歴・複製',localHistory);
+    action('地形・自然を編集',()=>{dialog.close();landscape();});
     action('試遊する',()=>{dialog.close();play();});
     node('h3','ほかの端末で続ける');
     if (drafts) { action('共有して保存',share); action('共有した案',()=>history(true)); }

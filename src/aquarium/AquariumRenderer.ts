@@ -935,6 +935,8 @@ export const DEBUG_EXTRA = 32;
 export class AquariumRenderer {
   /** 暗い場所でも足元を見分けるための画面補正。生態側の照度計には加えない。 */
   lowLightFloor = 0;
+  /** 室内の制作表示。消灯中も足元を読めるようにする。生育用の照度は変えない。 */
+  landscapeFill=false;
   /** 家の時計の夜の深さ（0 = 昼・時計の無い場面、1 = 夜）。カニから離れた部屋だけ画面補正を弱める（LIGHT_TUNE.nightRoom） */
   nightDim = 0;
   readonly renderer: THREE.WebGLRenderer;
@@ -2971,8 +2973,8 @@ export class AquariumRenderer {
     }
     this.tankTextures.update(this.lighting);
     const ambient = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor);
-    u.uHomeAmbient.value = ambient;
-    u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
+    u.uHomeAmbient.value = this.landscapeFill?Math.max(ambient,.92):ambient;
+    u.uHomeAmbientExtent.value.w = this.landscapeFill?0:ambientInvRadiusSq();
     // 夜：カニから離れた部屋では画面補正を LIGHT_TUNE.nightRoom の割合まで弱める（物理の環境光 ambient は下回らない）
     const far = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor * (1 - this.nightDim * LIGHT_TUNE.nightRoom));
     u.uHomeNightDim.value.set(ambient > 0 ? 1 - far / ambient : 0, 1 / (LIGHT_TUNE.nightNear * METRE) ** 2);

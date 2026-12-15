@@ -114,6 +114,7 @@ export class AquariumDigFx {
       g.idx.push(i);
     }
     d.pebbles.list.forEach((p, i) => {
+      if(!d.world.insideTank(p.x,p.z)||p.y<d.world.bounds.floorY)return;
       const id = dig.chunkId(dig.ci(p.x), dig.cj(p.z));
       let l = this.pebblesByChunk.get(id);
       if (!l) this.pebblesByChunk.set(id, (l = []));

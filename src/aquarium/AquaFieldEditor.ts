@@ -908,7 +908,7 @@ export class FieldEditor {
       start:p=>{this.start.pos=p;},
       camera:(p,dist,top,yaw)=>{
         this.cam.target.set(...p);
-        Object.assign(this.cam,{yaw,pitch:top?Math.PI/2-.001:.61,dist,cut:0,ortho:top});
+        Object.assign(this.cam,{yaw,pitch:top?Math.PI/2-.001:.61,dist,cut:.05,ortho:top});
       }
     });
   }
@@ -1595,7 +1595,7 @@ export class FieldEditor {
       this.refreshAll();
       this.renderPanel();
       this.C.toast('下書きに復元しました');
-    },()=>this.applyAndPlay());
+    },()=>this.applyAndPlay(),()=>this.openLandscape());
   }
 
   private query = '';

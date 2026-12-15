@@ -94,6 +94,7 @@ export class LandscapeEditor {
   }
   visibility(){
     const v=this.ctx.view,f=v.fieldMeshes;
+    v.landscapeFill=!!this.tank||this.room;
     f.terrain.visible=!!this.tank||this.room;
     f.pebbles.visible=false;
     v.digFx.showDugMesh(f.terrain.visible);
@@ -119,6 +120,7 @@ export class LandscapeEditor {
   }
   dispose(){
     this.preview.dispose();
+    this.ctx.view.landscapeFill=false;
     this.ctx.view.digFx.showDugMesh(true);
     this.ctx.view.tanks?.hideDraftTank();
     this.el.remove();
@@ -243,7 +245,6 @@ export class LandscapeEditor {
         break;
     }
     if(s.tool==='single')s.mix=s.mix.slice(0,1);
-    if(s.tool==='look')this.status('二本指で移動・拡大');
     this.render();
   }
   private render(){

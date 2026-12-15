@@ -4,8 +4,10 @@
   font:600 13px system-ui;border-radius:18px;z-index:130;cursor:pointer;
 }
 .ls-studio,body.aq-field .ls-return {display:none}
-body.studio-edit.aq-field:not(.landscaping) .ls-studio {display:block}
-body.landscaping :is(#studio,#studio-back,#dev-board,#dev-pill,#hud,#menu,#spot-labels){display:none!important}
+body.studio-edit.aq-field:not(.landscaping) > button.ls-studio,
+body.studio-edit.aq-field.landscaping > div.landscape-editor {display:block!important}
+body.studio-edit.landscaping #view {pointer-events:auto}
+body.landscaping :is(#studio,#studio-back,#dev-board,#dev-pill,#help,#hud,#menu,#spot-labels){display:none!important}
 body.landscaping #view {touch-action:none}
 .landscape-editor {
   position:fixed;inset:0;z-index:12000;pointer-events:none;
