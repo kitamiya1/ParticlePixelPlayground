@@ -359,7 +359,7 @@ export class KitPlantView {
     d.bed.support=undefined;
     d.bed.sandRevision=undefined;
     if(d.placed.snap!==false||patch.y!==undefined){
-      if(surface==='sand')d.bed.sandRevision=w.dig.revision;
+      if(surface==='sand'||surface==='soil')d.bed.sandRevision=w.dig.revision;
       else if(def.epiphyte&&!tank&&(surface==='rock'||surface==='wood')){
         for(const pr of this.props.fieldBodies.values()){
           if(pr.field?.material===surface&&Math.abs(this.props.surfaceDist(pr,x,y,z))<.06){d.bed.support=pr;break;}
@@ -526,7 +526,7 @@ export class KitPlantView {
     if(ground>b.waterY-.22||Math.abs(y-ground)>.68||new THREE.Vector3(0,1,0).applyQuaternion(q).y<.35)
       return this.feedback('根元を下にして水中の底に近づけよう');
     const surface=w.surfaceMaterial(x,ground,z);
-    if(surface!=='sand' && !(pl.def.epiphyte && (surface==='rock'||surface==='wood')))
+    if(surface!=='sand' && surface!=='soil' && !(pl.def.epiphyte && (surface==='rock'||surface==='wood')))
       return this.feedback(pl.def.epiphyte?'砂・岩・流木の上で放そう':'砂の上で放そう');
     if(g!==bed.garden && !patch.source && bedCount(g)>=12)return this.feedback('植えられるのは1槽12株まで');
     if(g.patches.some(p=>p!==patch&&!carriedPlants.has(p)&&Math.hypot(p.x-x,p.z-z)<.38))
@@ -549,6 +549,6 @@ export class KitPlantView {
     this.replanted?.(prop);
     this.stats.replanted++;
     this.changed(pl.def.id,true);
-    this.feedback(pl.def.label+(surface==='sand'?'を植え直した':'を着生させた'));
+    this.feedback(pl.def.label+(surface==='sand'||surface==='soil'?'を植え直した':'を着生させた'));
   }
 }

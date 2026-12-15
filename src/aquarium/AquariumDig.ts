@@ -343,7 +343,7 @@ export class DigField {
   /** 計測（自動検証・表示用）。fills = 盛った回数 */
   readonly stats = { strokes: 0, carves: 0, blocked: 0, carveMs: 0, lastCarveMs: 0, maxCarveMs: 0, fills: 0, fillMs: 0, auditMs: 0, fillShift: 0 };
 
-  constructor(columns: readonly { x: number; z: number; r: number }[], readonly tank: TankBounds = TANK) {
+  constructor(private readonly columns: readonly { x: number; z: number; r: number }[], readonly tank: TankBounds = TANK) {
     this.ncx = Math.ceil((this.tank.maxX - this.tank.minX) / DIG.chunk);
     this.ncz = Math.ceil((this.tank.maxZ - this.tank.minZ) / DIG.chunk);
     this.cells = Array.from({ length: this.ncx * this.ncz }, () => []);
@@ -681,9 +681,28 @@ export class DigField {
    * 保存用：最新の形の編集を 8 個ずつ（a.xyz, b.xyz, r, 種類 0 = 掘った / 1 = 盛った通常の砂 / 2 = 盛った固めた砂）並べたもの。編集した順。
    * 崩れて移った砂山の跡（gone）は入れない（形に効かない）
    */
+  // 制作時の穴は初期地形。進行セーブや手持ちの砂の収支には含めない。
+  private initialCount=0;
+  private initialCells=new Map<number,number[]>();
+  previewField(){
+    const next=new DigField(this.columns,this.tank);
+    for(const p of this.protect)next.protectPoint(p.x,p.y,p.z,p.r);
+    return next;
+  }
+  setLandscape(cuts:readonly number[][]){
+    if(!cuts.length)return;
+    this.restore(cuts.flat(),7);
+    this.initialCount=this.prims.length;
+    this.cells.forEach((v,i)=>{if(v.length)this.initialCells.set(i,v.slice());});
+  }
+  initialSand(d:number,x:number,y:number,z:number){
+    const list=this.initialCells.get(this.cj(z)*this.ncx+this.ci(x));
+    return list?this.compose(d,x,y,z,'latest',list):d;
+  }
+
   exportPrims(): Float64Array {
     const S = PRIM_STRIDE_V2;
-    const list = this.prims.filter((p) => !p.gone);
+    const list = this.prims.filter((p,i) => i>=this.initialCount && !p.gone);
     const out = new Float64Array(list.length * S);
     list.forEach((p, i) => {
       out.set(p.a, i * S);
@@ -702,8 +721,8 @@ export class DigField {
    * 値は呼ぶ側（AquaSave.validateSave）で検証済みのもの。ここでも有限でない・太さが範囲外の空洞は飛ばす。返り値 = 戻した数
    */
   restore(data: ArrayLike<number>, stride: 7 | 8 = PRIM_STRIDE_V2): number {
-    if (this.prims.length > 0) throw new Error('DigField.restore は掘る前にだけ呼べます');
-    const n = Math.min(Math.floor(data.length / stride), DIG.maxPrims);
+    if (this.prims.length > this.initialCount) throw new Error('DigField.restore は掘る前にだけ呼べます');
+    const n = Math.min(Math.floor(data.length / stride), DIG.maxPrims-this.initialCount);
     let k = 0;
     for (let i = 0; i < n; i++) {
       const o = i * stride;

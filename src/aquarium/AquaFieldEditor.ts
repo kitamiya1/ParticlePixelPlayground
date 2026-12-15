@@ -10,12 +10,15 @@
 //   できる操作（ops）・扱い方（adapter：static / live / pipe / group）・固有属性（attrs：入力欄を自動で作る）・親（移動の追従）は登録に従う。
 //   特殊な編集は adapter ごとの拡張（いまは配管の折れ線だけ）。登録方法：docs/aquarium/field-editor/registry.md
 
+import { Landscape, bedEntry, BED_ID } from './Landscape';
+import { LandscapePreview } from './LandscapePreview';
+import { LandscapeEditor } from './LandscapeEditor';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { clamp } from '../core/math';
 import { MeshBuilder, surfaceNets } from '../render/pixelmesh/MeshBuild';
 import {
-  hiddenField, editOf, clearPreview, previewField, activateLayout, commitLayout, savedLayout, FIELD_TRIAL, baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
+  hiddenField, editOf, clearPreview, previewField, activateLayout, commitLayout, savedLayout, FIELD_TRIAL, FIELD_STUDIO, baseLayout, boxCenter, climbBox, attrOf, effXf, FIELD, FIELD_CATS, FIELD_RANGES, FIELD_LIVE_LAYOUT, FIELD_REG, FIELD_START_KEY, FIELD_TEST_KEY, isIdent, mapPoint, migrateLayout, ownEdit, parentT, parseLayout, PIPE_BASE, pivotOf,
   saveDraft, loadDraft, xfBox, xfInverse, xfMatrix, xfOf, type BoxLike, type FieldAttr, type FieldAttrKind, type FieldAttrValue, type FieldEntry, type FieldLayout, type FieldMeshKind, type FieldStart,
   type FieldXf, type M34, type V3,
 } from './AquaField';
@@ -29,7 +32,7 @@ type B3 = [boolean, boolean, boolean];
 const NO3: B3 = [false, false, false];
 const ALL3: B3 = [true, true, true];
 
-interface FObj {
+export interface FObj {
   id: string;
   label: string;
   cat: string;
@@ -127,6 +130,15 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 const f2 = (v: number) => (Math.abs(v) < 5e-3 ? '0' : v.toFixed(2));
 
+export function fieldSearch(query:string) {
+  const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0)+96));
+  const terms=normalize(query).split(/\s+/).filter(Boolean);
+  return (o:FObj)=>{
+    const words=normalize([o.label,o.cat,o.id,o.e.kind].join(' '));
+    return terms.every(t=>words.includes(t));
+  };
+}
+
 function m4(m: M34): THREE.Matrix4 {
   return new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
 }
@@ -165,6 +177,8 @@ function rayBox(o: THREE.Vector3, d: THREE.Vector3, b: BoxLike): [number, number
   }
   return t1 >= Math.max(t0, 0) ? [Math.max(t0, 0), t1] : null;
 }
+
+import { openStudio } from './FieldStudio';
 
 export class FieldEditor {
   active = false;
@@ -386,15 +400,33 @@ export class FieldEditor {
     applyLiveLayout(this.draft, this.C.params, this.lastLive, this.active ? true : undefined);
   }
 
-  private pushUndo() {
-    this.undoS.push(JSON.stringify(this.draft));
-    if (this.undoS.length > 120) this.undoS.shift();
+  private studioState?: { ids:string[]; groups:string[][]; saved:boolean };
+  private snapshot() {
+    if(!this.studioState) return JSON.stringify(this.draft);
+    return JSON.stringify({ layout:this.draft, ids:this.studioState?.ids, groups:this.studioState?.groups });
+  }
+  private restoreSnapshot(s:string) {
+    if(!this.studioState){this.draft=parseLayout(s);return;}
+    const state=JSON.parse(s);
+    this.draft=parseLayout(JSON.stringify(state.layout));
+    if (this.studioState) Object.assign(this.studioState,{ids:state.ids,groups:state.groups});
+  }
+
+  private pushUndo(before=this.snapshot()) {
+    this.undoS.push(before);
+    let bytes=0;
+    for(let i=this.undoS.length-1;i>=0;i--){
+      bytes+=this.undoS[i].length;
+      if(this.undoS.length-i>120||bytes>6000000&&i<this.undoS.length-1){this.undoS.splice(0,i+1);break;}
+    }
     this.redoS.length = 0;
   }
 
   /** 操作の区切り：下書きを保存し、表示を整える */
   private commit(keepInputs = false) {
-    if (!saveDraft(this.draft)) this.C.toast('下書きを保存できません。JSON を書き出してください');
+    const saved=saveDraft(this.draft);
+    if (this.studioState) this.studioState.saved=saved;
+    if (!saved) this.C.toast('下書きの競合または容量不足です。「制作」から別名で保存してください');
     this.renderPanel(keepInputs);
   }
 
@@ -408,8 +440,8 @@ export class FieldEditor {
   undo() {
     const s = this.undoS.pop();
     if (!s) return this.C.toast('元に戻す操作はありません');
-    this.redoS.push(JSON.stringify(this.draft));
-    this.draft = parseLayout(s);
+    this.redoS.push(this.snapshot());
+    this.restoreSnapshot(s);
     this.refreshAll();
     this.commit();
   }
@@ -417,8 +449,8 @@ export class FieldEditor {
   redo() {
     const s = this.redoS.pop();
     if (!s) return this.C.toast('やり直す操作はありません');
-    this.undoS.push(JSON.stringify(this.draft));
-    this.draft = parseLayout(s);
+    this.undoS.push(this.snapshot());
+    this.restoreSnapshot(s);
     this.refreshAll();
     this.commit();
   }
@@ -575,6 +607,8 @@ export class FieldEditor {
     this.drawPipes();
     this.buildCollWire();
     if (this.allBoxes) this.showAllBoxes(true);
+    if(this.landscape)this.landscape.sync();
+    else if(this.active)this.syncBeds();
   }
 
   // ---------------- 選択・ギズモ ----------------
@@ -630,7 +664,7 @@ export class FieldEditor {
     h.updateMatrixWorld(true);
     tc.setMode(mode);
     [tc.showX, tc.showY, tc.showZ] = axes;
-    if (axes.some(Boolean)) {
+    if (!this.studioState && axes.some(Boolean)) {
       if (tc.object !== h) tc.attach(h);
       helper.visible = true;
     } else {
@@ -722,6 +756,7 @@ export class FieldEditor {
     if (this.collWire) {
       this.collWire.removeFromParent();
       this.collWire.geometry.dispose();
+      (this.collWire.material as THREE.Material).dispose();
       this.collWire = null;
     }
     const o = this.sel;
@@ -876,14 +911,94 @@ export class FieldEditor {
     this.cam.dist = clamp(size * 2.2, 2, 160);
   }
 
+  private readonly draftBeds=new Map<string,{value:unknown;preview:LandscapePreview}>();
+  get editWorld(){return this.draftBeds.get(BED_ID)?.preview.world??this.C.world;}
+  private clearBeds(){
+    for(const {preview} of this.draftBeds.values())preview.dispose();
+    this.draftBeds.clear();
+    this.C.view.tanks?.hideDraftBeds(new Set());
+    this.C.view.digFx.showDugMesh(true);
+  }
+  // 下書きの砂を他の道具で隠さない。試遊開始点・接地も同じ高さ場を使う。
+  private syncBeds(){
+    const {view,world}=this.C;
+    const other=new Set<string>();
+    for(const tank of [undefined,...world.tanks?.instances.values()??[]]){
+      const w=tank?.world??world,id=w.bedId;
+      const value=bedEntry(this.draft,id)?.a?.landscape;
+      const cached=this.draftBeds.get(id);
+      if(!value&&!bedEntry(FIELD.layout,id)?.a?.landscape||tank&&!bedEntry(this.draft,id)&&id.includes('~')){
+        cached?.preview.dispose();this.draftBeds.delete(id);
+        continue;
+      }
+      if(!cached||cached.value!==value){
+        cached?.preview.dispose();
+        const preview=new LandscapePreview(view,w.previewBed(Landscape.read(value)),tank);
+        this.draftBeds.set(id,{value,preview});
+      }
+      if(tank)other.add(tank.placement.id);
+      this.draftBeds.get(id)!.preview.root.visible=this.catVis.terrain!==false;
+    }
+    if(this.draftBeds.size||this.hadBeds){
+      view.tanks?.hideDraftBeds(other);
+      this.setCatVis();
+    }
+    this.hadBeds=!!this.draftBeds.size;
+  }
+  private hadBeds=false;
+  private landscape?:LandscapeEditor;
+  private beforeLandscape=false;
+  studioLandscape?:{play:(p?:V3)=>void;close:()=>void};
+
+  /** 共通の入口。通常ボードとタッチ用画面で同じ下書き・履歴を使う。 */
+  openLandscape(){
+    if(this.landscape)return;
+    this.setActive(true);
+    this.select(null);
+    this.clearBeds();
+    this.beforeLandscape=this.tc.enabled;
+    this.tc.enabled=false;
+    this.landscape=new LandscapeEditor(this.C,{
+      draft:()=>this.draft,
+      commit:l=>this.change(()=>{this.draft=l;}),
+      undo:()=>this.undo(),redo:()=>this.redo(),
+      close:()=>this.closeLandscape(),
+      play:()=>this.studioLandscape?this.studioLandscape.play(this.start.pos):this.applyAndPlay(),
+      start:p=>{this.start.pos=p;},
+      camera:(p,dist,top,yaw)=>{
+        this.cam.target.set(...p);
+        Object.assign(this.cam,{yaw,pitch:top?Math.PI/2-.001:.61,dist,cut:.05,ortho:top});
+      }
+    });
+  }
+  closeLandscape(){
+    if(!this.landscape)return;
+    this.landscape.dispose();
+    this.landscape=undefined;
+    this.tc.enabled=this.active&&this.beforeLandscape;
+    this.syncBeds();
+    this.studioLandscape?.close();
+    this.setCatVis();
+    this.renderPanel();
+  }
+
   private bindPointer() {
     const cv = this.C.canvas;
     const pts = new Map<number, { x: number; y: number }>();
     let down: { x: number; y: number; t: number; btn: number; moved: boolean } | null = null;
     let pinch = 0;
+    let painting=false,gesture=false;
     cv.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
-      if (this.tc.dragging || this.tc.axis) return;
+      if (!this.landscape && (this.tc.dragging || this.tc.axis)) return;
+      if(!pts.size){
+        gesture=false;
+        painting=!!this.landscape?.painting&&e.button===0&&!e.shiftKey;
+        if(painting)this.landscape!.begin(this.ray(e.clientX,e.clientY));
+      }else{
+        if(painting)this.landscape?.cancel();
+        gesture=true;painting=false;
+      }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       down = { x: e.clientX, y: e.clientY, t: performance.now(), btn: e.button, moved: false };
       if (pts.size === 2) {
@@ -895,6 +1010,7 @@ export class FieldEditor {
     });
     cv.addEventListener('pointermove', (e) => {
       if (!this.active || !pts.has(e.pointerId) || this.tc.dragging) return;
+      if(painting){this.landscape?.move(this.ray(e.clientX,e.clientY));return;}
       const p = pts.get(e.pointerId)!;
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX;
@@ -917,11 +1033,15 @@ export class FieldEditor {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
       pinch = 0;
-      if (down && !down.moved && pts.size === 0 && performance.now() - down.t < 500 && down.btn === 0) this.click(e.clientX, e.clientY);
+      if(painting){
+        painting=false;
+        if(e.type==='pointerup')this.landscape?.end();else this.landscape?.cancel();
+      }else if (!this.landscape && !gesture && e.type==='pointerup' && down && !down.moved && pts.size === 0 && performance.now() - down.t < 500 && down.btn === 0) this.click(e.clientX, e.clientY);
       if (pts.size === 0) down = null;
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
+    cv.addEventListener('lostpointercapture', up);
     cv.addEventListener('wheel', (e) => {
       if (!this.active) return;
       this.cam.dist = clamp(this.cam.dist * Math.exp(e.deltaY * 0.0012), 0.5, 300);
@@ -991,7 +1111,7 @@ export class FieldEditor {
    *   奥の物も選ばない（地形は選べないが手前を隠す）。ガラス・水・濾過槽のアクリルは登録されていないので邪魔をしない。
    * - 透過（枠線）にした物は、その奥に選べる物が無いときだけ選ぶ（中の物を選ぶための透過）。
    */
-  private pickAt(ray: THREE.Ray): { o: FObj; p: V3 } | null {
+  private pickAt(ray: THREE.Ray, hits?: {o:FObj;t:number}[]): { o: FObj; p: V3 } | null {
     // 描いている範囲の手前の面（断面 = 手前を切る距離。正投影の切らないときは目の後ろ 400 まで描く）から調べる
     // （three のレイの始点は目の位置なので、始点を手前の面へ移す）
     const cam = this.tc.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, fwd = new THREE.Vector3();
@@ -1002,7 +1122,7 @@ export class FieldEditor {
     // 手前の砂
     let tSand = Infinity;
     if (this.catVis.terrain !== false) {
-      const W = this.C.world;
+      const W = this.editWorld;
       let t = tMin;
       for (let i = 0; i < 600 && t < 400; i++) {
         const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
@@ -1028,7 +1148,7 @@ export class FieldEditor {
       if (this.deleted(o) || this.hidden(o)) continue;
       const bx = rayBox(O, D, this.curBox(o));
       if (!bx || bx[1] < tMin) continue;
-      const lim = Math.min(tSand + 0.02, best ? best.t : Infinity);
+      const lim = Math.min(tSand + 0.02, best && !hits ? best.t : Infinity);
       if (bx[0] > lim) continue;
       let th = Infinity;
       const ranges = !o.variant && this.ad(o) === 'static' ? FIELD_RANGES.get(o.rangeId) : undefined;
@@ -1059,7 +1179,7 @@ export class FieldEditor {
         for (let i = 0; sd && i < 400 && t <= bx[1] + 0.05; i++) {
           const px = O.x + D.x * t, py = O.y + D.y * t, pz = O.z + D.z * t;
           const d = inv ? sd(...mapPoint(inv, px, py, pz)) * k : sd(px, py, pz);
-          if (d < 0.01 + t * 0.002) {
+          if (d < 0.01 + (this.studioState ? Math.min(t, this.cam.dist) : t) * 0.002) {
             th = t;
             break;
           }
@@ -1067,6 +1187,7 @@ export class FieldEditor {
         }
       }
       if (th > tSand + 0.02) continue;
+      if (Number.isFinite(th)) hits?.push({o,t:th});
       if (this.xray.has(o.id)) {
         if (th < Infinity && (!bestX || th < bestX.t)) bestX = { o, t: th };
       } else if (th < Infinity && (!best || th < best.t)) best = { o, t: th };
@@ -1078,7 +1199,7 @@ export class FieldEditor {
 
   /** レイが当たる面（組み立て済みの当たり判定 contactSolid） */
   private surfaceHit(ray: THREE.Ray): V3 | null {
-    const W = this.C.world, O = ray.origin, D = ray.direction;
+    const W = this.editWorld, O = ray.origin, D = ray.direction;
     let t = 0;
     for (let i = 0; i < 900 && t < 400; i++) {
       const x = O.x + D.x * t, y = O.y + D.y * t, z = O.z + D.z * t;
@@ -1094,6 +1215,7 @@ export class FieldEditor {
     if (M.line) {
       M.line.removeFromParent();
       M.line.geometry.dispose();
+      (M.line.material as THREE.Material).dispose();
       M.line = null;
     }
     if (!this.active || !M.pts.length) return;
@@ -1106,6 +1228,7 @@ export class FieldEditor {
 
   setActive(on: boolean) {
     if (on === this.active) return;
+    if(!on)this.closeLandscape();
     this.active = on;
     const V = this.C.view;
     document.body.classList.toggle('aq-field', on);
@@ -1122,9 +1245,10 @@ export class FieldEditor {
       this.cam.pitch = Math.asin(clamp(d.y / (d.length() || 1), -0.99, 0.99));
       V.fieldView = { frame: (a, b, c, e) => this.frame(a, b, c, e) };
       V.updateFieldBodies(true);
-      this.tc.enabled = true;
+      this.tc.enabled = !this.studioState;
       this.refreshAll();
     } else {
+      this.clearBeds();
       for (const id of this.previews.keys()) clearPreview(id);
       this.previews.clear();
       applyLiveLayout(FIELD.layout,this.C.params,this.lastLive,false);
@@ -1149,8 +1273,10 @@ export class FieldEditor {
 
   private setCatVis(reset = false) {
     const V = this.C.view, F = V.fieldMeshes, v = (k: string) => reset || this.catVis[k] !== false;
-    F.terrain.visible = v('terrain');
-    F.pebbles.visible = v('terrain');
+    F.terrain.visible = v('terrain')&&!this.draftBeds.has(BED_ID);
+    V.digFx.showDugMesh(F.terrain.visible);
+    F.pebbles.visible = v('terrain')&&!this.draftBeds.size;
+    for(const {preview} of this.draftBeds.values())preview.root.visible=v('terrain');
     F.rocks.visible = v('rocks');
     F.woods.visible = v('woods');
     F.frame.visible = v('frame');
@@ -1170,6 +1296,13 @@ export class FieldEditor {
     try {
       sessionStorage.setItem(FIELD_TEST_KEY, '1');
       sessionStorage.setItem(FIELD_START_KEY, JSON.stringify(this.start));
+      if (FIELD_STUDIO) {
+        const url = new URL(location.href);
+        url.searchParams.delete('field');
+        url.searchParams.delete('nosave');
+        url.searchParams.delete('editor');
+        history.replaceState(history.state,'',url);
+      }
     } catch {
       return this.C.toast('このブラウザではテストを始められません（sessionStorage が使えません）');
     }
@@ -1217,15 +1350,194 @@ export class FieldEditor {
 
   // ---------------- キー ----------------
 
+  /** 専用画面と拡張ツール。登録・変換・プレビュー・履歴はボードと同じ経路を使う。 */
+  studio() {
+    const state={ ids:[] as string[], groups:[] as string[][], saved:true };
+    this.studioState=state;
+    this.collOn=false;
+    this.setActive(true);
+    const selected=()=>state.ids.map(id=>this.byId.get(id)).filter((o):o is FObj=>!!o&&!this.deleted(o));
+    const outlines:THREE.Box3Helper[]=[];
+    const highlight=()=>{
+      const list=selected();
+      for (const h of outlines) h.visible=false;
+      list.slice(1).forEach((o,i)=>{
+        if (!outlines[i]) {
+          const h=new THREE.Box3Helper(new THREE.Box3(),0x6dffd1);
+          (h.material as THREE.Material).depthTest=false;
+          this.C.view.overlay.add(h);
+          outlines.push(h);
+        }
+        const b=this.curBox(o), h=outlines[i];
+        h.box.min.fromArray(b.min); h.box.max.fromArray(b.max); h.visible=true;
+      });
+    };
+    const select=(ids:string[])=>{
+      state.ids=[...new Set(ids)];
+      const list=selected();
+      state.ids=list.map(o=>o.id);
+      this.select(list[0]??null);
+      highlight();
+    };
+    const ray=(x:number,y:number)=>{
+      const r=this.ray(x,y), camera=this.tc.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+      const f=camera.getWorldDirection(new THREE.Vector3());
+      const t=(camera.near-r.origin.clone().sub(camera.position).dot(f))/Math.max(.05,r.direction.dot(f));
+      return r.recast(t);
+    };
+    const place=(o:FObj,target?:V3,shift=0)=>{
+      const src=o.id.split('~')[0], base=this.byId.get(src)??o;
+      let n=1;
+      while (this.byId.has(src+'~'+n)||this.draft.clones.some(c=>c.id===src+'~'+n)) n++;
+      const id=src+'~'+n, x=this.dxf(o), p=parentT(src,this.draft), center=boxCenter(base.baseBox);
+      const t=p.map((v,i)=>Math.round(1000*((target ? target[i]-center[i] : o.pivot[i]+x.t[i]-base.pivot[i]+(i===0?shift:0))-v))/1000) as V3;
+      const a=this.draftEntry(o.id)?.a;
+      this.draft.clones.push({id,src,t,...target?{}:{a:a?structuredClone(a):undefined,r:[...x.r],s:[...x.s]}});
+      return id;
+    };
+    // 一時的に選択物の接触面を外し、棚板や岩など現在の下書きの支持面を調べる。
+    const withoutSelection=<T>(fn:()=>T)=>{
+      const list=selected().filter(o=>o.e.adapter==='static' && o.e.sd && o.e.kind!=='terrain');
+      for(const o of list) previewField({...o.e,id:o.id},this.draft,true);
+      try { return fn(); }
+      finally {
+        for(const o of list) {
+          clearPreview(o.id); this.previews.delete(o.id); this.sync(o);
+        }
+      }
+    };
+    const preview=()=>{
+      const list=selected();
+      if(list.some(o=>o.e.adapter==='live'||o.e.layoutBox)) this.applyLive();
+      for(const o of this.objs) if(list.includes(o)||o.e.parent&&list.some(p=>this.isDescendant(o,p))) this.sync(o);
+      if(list.some(o=>o.e.adapter==='pipe')) this.drawPipes();
+      this.updateSelBox(); highlight();
+    };
+    return {
+      state, select, selected, cam:this.cam, ctx:this.C, categories:this.catVis,
+      list:()=>this.objs, find:(id:string)=>this.byId.get(id),
+      visible:(o:FObj)=>!this.deleted(o)&&!this.hidden(o), box:(o:FObj)=>this.curBox(o),
+      xf:(o:FObj)=>this.oxf(o), layout:()=>this.draft, withoutSelection,
+      point:(x:number,y:number)=>this.surfaceHit(ray(x,y)),
+      measure:(pts:V3[])=>{this.measure.pts=pts;this.drawMeasure();},
+      pick:(x:number,y:number,all=false)=>{
+        const hits:{o:FObj;t:number}[]=[];
+        const near=this.pickAt(this.ray(x,y),all?hits:undefined)?.o;
+        return all ? hits.sort((a,b)=>a.t-b.t).map(h=>h.o) : near?[near]:[];
+      },
+      project:(p:V3)=>new THREE.Vector3(...p).project(this.tc.camera),
+      view:(v:Parameters<FieldEditor['setView']>[0])=>this.setView(v),
+      focus:(o:FObj)=>this.focusOn(this.curBox(o)), pan:(x:number,y:number)=>this.pan(x,y),
+      grid:()=>this.toggleGrid(), gridOn:()=>this.grid.visible,
+      layers:()=>this.setCatVis(), collision:()=>this.collOn,
+      toggleCollision:()=>{this.collOn=!this.collOn; this.buildCollWire();},
+      thumbnail:(o:FObj)=>{
+        const meshes=this.copyMeshes(o,false);
+        if(meshes.length)return meshes;
+        const b=o.baseBox;
+        // 形を登録しない出現地点は範囲の縦横比を示す。
+        const g=new THREE.BoxGeometry(...b.max.map((v,i)=>Math.max(.01,v-b.min[i])));
+        return [new THREE.Mesh(g,this.C.view.fieldMeshes.stand.material)];
+      },
+      // 試遊と中断をまたぐ履歴。違う下書きへの巻き戻しを防ぐ。
+      checkpoint:()=>({ layout:this.draft,undo:this.undoS.slice(-24),redo:this.redoS.slice(-24) }),
+      resume:(record:string)=>{
+        const {layout,undo,redo}=JSON.parse(record);
+        const normalize=(l:FieldLayout)=>JSON.stringify(parseLayout(JSON.stringify(l)));
+        if(normalize(layout)!==normalize(this.draft))return;
+        if(!Array.isArray(undo)||!Array.isArray(redo))return;
+        for(const raw of [...undo,...redo]){
+          const s=JSON.parse(raw);
+          parseLayout(JSON.stringify(s.layout));
+          if(!Array.isArray(s.ids)||!Array.isArray(s.groups))return;
+        }
+        this.undoS=undo; this.redoS=redo;
+      },
+      attrs:(o:FObj)=>this.attrDefs(o).map(d=>this.attrRow(o,d)).join(''),
+      input:(e:Event)=>this.onChange(e), action:(e:MouseEvent)=>this.onClick(e),
+      history:()=>({undo:this.undoS.length,redo:this.redoS.length}),
+      undo:()=>this.undo(), redo:()=>this.redo(),
+      change:(fn:(draft:FieldLayout)=>void)=>this.change(()=>fn(this.draft)),
+      create:(o:FObj,target:V3,drop?:()=>number)=>{
+        this.pushUndo();
+        const id=place(o,target);
+        this.refreshAll();
+        select([id]);
+        const clone=selected()[0];
+        if(drop&&clone?.move[1]&&clone.e.adapter==='static'){
+          const dy=drop();
+          if(Number.isFinite(dy)&&Math.abs(dy)<this.cam.dist*.4){
+            const x=this.oxf(clone);
+            this.setXf(clone,{...x,t:[x.t[0],x.t[1]+dy,x.t[2]]});
+            this.refreshAll();
+          }
+        }
+        this.commit();
+      },
+      duplicate:()=>{
+        const list=selected(), boxes=list.map(o=>this.curBox(o));
+        const shift=Math.max(...boxes.map(b=>b.max[0]))-Math.min(...boxes.map(b=>b.min[0]))+.1;
+        let ids:string[]=[];
+        this.change(()=>{
+          ids=list.map(o=>place(o,undefined,shift));
+          for(const group of state.groups.slice()){
+            const copy=group.filter(id=>state.ids.includes(id)).map(id=>ids[state.ids.indexOf(id)]);
+            if(copy.length>1) state.groups.push(copy);
+          }
+        });
+        select(ids);
+      },
+      remove:()=>this.change(()=>{
+        for(const id of state.ids) if(!this.isClone(id)) this.draft.objects[id]={...this.draft.objects[id],deleted:true};
+        this.draft.clones=this.draft.clones.filter(c=>!state.ids.includes(c.id));
+        state.groups=state.groups.map(g=>g.filter(id=>!state.ids.includes(id))).filter(g=>g.length>1);
+        state.ids=[];
+      }),
+      // 画面の移動量は常に開始時から測る。二本目・割り込みは履歴と保存に触れず巻き戻す。
+      begin:()=>{
+        const before=this.snapshot(), list=selected();
+        const roots=list.filter(o=>!list.some(p=>p!==o&&this.isDescendant(o,p)));
+        const items=roots.map(o=>({o,x:o.e.viewTransform?.(this.dxf(o))??this.oxf(o),
+          pts:o.e.adapter==='pipe'?this.pipePts(o.id.slice(5)):null}));
+        if(this.collWire) this.collWire.visible=false;
+        return {
+          move:(delta:V3,angle=0,scale=1)=>{
+            for(const {o,x,pts} of items){
+              if(pts){
+                const name=o.id.slice(5);
+                this.draft.pipes[name]={...this.draft.pipes[name],pts:pts.map(p=>p.map((v,i)=>v+delta[i]) as V3)};
+                continue;
+              }
+              const t=x.t.map((v,i)=>v+(o.move[i]?delta[i]:0)) as V3;
+              const axis=o.rot[1]?1:o.rot.indexOf(true);
+              const r=x.r.map((v,i)=>v+(i===axis?angle:0)) as V3;
+              const s=x.s.map((v,i)=>o.scale[i]?Math.max(.05,v*scale):v) as V3;
+              if(o.e.ops.uniformXZ) s[2]=s[0];
+              const xf={t,r,s};
+              this.setXf(o,o.e.editTransform?.(xf)??xf);
+            }
+            preview();
+          },
+          end:(cancel=false)=>{
+            if(cancel) this.restoreSnapshot(before);
+            else if(this.snapshot()!==before){this.pushUndo(before); this.commit();}
+            this.refreshAll(); highlight();
+          },
+        };
+      },
+    };
+  }
+
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
-      if (!this.active) return;
+      if (!this.active || (this.studioState&&!this.landscape)) return;
       const tg = e.target as HTMLElement | null;
       if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT')) return;
       const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
       let used = true;
       if (ctrl && k === 'z') e.shiftKey ? this.redo() : this.undo();
       else if (ctrl && k === 'y') this.redo();
+      else if(this.landscape){if(k==='escape')this.closeLandscape();else return;}
       else if (ctrl && k === 'd') this.duplicate();
       else if (ctrl) used = false;
       else if (k === 'w') this.setMode('translate');
@@ -1391,9 +1703,10 @@ export class FieldEditor {
     const pend = this.pendingCount();
     const scope = FIELD_TRIAL ? '検証場・このタブのみ' : 'このブラウザのみ';
     const current = FIELD.test ? '下書きでテスト中' : FIELD.local ? '保存配置でプレイ中' : '標準配置';
-    let h = `<p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
+    let h = `<div class="db-bar">${b('landscape','地形・自然を編集','fe-main')}<a href="?landscape=1" target="_blank" rel="noopener">専用の制作場 ↗</a></div><p class="db-note"><b>${current}</b>　${scope}。下書きは自動保存。保存配置とテストでは通常の進行を読み書きしません。</p>
       <div class="db-bar">${b('save','配置を保存','fe-main')}${b('use','保存配置で遊ぶ')}${b('normal','標準で遊ぶ')}</div>
       <div class="db-bar">${b('discard','保存時に戻す')}${b('backup','前の保存を復元')}</div>`;
+    if (FIELD_STUDIO) h += `<div class="db-bar">${b('studio','制作 · 保存・共有・正式公開','fe-main')}</div>`;
     h += `<div class="db-bar">${b('toggle', on ? '確認・編集を終える（ゲームへ）' : '確認・編集を始める', 'fe-main')}<span class="fe-pend">プレイ中の配置との差 ${pend} 件</span></div>`;
     if (on) {
       const c = this.cam;
@@ -1445,9 +1758,6 @@ export class FieldEditor {
       <div class="db-bar"><label>成長の段階 <select data-a="molts"><option value="">今のまま</option>${Array.from({ length: MOLT_AT.length + 1 }, (_, i) => `<option value="${i}"${st.molts === i ? ' selected' : ''}>${i}</option>`).join('')}</select></label><label><input type="checkbox" data-a="soft"${st.soft ? ' checked' : ''}> ソフトシェル（脱皮直後）</label></div>
       <div class="db-bar">${b('play', '反映してプレイ（読み込み直す）', 'fe-main')}${FIELD.test ? b('normal', '標準の配置に戻る') : ''}</div></details>`;
     h += `<details><summary>配置データ（JSON）</summary><div class="db-bar">${b('export', '書き出す')}${b('import', '読み込む')}${b('copy', 'コピー')}${b('std', 'すべて標準へ戻す')}</div><input type="file" accept=".json,application/json" class="fe-file" hidden><p class="db-note">書き出し・読み込みはバックアップ用です。</p></details>`;
-    if (!FIELD_TRIAL) h += `<details><summary>正式公開（全プレイヤー）</summary>
-      <p class="db-note">現在の下書きをコピーし、GitHub にログインして配置ファイルの全文を置き換えます。新しいブランチで変更を提案し、確認後に main へ統合すると Pages が更新されます。</p>
-      <div class="db-bar">${b('copy','公開用にコピー')}<a target="_blank" rel="noopener noreferrer" href="https://github.com/kitamiya1/ParticlePixelPlayground/edit/main/src/aquarium/fieldStandard.json">GitHub で配置を編集 ↗</a></div><p class="db-note">ブラウザ内の保存では公開されません。</p></details>`;
     if (keepInputs) {
       // change はフォーカス移動前にも起きる。欄を作り直すと入力中のキーボードや次にタップした欄を失う。
       const next = document.createElement('template');
@@ -1519,6 +1829,20 @@ export class FieldEditor {
     this.change(() => (this.draft = l));
   }
 
+  /** モバイル用のツールバーからも同じ保存・公開画面を開く。 */
+  openStudio(play=()=>this.applyAndPlay(), restored?:()=>void) {
+    openStudio(()=>this.draft,(text,base)=>{
+      const next = migrateLayout(parseLayout(text));
+      if (!saveDraft(next,base)) throw Error('下書きの競合または容量不足のため復元できません');
+      this.pushUndo();
+      this.draft = next;
+      this.refreshAll();
+      this.renderPanel();
+      restored?.();
+      this.C.toast('下書きに復元しました');
+    },play,()=>this.openLandscape());
+  }
+
   private query = '';
   private placeable = false;
 
@@ -1533,13 +1857,11 @@ export class FieldEditor {
   }
 
   private listHtml(): string {
-    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0)+96));
-    const terms = normalize(this.query).split(/\s+/).filter(Boolean);
+    const matches=fieldSearch(this.query);
     const groups = new Map<string, FObj[]>();
     for (const o of this.objs) {
       if (this.placeable && (!o.e.ops.create || this.isClone(o.id))) continue;
-      const words = normalize(o.label+' '+o.cat+' '+o.id);
-      if (!terms.every(t => words.includes(t))) continue;
+      if (!matches(o)) continue;
       const a = groups.get(o.cat) ?? [];
       a.push(o);
       groups.set(o.cat, a);
@@ -1593,7 +1915,9 @@ export class FieldEditor {
     if (!t || t.tagName === 'INPUT' || t.tagName === 'SELECT') return;
     const a = t.dataset.a!;
     const o = this.sel;
+    if (a === 'landscape') return this.openLandscape();
     if (a === 'toggle') return this.setActive(!this.active);
+    if (a === 'studio') return this.openStudio();
     if (a.startsWith('v:')) return this.setView(a.slice(2) as 'free');
     if (a.startsWith('m:')) return this.setMode(a.slice(2) as 'translate');
     if (a.startsWith('sel:')) {

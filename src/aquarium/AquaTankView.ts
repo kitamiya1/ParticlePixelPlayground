@@ -153,7 +153,7 @@ class TankDrawing {
 
   }
 
-  rebuild(limit: number) {
+  rebuild(limit: number,changed?:(t:TankInstance,ids:Iterable<number>)=>void) {
     const { world } = this.tank, d = world.dig;
     if (!this.work && d.dirty.size) {
       d.snapshot();
@@ -177,6 +177,7 @@ class TankDrawing {
       world.digCollision.commit(id, chunk.collision);
     }
     d.commit();
+    changed?.(this.tank,w.built.keys());
     this.work = null;
     return d.dirty.size > 0;
   }
@@ -283,14 +284,25 @@ export class AquaTankView {
     this.visible = next;
   }
 
+  bedChanged?:(t:TankInstance,ids:Iterable<number>)=>void;
   updateTerrain(active?: string) {
     const dirty = this.space.dirty;
     const id = active && dirty.has(active) ? active : dirty.values().next().value;
-    if (id && !this.drawings.get(id)?.rebuild(2)) dirty.delete(id);
+    if (id && !this.drawings.get(id)?.rebuild(2,this.bedChanged)) dirty.delete(id);
   }
 
   restoreTerrain() {
-    for (const d of this.drawings.values()) d.rebuild(Infinity);
+    for (const d of this.drawings.values()) d.rebuild(Infinity,this.bedChanged);
+  }
+
+  hideDraftBeds(ids:ReadonlySet<string>){
+    for(const [key,e] of this.previewEntries){
+      const bed=e.solid.getObjectByName('draft-bed');
+      if(bed)bed.visible=!ids.has(key);
+    }
+  }
+  hideDraftTank(id?:string){
+    for(const [key,e] of this.previewEntries)e.solid.visible=e.alpha.visible=key!==id;
   }
 
   private showDraft(l: FieldLayout, editing: boolean) {
@@ -318,7 +330,7 @@ export class AquaTankView {
       const { bounds: b } = p;
       const {panels,lamp}=tankHardware(b,standBottom(p.origin[1]));
       fillShell(solid, alpha, p, [...tankPanels(b), ...panels, {material:'fixture',box:lamp}]);
-      addBox(solid, { min: [b.minX, 0, b.minZ], max: [b.maxX, p.substrate, b.maxZ] }, bed);
+      addBox(solid, { min: [b.minX, 0, b.minZ], max: [b.maxX, p.substrate, b.maxZ] }, bed).name='draft-bed';
       this.previewSolid.add(solid);
       this.previewAlpha.add(alpha);
       this.previewEntries.set(p.id, { key, solid, alpha });

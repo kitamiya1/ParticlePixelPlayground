@@ -1,5 +1,6 @@
 import { benchLayout } from './MachineBench';
 import published from './fieldStandard.json';
+import { archive, canonical } from './FieldHistory';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 
 // フィールドの配置データ（2026-12-04。ゲームロジック側。Three.js に依存しない）。
@@ -9,6 +10,7 @@ import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 // - 組み立て済みの配置を保持し、編集時は変更した ID の表示・距離関数・登攀面を差し替える。
 // - 通常は正式配置、個人配置はブラウザ保存、下書きの試行はタブ内。通常の進行は後二者から分離する。
 
+import { Landscape } from './Landscape';
 export type V3 = [number, number, number];
 
 /** 物ごとの変換（基準点まわり。回転は度で X → Y → Z の順） */
@@ -66,15 +68,21 @@ const query = new URLSearchParams(globalThis.location?.search);
 import { habitatLayout, visitWorld } from './HabitatPlan';
 import { archiveLayout } from './ArchiveMap';
 export const ARCHIVE = query.has('archive');
-const trial = ARCHIVE ? 'lab' : query.get('trial');
+export const LANDSCAPE_LAB = !ARCHIVE && query.has('landscape');
+const trial = ARCHIVE || LANDSCAPE_LAB ? 'lab' : query.get('trial');
 // 生き物とカニの検証場は同じ平地・同じ実寸を使う。
 export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'machines' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
-const suffix = visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
+const suffix = LANDSCAPE_LAB ? '.trial.landscape' : visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
+export const FIELD_STUDIO = !suffix && !query.has('friends') && !query.has('crabtrial');
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
+// 専用画面の試遊は URL を離れた時点で終了。ボードの試遊フラグと通常セーブを変えない。
+export const STUDIO = FIELD_STUDIO && !ARCHIVE && !query.has('coop')
+  && (query.get('studio') === '1' || query.get('studio') === 'play');
+export const STUDIO_START = FIELD_START_KEY + '.studio';
 
 export function emptyLayout(): FieldLayout {
   return { format: 'aqua-field', version: 2, objects: {}, clones: [], pipes: {}, equip: {} };
@@ -171,6 +179,7 @@ export function parseLayout(text: string): FieldLayout {
       if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || typeof v === 'string') o[k] = v;
       else if (v3(v)) o[k] = v3(v)!;
     }
+    if ('landscape' in o) Landscape.read(o.landscape);
     return Object.keys(o).length ? o : undefined;
   };
   const out = emptyLayout();
@@ -198,10 +207,21 @@ function readSession(key: string): string | null {
   }
 }
 
+const BASE_KEY = FIELD_KEY + '.base';
+let expected: string | null = null;
+let draftBase = canonical(FIELD_STANDARD);
+export function draftOrigin() { return draftBase; }
+export function draftChangedElsewhere() { return FIELD_STUDIO && localStorage.getItem(FIELD_KEY) !== expected; }
+export let historyWarning = '';
+
 /** 保存してある下書き（無ければ標準の写し） */
 export function loadDraft(): FieldLayout {
   try {
     const t = (FIELD_TRIAL ? sessionStorage : localStorage).getItem(FIELD_KEY);
+    if (FIELD_STUDIO) {
+      if (t) draftBase = localStorage.getItem(BASE_KEY) ?? '';
+      expected = t;
+    }
     if (t) return parseLayout(t);
   } catch {
     /* 壊れた下書きは捨てる */
@@ -209,9 +229,21 @@ export function loadDraft(): FieldLayout {
   return baseLayout();
 }
 
-export function saveDraft(l: FieldLayout) {
+export function saveDraft(l: FieldLayout, origin = draftBase) {
   try {
-    (FIELD_TRIAL ? sessionStorage : localStorage).setItem(FIELD_KEY, JSON.stringify(l));
+    const data = JSON.stringify(l);
+    if (FIELD_STUDIO) {
+      const conflict = draftChangedElsewhere();
+      if (conflict || expected !== data) {
+        void archive(conflict ? '別タブとの競合' : '自動保存',data,origin,!conflict)
+          .catch(()=>{ historyWarning = '履歴を保存できません。空き容量とブラウザの設定を確認してください。'; });
+      }
+      if (conflict) return false;
+      if (expected === null || draftBase !== origin) localStorage.setItem(BASE_KEY,origin);
+      localStorage.setItem(FIELD_KEY,data);
+      expected = data;
+      draftBase = origin;
+    } else layoutStorage().setItem(FIELD_KEY,data);
     return true;
   } catch {
     return false;
@@ -229,6 +261,7 @@ export function savedLayout(previous = false) {
 }
 export function commitLayout(layout: FieldLayout) {
   const storage = layoutStorage(), value = JSON.stringify(layout);
+  if (draftChangedElsewhere()) throw Error('別タブで下書きが変わりました。制作履歴に別名で保存してください');
   parseLayout(value);
   const old = storage.getItem(SAVED);
   if (old !== value) {
@@ -257,15 +290,15 @@ export interface FieldStart {
 /** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
   const eligible = !ARCHIVE && (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
-  const test = eligible && readSession(FIELD_TEST_KEY) === '1';
+  const test = STUDIO ? query.get('studio') === 'play' : eligible && readSession(FIELD_TEST_KEY) === '1';
   let local: FieldLayout | null = null;
   try {
-    if (eligible && !test && layoutStorage().getItem(ACTIVE) === '1' && layoutStorage().getItem(SAVED)) local = savedLayout();
+    if (!STUDIO && eligible && !test && layoutStorage().getItem(ACTIVE) === '1' && layoutStorage().getItem(SAVED)) local = savedLayout();
   } catch { /* 保存領域が使えないときも標準で起動する */ }
   let start: FieldStart | null = null;
   if (test) {
     try {
-      start = JSON.parse(readSession(FIELD_START_KEY) ?? 'null') as FieldStart | null;
+      start = JSON.parse(readSession(STUDIO ? STUDIO_START : FIELD_START_KEY) ?? 'null') as FieldStart | null;
     } catch {
       start = null;
     }
