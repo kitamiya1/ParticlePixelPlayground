@@ -8,17 +8,17 @@ import './album.css';
 type Shelf=ReturnType<SaveStore['album']>;
 type Photo=Parameters<Shelf['add']>[0];
 
-function isPhoto(value:unknown):value is Photo {
+export function isPhoto(value:unknown):value is Photo {
   const p=value as Partial<Photo>|null;
   return !!p && p.image instanceof Blob && p.image.type==='image/jpeg' && p.image.size<=256*1024 &&
     typeof p.at==='number' && Number.isFinite(p.at) &&
     [p.crab,p.name,p.place,p.note].every(s=>typeof s==='string');
 }
 
-export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string,onPhoto?:()=>void,archive=false) {
+export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:string,onPhoto?:()=>void,archive=false, tide=false) {
   let frames=0;
   if(shelf.persistent)try{frames=photoFrames(localStorage.getItem(pcKey('care')));}catch{/* 標準の撮影のみ */}
-  const borders=[0,...(frames?[1]:[]),...(frames===2?[2]:[]),...(archive?[3]:[])];
+  const borders=[0,...(frames?[1]:[]),...(frames===2?[2]:[]),...(archive?[3]:[]),...(tide?[4]:[])];
   let border=0;
   const root=document.createElement('dialog');
   root.id='aqua-album';
@@ -163,10 +163,17 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
     ctx.filter='none';
     if(border){
       const w=display.width,h=display.height,u=Math.max(1,Math.round(Math.min(w,h)/134));
-      ctx.fillStyle=border===3?'#ba9dff':border===1?'#75d8dc':'#ffc974';
+      ctx.fillStyle=border===4?'#ffac8c':border===3?'#ba9dff':border===1?'#75d8dc':'#ffc974';
       for(const sx of [-1,1])for(const sy of [-1,1]){
         const pixel=(i:number,j:number,dx:number,dy:number)=>ctx.fillRect(sx>0?u*i:w-u*i,sy>0?u*j:h-u*j,u*dx*sx,u*dy*sy);
         pixel(2,2,18,1);pixel(2,2,1,18);
+        if(border===4){
+          for(let i=0;i<4;i++){
+            pixel(6+i*5,6+i%2*2,4,2);pixel(6+i%2*2,6+i*5,2,4);
+          }
+          pixel(13,13,4,4);pixel(14,11,2,8);pixel(11,14,8,2);
+          continue;
+        }
         if(border===3){
           for(let i=0;i<9;i++)pixel(7+i,7+Math.abs(4-i),1,9-2*Math.abs(4-i));
           for(const i of [7,13,19,25])pixel(i,i,2,2);
@@ -252,7 +259,7 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   button('fit').onclick=()=>{zoom=1;x=y=.5;draw();};
   button('border').onclick=()=>{
     border=borders[(borders.indexOf(border)+1)%borders.length];
-    button('border').textContent=['枠なし','泡','環灯','星潮'][border];
+    button('border').textContent=['枠なし','泡','環灯','星潮','夕凪'][border];
     draw();
   };
   button('take').onclick=()=>void take();

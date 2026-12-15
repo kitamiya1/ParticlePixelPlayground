@@ -29,6 +29,7 @@ type Play = {
   more: () => HTMLElement;
   savePanel: () => void;
   returnHome: () => void;
+  journal: () => void;
   guide: () => void;
   layout?: () => void;
   hints: () => boolean;
@@ -180,6 +181,7 @@ export class AquaFront {
     if (g.connected()) m.note('友だちが参加中です。メニューを開いても時間は進みます。タイトルに戻ると通信を終了します。');
     m.button('遊びに戻る', resume, 'play');
     if (g.canMolt()) m.button('脱皮する', () => { resume(); g.molt(); });
+    m.button('水辺の図鑑', () => { resume(); g.journal(); }, 'book');
     m.button('遊び方', () => g.guide(), 'book');
     m.button('ヒントを' + (g.hints() ? '休む' : 'もう一度見る'), () => { g.toggleHints(); this.rest(); });
     m.button('オプション', () => this.options.open(this.rest, g.layout && (() => { resume(); g.layout!(); })), 'options');

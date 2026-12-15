@@ -93,6 +93,7 @@ export class StatusPanel {
     companion?: (id: string) => Pick<NpcCrab,'order'|'direct'> | undefined;
     rename?: (id:string,name:string)=>boolean;
     rest?: (id:string)=>boolean;
+    journal?:()=>void;
     album?: (row: StatusIndividual) => void;
   }) {
     const el = this.dialog = document.createElement('dialog');
@@ -113,7 +114,7 @@ export class StatusPanel {
         <section class="status-profile" aria-label="個体の状態"></section>
         <section class="status-history" aria-label="生活履歴"></section>
       </div>
-      <footer class="status-pad">← → 個体　A 期間　Y 家系図　X 仲間の指示　↑ ↓ スクロール　B 閉じる</footer>`;
+      <footer class="status-pad">RB 図鑑　← → 個体　A 期間　Y 家系図　X 仲間の指示　↑ ↓ スクロール　B 閉じる</footer>`;
     document.body.appendChild(el);
     this.select = el.querySelector('select')!;
     this.scroll = el.querySelector('.status-scroll')!;
@@ -176,6 +177,13 @@ export class StatusPanel {
     this.button.focus({ preventScroll: true });
   }
 
+  selectCrab(id:string){
+    if(!this.rows.some(r=>r.id===id))return;
+    this.select.value=id;
+    this.render();
+    this.select.focus();
+  }
+
   private setPeriod(period: Period) {
     this.period = period;
     this.renderHistory(this.rows[this.select.selectedIndex]);
@@ -233,6 +241,11 @@ export class StatusPanel {
       };
     }
     if (row.resting) append(title,'p','巣ごもり中。「カニ」で選ぶと目を覚まします。');
+    if(this.names.journal){
+      const b=append(this.profile,'button','水辺の図鑑 ・ 実績');
+      b.className='status-guide';
+      b.onclick=this.names.journal;
+    }
     if (this.names.album) {
       const open = append(this.profile, 'button', row.state === 'active' ? '写真を撮る・アルバムと発見' : 'アルバムと発見');
       open.type = 'button';
@@ -426,6 +439,8 @@ export class StatusPanel {
     } else append(combat, 'p', unknownOrNone);
   }
 
+  resetPad(){this.previousButtons=[];}
+
   pollPad(dt: number, index: number) {
     if (!this.isOpen && !this.padHold) return;
     const pads = navigator.getGamepads?.() ?? [];
@@ -463,6 +478,7 @@ export class StatusPanel {
       this.select.selectedIndex = (this.select.selectedIndex + dir + this.rows.length) % this.rows.length;
       this.render();
     }
+    if(edge(5)){this.names.journal?.();return;}
     if (edge(0)) this.setPeriod(this.period === 'lifetime' ? 'sinceMolt' : 'lifetime');
     const tree = this.profile.querySelector('details');
     if (edge(3) && tree) tree.open = !tree.open;

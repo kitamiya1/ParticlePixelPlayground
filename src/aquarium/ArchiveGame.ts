@@ -51,6 +51,7 @@ export class ArchiveGame {
     this.root.onpointerdown=e=>e.stopPropagation();
     document.body.append(this.root);
     if(journal.port){
+      journal.port.arrived?.();
       journal.port.leave=()=>{
         if(this.occupied()){
           this.tell('持ち物を置いてから住戸へ戻ろう');
@@ -96,7 +97,10 @@ export class ArchiveGame {
     if(this.cooldown>0)return;
     const origin=this.hand();
     if(!origin)return this.tell('光を送るには、空いたハサミが必要です');
+    const previous=this.journal.state.awake;
     const {at,text}=pulse(this.journal.state,this.pos());
+    const change=this.journal.state.awake&~previous;
+    if(change)this.journal.port?.arrived?.(Math.floor(Math.log2(change)));
     this.view.beam(origin,at);
     this.tell(text);
     this.cooldown=.38;

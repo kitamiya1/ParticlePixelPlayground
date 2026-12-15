@@ -22,6 +22,7 @@ type Context = {
   host: GrabSystem[]; guest: () => GrabSystem[] | undefined;
   machines: MachineSystem | null; equip: Pick<Equip, 'joints'>;
   tracker: DiscoveryTracker; buddy: BuddySystem; worms: WormSystem;
+  found?:()=>void;
   toast: (s:string) => void; dirty: () => void; recording: () => boolean; life: LifeEnvironment;
   allowed: () => boolean; home: () => boolean; foe: () => Crayfish | null;
 };
@@ -228,6 +229,7 @@ export class AquaFriends {
       }
       if (!t.found) { this.stop(n); return toast('この辺りには落ちていないみたい'); }
       this.bonds.get(n.id)!.finds++;
+      this.d.found?.();
       this.d.dirty();
       return toast(t.found.name+'を見つけたよ。拾うのは任せたよ');
     }

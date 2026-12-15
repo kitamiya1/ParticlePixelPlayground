@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const server = await createServer({server:{host:'127.0.0.1',port:5224,hmr:false}});
+const server = await createServer({cacheDir:process.env.VISIT_CACHE,server:{host:'127.0.0.1',port:5224,hmr:false}});
 await server.listen();
 let browser;
 try {
@@ -68,7 +68,17 @@ try {
     await host.locator('.sea-pause').click();
     const elapsed = await host.evaluate(()=>window.__aqua.room.member.earned.seconds);
     await host.waitForFunction(t=>window.__aqua.room.member.earned.seconds>t+.1,elapsed);
-    await click('遊びに戻る');
+    await click('水辺の図鑑');
+    await host.locator('.tide[open]').waitFor();
+    const reading = await host.evaluate(()=>window.__aqua.room.member.earned.seconds);
+    await host.waitForFunction(t=>window.__aqua.room.member.earned.seconds>t+.1,reading);
+    assert(await host.evaluate(()=>{
+      const a=window.__aqua, book=a.save.gather().progress.journal;
+      return book.pages.length>0 && book.pages.every(p=>p.notes.every(n=>n.by===a.lineage.activeId));
+    }));
+    await host.locator('.tide[open] header button').click();
+    await host.locator('#aqua-status .status-close').click();
+    console.log('図鑑中も訪問者の時間が進み、世界と個体の記録を分離');
     await guest.keyboard.down('w');
     await host.waitForFunction(()=>window.__aqua.room.member.crab.speed>.05);
     await guest.keyboard.up('w');

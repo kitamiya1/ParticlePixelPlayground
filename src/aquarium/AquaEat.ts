@@ -74,6 +74,7 @@ export const GROWTH = { moltAt: [40, 100, 180, 300, 460] } as const;
 
 /** 挟んでいる物から作る、食べ物の窓口（main の resolve が物・生き物ごとに作り、同じ物には同じ窓口を返す） */
 export interface Food {
+  readonly journalKey?:string;
   /** 同じ物かの判定（物・個体の id） */
   readonly id: string;
   readonly kind: FoodKind;

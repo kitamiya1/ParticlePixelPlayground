@@ -19,7 +19,7 @@ export class MachineControls {
   private last='';
   private trial:boolean;
   constructor(private system:MachineSystem,trial:boolean,private actor:()=>Operator,private enabled:()=>boolean,
-      private feedback:(p:V3)=>void){
+      private feedback:(p:V3,joined:boolean)=>void){
     this.trial=trial;
     this.panel.className='machine-controls';
     this.dot.className='machine-dot';
@@ -58,7 +58,7 @@ export class MachineControls {
     }else{
       const {command,at,label}=this.selected;
       const ok=this.system.apply(this.actor(),command);
-      if(ok)this.feedback(at);
+      if(ok)this.feedback(at,command.action==='join');
       this.message=ok?(command.action==='join'?'固定した。鋏を開いて置く':label):'位置を変えるか、次の候補へ';
       this.until=performance.now()+1350;
       this.selected=undefined;this.cyclic=false;
