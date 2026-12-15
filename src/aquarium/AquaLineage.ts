@@ -459,7 +459,7 @@ export class NpcCrab {
     const far = Math.hypot(cam[0] - c.x, cam[1] - c.y, cam[2] - c.z);
     const every = far > NPC_TUNE.lodFar ? 4 : far > NPC_TUNE.lodNear ? 2 : 1;
     this.acc += dt;
-    if (this.mode === 'rest' && c.grounded) {
+    if (this.mode === 'rest' && c.grounded && !this.assist) {
       this.acc = 0;
       return;
     }

@@ -27,6 +27,7 @@ const at = (p: readonly number[]) => ({x:p[0],y:p[1],z:p[2]});
 type Role = 'guard' | 'seek' | 'pedal' | 'dig' | 'fill' | 'place' | 'carry';
 type Task = {
   n:NpcCrab; version:number; role:Role; time:number; strokes:number; goal?:Point; found?:Prop;
+  edits:number;
   alert?: boolean;
 };
 const labels: Record<Role,string> = { guard:'見張り',seek:'探し物',pedal:'踏み板へ',dig:'掘る',fill:'盛る',place:'目印へ',carry:'挟みに行く' };
@@ -157,7 +158,7 @@ export class AquaFriends {
   private task(n:NpcCrab,role:Role,goal?:Point) {
     this.stop(n);
     n.direct('stay');
-    const task:Task={n,role,version:n.orderVersion,time:0,strokes:n.ctrl.digStrokes,goal};
+    const task:Task={n,role,version:n.orderVersion,time:0,strokes:n.ctrl.digStrokes,goal,edits:this.d.world.dig.count};
     this.tasks.set(n.id,task);
     return task;
   }
@@ -296,6 +297,7 @@ export class AquaFriends {
       } else if (!world.dig.measuring && !world.dig.auditing) {
         // A single stroke starts immediately. Aim before the first contact,
         // as the normal held input would after settling into the digging pose.
+        t.edits=world.dig.count;
         n.ctrl.digPitch=role==='fill' ? FILL.pitch : -.48;
         n.assist={dig:true};
       } else n.assist=undefined;
@@ -332,7 +334,8 @@ export class AquaFriends {
       else if (n.ctrl.digStrokes!==t.strokes) {
         this.stop(n);
         this.d.dirty();
-        this.d.toast(n.ctrl.digAim.hit ? 'ひとかきして、ひと休み' : 'ここでは届かなかったよ');
+        this.d.toast(this.d.world.dig.count>t.edits ? 'ひとかきして、ひと休み' :
+          t.role==='fill' ? '盛れる場所に向きを変えてみよう' : 'ここでは届かなかったよ');
       }
     }
   }

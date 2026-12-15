@@ -52,7 +52,7 @@ try {
       assert.equal(await page.evaluate(()=>window.__aqua.save.saver.suspended),true);
       await capture();
       await action('鋏であいさつ');
-      await step(5);
+      await step(14);
       assert.equal((await state()).friends[0].waves,1);
       if(name==='rod') {
         await page.keyboard.down('e');
@@ -69,6 +69,13 @@ try {
         const move=Math.hypot(...carried.rod.map((v,i)=>v-before.rod[i]));
         console.log('共同運搬',move.toFixed(2));
         assert(move>.08);
+        await page.keyboard.press('2');
+        await step(4);
+        const stopped=await state();
+        assert(stopped.held==='rod' && stopped.holders===1,'仲間の解除で操作中の鋏を離さない');
+        await page.keyboard.press('2');
+        await step(66);
+        assert.equal((await state()).holders,2,'もう一度挟む');
         await page.keyboard.press('1');
         await action('押さえて');
         await page.keyboard.up('e');
@@ -98,6 +105,11 @@ try {
           await action('自由に');
           await step(100);
           assert.equal((await state()).strokes,2);
+          await page.setViewportSize({width:390,height:844});
+          await action('仲間');
+          await action('ついてきて');
+          await step(10);
+          assert.equal((await state()).order,'follow');
         }
         if(name==='pedal'){
           assert(done.pedal[0]>.8,JSON.stringify(done));
@@ -152,6 +164,30 @@ try {
       assert.equal(after.friends[0].waves,1);
       assert.equal(after.order,'free');
       console.log('旧形式・不正値・再開',after.order);
+      const child=await page.evaluate(()=>{
+        const a=window.__aqua;
+        a.freeze=true;
+        const r=a.lineage.addTest(a.crab.x+.8,a.crab.y+.08,a.crab.z,{sandBridge:true},0);
+        r.body.limbs.lost=['clawL','clawR'];
+        a.lineage.spawn(r);
+        return r.id;
+      });
+      await step(10);
+      await action('仲間');
+      await page.locator('#friend-panel select').selectOption(child);
+      await action('鋏であいさつ');
+      await action('仲間');
+      assert.equal(await page.locator('#friend-panel').getByText('ひとかき掘る').count(),0);
+      await action('見張り');
+      assert(!(await state()).friends.some(f=>f.id===child),'テスト個体は保存しない');
+      const ability=await page.evaluate(id=>{
+        const a=window.__aqua,n=a.lineage.npcs.get(id);
+        n.direct('free');
+        return [n.ctrl.abilities.sandBridge,n.ctrl.digLeft,n.ctrl.digRight];
+      },child);
+      await step(20);
+      assert.deepEqual(ability,[true,false,false]);
+      assert.equal(await page.locator('.friends.working').count(),0,'既存の個体記録から解除できる');
     }
     assert.deepEqual(errors,[]);
     } catch(error) {

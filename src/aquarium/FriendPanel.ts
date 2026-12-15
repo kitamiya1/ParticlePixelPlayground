@@ -187,11 +187,12 @@ export class FriendPanel {
       this.toggle.classList.toggle('working',f.tasks.size>0);
     }
     const task=n && f.tasks.get(n.id),found=task?.found;
-    if (!trail && (!n || (this.panel.hidden && !task && now>this.markUntil && f.bonds.has(n.id)))) {
+    if (!trail && (!n || (this.panel.hidden && !task && now>this.markUntil && (f.bonds.has(n.id) || !f.near(n,FRIEND_TUNE.greet))))) {
       this.tag.hidden=true;
       return;
     }
-    const [x,y,z]=trail?.point ?? found?.p ?? [n!.x,n!.y+n!.radius*2,n!.z];
+    const target=trail?.point ?? found?.p;
+    const x=target?.[0] ?? n!.x, y=target?.[1] ?? n!.y+n!.radius*2, z=target?.[2] ?? n!.z;
     const q=project(x,y+.17,z),p=f.d.player;
     const off=!q||q.x<45||q.x>innerWidth-45||q.y<35||q.y>innerHeight;
     const angle=Math.atan2(x-p.x,z-p.z)-yaw;
