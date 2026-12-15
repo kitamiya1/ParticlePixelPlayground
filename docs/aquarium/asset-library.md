@@ -62,12 +62,18 @@ python -I -B -X utf8 $tool save --vault $vault --snapshot $prior --config $input
 ## 別媒体、復元、スマホ
 
 ```powershell
-# $id は save が出した64桁。$backup は事前に許可された別媒体の専用フォルダ
-python -I -B -X utf8 $tool backup --vault $vault --snapshot $id --backup $backup
+# $id は save が出した64桁。$backup は非公開の保管記録にある承認済みの専用フォルダ
+# 世代を指定しないと、並行登録を含む全索引を確認し、未保存の内容だけを追加する
+python -I -B -X utf8 $tool backup --vault $vault --backup $backup
+if ($LASTEXITCODE -ne 0) { throw 'バックアップ未完了。原本を保持する' }
 python -I -B -X utf8 $tool verify --vault $vault --snapshot $id --backup $backup
 # $dest は新しい空きパス。控え単独から、元の相対配置で一式を再構成する
 python -I -B -X utf8 $tool restore --vault $backup --snapshot $id --dest $dest --prefix rock-v1
 ```
+
+登録のたびに上記を実行する。既存のファイルは読み戻して照合し、上書きや削除をしない。中断後も同じコマンドで不足分を確認できる。不一致の際は両側を残して調査する。特定の世代だけ追加する場合は backup に `--snapshot $id` を指定できる。全世代の照合後のスマホ用レポートは最新の索引を表示する。生成時刻順で最後の索引に他の分岐の全素材が入るとは限らない。
+
+別媒体の `objects`、`snapshots` と復元用の `asset_library.py` があれば、Python 3.12 以上で Git や元の作業場を使わずに restore を実行できる。復元先は新しい場所に限る。上の `--prefix` を省くと選んだ世代を一式復元する。端末の専用保管場所とその中身は掃除・自動同期・試験出力の対象外とする。
 
 同一ディスクのコピーは誤整理への備え。Windows では Get-Partition の DiskNumber を比較する。別ディスクでも同じ PC の盗難・火災・感染への備えは別途必要。判別できない媒体は未確認扱い。外部アップロード・契約・原本の移動や削除は事前確認する。追加時と復元前に控えも再照合する。破損時は正常な側から別の新しい場所へ復元する。
 

@@ -512,13 +512,24 @@ def verify(root, report):
     return bad
 
 
-def replicate(root, target, report):
+def replicate(root, target, report, verified=None):
     # Verify both sides. Publish the copy of the manifest last.
+    if verified is None:
+        verified = set()
+    added = size = 0
     for sha in unique(report):
+        if sha in verified:
+            continue
         data = checked(blob_path(root, sha)).read_bytes()
         if digest(data) != sha:
             raise ValueError('保管データ不一致 '+sha)
-        write_once(blob_path(target, sha), data, sha)
+        path = blob_path(target, sha)
+        if not path.exists():
+            added += 1
+            size += len(data)
+        write_once(path, data, sha)
+        verified.add(sha)
+    print('差分', added, '件', size, 'B / 照合累計', len(verified), '件', flush=True)
     return snapshot(target, report)
 
 
@@ -626,11 +637,38 @@ def main():
             return
     if not args.vault:
         cli.error('--vault')
+    # A standalone restore must work even after loss of the Git checkout.
+    if args.command == 'restore':
+        if not args.dest or not args.snapshot or args.backup:
+            cli.error('restore --vault 保管先 --snapshot 索引ID --dest 新規フォルダ')
+        root, dest = checked(args.vault), checked(args.dest)
+        if dest.is_relative_to(root):
+            cli.error('保管先には復元できません')
+        restore(root, read_snapshot(root, args.snapshot), dest, args.prefix)
+        return
     root = outside(args.vault)
     target = outside(args.backup) if args.backup else None
     if target and (root.is_relative_to(target) or target.is_relative_to(root)):
         cli.error('保管先とバックアップ先の重複')
-    if args.command == 'save':
+    if args.command == 'backup' and not target:
+        cli.error('--backup')
+    all_versions = args.command == 'backup' and not args.snapshot
+    if all_versions:
+        # Include earlier versions and concurrent registrations. Never prune the target.
+        keys = sorted(p.stem for p in checked(root/'snapshots').glob('*.json'))
+        if not keys:
+            cli.error('保管索引なし')
+        verified = set()
+        newest = None
+        for version in keys:
+            current = read_snapshot(root, version)
+            if replicate(root, target, current, verified) != version:
+                raise ValueError('控えの索引不一致 '+version)
+            read_snapshot(target, version)
+            if newest is None or current['date'] > newest:
+                newest, key, report = current['date'], version, current
+        print('照合済み索引', len(keys), '件 / 最新', key)
+    elif args.command == 'save':
         for spec in config['sources'].values():
             folder = checked(spec['path'])
             if any(d and (d.is_relative_to(folder) or folder.is_relative_to(d)) for d in (root, target)):
@@ -643,16 +681,6 @@ def main():
         if not key:
             cli.error('--snapshot')
         report = read_snapshot(root, key)
-    if args.command == 'restore':
-        if not args.dest:
-            cli.error('--dest')
-        dest = checked(args.dest)
-        if dest.is_relative_to(root):
-            cli.error('保管先には復元できません')
-        restore(root, report, dest, args.prefix)
-        return
-    if args.command == 'backup' and not target:
-        cli.error('--backup')
     summary(report)
     bad, missing = set(), set()
     if args.command == 'verify':
@@ -660,7 +688,7 @@ def main():
         if target:
             read_snapshot(target, key)
             missing = verify(target, report)
-    elif target:
+    elif target and not all_versions:
         if replicate(root, target, report) != key:
             raise ValueError('控えの索引不一致')
     state = '保管のみ'
