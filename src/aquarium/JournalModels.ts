@@ -1,6 +1,8 @@
 import { Group } from 'three';
 import type { Page } from './JournalPages';
 import { StudyView } from './StudyView';
+import { SCAN_PROPS } from './StudyScanProps';
+import { NATURE_PHYSICS } from './StudyNature';
 import type { AquariumWorld } from './AquariumWorld';
 import type { SawaganiSkins } from './AquaSawagani';
 import { loadKitFishKit } from './KitFish';
@@ -109,7 +111,16 @@ export class JournalModels {
         const exhibit=p.crab?await walking(p.crab,this.world,this.skins):await swimming(p.fish);
         if(ticket!==this.ticket)return exhibit.dispose();
         v.display(exhibit);
-      }else if(p.model)v.load([p.model],false);
+      }else if(p.model){
+        // 実物の走査から作った置き物（StudyScanProps・StudyNature）は形の表を別のチャンクで読む。
+        // その物を今のフィールドに置いていない時は起動時に読まれていないので、ここで待つ（待たないと外接の楕円体になる）
+        const id=p.key.replace(/^field:prop:trial-/,'');
+        if(id!==p.key&&(id in SCAN_PROPS||id in NATURE_PHYSICS)){
+          await (await import('./ScanMesh')).loadNatureScans();
+          if(ticket!==this.ticket)return;
+        }
+        v.load([p.model],false);
+      }
       host.replaceChildren(this.canvas);
       v.draw(.016);
       this.last=performance.now();
