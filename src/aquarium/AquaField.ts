@@ -1,5 +1,6 @@
 import { benchLayout } from './MachineBench';
 import published from './fieldStandard.json';
+import { archive, canonical } from './FieldHistory';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
 
 // フィールドの配置データ（2026-12-04。ゲームロジック側。Three.js に依存しない）。
@@ -75,6 +76,7 @@ const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = LANDSCAPE_LAB ? '.trial.landscape' : visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
 export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
+export const FIELD_STUDIO = !suffix && !query.has('friends') && !query.has('crabtrial');
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
 
@@ -201,10 +203,21 @@ function readSession(key: string): string | null {
   }
 }
 
+const BASE_KEY = FIELD_KEY + '.base';
+let expected: string | null = null;
+let draftBase = canonical(FIELD_STANDARD);
+export function draftOrigin() { return draftBase; }
+export function draftChangedElsewhere() { return FIELD_STUDIO && localStorage.getItem(FIELD_KEY) !== expected; }
+export let historyWarning = '';
+
 /** 保存してある下書き（無ければ標準の写し） */
 export function loadDraft(): FieldLayout {
   try {
     const t = (FIELD_TRIAL ? sessionStorage : localStorage).getItem(FIELD_KEY);
+    if (FIELD_STUDIO) {
+      if (t) draftBase = localStorage.getItem(BASE_KEY) ?? '';
+      expected = t;
+    }
     if (t) return parseLayout(t);
   } catch {
     /* 壊れた下書きは捨てる */
@@ -212,9 +225,21 @@ export function loadDraft(): FieldLayout {
   return baseLayout();
 }
 
-export function saveDraft(l: FieldLayout) {
+export function saveDraft(l: FieldLayout, origin = draftBase) {
   try {
-    (FIELD_TRIAL ? sessionStorage : localStorage).setItem(FIELD_KEY, JSON.stringify(l));
+    const data = JSON.stringify(l);
+    if (FIELD_STUDIO) {
+      const conflict = draftChangedElsewhere();
+      if (conflict || expected !== data) {
+        void archive(conflict ? '別タブとの競合' : '自動保存',data,origin,!conflict)
+          .catch(()=>{ historyWarning = '履歴を保存できません。空き容量とブラウザの設定を確認してください。'; });
+      }
+      if (conflict) return false;
+      if (expected === null || draftBase !== origin) localStorage.setItem(BASE_KEY,origin);
+      localStorage.setItem(FIELD_KEY,data);
+      expected = data;
+      draftBase = origin;
+    } else layoutStorage().setItem(FIELD_KEY,data);
     return true;
   } catch {
     return false;
@@ -232,6 +257,7 @@ export function savedLayout(previous = false) {
 }
 export function commitLayout(layout: FieldLayout) {
   const storage = layoutStorage(), value = JSON.stringify(layout);
+  if (draftChangedElsewhere()) throw Error('別タブで下書きが変わりました。制作履歴に別名で保存してください');
   parseLayout(value);
   const old = storage.getItem(SAVED);
   if (old !== value) {

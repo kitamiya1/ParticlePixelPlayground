@@ -1,37 +1,54 @@
 # 本番ビルド（dist/）を GitHub Pages に公開する。
 # 通常公開と手動の再公開は main のみ。github-pages 環境の許可ブランチも main に揃える。
 name: Deploy to GitHub Pages
+run-name: ${{ github.event_name == 'issues' && github.event.issue.title || github.event.head_commit.message || 'Deploy to GitHub Pages' }}
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages-${{ github.ref }}
+  # 通常の Issue で配信をキャンセルさせない。
+  group: pages-${{ github.event_name == 'issues' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issues' ||
+        (vars.FIELD_PUBLISH_ENABLED == 'true' && github.repository_id == '1467113258' &&
+         github.actor_id == '184830508' && github.triggering_actor == 'kitamiya1' &&
+         github.event.issue.user.id == 184830508 && startsWith(github.event.issue.title, '正式公開 ')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - name: 本人・確認した main・配置の検証
+        if: github.event_name == 'issues'
+        run: node docs/aquarium/tools/field_publish.mjs && node docs/aquarium/tools/check_field_standard.mjs
+      - run: node docs/aquarium/tools/field_publish_test.mjs
       - name: 承認済みのカニ7種（approved.py）を照合
         run: python3 -B docs/aquarium/creature-model-method/making/scripts/crabs/approved.py
       - run: npm ci
       - name: 公開音源と台帳の照合
         run: node docs/aquarium/tools/check_audio.mjs
       - run: npm run build
+      - name: 正式配置の反映確認用データ
+        env:
+          PUBLISH_ENABLED: ${{ vars.FIELD_PUBLISH_ENABLED }}
+        run: node docs/aquarium/tools/field_publish.mjs receipt
       - name: 本編・両比較ページとサワガニ原本の確認
         run: |
           for page in aquarium model-lab crab-lab sound-lab; do
@@ -42,12 +59,52 @@ jobs:
         with:
           path: dist
 
-  deploy:
+  publish:
     needs: build
+    if: >-
+      vars.FIELD_PUBLISH_ENABLED == 'true' && github.event_name == 'issues' &&
+      github.ref == 'refs/heads/main' && github.repository_id == '1467113258' &&
+      github.actor_id == '184830508' && github.triggering_actor == 'kitamiya1' &&
+      github.event.issue.user.id == 184830508
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.commit.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 検査済みの配置だけを main に反映
+        id: commit
+        run: |
+          node docs/aquarium/tools/field_publish.mjs
+          node docs/aquarium/tools/check_field_standard.mjs
+          git add -- src/aquarium/fieldStandard.json
+          test "$(git diff --cached --name-only)" = src/aquarium/fieldStandard.json
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "正式フィールドを更新 (Closes #${{ github.event.issue.number }})"
+          git push origin HEAD:refs/heads/main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [build, publish]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.event_name != 'issues' || needs.publish.result == 'success')
+    concurrency:
+      group: aquarium-pages-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: 新しい main を古いビルドで上書きしない
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.publish.outputs.revision || github.sha }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
       - id: deployment
         uses: actions/deploy-pages@v4
