@@ -210,6 +210,7 @@ export const LIFE_TUNE = {
 export class AquaLife {
   readonly fish: Fish[] = [];
   readonly shrimp: Shrimp[] = [];
+  shrimpAge?: (s:Shrimp)=>number;
   /** ハサミに挟まれている生き物（第 5 段階。ふだんの動きを止め、位置は AquaCatch の LifeGrab が決める） */
   readonly caught = new Set<Fish | Shrimp>();
   private readonly schools: School[] = [];
@@ -344,6 +345,7 @@ export class AquaLife {
       [-12.6, -1.3, 0.8],
     ];
     if (world.placement) homes.splice(0, homes.length, [-t.maxX*.45, t.maxZ*.35, .8], [0, -t.maxZ*.35, .7], [t.maxX*.4, t.maxZ*.2, .6]);
+    if(world.placement && population.preySlots.shrimp.length>3) homes.push(...homes.slice(0,3));
     for (const [slot, [hx, hz, range]] of homes.entries()) {
       const heading = rng() * 6.28, timer = rng() * 2, phase = rng() * 6.28;
       if ((world.placement && !wet) || !population.preySlots.shrimp.includes(slot)) continue;
@@ -974,7 +976,7 @@ export class AquaLife {
     let si = 0;
     const dt0 = dt;
     for (const s of this.shrimp) {
-      if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
+      if (this.shrimpAge?.(s)===0 || this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
       // （遠くの小エビは間引いて溜めた時間で進める：AquaScale.SIM。跳ねて逃げている・食べられている個体は毎フレーム）
       s.clk ??= new SimClock();
       const snap=snaps?.find(p=>Math.hypot(p.x-s.x,p.y-s.y-lift,p.z-s.z)<.48*size &&

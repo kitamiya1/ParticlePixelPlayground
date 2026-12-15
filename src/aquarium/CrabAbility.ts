@@ -151,8 +151,10 @@ export class CrabAbility {
       return;
     }
     const legs=parts.legs();
-    const onSand=grounded && (this.canBury||id==='shore') && Math.abs(world.sandSolid(c.x,c.y,c.z))<Math.max(.035,R*.21)
-      && world.hardSolid(c.x,c.y,c.z)>.015;
+    const tank=world.tanks?.at(c.x,c.y+c.radius,c.z);
+    const bottom=tank?.world ?? world, point=tank?.toLocal(c.x,c.y,c.z) ?? [c.x,c.y,c.z] as [number,number,number];
+    const onSand=(!tank || tank.placement.bed<2) && grounded && (this.canBury||id==='shore') && Math.abs(bottom.sandSolid(...point))<Math.max(.035,R*.21)
+      && bottom.hardSolid(...point)>.015;
     const both=parts.has('clawR')&&parts.has('clawL');
     const power=clamp(Math.min(legs.n,rig.feet?.support.planted??legs.n)/8*g.legStrength,.0,1.35);
     this.note=onSand?'砂地':c.climbing?'登攀中':'';

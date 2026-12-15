@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { visitWorld } from './HabitatPlan';
 import { FIELD_LIVE_LAYOUT, type BoxLike, type FieldLayout } from './AquaField';
 import { buildDigChunk } from './AquariumBuild';
 import { DIG } from './AquariumDig';
@@ -15,9 +16,9 @@ const litPanel = new THREE.MeshBasicMaterial({ color: 0xffefcf });
 const bed = new THREE.MeshBasicMaterial({ color: 0x887352 });
 
 /** 飼育用の粒と明暗は面上で作り、底床の接触・掘削は他の槽と共通にする。 */
-function nurseryBed(lit:boolean,habitat?:TankPlacement['habitat']) {
+function nurseryBed(lit:boolean,habitat?:TankPlacement['habitat'],ground=0) {
   return new THREE.ShaderMaterial({
-    uniforms:{light:{value:lit?1:.42}, clock:{value:0},
+    uniforms:{soil:{value:new THREE.Vector3(...[[1,1,1],[.88,.76,.61],[.87,.96,1.06],[.66,.54,.49]][ground])},light:{value:lit?1:.42}, clock:{value:0},
       tint:{value:new THREE.Vector3(...(habitat==='marine'?[.86,1.24,1.48]:habitat==='fresh'?[.76,1.18,1.14]:[1,1,1]))},
       shadows:{value:Array.from({length:3},()=>new THREE.Vector4(0,0,0,0))}},
     defines:habitat?{SCHOOL:1}:{},
@@ -27,7 +28,7 @@ function nurseryBed(lit:boolean,habitat?:TankPlacement['habitat']) {
         grain=p.xz;
         gl_Position=projectionMatrix*viewMatrix*p;
       }`,
-    fragmentShader:`varying vec2 grain; uniform float light;
+    fragmentShader:`varying vec2 grain; uniform float light; uniform vec3 soil;
       #ifdef SCHOOL
         uniform float clock;
         uniform vec3 tint;
@@ -57,7 +58,7 @@ function nurseryBed(lit:boolean,habitat?:TankPlacement['habitat']) {
             }
           }
         #endif
-        gl_FragColor=vec4(sand*light,1.);
+        gl_FragColor=vec4(sand*soil*light,1.);
       }`,
   });
 }
@@ -103,19 +104,25 @@ class TankDrawing {
   private readonly terrain: THREE.Mesh[];
   private work: { todo: number[]; built: Map<number, { geo: THREE.BufferGeometry; collision: ReturnType<TankInstance['world']['digCollision']['prepare']> }> } | null = null;
   private lastStep = -1;
+  private grow?:ReturnType<typeof import('./HabitatPlants').gardenView>;
+  private preparing=false;
+  private panel?:THREE.Mesh;
+  private floor?:THREE.MeshBasicMaterial;
 
   constructor(readonly tank: TankInstance, private readonly material: THREE.Material,
     private readonly geometry: Geometry, fish: THREE.BufferGeometry, shrimp: THREE.BufferGeometry) {
     const { world, placement } = tank;
     fillShell(this.solid, this.alpha, placement, world.panels);
-    if (tank.lamp.gain && tank.lamp.face) {
+    if (tank.lamp.face) {
       const { box } = tank.lamp.face;
-      addBox(this.solid, { min: [box.min[0], box.min[1]-.015, box.min[2]], max: box.max }, litPanel);
+      this.panel=addBox(this.solid, { min: [box.min[0], box.min[1]-.015, box.min[2]], max: box.max }, litPanel);
+      this.panel.visible=!!tank.lamp.gain;
     }
     const { dig, bounds: b } = world;
     if(tank.previewFish)this.schoolBed=nurseryBed(tank.lamp.gain>0,placement.habitat);
+    if(visitWorld) this.schoolBed=nurseryBed(!!tank.lamp.gain,placement.land?undefined:placement.habitat,placement.bed);
     const floor = this.schoolBed ?? (tank.divider===undefined?bed.clone():nurseryBed(tank.lamp.gain>0));
-    if(floor instanceof THREE.MeshBasicMaterial) floor.color.multiplyScalar(.55 + tank.lightSample(0, placement.substrate, 0) * .6);
+    if(floor instanceof THREE.MeshBasicMaterial) (this.floor=floor).color.setHex([0x887352,0x715949,0x817e72,0x584335][placement.bed]).multiplyScalar(.55 + tank.lightSample(0, placement.substrate, 0) * .6);
     this.terrain = Array.from({ length: dig.ncx*dig.ncz }, (_, i) => {
       const x = b.minX+(i%dig.ncx)*DIG.chunk, z = b.minZ+Math.floor(i/dig.ncx)*DIG.chunk;
       return addBox(this.solid, { min: [x, -.02, z],
@@ -177,12 +184,23 @@ class TankDrawing {
   draw() {
     if (this.lastStep === this.tank.lastStep) return;
     this.lastStep = this.tank.lastStep;
-    const { life } = this.tank;
+    const { life, garden, world, placement, lamp } = this.tank;
+    if(this.panel && this.panel.visible!==!!lamp.gain) {
+      this.panel.visible=!!lamp.gain;
+      if(this.schoolBed)this.schoolBed.uniforms.light.value=lamp.gain?1:.42;
+      this.floor?.color.setHex([0x887352,0x715949,0x817e72,0x584335][placement.bed]).multiplyScalar(.55+this.tank.lightSample(0,placement.substrate,0)*.6);
+    }
+    if(!this.preparing && (garden.patches.length || placement.snail)) {
+      this.preparing=true;
+      import('./HabitatPlants').then(m=>{this.grow=m.gardenView(this.solid,this.material,world);});
+    }
+    this.grow?.(garden);
     if(this.schoolBed)this.schoolBed.uniforms.clock.value=this.tank.lastStep;
     let i = 0;
     for (const list of [this.tank.previewFish && life.fishOn ? life.fish : [], life.shrimpOn ? life.shrimp : []]) for (const a of list) {
       const m = this.creatures[i++];
-      m.visible = !a.eat?.gone;
+      const growth='pitch' in a ? 1 : life.shrimpAge?.(a)??1;
+      m.visible = growth>0 && !a.eat?.gone;
       m.position.set(a.x, a.y, a.z);
       if(this.tank.previewFish && 'pitch' in a){
         m.rotation.set(0,a.heading-Math.PI/2,a.pitch,'YXZ');
@@ -193,7 +211,7 @@ class TankDrawing {
         continue;
       }
       m.rotation.y = a.heading;
-      m.scale.setScalar(a.eat?.left ?? 1);
+      m.scale.setScalar((a.eat?.left ?? 1)*(.26+.74*growth));
     }
   }
 }

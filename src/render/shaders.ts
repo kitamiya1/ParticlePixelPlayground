@@ -164,6 +164,7 @@ uniform float uHomeCell;
 uniform float uHomeAmbient;
 uniform vec3 uHomeAmbientColor;
 uniform vec4 uHomeAmbientExtent;
+uniform vec4 uHabitatLamp;
 // 夜の部屋の暗さ：x = カニから離れた所で環境光を減らす割合（0 = 減らさない）、y = 足元の見やすさを保つ半径の 2 乗の逆数
 uniform vec2 uHomeNightDim;
 uniform vec2 uTankScatterPower;
@@ -344,6 +345,12 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
     ambient *= 1.0-uHomeNightDim.x*smoothstep(0.25,1.0,dot(near,near)*uHomeNightDim.y);
   }
   vec3 sky = hemi * ambient * uHomeAmbientColor;
+  if (uHabitatLamp.w > 0.0) {
+    vec3 toLamp = uHabitatLamp.xyz - wp.xyz;
+    float power = uHabitatLamp.w * smoothstep(-0.15,0.6,toLamp.y)
+      * (1.0-smoothstep(45.0,320.0,dot(toLamp,toLamp)));
+    sky += vec3(0.94,1.0,0.95)*power*(0.26+0.62*max(0.0,dot(wn,normalize(toLamp+vec3(0,0.02,0)))));
+  }
   vec3 directed = vec3(0);
   float transmission = exp(-max(0.0,uWaterY-wp.y)*uWaterAtten*tank);
   for (int i=0; i<uTankCount; i++) {
