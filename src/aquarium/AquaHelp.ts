@@ -59,6 +59,29 @@ export class HelpPanel {
     this.show(readDismissed() ? 'closed' : 'brief');
   }
 
+  /** 通常プレイでは、比較用リンクの説明を出さず、変更後のキーを表示する。 */
+  playerControls(key: (code: string) => string) {
+    for (const li of this.root.querySelectorAll('li')) {
+      const text = li.textContent ?? '';
+      if (text.startsWith('左上の「詳細」') || text.startsWith('右上の「🔊」') || text.startsWith('右上の「？」')) {
+        li.hidden = true;
+        continue;
+      }
+      if (!li.dataset.player) {
+        li.dataset.player = '1';
+        li.innerHTML = li.innerHTML.replaceAll('「🔊」の欄','休憩メニューのオプション')
+          .replaceAll('音と設定 → 操作するサワガニ','オプション → 画質と表示 → サワガニの姿')
+          .replaceAll('・開発用設定ボードの「パッド」で変えられる','')
+          .replaceAll('Menu 説明','Menu 休憩').replaceAll('「案内を出す」','「物の名前と操作案内」');
+      }
+      for (const k of li.querySelectorAll('kbd')) {
+        const original = k.dataset.original ?? k.textContent ?? '';
+        k.dataset.original = original;
+        if (/^[A-Z]$/.test(original)) k.textContent = key('Key'+original);
+      }
+    }
+  }
+
   get state(): HelpState {
     return this.stateNow;
   }

@@ -63,7 +63,9 @@ export interface FieldLayout {
 
 // 候補配置だけはタブ内の独立した下書きで比較。通常のレイアウト・反映中の印を共有しない。
 const query = new URLSearchParams(globalThis.location?.search);
-const trial = query.get('trial');
+import { archiveLayout } from './ArchiveMap';
+export const ARCHIVE = query.has('archive');
+const trial = ARCHIVE ? 'lab' : query.get('trial');
 // 生き物とカニの検証場は同じ平地・同じ実寸を使う。
 export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'desk' || trial === 'nursery' || trial === 'shoal' || trial === 'household' || trial === 'machines' || trial === 'workshop' || trial === 'lab' ? trial : null;
 const water = query.get('water');
@@ -87,6 +89,7 @@ export function baseLayout(): FieldLayout {
     lab.objects['tank:home'] = { a: { width:48, depth:28 } };
     lab.objects['tank:comparison'] = { deleted:true };
     lab.objects['equip:light'] = { t:[-6.3,0,0], s:[2.8,1,1], a:{ power:1.25, range:44, angle:144, decay:1 } };
+    if(ARCHIVE)archiveLayout(lab);
     return lab;
   }
   if (!FIELD_TRIAL) return parseLayout(JSON.stringify(FIELD_STANDARD));
@@ -251,7 +254,7 @@ export interface FieldStart {
 
 /** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
-  const eligible = (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
+  const eligible = !ARCHIVE && (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
   const test = eligible && readSession(FIELD_TEST_KEY) === '1';
   let local: FieldLayout | null = null;
   try {

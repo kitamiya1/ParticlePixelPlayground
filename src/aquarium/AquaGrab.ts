@@ -1218,10 +1218,10 @@ export class PropSystem {
     crab: { x: number; y: number; z: number; radius: number; speed: number },
     holds: readonly HoldReq[],
     tips: readonly ClawTip[] = [],
-    partner?: BodyContact,
+    partners: BodyContact[] = [],
     helper?: BodyContact,
   ): HoldRes[] {
-    const bodies = partner ? [crab, partner] : [crab];
+    const bodies = [crab, ...partners];
     if (helper) bodies.push(helper);
     if (this.compounds.size) {
       for (const body of this.compounds.keys()) body.holders = 0;
@@ -1261,7 +1261,7 @@ export class PropSystem {
     for (const [prop, indices] of byProp) {
       prop.wake();
       // When bodies differ, sum the actual arms, including growth and leverage.
-      const strength = partner || helper ? indices.reduce((n, i) => n + (holds[i].armStrength ?? 1), 0) : undefined;
+      const strength = partners.length || helper ? indices.reduce((n, i) => n + (holds[i].armStrength ?? 1), 0) : undefined;
       prop.anchored = !this.liftable(prop, strength);
     }
     // 水流（AquaCurrent：エアレーションの上昇流・滝の着水点）：眠っている軽い物は、流れの抵抗が摩擦に勝つ所で起こす（0.5 秒ごと）。

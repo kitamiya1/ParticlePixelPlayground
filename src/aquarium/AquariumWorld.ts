@@ -22,6 +22,9 @@ import { tankPanels, type TankPlacement } from './AquaTankPlacement';
 import type { TankSpace } from './AquaTankSpace';
 
 /** 水槽の中の局所的な流れ（AquaCurrent）に、泳いでいる・沈んでいるカニの速さを寄せる強さ（1/秒。接地中は CrabController が弱める） */
+import { ARCHIVE } from './AquaField';
+import { BED, LANDING, SHELVES } from './ArchiveMap';
+
 export const CURRENT_COUPLE = 0.9;
 
 export { TANK, LAMP_DIR };
@@ -245,7 +248,11 @@ export class AquariumWorld {
           box:{min:min.map(n=>n-.3) as V3,max:max.map(n=>n+.3) as V3},seed:42,rough:0,
           sdf:(x,y,z) => sdBox(x,y,z,box)};
       };
-      this.rocks.push(
+      if(ARCHIVE){
+        this.spawn.x=LANDING[0];
+        this.spawn.z=LANDING[2];
+        this.rocks.push(...SHELVES.map(([name,min,max])=>block(name,min,max)));
+      } else this.rocks.push(
         block('検証壁',[-19,.7,-10],[-17,5.2,-3]),
         makeRock('段差岩','water',[{c:[-12,1.15,8],r:[2.4,1.05,1.8]}],29,.08,[],1.93),
         block('岩陰の屋根',[-5,4.6,-13],[4,5.4,-6]),
@@ -265,6 +272,9 @@ export class AquariumWorld {
   /** 底床の形：水中の砂地（手前が低く奥が高い）→ 曲がった汀線の緩やかな斜面 → 陸地 */
   private rawHeight(x: number, z: number): number {
     if (this.placement) return this.placement.substrate;
+    if(ARCHIVE){
+      return BED - 1.55*smoothstep(19,23,Math.abs(x)) - .45*smoothstep(10,14,z);
+    }
     if (this.stand.lab) return lerp(1.25,this.bounds.waterY+.85,smoothstep(5,16,x));
     // 汀線を z 方向にうねらせる
     const xs = x + 2.4 * Math.sin(z * 0.26 + 0.6);

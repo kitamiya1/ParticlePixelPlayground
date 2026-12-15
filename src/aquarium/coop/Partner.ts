@@ -33,6 +33,7 @@ interface Shared {
   life: AquaLife;
   fresh: FreshLife;
   host: CrabController;
+  members: Partner[];
   hands: GrabSystem[];
   fixtures: GrabCreature[];
   machines: MachineSystem | null;
@@ -62,6 +63,10 @@ export class Partner {
   readonly ability: CrabAbility;
   private showing = false;
   private burying = false;
+  private cameraRequest = 0;
+  private soundId = 0;
+  sound = { id: 0, kind: '' };
+  private cue(kind: string) { this.sound = { id: ++this.soundId, kind }; }
   readonly eat = new EatSystem();
   private readonly prey: LifeGrab[];
   private eating = false;
@@ -90,8 +95,8 @@ export class Partner {
   // the actual claw contents, assembly revision, range and fit before committing.
   private operate(system: MachineSystem, dt: number, action: number) {
     const c = this.crab;
-    const actor: Operator = { id: 'visitor', at: [c.x,c.y+c.radius,c.z], radius: c.radius,
-      hands: this.hands.map(h => h.holding), other: blocker(this.shared.host) };
+    const actor: Operator = { id: 'visitor-' + this.body, at: [c.x,c.y+c.radius,c.z], radius: c.radius,
+      hands: this.hands.map(h => h.holding), others: [blocker(this.shared.host), ...this.shared.members.filter(p => p !== this).map(p => p.blocker)] };
     const use = !!this.selection && Math.abs(action) === this.ticket;
     this.refresh -= dt;
     if (this.refresh > 0 && !use) return;
@@ -148,33 +153,39 @@ export class Partner {
     // Stand beside the chassis, clear of the wheels. It can roll forward when
     // the host seats the battery, beyond the reach of someone standing behind it.
     const sideX = mx - 1.15, sideZ = mz - 1.87;
-    if (resume && resident && world.contactSolid(resident.x,resident.y+c.radius,resident.z) >= c.radius*.91 &&
+    const clear = (x: number, y: number, z: number, r = c.radius) =>
+      shared.members.every(({ crab: p }) => Math.hypot(x-p.x, y+r-p.y-p.radius, z-p.z) > r+p.radius);
+    if (resume && resident && clear(resident.x,resident.y,resident.z) && world.contactSolid(resident.x,resident.y+c.radius,resident.z) >= c.radius*.91 &&
         Math.hypot(resident.x-host.x,resident.y-host.y,resident.z-host.z) > c.radius+host.radius) {
       c.teleport(resident.x, resident.z, resident.y);
       c.heading = resident.heading;
       camera.placeBehind(c);
     } else if (shared.machines && benchMode === 'car' && Math.hypot(host.x-mx,host.z-mz) < .2 &&
-        world.contactSolid(sideX,my+c.radius,sideZ) > .95*c.radius) {
+        clear(sideX,my,sideZ) && world.contactSolid(sideX,my+c.radius,sideZ) > .95*c.radius) {
       c.teleport(sideX, sideZ, my);
       c.heading = Math.PI / 2;
       camera.frameSubject(c, 3.8, .96);
       camera.adventure.yaw = -.28;
-    } else if (rod && c.radius+host.radius < .56 && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
+    } else if (rod && clear(rod.p[0]-.28,rod.p[1]+.04,rod.p[2]-.37) && c.radius+host.radius < .56 && Math.hypot(host.x - rod.p[0] - .28, host.z - rod.p[2] + .37) < .12) {
       besideRod(c, camera, rod, 1);
     } else {
       // Rejoin near the host, checking headroom on slopes and under roofs.
       let found = false;
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 36; i++) {
         const a = host.heading + Math.PI/2 + i * Math.PI/6;
-        const d = host.radius + c.radius + .18;
+        const d = host.radius + c.radius + .18 + Math.floor(i/12)*(2*c.radius+.12);
         const x = host.x + d * Math.sin(a), z = host.z + d * Math.cos(a);
         const y = world.contactSurfaceBelow(x, host.y + host.radius, z) + .02;
-        if (Math.abs(y-host.y) > .62 || world.contactSolid(x, y+c.radius, z) < .93*c.radius) continue;
+        if (!clear(x,y,z) || Math.abs(y-host.y) > .62 || world.contactSolid(x, y+c.radius, z) < .93*c.radius) continue;
         c.teleport(x, z, y);
         found = true;
         break;
       }
-      if (!found) c.teleport(world.spawn.x, world.spawn.z);
+      if (!found) {
+        c.teleport(world.spawn.x, world.spawn.z);
+        if (!clear(c.x,c.y,c.z) || Math.hypot(c.x-host.x,c.y-host.y,c.z-host.z) < c.radius+host.radius)
+          throw Error('合流する空間がありません');
+      }
       c.heading = host.heading;
       camera.placeBehind(c);
     }
@@ -190,7 +201,6 @@ export class Partner {
     this.hands = hands.map((source, i) => {
       const hand = new GrabSystem(world, props);
       hand.setClawShape(shape, i ? 'L' : 'R');
-      hand.partners = hands;
       hand.ghosts = source.ghosts;
       hand.promote = source.promote;
       hand.creatures.push(...shared.fixtures, prey[i], this.freshHands[i]);
@@ -202,12 +212,14 @@ export class Partner {
     this.focus = new ClawFocus(world, props, rig, c, camera, r, l);
     r.other = l;
     l.other = r;
-    for (const hand of hands) hand.partners = this.hands;
+    // Keep the NPC helper and other visitors linked through joins and departures.
+    r.partners = l.partners = [...hands, ...shared.members.flatMap(p => p.hands)];
+    for (const hand of r.partners) hand.partners = [...hand.partners,r,l];
   }
 
   snapshot(): Resident {
     const { x, y, z, heading } = this.crab, { juv, molts, soft } = this.growth;
-    return { x, y, z, heading, juv, molts, soft, body: this.body, nutrition: this.eat.nutrition.toSave() };
+    return { x, y, z, heading, juv, molts, soft, body: this.body, sand: Math.max(0,this.crab.sandHeld), nutrition: this.eat.nutrition.toSave() };
   }
 
   get status() {
@@ -236,7 +248,8 @@ export class Partner {
     else growth.molts++;
     const scale = baseCreatureSize('sawagani') * growth.size;
     const shape = scaledLegacyShape(scale), r = shape.radius;
-    if (world.contactSolid(c.x, c.y+r, c.z) < r*.95 ||
+    if (this.shared.members.some(p => p !== this && Math.hypot(c.x-p.crab.x,c.y+r-p.crab.y-p.crab.radius,c.z-p.crab.z) < r+p.crab.radius) ||
+        world.contactSolid(c.x, c.y+r, c.z) < r*.95 ||
         Math.hypot(c.x-host.x, c.y+r-host.y-host.radius, c.z-host.z) < r+host.radius) {
       if (juvenile) growth.juv++;
       else growth.molts--;
@@ -296,7 +309,7 @@ export class Partner {
       display: this.rig.display, concealment: this.ability.concealment };
   }
   get sharing() {
-    return this.hands.find(hand => hand.holding && this.shared.hands.some(h => h.holding === hand.holding))?.holding;
+    return this.hands.find(hand => hand.holding && hand.partners.some(h => h.holding === hand.holding))?.holding;
   }
 
   // Run the second controller in the same tick. Restore the shared collision query parameters
@@ -307,6 +320,11 @@ export class Partner {
     const oldRadius = world.contactRadius, oldHole = world.dig.radiusScale;
     const skip = props.skipHeld;
     try {
+      if (input.camera > this.cameraRequest) {
+        const turns = (input.camera-this.cameraRequest)%3;
+        this.cameraRequest = input.camera;
+        if (!input.focus) for (let i=0; i<turns; i++) camera.toggle(c);
+      }
       const changedMode = this.focus.on !== input.focus;
       if (changedMode) {
         if (input.focus) this.eat.reset();
@@ -370,7 +388,8 @@ export class Partner {
       c.update(dt, { move, cameraYaw: camera.yaw, run: !input.focus && input.run,
         jumpHeld: !input.focus && input.jump, dig: !input.focus && !input.eat && input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
         face: input.focus ? { x: c.x + Math.sin(c.heading), z: c.z + Math.cos(c.heading) } : target, tow: mergeTow(r.bodyTow, l.bodyTow), lead: true, support: rig.feet?.support });
-      c.drainEvents();
+      for (const event of c.drainEvents()) this.cue(event.kind);
+      if (c.speed > .05) this.shared.moved();
       camera.update(dt, drag, c);
       this.pose();
       rig.update(dt, c);
@@ -394,7 +413,10 @@ export class Partner {
   // FractureSystem transfers up to two grips. Do not strand a third hand, or
   // enable cutting an unrelated object just because the other player is focused.
   cutting(requests: HoldReq[], forces: HoldRes[], hostFocus: boolean) {
-    const focused = new Set(requests.filter(r => this.owner(r) ? this.focus.on && this.focus.w > .95 : hostFocus).map(r => r.prop));
+    const focused = new Set(requests.filter(r => {
+      const owner = this.shared.members.find(p => p.owner(r));
+      return owner ? owner.focus.on && owner.focus.w > .95 : hostFocus;
+    }).map(r => r.prop));
     const selected = requests.filter(r => focused.has(r.prop) && r.prop.holders <= 2);
     return { holds: selected, forces: selected.map(r => forces[requests.indexOf(r)]) };
   }
@@ -416,7 +438,7 @@ export class Partner {
         side: i ? 'L' : 'R', target: this.shared.meal(hand, this.prey[i]),
       })), c.bodyGrowth);
       for (const event of this.eat.drainEvents()) {
-        if (event.kind === 'bite' || event.kind === 'finish') this.shared.changed();
+        if (event.kind === 'bite' || event.kind === 'finish') { this.cue(event.kind); this.shared.changed(); }
         if (event.kind === 'refuse') this.notice(event.why === 'lively' ? '暴れている間は待とう' : '今は食べられません');
       }
     }
@@ -437,7 +459,8 @@ export class Partner {
 
   dispose() {
     for (const hand of this.hands) hand.release();
-    for (const hand of this.shared.hands) hand.partners = [];
+    for (const other of this.hands[0].partners)
+      other.partners = other.partners.filter(h => !this.hands.includes(h));
     this.shared.view.removeBonedMesh(this.mesh);
   }
 }

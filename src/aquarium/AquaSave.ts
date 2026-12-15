@@ -148,6 +148,7 @@ export interface NutritionSave {
 
 export interface Resident {
   body: Body;
+  sand?: number;
   x: number; y: number; z: number; heading: number;
   molts: number; juv: number; soft: number;
   nutrition: NutritionSave;
@@ -770,7 +771,8 @@ function readCrabVisitors(value: unknown, ctx: SaveContext) {
     try {
       const x = num(v.x, 'visitor.x'), y = num(v.y, 'visitor.y'), z = num(v.z, 'visitor.z');
       if (!inBox(x, y, z, ctx.worldBox)) continue;
-      result.push({ body: v.body as Body, x, y, z, heading: num(v.heading, 'visitor.heading'),
+      result.push({ body: v.body as Body, x, y, z,
+        sand: v.sand === undefined ? undefined : num(v.sand, 'visitor.sand', 0, ctx.sandCap * 4), heading: num(v.heading, 'visitor.heading'),
         molts: Math.floor(num(v.molts, 'visitor.molts', 0, 5)), juv: Math.floor(num(v.juv, 'visitor.juv', 0, 3)),
         soft: num(v.soft, 'visitor.soft', 0, 1), nutrition: readNutrition(v.nutrition) });
     } catch { /* Retain all other residents. */ }
@@ -993,7 +995,7 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
 
     const lineage = readLineage(raw.lineage, ctx, playTime, nutrition, growth);
     const equip = readEquip(raw.equip, ctx, warnings);
-    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
+    return { ok: true, warnings, data: { format: SAVE_FORMAT, version, created, savedAt, playTime, rev, saveId, player: { tank, x: px, y: py, z: pz, heading, camera, sand, ...(P.residents ? { residents: readCrabVisitors(P.residents, ctx) } : {}), ...(P.guestSand === undefined ? {} : { guestSand: num(P.guestSand, 'player.guestSand', 0, ctx.sandCap * 4 * Object.keys(bodies).length) }), tool, nutrition, growth, limbs }, progress: { visited, flags }, tanks, buddies, lineage, equip } };
   } catch (e) {
     if (e instanceof SaveError) return { ok: false, error: e.message };
     return { ok: false, error: `読み込めませんでした（${(e as Error).message}）` };
@@ -1112,6 +1114,13 @@ interface Backend {
 // Keep all fallbacks, journals and tab conflict notifications in the same world as IndexedDB.
 const DB_NAME = workshopHome ? 'ppp-aquarium-coop-bench' : hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
 const STORE = 'saves';
+export type WorldSlot = 1 | 2 | 3;
+export const WORLD_SLOTS: WorldSlot[] = [1, 2, 3];
+export interface WorldPreview {
+  data?: SaveData;
+  backup?: SaveData;
+  unreadable?: boolean;
+}
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
@@ -1128,12 +1137,12 @@ class IdbBackend implements Backend {
   readonly kind = 'indexeddb' as const;
   private constructor(private readonly db: IDBDatabase) {}
 
-  static open(): Promise<IdbBackend> {
+  static open(name: string): Promise<IdbBackend> {
     return new Promise((res, rej) => {
       if (typeof indexedDB === 'undefined') return rej(new Error('IndexedDB がありません'));
       let r: IDBOpenDBRequest;
       try {
-        r = indexedDB.open(DB_NAME, 1);
+        r = indexedDB.open(name, 1);
       } catch (e) {
         return rej(e);
       }
@@ -1236,17 +1245,16 @@ class IdbBackend implements Backend {
 
 /** localStorage：書き出し形式の文字列で入れる（同期の API なので、読む・比べる・書くの間にほかのタブの処理は入らない） */
 /** localStorage の保存先の鍵の頭（ppp-aquarium:current など。IndexedDB のときの引き継ぎでも読む） */
-const LS_PREFIX = DB_NAME + ':';
 
 class LocalBackend implements Backend {
   readonly kind = 'localStorage' as const;
-  private readonly prefix = LS_PREFIX;
+  constructor(private readonly prefix: string) {}
 
-  static open(): LocalBackend {
-    const k = LS_PREFIX + 'test';
+  static open(prefix: string): LocalBackend {
+    const k = prefix + 'test';
     localStorage.setItem(k, '1');
     localStorage.removeItem(k);
-    return new LocalBackend();
+    return new LocalBackend(prefix);
   }
 
   async get(key: string) {
@@ -1289,7 +1297,7 @@ class LocalBackend implements Backend {
     const out: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k?.startsWith(this.prefix) && !k.startsWith(JOURNAL_PREFIX)) out.push(k.slice(this.prefix.length));
+      if (k?.startsWith(this.prefix) && !k.startsWith(this.prefix + 'journal')) out.push(k.slice(this.prefix.length));
     }
     return out;
   }
@@ -1331,17 +1339,13 @@ class MemoryBackend implements Backend {
 // current がほかのタブで進んでいたら使わず、「使わなかった進捗」として残して書き出せるようにする。
 // 控えも、ブラウザがページを止める前に書けることを保証するものではない（同期の書き込みは止められる前に終わりやすい、まで）。
 
-const JOURNAL_PREFIX = LS_PREFIX + 'journal';
 /** タブごとの控えの鍵（ppp-aquarium:journal:<タブの id>）。ほかのタブの控えを消さない */
-const JOURNAL_TAB = JOURNAL_PREFIX + ':';
-const ORPHAN_KEY = JOURNAL_PREFIX + '-orphan';
-
-function journalKeys(): string[] {
+function journalKeys(prefix: string): string[] {
   const out: string[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k?.startsWith(JOURNAL_TAB)) out.push(k);
+      if (k?.startsWith(prefix)) out.push(k);
     }
   } catch {
     /* localStorage が使えない */
@@ -1425,7 +1429,7 @@ export class SaveStore {
   private inflight: string | null = null;
   /** このタブの控えの鍵・起動時に使った（ほかのタブが残した）控えの鍵（書けたら消す） */
   private get journalKey() {
-    return JOURNAL_TAB + this.tabId;
+    return this.prefix + 'journal:' + this.tabId;
   }
   private consumed: string | null = null;
   private channel: BroadcastChannel | null = null;
@@ -1433,10 +1437,13 @@ export class SaveStore {
   readonly info: LoadInfo = { fromJournal: false, orphan: false, fallback: null, alt: null };
   readonly stats = { writes: 0, conflicts: 0, lastWriteMs: 0, maxWriteMs: 0, lastBytes: 0, failures: 0, lastError: '', journals: 0 };
 
-  private constructor(private readonly be: Backend) {
+  private get prefix() { return this.name + ':'; }
+  private get orphanKey() { return this.prefix + 'journal-orphan'; }
+
+  private constructor(private readonly be: Backend, private readonly name: string = DB_NAME) {
     if (be.kind !== 'memory' && typeof BroadcastChannel !== 'undefined') {
       try {
-        this.channel = new BroadcastChannel(DB_NAME + '-save');
+        this.channel = new BroadcastChannel(name + '-save');
         this.channel.onmessage = (e: MessageEvent) => {
           const m = e.data as { tab?: string; token?: string | null; rev?: number; savedAt?: number | null; removed?: boolean };
           if (!m || m.tab === this.tabId || m.token === this.knownToken) return;
@@ -1477,18 +1484,73 @@ export class SaveStore {
   }
 
   /** memory = true：保存しない（自動検証で前のページの状態を持ち込まない ?nosave） */
-  static async open(opts: { memory?: boolean } = {}): Promise<SaveStore> {
+  static async open(opts: { memory?: boolean; slot?: WorldSlot } = {}): Promise<SaveStore> {
     if (opts.memory) return new SaveStore(new MemoryBackend());
+    const name = !hostMode && opts.slot && opts.slot !== 1 ? DB_NAME + '-world-' + opts.slot : DB_NAME;
     try {
-      return new SaveStore(await IdbBackend.open());
+      return new SaveStore(await IdbBackend.open(name), name);
     } catch {
       /* 次へ */
     }
     try {
-      return new SaveStore(LocalBackend.open());
+      return new SaveStore(LocalBackend.open(name + ':'), name);
     } catch {
       return new SaveStore(new MemoryBackend());
     }
+  }
+
+  /** タイトルでは移行・隔離・控えの消費をしない。開始を選んだ時だけ load する。 */
+  async preview(ctx: SaveContext): Promise<WorldPreview> {
+    const result: WorldPreview = {};
+    const read = (raw: unknown) => {
+      const r = validateSave(raw, ctx);
+      return r.ok ? r.data : undefined;
+    };
+    try {
+      const current = await this.be.get('current');
+      if (current !== undefined) {
+        result.data = read(current);
+        result.unreadable = !result.data;
+      }
+      const backup = await this.be.get('backup');
+      if (backup !== undefined) result.backup = read(backup);
+      if (this.journaled) {
+        const local = new LocalBackend(this.prefix);
+        const raw = await local.get('current');
+        const other = read(raw) ?? read(await local.get('backup'));
+        if (other && (!result.data || other.savedAt > result.data.savedAt)) {
+          result.data = other;
+        } else if (raw !== undefined && !other) result.unreadable = true;
+        for (const key of journalKeys(this.prefix + 'journal:')) {
+          const j = readJournal(key);
+          if (!j || !j.bases.includes(saveToken(current))) continue;
+          const d = read(decodeSaveFile(j.data));
+          if (d && (!result.data || d.savedAt > result.data.savedAt)) result.data = d;
+        }
+      }
+    } catch { result.unreadable = true; }
+    return result;
+  }
+
+  /** 復元は空き枠だけ。ファイル選択中に他のタブが使い始めた場合も書かない。 */
+  async restoreEmpty(ctx: SaveContext, data: SaveData) {
+    if (this.kind === 'memory' || this.conflict || (await this.load(ctx)).status !== 'empty') return false;
+    return await this.save(this.stamp({ ...data, savedAt: Date.now() })) === 'ok';
+  }
+
+  /** 明示して空ける際も、画面に出していた世代だけを一つ前の控えに移す。 */
+  async vacate(ctx: SaveContext, shown: SaveData) {
+    if (this.conflict || this.kind === 'memory') return false;
+    const loaded = await this.load(ctx);
+    if (loaded.status !== 'ok' || this.info.fromJournal || saveToken(shown) !== saveToken(loaded.data)) return false;
+    const result = await this.be.commit(null, { expect: this.knownToken, rotate: () => true });
+    if (result.ok) {
+      this.knownToken = null;
+      this.knownRev = 0;
+      this.currentGood = false;
+      this.broadcast(true);
+    }
+    return result.ok;
   }
 
   onConflict(fn: (c: SaveConflict) => void) {
@@ -1530,8 +1592,8 @@ export class SaveStore {
   private async adoptFallback(ctx: SaveContext): Promise<void> {
     let curText: string | null, bakText: string | null;
     try {
-      curText = localStorage.getItem(LS_PREFIX + 'current');
-      bakText = localStorage.getItem(LS_PREFIX + 'backup');
+      curText = localStorage.getItem(this.prefix + 'current');
+      bakText = localStorage.getItem(this.prefix + 'backup');
     } catch {
       return; // localStorage が使えない = 引き継ぐものも無い
     }
@@ -1552,8 +1614,8 @@ export class SaveStore {
     const clearLocal = async () => {
       // 読めなかった localStorage の current も、消す前に IndexedDB の隔離へ写す
       if (curBad && curText !== null) await this.quarantine(curText);
-      localStorage.removeItem(LS_PREFIX + 'current');
-      localStorage.removeItem(LS_PREFIX + 'backup');
+      localStorage.removeItem(this.prefix + 'current');
+      localStorage.removeItem(this.prefix + 'backup');
     };
     if (token !== null && token === saveToken(cand)) return clearLocal();
     const idb = idbCur === undefined ? null : validateSave(idbCur, ctx);
@@ -1653,7 +1715,7 @@ export class SaveStore {
     if (this.journaled) {
       // タブごとの控え（閉じたタブのものが残っている）。current がまだその元の状態のものを使う（いちばん新しい 1 つ）
       let use: { key: string; j: Journal; data: SaveData; warnings: string[] } | null = null;
-      for (const key of journalKeys()) {
+      for (const key of journalKeys(this.prefix + 'journal:')) {
         const j = readJournal(key);
         if (!j || j.saveId === this.knownToken) {
           localStorage.removeItem(key); // 壊れている・IndexedDB へ書けていた
@@ -1676,7 +1738,7 @@ export class SaveStore {
         if (use) this.orphanize(use.key, use.j);
         use = { key, j, data: r.data, warnings: r.warnings };
       }
-      this.info.orphan = !!readJournal(ORPHAN_KEY);
+      this.info.orphan = !!readJournal(this.orphanKey);
       if (use) {
         // current は控えの元にした状態のまま＝控えの方が新しい。current を書き換えるのは次の保存（比べて書く）。
         // 世代は控えより後にする。書けたら控えを消す（consumed）
@@ -1856,8 +1918,8 @@ export class SaveStore {
   /** 使えない控えを「使わなかった進捗」として残す（いちばん新しい 1 つ）。控えの鍵は消す */
   private orphanize(key: string, j: Journal) {
     try {
-      const old = readJournal(ORPHAN_KEY);
-      if (!old || old.savedAt <= j.savedAt) localStorage.setItem(ORPHAN_KEY, JSON.stringify(j));
+      const old = readJournal(this.orphanKey);
+      if (!old || old.savedAt <= j.savedAt) localStorage.setItem(this.orphanKey, JSON.stringify(j));
     } catch {
       /* 残せなくても current は守られる */
     }
@@ -1866,11 +1928,11 @@ export class SaveStore {
 
   /** 使わなかった控え（ほかのタブの保存より古かった）。書き出し用の文字列（無ければ null） */
   orphanText(): string | null {
-    return readJournal(ORPHAN_KEY)?.data ?? null;
+    return readJournal(this.orphanKey)?.data ?? null;
   }
 
   dropOrphan() {
-    localStorage.removeItem(ORPHAN_KEY);
+    localStorage.removeItem(this.orphanKey);
     this.info.orphan = false;
   }
 }

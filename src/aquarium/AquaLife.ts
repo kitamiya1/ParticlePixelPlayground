@@ -160,10 +160,15 @@ export const SHRIMP_GRIP_Y = 0.04;
 export const STRAND_TUNE = { cycle: 2.4, weaken: 25, minVigor: 0.12, hop: 4.2, gravity: 24, gap: [0.3, 2.8] as [number, number] };
 
 /** カニの位置（体の中心） */
-function nearer(a: Threat, b: Threat | undefined, p: { x: number; y: number; z: number }) {
-  if (!b) return a;
+function nearer(a: Threat, b: readonly Threat[] | undefined, p: { x: number; y: number; z: number }) {
+  if (!b?.length) return a;
   const d = (c: Threat) => ((c.x-p.x)**2 + (c.y-p.y)**2 + (c.z-p.z)**2) / (1-(c.concealment??0))**2;
-  return d(b) < d(a) ? b : a;
+  let best = a, distance = d(a);
+  for (const c of b) {
+    const next = d(c);
+    if (next < distance) { best = c; distance = next; }
+  }
+  return best;
 }
 
 export interface Threat {
@@ -374,7 +379,7 @@ export class AquaLife {
   private time = 0;
 
   /** lamp：水槽の明かり（false = 夜。小魚は低く休む。undefined = 昼） */
-  update(dt: number, threat: Threat, elapsed = dt, lamp?: boolean, partner?: Threat) {
+  update(dt: number, threat: Threat, elapsed = dt, lamp?: boolean, partner?: readonly Threat[]) {
     if (dt <= 0) return;
     this.time += dt;
     this.updateFish(dt, threat, lamp === false, partner);
@@ -388,7 +393,7 @@ export class AquaLife {
   }
 
   /** 食べ終えて消えた個体：時間が経つと、カニから離れた群れ・住みかに新しい個体として戻る */
-  private respawn(dt: number, t: Threat, partner?: Threat) {
+  private respawn(dt: number, t: Threat, partner?: readonly Threat[]) {
     let changed = false;
     const back = (b: Fish | Shrimp, wait: number, x: number, y: number, z: number): boolean => {
       const e = b.eat;
@@ -397,7 +402,7 @@ export class AquaLife {
       e.goneT = Math.min(wait, elapsed + dt);
       if (!b.debug && elapsed !== e.goneT) changed = true;
       if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < this.population.distance.prey ||
-        (partner && Math.hypot(x - partner.x, z - partner.z) < this.population.distance.prey)) return false;
+        partner?.some(c => Math.hypot(x - c.x, z - c.z) < this.population.distance.prey)) return false;
       if (!b.debug) changed = true;
       b.eat = undefined;
       b.vx = b.vy = b.vz = b.alertT = 0;
@@ -678,7 +683,7 @@ export class AquaLife {
     return undefined;
   }
 
-  private updateFish(dt: number, host: Threat, night: boolean, partner?: Threat) {
+  private updateFish(dt: number, host: Threat, night: boolean, partner?: readonly Threat[]) {
     const w = this.world, B = w.bounds, rng = this.rng;
     const radius = this.population.schoolRadius;
     const flowing = w.currents.anyFlow();
@@ -955,7 +960,7 @@ export class AquaLife {
     }
   }
 
-  private updateShrimp(dt: number, host: Threat, partner?: Threat) {
+  private updateShrimp(dt: number, host: Threat, partner?: readonly Threat[]) {
     const w = this.world;
     const size = CREATURE_SIZE.shrimp, lift = 0.08 * size, margin = 0.2 * size;
     const rng = this.rng;

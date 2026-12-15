@@ -49,7 +49,7 @@ function restore(next:Mode) {
   view.lantern.restart(false);
   locked=false;
   saveNote.className='';
-  saveNote.textContent=noSave?'体験版　保存しません':'PC内の自動保存　遊び方ごとに別の記録';
+  saveNote.textContent=noSave?'体験版　保存しません':'携帯ゲーム機の自動保存　遊び方ごとに別の記録';
   state=createPc(next,Date.now());
   if(!noSave) {
     try {

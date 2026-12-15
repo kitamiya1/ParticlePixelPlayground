@@ -52,6 +52,7 @@ export function testPc() {
   check(sensors.length===1 && sensors[0](tip) && !sensors[0]({...tip,skip:{}}) && !sensors[0]({...tip,p:[0,0,0]}),'編集した机上のキーと空いた鋏');
   const panel=new AquaComputer(field,()=>{},true,()=>true);
   panel.press([tip]);
-  check(panel.open && document.querySelector('iframe').src.endsWith('pc-tank.html?nosave'),'仮想水槽を開く');
+  check(panel.open && document.querySelector('iframe').src.endsWith('aquarium.html?archive&nosave'),'書庫を開く');
+  document.querySelector('.archive-frame button').click();
   return '時刻、領域、個体、売買、水槽、器官、キーボード接触を確認';
 }
