@@ -567,7 +567,7 @@ async function boot() {
     const glName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     diag(`renderer created ${(performance.now() - t0).toFixed(0)}ms gl=${glName} parallelCompile=${!!gl.getExtension('KHR_parallel_shader_compile')} tris=${view.stats.tris}`);
   }
-  // 描画の喪失と復旧（AquaGpuGuard）。シェーダーは最初のフレームより前に 1 つずつ作る（view.prepare）
+  // 描画の喪失と復旧（AquaGpuGuard）。シェーダーは最初のフレームより前に準備する（view.prepare）
   let skipPrepare = false;
   const gpu = new GpuGuard(canvas, view.renderer.getContext(), () =>
     skipPrepare ? ((skipPrepare = false), Promise.resolve({ programs: 0, ms: 0, slowest: [], lost: false })) : view.prepare(settings, (d, n) => (loading.textContent = `描画を準備しています… ${d} / ${n}`)),
@@ -814,6 +814,16 @@ async function boot() {
   // 操作していないサワガニは従来モデルを縮める。別種は種ごとの可動原本を使う。
   const npcTris = new Map<string, ReturnType<typeof buildCrabMesh>>();
   const npcLods = new Map<string, TriMesh[]>();
+  // 成長・世代交代で通過した全サイズを常駐させない。現役の個体と抜け殻は
+  // 自分の形を保持しているので、再利用用の参照だけを古い順に外せる。
+  function scaledTemplate<T>(cache: Map<string,T>, size: number, make: (scale:number) => T): T {
+    const key = (model.legacyScale * size).toFixed(3);
+    const value = cache.get(key) ?? make(Number(key));
+    cache.delete(key);
+    cache.set(key,value);
+    if (cache.size > 8) cache.delete(cache.keys().next().value!);
+    return value;
+  }
   let legacyLods: TriMesh[] | null = null;
   const selectSpecies=(r:{species?:import('./crabLab/Playable').PlayId})=>{
     if(labTrial)return;
@@ -836,12 +846,10 @@ async function boot() {
     },
     shapeFor: (size, d) => bodyClawShape(scaledLegacyShape(model.legacyScale * size), d),
     triFor: (size, d, paddle) => {
-      const k = (model.legacyScale * size).toFixed(3);
-      let t = npcTris.get(k);
-      if (!t) {
-        const m = readLegacyMesh(), sc = Number(k);
-        npcTris.set(k, (t = { ...m, pos: m.pos.map((v) => v * sc) }));
-      }
+      const t = scaledTemplate(npcTris, size, sc => {
+        const m = readLegacyMesh();
+        return { ...m, pos: m.pos.map(v => v * sc) };
+      });
       return crabBodyMesh(t, 1, d, paddle);
     },
     lodFor: npcLodFor,
@@ -911,13 +919,9 @@ async function boot() {
   let resistanceTime = 0;
   // 遠くの個体は粗い形（格子 2 倍・3.5 倍。脚が切れない範囲）で描く。
   function npcLodFor(size: number, d?: CrabDimensions, paddle=false): TriMesh[] {
-    if (!legacyLods) return [];
-    const k = (model.legacyScale * size).toFixed(3);
-    let t = npcLods.get(k);
-    if (!t) {
-      const sc = Number(k);
-      npcLods.set(k, (t = legacyLods.map((m) => ({ ...m, pos: m.pos.map((v) => v * sc) }))));
-    }
+    const levels = legacyLods;
+    if (!levels) return [];
+    const t = scaledTemplate(npcLods, size, sc => levels.map(m => ({ ...m, pos: m.pos.map(v => v * sc) })));
     return t.map(m => crabBodyMesh(m, 1, d, paddle));
   }
   lodJobs.push(
@@ -5847,7 +5851,7 @@ async function boot() {
     if (tf) diag(`frame ${rendered} took ${(performance.now() - tf).toFixed(0)}ms programs=${view.renderer.info.programs?.length ?? 0}`);
     // 最初の 60 秒（自動検証の間は 4 分）は 5 秒ごとに記録する
     beatT += dtRaw;
-    if (beatT >= 5 && performance.now() - t0 < (selftest.mode ? 240_000 : 60_000)) {
+    if (beatT >= 5 && performance.now() - playStart < (selftest.mode ? 240_000 : 60_000)) {
       beatT = 0;
       beat();
     }
@@ -6070,7 +6074,8 @@ async function boot() {
     diag(`layout inner=${window.innerWidth}x${window.innerHeight} canvas=${cr.width.toFixed(0)}x${cr.height.toFixed(0)}@${cr.top.toFixed(0)} safe(t,r,b,l)=${safe.join(',')} lowestControl=${lowName}:${low.toFixed(0)} limit=${(window.innerHeight - safe[2]).toFixed(0)}`);
   });
   // 読み込み時間を初回の物理やフレーム計測へ混ぜない。
-  last = stepT = performance.now();
+  const playStart = performance.now();
+  last = stepT = playStart;
   requestAnimationFrame(loop);
   // 自動検証（アプリ版：環境変数 AQUA_SELFTEST、ブラウザ版：?selftest=）。gpu = 起動の 4 秒後にその場で 2.5 秒掘って保存し、
   // 状態を記録する（CI が外から GPU 処理を止め、復旧の後も穴・手持ちの砂が残るかを記録で確かめる）

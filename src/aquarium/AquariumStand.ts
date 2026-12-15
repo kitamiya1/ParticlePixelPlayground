@@ -10,7 +10,7 @@
 // 見た目は AquariumStandBuild（三角形）と AquariumPlumbingFx（透明な管・水面・水流）が、この定義から作る。
 
 import { clamp } from '../core/math';
-import { ApartmentField, HOME_BOUNDS } from './ApartmentField';
+import { ApartmentField, HOME_BOUNDS, indexSolids, unionBoxes } from './ApartmentField';
 export { sdBox } from './aquaConst';
 import { TANK, sdBox } from './aquaConst';
 import { previewDistance, replaced, FIELD_TRIAL, applyLayoutTo, boxCenter, effXf, PIPE_BASE, pipeOf, returnFittings, registerField, type FieldEntry, type FieldOps, type FieldXf } from './AquaField';
@@ -473,6 +473,9 @@ export class AquaStand {
   readonly movers: Mover[] = [];
   /** 自作の置き物（AquaFieldProps。共通の登録で編集できる距離関数の物） */
   props: FieldPropInst[] = [];
+  private fixed!: ReturnType<typeof indexSolids>;
+  private readonly plugs: BoxPart[] = [];
+  private readonly propGroups: { box: Box; items: FieldPropInst[] }[] = [];
   /** 立てかけた物（z 軸まわりに傾けた箱：棚に立てかけた板） */
   readonly tilted: TiltPart[] = [];
   /**
@@ -543,6 +546,7 @@ export class AquaStand {
       this.doorway = { x0:0,x1:0,y0:0,y1:0 };
       this.lid = this.pumpHousing = this.deckBoard;
       this.props = buildFieldProps();
+      this.indexFixtures();
       return;
     }
 
@@ -671,6 +675,44 @@ export class AquaStand {
       put('plug', name, box(cx - 0.26, py0 + ps.h, (ps.z0 + ps.z1) / 2 - 0.3, cx + 0.26, py0 + ps.h + 0.42, (ps.z0 + ps.z1) / 2 + 0.3), i === ps.light ? 1 : 0);
     }
     this.applyField();
+    this.indexFixtures();
+  }
+
+  // 最終配置の外接箱で住戸と同じ木を作る。プラグと関節付きの物は箱自体が動く。
+  private indexFixtures() {
+    const fixed: Parameters<typeof indexSolids>[0] = [];
+    for (const b of this.opaque) {
+      if (b.look === 'plug') { this.plugs.push(b); continue; }
+      fixed.push({ box: b, fid: b.fid, sd: (x,y,z) => {
+        let e = sdBox(x,y,z,b);
+        if (b.top?.depth) e = Math.max(e,y-b.top.height(x,z));
+        if (e < .8 && b.name === 'pump') e = Math.max(e,-this.ret.interior(x,y,z));
+        else if (e < .8 && b.name === 'back') e = Math.max(e,-this.fall.interior(x,y,z));
+        return e;
+      } });
+    }
+    for (const c of this.cyls) {
+      const [x,z] = c.c;
+      fixed.push({ box: box(x-c.r,c.y0,z-c.r,x+c.r,c.y1,z+c.r), fid:c.fid, sd:(x,y,z) => sdCyl(x,y,z,c) });
+    }
+    this.fixed = indexSolids(fixed);
+    // 非均一倍率の距離関数は最小倍率で縮む。元の判定順と箱の内側での比較を守り、
+    // 連続した固定物だけをまとめる。可動関節は更新される箱を直接参照する。
+    let items: FieldPropInst[] = [];
+    const flush = () => {
+      if (items.length) this.propGroups.push({ box: unionBoxes(items.map(p => p.box)), items });
+      items = [];
+    };
+    for (const p of this.props) if (p.solid) {
+      if (p.joint) {
+        flush();
+        this.propGroups.push({ box:p.box, items:[p] });
+      } else {
+        items.push(p);
+        if (items.length === 16) flush();
+      }
+    }
+    flush();
   }
 
   /** 配管の標準の折れ線を記録し、配置データがあれば置き換えた折れ線と内径を返す */
@@ -842,26 +884,18 @@ export class AquaStand {
   /** 不透明な物（水槽台・ろ材・ポンプ・段・家具・部屋の床と壁） */
   opaqueSolid(x: number, y: number, z: number, includeApartment = true, limit = Infinity, skip?: BoxPart): number {
     let d = Math.min(limit,previewDistance(x,y,z,'stand'));
-    for (const b of this.opaque) {
-      if (b===skip || replaced(b.fid)) continue;
-      // 各軸の距離は箱の符号付き距離の下限。配管の穴を抜いても距離は小さくならない。
-      if (y-b.max[1] >= d || b.min[1]-y >= d || x-b.max[0] >= d || b.min[0]-x >= d ||
-          z-b.max[2] >= d || b.min[2]-z >= d) continue;
-      let e = sdBox(x, y, z, b);
-      if (b.top?.depth) e=Math.max(e,y-b.top.height(x,z));
-      if (e < 0.8 && b.name === 'pump') e = Math.max(e, -this.ret.interior(x, y, z));
-      // （滝へ戻る管が台の奥の板を貫く穴）
-      else if (e < 0.8 && b.name === 'back') e = Math.max(e, -this.fall.interior(x, y, z));
-      d = Math.min(d, e);
-    }
-    for (const c of this.cyls) if (!replaced(c.fid)) d = Math.min(d, sdCyl(x, y, z, c));
+    d = this.fixed(x,y,z,d,skip);
+    for (const b of this.plugs) if (b !== skip && !replaced(b.fid)) d = Math.min(d, sdBox(x,y,z,b));
     for (const o of this.oriented) if (!replaced(o.fid)) d = Math.min(d, sdOriented(x, y, z, o));
     for (const o of this.tilted) if (!replaced(o.fid)) d = Math.min(d, sdTilted(x, y, z, o));
-    for (const p of this.props) {
-      if (!p.solid || replaced(p.fid)) continue;
-      const e = boxOutside(p.box, x, y, z);
-      // 外接箱は距離の下限だけ。成長して半径が 0.3 を超えても、空洞や曲面の外に壁を作らない。
-      if (e === 0 || e < d) d = Math.min(d, p.sd(x, y, z));
+    for (const group of this.propGroups) {
+      const lower = boxOutside(group.box,x,y,z);
+      if (lower > 0 && lower >= d) continue;
+      for (const p of group.items) {
+        if (replaced(p.fid)) continue;
+        const e = boxOutside(p.box, x, y, z);
+        if (e === 0 || e < d) d = Math.min(d, p.sd(x, y, z));
+      }
     }
     for (const m of this.movers) {
       const e = boxOutside(m.box, x, y, z);
