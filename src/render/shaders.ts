@@ -164,6 +164,8 @@ uniform float uHomeCell;
 uniform float uHomeAmbient;
 uniform vec3 uHomeAmbientColor;
 uniform vec4 uHomeAmbientExtent;
+// 夜の部屋の暗さ：x = カニから離れた所で環境光を減らす割合（0 = 減らさない）、y = 足元の見やすさを保つ半径の 2 乗の逆数
+uniform vec2 uHomeNightDim;
 uniform vec2 uTankScatterPower;
 
 vec3 pppTankTile(float slot) {
@@ -335,6 +337,11 @@ vec3 pppWorldLit(vec3 objPos, inout vec4 wp, vec3 wn, vec3 baseColor, float w, f
   if (uHomeAmbientExtent.w > 0.0) {
     vec3 offset = wp.xyz-uHomeAmbientExtent.xyz;
     ambient *= 1.0-smoothstep(0.64,1.0,dot(offset,offset)*uHomeAmbientExtent.w);
+  }
+  if (uHomeNightDim.x > 0.0) {
+    // 夜は部屋の画面補正を弱め、水槽の明かりが部屋に浮かぶようにする。カニの周りは足元が見えるよう今までの明るさのまま
+    vec3 near = wp.xyz-uCharPos;
+    ambient *= 1.0-uHomeNightDim.x*smoothstep(0.25,1.0,dot(near,near)*uHomeNightDim.y);
   }
   vec3 sky = hemi * ambient * uHomeAmbientColor;
   vec3 directed = vec3(0);
