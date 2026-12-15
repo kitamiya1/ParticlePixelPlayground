@@ -37,7 +37,7 @@ interface Shared {
 export function besideRod(c: CrabController, camera: AquaCamera, rod: Prop, side: -1 | 1) {
   c.teleport(rod.p[0] - side * .28, rod.p[2] - .37, rod.p[1] + .04);
   c.heading = 0;
-  camera.frameSubject(c, 2.15, .58);
+  camera.frameSubject(c, 2.45, 1.02);
 }
 
 const blocker = (c: CrabController) => ({ x: c.x, y: c.y + c.radius, z: c.z, r: c.radius });
@@ -65,6 +65,7 @@ export class Partner {
     const shape = model ? model.shape(model.scale, {}) : scaledLegacyShape(scale);
     const c = this.crab = new CrabController(world, shape);
     c.bodyGrowth = growthMultipliers(stage, size);
+    c.abilities = { landJump: false, sandBridge: false };
     if (model) {
       this.limbs.supportRows = model.support;
       this.limbs.applyMul();
@@ -119,6 +120,10 @@ export class Partner {
   }
 
   get blocker() { return blocker(this.crab); }
+  get threat() {
+    const c = this.crab;
+    return { x: c.x, y: c.y + c.radius, z: c.z, speed: c.speed };
+  }
   get sharing() {
     return this.hands.find(hand => hand.holding && this.shared.hands.some(h => h.holding === hand.holding))?.holding;
   }

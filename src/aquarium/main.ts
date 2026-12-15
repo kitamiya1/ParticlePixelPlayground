@@ -1455,8 +1455,8 @@ async function boot() {
     lineage.initFirst();
     if (population.count('sawagani') >= 2) lineage.placeMate();
   }
-  const firstRod = hostMode && !noSave && loaded.status === 'empty' ? blocks.find(p => p.kind === 'rod') ?? null : null;
-  if (firstRod) besideRod(crab, camera, firstRod, -1);
+  const firstRod = hostMode && !noSave ? blocks.find(p => p.kind === 'rod') ?? null : null;
+  if (firstRod && loaded.status === 'empty') besideRod(crab, camera, firstRod, -1);
   diag(`save loaded store=${store.kind} status=${loaded.status} prims=${restoreInfo.prims} sand=${crab.sandHeld.toFixed(2)} flush=${restoreInfo.flushMs.toFixed(0)}ms at ${(performance.now() - t0).toFixed(0)}ms`);
   showTool();
   // 第 10 段階（救済）：手持ちの砂を、地形から「掘って手元にあるはずの量」と見比べ、少なければ戻す（以前の版の持てる量の上限 4 で
@@ -4700,7 +4700,7 @@ async function boot() {
       grab.post(dt, crab, rig, reqR ? res[0] : none);
       grabL.post(dt, crab, rig.left, reqL ? res[reqR ? 1 : 0] : none);
       partner?.after(dt, reqs, res);
-      flex.step(dt, crab, tips);
+      flex.step(dt, crab, tips, partner?.crab);
       if(flex.puff)audio.bubble(undefined,.22);
       if (flex.changing) saver.markMoved();
       lifeTransport.update(activeLife(), grab.holding, grabL.holding, dt, grab, grabL, crab);
@@ -4857,7 +4857,7 @@ async function boot() {
       const threat = { x: crab.x, y: crab.y + crab.radius, z: crab.z, speed: crab.speed, display: rig.display };
       tanks.update(dt, threat);
       view.tanks?.updateTerrain(tanks.at(threat.x, threat.y, threat.z)?.placement.id);
-      if (life.update(dt, threat, dt, equip.lightOn)) saver.markMoved();
+      if (life.update(dt, threat, dt, equip.lightOn, partner?.threat)) saver.markMoved();
       if (frogs.update(dt, threat, fresh, equip.pellets, eatPellet)) saver.markMoved();
       // 標準でイモリの居ない水槽でも、開発用の生成などでイモリが現れたら可動版を読んで差し込む（読むまでは従来の形）
       if (!newtRig && !newtRigLoading && params.get('newt') !== 'old' && newts.animals.some((f) => newts.active(f))) {

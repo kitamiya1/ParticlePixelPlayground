@@ -151,6 +151,12 @@ export const SHRIMP_GRIP_Y = 0.04;
 export const STRAND_TUNE = { cycle: 2.4, weaken: 25, minVigor: 0.12, hop: 4.2, gravity: 24, gap: [0.3, 2.8] as [number, number] };
 
 /** カニの位置（体の中心） */
+function nearer(a: Threat, b: Threat | undefined, p: { x: number; y: number; z: number }) {
+  if (!b) return a;
+  const d = (c: Threat) => (c.x-p.x)**2 + (c.y-p.y)**2 + (c.z-p.z)**2;
+  return d(b) < d(a) ? b : a;
+}
+
 export interface Threat {
   display?: Display;
   x: number;
@@ -310,21 +316,21 @@ export class AquaLife {
   private time = 0;
 
   /** lamp：水槽の明かり（false = 夜。小魚は低く休む。undefined = 昼） */
-  update(dt: number, threat: Threat, elapsed = dt, lamp?: boolean) {
+  update(dt: number, threat: Threat, elapsed = dt, lamp?: boolean, partner?: Threat) {
     if (dt <= 0) return;
     this.time += dt;
-    this.updateFish(dt, threat, lamp === false);
-    this.updateShrimp(dt, threat);
+    this.updateFish(dt, threat, lamp === false, partner);
+    this.updateShrimp(dt, threat, partner);
     this.goneT += elapsed;
     if (this.goneT >= 1) {
-      const changed = this.respawn(this.goneT, threat);
+      const changed = this.respawn(this.goneT, threat, partner);
       this.goneT = 0;
       return changed;
     }
   }
 
   /** 食べ終えて消えた個体：時間が経つと、カニから離れた群れ・住みかに新しい個体として戻る */
-  private respawn(dt: number, t: Threat) {
+  private respawn(dt: number, t: Threat, partner?: Threat) {
     let changed = false;
     const back = (b: Fish | Shrimp, wait: number, x: number, y: number, z: number): boolean => {
       const e = b.eat;
@@ -332,7 +338,8 @@ export class AquaLife {
       const elapsed = e.goneT ?? 0;
       e.goneT = Math.min(wait, elapsed + dt);
       if (!b.debug && elapsed !== e.goneT) changed = true;
-      if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < this.population.distance.prey) return false;
+      if (e.goneT < wait || Math.hypot(x - t.x, z - t.z) < this.population.distance.prey ||
+        (partner && Math.hypot(x - partner.x, z - partner.z) < this.population.distance.prey)) return false;
       if (!b.debug) changed = true;
       b.eat = undefined;
       b.vx = b.vy = b.vz = b.alertT = 0;
@@ -579,7 +586,7 @@ export class AquaLife {
     return undefined;
   }
 
-  private updateFish(dt: number, t: Threat, night: boolean) {
+  private updateFish(dt: number, host: Threat, night: boolean, partner?: Threat) {
     const w = this.world, B = w.bounds, rng = this.rng;
     const radius = this.population.schoolRadius;
     const flowing = w.currents.anyFlow();
@@ -603,6 +610,7 @@ export class AquaLife {
       // 食べられている・掴まれている個体は毎フレーム）
       fi++;
       f.clk ??= new SimClock();
+      const t = nearer(host, partner, f);
       const dtF = f.clk.step(dt, simTier(Math.hypot(f.x - t.x, f.z - t.z), !!f.eat || this.caught.has(f)), fi, this.frameNo);
       if (dtF <= 0) {
         this.lodSkipped++;
@@ -828,7 +836,7 @@ export class AquaLife {
     }
   }
 
-  private updateShrimp(dt: number, t: Threat) {
+  private updateShrimp(dt: number, host: Threat, partner?: Threat) {
     const w = this.world;
     const size = CREATURE_SIZE.shrimp, lift = 0.08 * size, margin = 0.2 * size;
     const rng = this.rng;
@@ -838,6 +846,7 @@ export class AquaLife {
       if (this.caught.has(s) || (!this.shrimpOn && !s.debug)) continue;
       // （遠くの小エビは間引いて溜めた時間で進める：AquaScale.SIM。跳ねて逃げている・食べられている個体は毎フレーム）
       s.clk ??= new SimClock();
+      const t = nearer(host, partner, s);
       const dtS = s.clk.step(dt0, simTier(Math.hypot(s.x - t.x, s.z - t.z), !!s.eat || s.state === 'dart'), si++, this.frameNo);
       if (dtS <= 0) continue;
       dt = dtS;

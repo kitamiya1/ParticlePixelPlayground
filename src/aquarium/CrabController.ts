@@ -344,6 +344,7 @@ export class CrabController {
   airTime = 0;
   bodyGrowth = GROWTH_MUL;
   limbGrowth = LIMB_MUL;
+  abilities: Pick<typeof ABILITY, 'sandBridge' | 'landJump'> = ABILITY;
 
   get radius(): number { return this.shape.radius; }
   /** 操作していない個体（AquaLineage.NpcCrab）：砂の測定・見直しを進めない */
@@ -924,7 +925,7 @@ export class CrabController {
     // （積む高さの目安：カニの足元から 0.3 まで＝歩いて越えられる段。それより高くは、奥・横へ広げてから積む：目の前に壁を作って進めなくならない）
     // 砂の性質は、盛る個体の能力で決める（AquaSand）：砂の固化の能力 ABILITY.sandBridge があれば固めた砂（盛った所に固定する：
     // 橋・壁・天井・物の面に付ける。崩れない）。無ければ通常の砂（真下へ落ちて、安息角より急な所は転がって止まる。支えを失うと崩れる）
-    const env: FillEnv = sandFillEnv(w, ABILITY.sandBridge, y + 0.3, flow);
+    const env: FillEnv = sandFillEnv(w, this.abilities.sandBridge, y + 0.3, flow);
     if (fillMode) {
       const blockers = [{ x: x, y: y + this.radius, z: z, r: this.radius }, ...this.fillBlockers().map(p => {
         if (!tank) return p;
@@ -1175,7 +1176,7 @@ export class CrabController {
     if (this.climbing && pressed) {
       const n = this.climbN;
       // 初期能力の制限：地上（水の外）では跳べない（壁から手を離して落ちるだけ。地上ジャンプの能力 ABILITY.landJump で従来どおり）
-      const jumpK = s > 0.5 ? GROWTH_TUNE.waterJump : ABILITY.landJump ? 1 : 0;
+      const jumpK = s > 0.5 ? GROWTH_TUNE.waterJump : this.abilities.landJump ? 1 : 0;
       const up = lerp(4.6, 3.8, s) * smoothstep(-0.45, 0.1, n[1]) * jumpK;
       const push = jumpK > 0 ? 3.2 * Math.max(jumpK, 0.5) : 0.8;
       this.vx = n[0] * push;
@@ -1195,7 +1196,7 @@ export class CrabController {
     } else if (pressed && (this.grounded || this.coyote > 0) && !this.swimming) {
       // 水中では浮力で、陸上よりゆっくり高く跳ぶ（初速は小さいが重力も小さい）
       // 低い段差のための地上ジャンプ。体格に対する高さの変動は小さく抑える。
-      this.vy = s > 0.5 ? 5.3 * (this.shape.travel?.jump ?? 1) * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : (GROWTH_TUNE.landJumpBase + (ABILITY.landJump ? GROWTH_TUNE.landJumpBoost : 0)) * Math.sqrt(clamp(this.radius / LEGACY_SHAPE.radius, 0.7, 1.3));
+      this.vy = s > 0.5 ? 5.3 * (this.shape.travel?.jump ?? 1) * Math.sqrt(Math.max(0.05, GROWTH_TUNE.waterJump)) : (GROWTH_TUNE.landJumpBase + (this.abilities.landJump ? GROWTH_TUNE.landJumpBoost : 0)) * Math.sqrt(clamp(this.radius / LEGACY_SHAPE.radius, 0.7, 1.3));
       this.grounded = false;
       this.coyote = 0;
       this.holdT = 0;

@@ -1,5 +1,6 @@
 import type { RenderSettings } from '../../settings';
 import type { AquariumRenderer } from '../AquariumRenderer';
+import { SAND } from '../AquariumDig';
 import { bodies, channelName, createPeer, describe, hostMode, joinUrl, pack, Receiver, shareCode, unpack, type Body } from './Link';
 import type { Partner } from './Partner';
 import './coop.css';
@@ -28,7 +29,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
     </section>
     <p role="status"></p>
     <button id="end" hidden>招待を取り消す</button>
-    <p>最初は積み木場の棒の前です。左のカニは右の鋏（E）、右のカニは左の鋏（Q）で挟んで、一緒に後ろへ。ホストはこの画面を開いたままにしてください。</p>
+    <p>初回は積み木場で、ふたりとも成体のサワガニがおすすめです。ホストは右鋏（E）、友人は左鋏（Q）で棒を挟み、一緒に後退します。ホストの画面は開いたままにしてください。</p>
     <footer><a href="aquarium.html">一人用に戻る</a><a href="${joinUrl}">招待から参加</a></footer>`;
   const find = <T extends HTMLElement = HTMLElement>(sel: string) => dialog.querySelector<T>(sel)!;
   document.body.append(dialog);
@@ -92,7 +93,16 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
       track = stream.getVideoTracks()[0];
       pc = peer = createPeer(internet);
       const current = peer;
-      const sender = peer.addTrack(track, stream);
+      const video = peer.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+      const sender = video.sender;
+      // Keep the invitation short enough for a messenger. Preserve repair codecs and
+      // use the browser's full offer on implementations without codec preferences.
+      const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs.filter(c =>
+        /^video\/(VP8|rtx|red|ulpfec)$/i.test(c.mimeType) ||
+        (/^video\/H264$/i.test(c.mimeType) && /profile-level-id=42/i.test(c.sdpFmtpLine ?? '')));
+      if (codecs?.some(c => /VP8/i.test(c.mimeType))) {
+        try { video.setCodecPreferences?.(codecs); } catch { /* Native defaults. */ }
+      }
       const data = channel = peer.createDataChannel(channelName, { ordered: false, maxRetransmits: 0 });
       receiver = new Receiver();
       data.onclose = () => { if (current === pc) reset('接続が終了しました。もう一度招待できます。'); };
@@ -127,7 +137,10 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
           if (current !== pc) return;
           data.onopen = () => {
             if (current !== pc) return;
-            member = spawn();
+            try { member = spawn(); } catch {
+              reset('カニを準備できません。別のカニで招待し直してください。');
+              return;
+            }
             lastPacket = performance.now();
             button.textContent = '2人';
             find('#exchange').hidden = true;
@@ -173,13 +186,13 @@ export function installRoom(menu: HTMLElement, prepare: (body: Body) => Promise<
       surface.fillRect(0, 0, canvas.width, canvas.height);
       surface.drawImage(src, (canvas.width-w)/2, (canvas.height-h)/2, w, h);
       if (now >= nextStatus && channel?.readyState === 'open' && channel.bufferedAmount < 1024) {
-        nextStatus = now + 180;
+        nextStatus = now + 150;
         const prop = member.sharing;
         if (prop && !shared) toast('ふたりで運搬中・' + prop.name);
         shared = !!prop;
         const [r,l] = member.hands, c = member.crab;
         channel.send(JSON.stringify({ left: l.held?.name, right: r.held?.name, shared,
-          sand: Math.max(0,c.sandHeld).toFixed(2), full: c.sandFull }));
+          sand: Math.floor(Math.max(0,c.sandHeld)/SAND.unit) + '杯', full: c.sandFull }));
       }
     },
   };

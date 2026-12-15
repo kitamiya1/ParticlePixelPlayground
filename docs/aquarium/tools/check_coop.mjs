@@ -27,6 +27,7 @@ try {
     await guest.locator('#answer').tap();
     await guest.locator('#answer-box').waitFor();
     const reply = await guest.locator('#answer-box textarea').inputValue();
+    console.log('招待・返信の文字数', url.length, reply.length);
     const field = host.locator('#exchange textarea').last();
     await field.fill('broken');
     await host.locator('#accept').click();
@@ -59,13 +60,32 @@ try {
   await host.goto(base + '?coop=host');
   await ready();
   await paired('adult');
+  const guarded = await host.evaluate(async () => {
+    const { Receiver, stop } = await import('/src/aquarium/coop/Link.ts');
+    const rx = new Receiver();
+    const pkt = (seq, x) => JSON.stringify({ ...stop(), seq, x, y: 1, right: true, dx: 900 });
+    if (rx.accept('x'.repeat(513), 0) || rx.accept(pkt(1, null), 1) || !rx.accept(pkt(2, 50), 2) ||
+        rx.accept(pkt(1, -1), 3)) return false;
+    const now = rx.read(4), timeout = rx.read(504);
+    return Math.hypot(now.x, now.y) <= 1 && now.x > 0 && now.dx === 180 &&
+      rx.read(5).dx === 0 && timeout.x === 0 && timeout.right;
+  });
+  assert(guarded);
   const start = await position();
   await Promise.all([host.keyboard.down('e'), guest.locator('#left').tap()]);
   await host.waitForFunction(() => window.__aqua.room.member?.sharing?.kind === 'rod', null, { timeout: 7500 });
   await guest.waitForFunction(() => document.querySelector('output').textContent.includes('共同運搬中'));
   assert.equal((await position()).holders, 2);
+  if (process.env.COOP_CAPTURE) {
+    await host.screenshot({ path: process.env.COOP_CAPTURE + '/host.png' });
+    await guest.screenshot({ path: process.env.COOP_CAPTURE + '/guest.png' });
+  }
   await Promise.all([host.keyboard.down('s'), guest.keyboard.down('s')]);
-  await host.waitForFunction(z => Math.abs(window.__aqua.room.member.sharing.p[2]-z) > .5, start.rod[2], { timeout: 8000 });
+  await host.waitForFunction(initial => {
+    const a = window.__aqua, p = a.room.member;
+    return Math.abs(p.sharing.p[2]-initial.rod[2]) > .55 && Math.abs(a.crab.z-initial.host) > .22 &&
+      Math.abs(p.crab.z-initial.guest) > .22;
+  }, start, { timeout: 8000 });
   await Promise.all([host.keyboard.up('s'), guest.keyboard.up('s')]);
   const moved = await position();
   console.log('共同運搬', start.rod, moved.rod, moved.holders);
@@ -84,6 +104,21 @@ try {
   await host.waitForFunction(yaw => Math.abs(window.__aqua.room.member.camera.yaw-yaw) > .2, moved.yaw[1]);
   assert(Math.abs((await position()).yaw[0]-moved.yaw[0]) < .05);
   console.log('片方ずつの解除・個別カメラ OK');
+  // Place the second controller on known sand. Its independent camera can otherwise steer onto rock.
+  await host.evaluate(() => {
+    const a = window.__aqua, c = a.room.member.crab;
+    c.teleport(a.world.spawn.x, a.world.spawn.z);
+    c.heading = 0;
+  });
+  await host.waitForFunction(() => window.__aqua.room.member.crab.grounded);
+  await guest.keyboard.down('f');
+  await host.waitForFunction(() => window.__aqua.room.member.crab.sandStats.gained > 0, null, { timeout: 7500 });
+  await guest.keyboard.up('f');
+  await guest.keyboard.press('g');
+  await guest.keyboard.down('f');
+  await host.waitForFunction(() => window.__aqua.room.member.crab.sandStats.spent > 0, null, { timeout: 7500 });
+  await guest.keyboard.up('f');
+  console.log('参加者による掘削と盛土 OK');
   await exit();
   await host.locator('.menu-btn.coop').click();
   await paired('young');
@@ -92,6 +127,33 @@ try {
   await host.waitForFunction(() => window.__aqua.room.member.crab.speed > .2);
   await exit();
   await guest.keyboard.up('w');
+  await host.locator('.menu-btn.coop').click();
+  await paired('large');
+  assert((await position()).radius > start.radius);
+  // Like flex_test.js, drive two known grip points directly for this solver-level check.
+  const hose = await host.evaluate(() => {
+    const a = window.__aqua, p = a.room.member;
+    const tube = a.flex.bodies.get('equip:airTube');
+    const hands = [a.grab, p.hands[1]], bodies = [a.crab, p.crab];
+    const tips = [-7, -16].map(i => {
+      const v = [...tube.pos.at(i)];
+      return { anchor: [...v], pinch: v, shoulder: [v[0], v[1]+.14, v[2]+.08], reachErr: 0 };
+    });
+    const dt = 1/60;
+    for (let i=0; i<30; i++) {
+      hands.forEach((h,j) => h.pre(dt, true, bodies[j], tips[j]));
+      hands.forEach((h,j) => h.post(dt, bodies[j], tips[j], { force:[0,0,0], stretch:0 }));
+      a.flex.step(dt, a.crab, [], p.crab);
+    }
+    const paired = hands.every(h => tube.grips.includes(h.held)) && hands[0].held !== hands[1].held;
+    hands[0].release();
+    const kept = tube.held;
+    hands[1].release();
+    return [paired, kept, tube.held];
+  });
+  assert.deepEqual(hose, [true, true, false]);
+  console.log('エアチューブ2点把持・個別解放 OK（鋏位置を指定）');
+  await exit();
   await host.locator('.menu-btn.coop').click();
   await paired('shore');
   assert.equal(await host.evaluate(() => window.__aqua.room.member.body), 'shore');
@@ -104,13 +166,31 @@ try {
   });
   assert(saved[0] > 0 && !saved[1] && saved[2].includes('ppp-aquarium-coop') && !saved[2].includes('ppp-aquarium'));
   const last = await position();
-  await host.reload();
+  await host.goto(base);
+  await host.waitForFunction(() => window.__aqua, null, { timeout: 90000 });
+  const solo = await host.evaluate(async () => {
+    const a = window.__aqua;
+    a.save.saver.markImportant();
+    return [a.save.loaded.status, !!a.room, await a.save.saver.flush(), a.save.store.conflict];
+  });
+  assert.deepEqual(solo.slice(0, 3), ['empty', false, true]);
+  assert(!solo[3]);
+  console.log('一人用セーブ分離 OK');
+  await host.goto(base + '?coop=host');
   await ready();
   const restored = await position();
   assert.equal(await host.evaluate(() => window.__aqua.save.loaded.status), 'ok');
   assert(Math.hypot(...last.rod.map((v, k) => v-restored.rod[k])) < .09);
   assert.deepEqual(errors, []);
   console.log('再参加・保存・再開 OK');
+} catch (e) {
+  const host = browser?.contexts()[0]?.pages()[0];
+  if (host) console.log('停止位置', await host.evaluate(() => {
+    const a = window.__aqua, p = a?.room?.member, c = p?.crab;
+    return c && [a.crab.x, a.crab.z, c.x, c.y, c.z, c.state, c.tool, c.sandHeld,
+      c.digAim.material, c.digAim.fillWhy, p.hands.map(h => h.state), p.sharing?.id];
+  }).catch(() => null));
+  throw e;
 } finally {
   await browser?.close();
   await server.close();

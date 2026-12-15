@@ -1,4 +1,5 @@
 import { readCrabDevelopment } from './AquaCrabBody';
+import { hostMode } from './coop/Link';
 import { readCrabRemnant } from './AquaCrabRemnant';
 import { isRealSkin } from './AquaSawagani';
 import { readChild, readGenes, readPattern } from './AquaGenetics';
@@ -1078,7 +1079,7 @@ interface Backend {
 }
 
 // Keep all fallbacks, journals and tab conflict notifications in the same world as IndexedDB.
-const DB_NAME = new URLSearchParams(globalThis.location?.search).get('coop') === 'host' ? 'ppp-aquarium-coop' : 'ppp-aquarium';
+const DB_NAME = hostMode ? 'ppp-aquarium-coop' : 'ppp-aquarium';
 const STORE = 'saves';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {

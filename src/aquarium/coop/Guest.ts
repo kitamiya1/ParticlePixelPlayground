@@ -9,6 +9,8 @@ document.body.innerHTML = `
     <section id="offer">
       <label>招待リンク<textarea rows="2" spellcheck="false" maxlength="49152"></textarea></label>
       <label>あなたのカニ<select></select></label>
+      <p>最初の共同運搬にはサワガニの成体がおすすめです。左鋏で棒を挟んでみましょう。</p>
+      <small id="credit" hidden>イソガニ原本　<a href="https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26" target="_blank" rel="noreferrer">ffish.asia / floraZia.com</a>　<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>　軽量化・可動化</small>
       <p>友人の端末に直接接続します。相手に IP アドレスが伝わる場合があります。信頼できる友人の招待でのみ参加してください。</p>
       <p id="network"></p>
       <button class="sea" id="answer">返信コードを作る</button>
@@ -40,6 +42,7 @@ const video = get<HTMLVideoElement>('video'), output = get('output');
 const [invite, reply] = document.querySelectorAll('textarea');
 const choice = get<HTMLSelectElement>('select'), answer = get<HTMLButtonElement>('#answer');
 for (const [id, name] of Object.entries(bodies)) choice.add(new Option(name, id));
+choice.onchange = () => { get('#credit').hidden = choice.value !== 'shore'; };
 shareCode(reply, get('#copy'), get('#share'));
 if (location.hash) {
   invite.value = location.href;
@@ -194,10 +197,11 @@ for (const name of ['steer','look','work','jump'] as const) {
   const el = get('#'+name);
   let x = 0, y = 0, pointer = -1;
   el.onpointerdown = e => {
-    if (pointer !== -1) return;
+    if (pointer !== -1 && el.hasPointerCapture(pointer)) return;
     el.setPointerCapture(pointer = e.pointerId);
     x = e.clientX; y = e.clientY;
     if (name === 'steer') {
+      stick.style.transform = '';
       stick.style.left = x+'px';
       stick.style.top = y+'px';
       stick.hidden = false;

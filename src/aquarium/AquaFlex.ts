@@ -447,7 +447,7 @@ export class FlexBody {
       }
     }
   }
-  private contact(i:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[]) {
+  private contact(i:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[],partner?:Crab) {
     const p=this.pos[i],o=this.prev[i],r=this.radiusAt(i),n=this.planes[i];
     const d=n.scan(w,p[0],p[1],p[2],r);
     this.supported[i]=d<r+.001;
@@ -461,12 +461,16 @@ export class FlexBody {
         o[k]=p[k]-(dv-v[k]*vn)*(1-drag)+Math.min(0,vn)*v[k]*this.mat.rebound*.32;
       }
     }
-    this.ball(p,o,crab.x,crab.y+crab.radius,crab.z,crab.radius+r);
-    if(this.layers===2 && Math.abs(p[1]+r-crab.y)<.055 && Math.hypot(p[0]-crab.x,p[2]-crab.z)<crab.radius)
-      this.project(p,o,0,-1,0,.009*(1-this.mat.hardness));
+    this.bodyContact(p,o,crab,r);
+    if(partner) this.bodyContact(p,o,partner,r);
     if(!this.held) for(const t of tips) this.ball(p,o,t.p[0],t.p[1],t.p[2],t.r+r);
     this.propsAt(p,o,props,grid.at(p[0],p[1],p[2]),r);
     this.propsAt(p,o,props,grid.big,r);
+  }
+  private bodyContact(p:V3,o:V3,crab:Crab,r:number){
+    this.ball(p,o,crab.x,crab.y+crab.radius,crab.z,crab.radius+r);
+    if(this.layers===2 && Math.abs(p[1]+r-crab.y)<.055 && Math.hypot(p[0]-crab.x,p[2]-crab.z)<crab.radius)
+      this.project(p,o,0,-1,0,.009*(1-this.mat.hardness));
   }
   private project(p:V3,o:V3,x:number,y:number,z:number,pen:number) {
     const vn=Math.min(0,(p[0]-o[0])*x+(p[1]-o[1])*y+(p[2]-o[2])*z);
@@ -536,8 +540,8 @@ export class FlexBody {
       for(let c=0;c<3;c++) {o[c]=p[c]; p[c]+=q[c]*k;}
     }
   }
-  update(dt:number,frame:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[]){
-    const dist=boxGap(this.box,crab.x,crab.y,crab.z);
+  update(dt:number,frame:number,w:AquariumWorld,props:PropSystem,grid:FlexContacts,crab:Crab,tips:readonly Tip[],partner?:Crab){
+    const dist=Math.min(boxGap(this.box,crab.x,crab.y,crab.z),partner?boxGap(this.box,partner.x,partner.y,partner.z):Infinity);
     let moved=false;
     for(const pin of this.pins) if(pin.update){
       pin.update(pin.at);
@@ -550,7 +554,8 @@ export class FlexBody {
       if(!this.clock.step(dt,!this.visible&&dist>2?2:tier,this.pos.length,frame)) return;
       const r=this.bulb?this.radius+.144:this.radius,cy=crab.y+crab.radius;
       let hit=false;
-      if(dist<crab.radius || tips.length) for(const p of this.pos){
+      if(dist<Math.max(crab.radius,partner?.radius??0) || tips.length) for(const p of this.pos){
+        if(partner && Math.hypot(p[0]-partner.x,p[1]-partner.y-partner.radius,p[2]-partner.z)<r+partner.radius-.002){hit=true;break;}
         const dx=p[0]-crab.x,dy=p[1]-cy,dz=p[2]-crab.z;
         if(dx*dx+dy*dy+dz*dz<(r+crab.radius-.002)**2){hit=true;break;}
         for(const t of tips) if(length(p,t.p)<r+t.r-.002){hit=true;break;}
@@ -608,7 +613,7 @@ export class FlexBody {
         this.midContact(w);
       }
       for(let i=0;i<this.pos.length;i++) if(!this.fixed[i]){
-        this.contact(i,w,props,grid,crab,tips);
+        this.contact(i,w,props,grid,crab,tips,partner);
 
       }
       this.tension=0;
