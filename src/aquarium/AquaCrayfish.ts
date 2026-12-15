@@ -781,7 +781,7 @@ export class Crayfish {
   }
 
   /** カニが見える・感じるか（視野・距離・見通し・触角・動き） */
-  private perceive(c: CrabSense): boolean {
+  perceive(c: CrabSense): boolean {
     if (!c.inTank && this.y < this.swimCeiling) return false;
     const T = CRAY_TUNE, s = this.s;
     const E = this.eye();

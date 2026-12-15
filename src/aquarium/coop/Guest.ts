@@ -1,4 +1,5 @@
-import { bodies, deliver, returnUrl, channelName, createPeer, describe, pack, shareCode, stop, unpack, type Body } from './Link';
+import type { Traveler, Trip } from './Visit';
+import { bodies, seats, travelSeats, tripChannel, type SeatId, deliver, returnUrl, channelName, createPeer, describe, pack, shareCode, stop, unpack, type Body } from './Link';
 import { VoicePanel, remoteInput, type Seat } from './Voice';
 import { GuestSound } from './GuestSound';
 import { postSignal, readShort, requestOffer } from './AutoReply';
@@ -12,10 +13,11 @@ document.body.innerHTML = `
     <header><strong>みんなの水槽</strong><a href="aquarium.html">一人用へ</a></header>
     <section id="offer">
       <label>招待リンク<textarea rows="2" spellcheck="false" maxlength="49152"></textarea></label>
+      <button id="load-crabs">自分のカニを連れていく</button>
       <label>あなたのカニ<select></select></label>
       <p id="trait">最初の共同運搬におすすめ。左鋏で棒を挟んでみましょう。</p>
       <label><input type="checkbox" id="resume" checked> 前回の場所から再開する</label>
-      <p>外すとホストのそばから参加します。成長は同じ世界の同じ参加枠に残ります。</p>
+      <p id="policy">初めてならこのまま参加できます。貸し出しのカニは同じ世界の同じ枠で成長を共有します。</p>
       <small id="credit" hidden>標本原本　<a href="https://sketchfab.com/3d-models/7fead18e47bc467a9a91f933ac807b26" target="_blank" rel="noreferrer">ffish.asia / floraZia.com</a>　<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>　軽量化・可動化</small>
       <p>友人の端末に直接接続します。相手に IP アドレスが伝わる場合があります。信頼できる友人の招待でのみ参加してください。</p>
       <p id="network"></p>
@@ -24,7 +26,7 @@ document.body.innerHTML = `
     </section>
     <section id="answer-box" hidden>
       <label>ホストに送り返すリンク<textarea readonly rows="3"></textarea></label>
-      <div><button id="copy">コピー</button><button id="share">共有</button></div>
+      <div><button id="copy">コピー</button><button id="share">共有</button><button id="cancel-join">取り消す</button></div>
       <p>ホストが招待したブラウザで返信リンクを開き、参加を許可するとつながります。送信後はこのページに戻ってください。</p>
     </section>
     <p role="status"></p>
@@ -43,7 +45,7 @@ document.body.innerHTML = `
     <nav>
       <button id="focus" aria-pressed="false">集中</button>
       <button id="out" aria-label="遠く">−</button><button id="in" aria-label="近く">＋</button>
-      <button id="speak">声</button><button id="help" aria-label="操作方法">？</button><button id="exit">退出</button>
+      <button id="speak">声</button><button id="help" aria-label="水槽と操作方法">水槽・？</button><button id="exit">退出</button>
     </nav>
     <section id="build" hidden><button id="attach"></button><button id="next">次へ</button></section>
     <p id="feedback" hidden></p>
@@ -63,8 +65,9 @@ document.body.innerHTML = `
       <label>ゲーム音量<input type="range" id="game-level"></label>
     </dialog>
     <dialog class="crab-room" id="guide">
-      <header><strong>友人のカニを操作</strong><button>閉じる</button></header>
+      <header><strong>水槽と操作方法</strong><button>閉じる</button></header>
       <p>左半分で歩き、右半分で視点を動かします。鋏はタップで保持・解除。「掘る」と「食べる」「構え」は長押し。成長に必要な栄養は左上に表示します。</p>
+      <section id="destinations" hidden></section>
       <button id="camera">視点を切り替える（V）</button>
       <p>集中中は左右の画面でそれぞれの腕を動かせます。腕のボタンを上下にずらして高さを、左右にずらして手首を調整します。</p>
       <p>PC　移動 WASD、鋏 Q / E、作業 F、切替 G、食事 J、構え・固有動作 Y、潜砂 B、工作 U / O、集中 Tab。</p>
@@ -77,7 +80,37 @@ const video = get<HTMLVideoElement>('video'), output = get('output');
 const [invite, reply] = document.querySelectorAll('textarea');
 const choice = get<HTMLSelectElement>('select'), answer = get<HTMLButtonElement>('#answer');
 for (const [id, name] of Object.entries(bodies)) choice.add(new Option(name, id));
+let roster: Traveler[] = [];
+let trip: Trip | undefined, travel: RTCDataChannel | undefined;
+const loadCrabs = get<HTMLButtonElement>('#load-crabs');
+const selected = () => choice.value.startsWith('own-') ? roster[Number(choice.value.slice(4))] : undefined;
+loadCrabs.onclick = async () => {
+  loadCrabs.disabled = true;
+  try {
+    const [{SaveStore,WORLD_SLOTS},{candidates,sourceName}] = await Promise.all([import('../AquaSave'),import('./Visit')]);
+    const slots = [...WORLD_SLOTS,'coop','habitats'] as const;
+    const list = (await Promise.all(slots.map(async slot=>{
+      try { return candidates(await SaveStore.departure(slot),slot); } catch { return []; }
+    }))).flat();
+    if (choice.disabled) return;
+    roster = list;
+    choice.querySelector('optgroup')?.remove();
+    const group = document.createElement('optgroup');
+    group.label = '自分のカニ';
+    roster.forEach(({slot,crab:c},i)=>group.append(new Option(
+      sourceName(slot)+' ・ '+c.name+' ・ '+(c.species?bodies[c.species]:c.juv?'サワガニ幼体':'サワガニ 脱皮'+c.molts+'回'),'own-'+i)));
+    if (list.length) {
+      choice.prepend(group);
+      choice.value = 'own-0';
+      notice.textContent = '';
+    } else notice.textContent = '連れていける記録が見つかりません。自分の水槽で一度保存するか、貸し出しのカニを選んでください。';
+    describeBody();
+  } catch { notice.textContent = '保存先を読めません。貸し出しのカニで参加できます。'; }
+  finally { loadCrabs.disabled = false; }
+};
 const traits: Record<Body,string> = {
+  swimmer:'後脚のパドルで泳ぎ、砂地で潜れます。', box:'鋏をそろえて防御し、砂に隠れます。',
+  sponge:'軽い物を後脚で背負えます。', mosaic:'太い鋏を甲羅に収めて守ります。', giant:'右の大鋏で砕きます。',
   adult: '最初の共同運搬におすすめ。左鋏で棒を挟んでみましょう。',
   young: '狭いすき間を通れる幼体。砂地で休んで栄養を取り、脱皮で大きくなれます。',
   large: '成体から3回脱皮。長い腕と力を活かして重い物を支えます。',
@@ -86,10 +119,15 @@ const traits: Record<Body,string> = {
   soldier: '小型で狭い場所に入れます。静かな砂地で採餌や潜砂ができます。',
 };
 const scans: Partial<Record<Body,string>> = {
+  swimmer:'b0a61a9b9e654739acc43a18ac7b9129', box:'01ccc4a955334f30b3529555d27d71c6', sponge:'6d53b6fe69ff4f88afa40658e022e3b2',
   shore: '7fead18e47bc467a9a91f933ac807b26', fiddler: '290ed6a2d8b74bf491662aad3ecb0465', soldier: '24c2366329c64f5f9b0158cb0562b17d',
 };
 function describeBody() {
-  const id = choice.value as Body;
+  const own = selected();
+  const id = own ? own.crab.species ?? (own.crab.juv?'young':'adult') : choice.value as Body;
+  get('#policy').textContent = own
+    ? '再開を外すとホストのそばに合流。名前・姿・能力・識別情報を相手に送ります。自分の水槽を閉じて参加してください。旅の栄養と活動は次に自宅を開くと反映します。脱皮・繁殖は自宅で。死亡・負傷・持ち物は持ち帰りません。'
+    : '貸し出しのカニは同じ世界の同じ枠で成長を共有します。再開を外すとホストのそばに合流します。';
   get('#trait').textContent = traits[id];
   get('#credit').hidden = !scans[id];
   if (scans[id]) get<HTMLAnchorElement>('#credit a').href = 'https://sketchfab.com/3d-models/'+scans[id];
@@ -117,6 +155,7 @@ const check = async () => {
     const signal = short ?? await unpack(raw, 'offer');
     if (raw !== invite.value) return;
     for (const o of choice.options) {
+      if (o.value.startsWith('own-')) continue;
       o.disabled = !!signal.taken?.includes(o.value as Body);
       o.textContent = bodies[o.value as Body]+(o.disabled ? '（参加中）' : '');
     }
@@ -189,6 +228,16 @@ const send = () => {
   controls.dx = controls.dy = controls.zoom = 0;
 };
 function end(note: string) {
+  if (trip) {
+    note += ' 帰還先は自分の水槽です。次に開くと受信済みの経験を確認できます。';
+    trip.release();
+    trip = undefined;
+  }
+  travel = undefined;
+  get('#destinations').hidden = true;
+  get('#destinations').replaceChildren();
+  loadCrabs.disabled = false;
+  get<HTMLButtonElement>('#exit').disabled = false;
   recovery?.stop();
   recovery = undefined;
   joining?.abort();
@@ -234,19 +283,34 @@ function end(note: string) {
 answer.onclick = async () => {
   answer.disabled = true;
   const request = joining = new AbortController();
+  get('#answer-box').hidden = true;
   sound.audio.unlock();
   notice.textContent = '接続先を調べています…';
   try {
     const short = readShort(invite.value);
-    choice.disabled = invite.disabled = true;
+    loadCrabs.disabled = choice.disabled = invite.disabled = true;
     const raw = short ? await requestOffer(short.id,request.signal) : invite.value;
     const signal = await unpack(raw,'offer');
     if (request.signal.aborted) return;
     if (short && (short.id !== signal.id || !signal.auto)) throw Error('招待が一致しません。');
     if (signal.taken?.includes(choice.value as Body)) throw Error('参加中のカニです。別のカニを選んでください。');
+    const own = selected();
+    const body:SeatId | undefined = own ? travelSeats.find(k=>!signal.taken?.includes(k)) : choice.value as Body;
+    if (!body) throw Error('満員です。空きができてから招待を受け取ってください。');
+    if (own) {
+      const [{SaveStore},{Trip,reserve,candidates}] = await Promise.all([import('../AquaSave'),import('./Visit')]);
+      const release = await reserve(own.crab.world,false);
+      try {
+        const fresh = candidates(await SaveStore.departure(own.slot),own.slot).find(t=>t.crab.individual===own.crab.individual);
+        if (request.signal.aborted) { release(); return; }
+        if (!fresh || fresh.base!==own.base || fresh.crab.world!==own.crab.world || fresh.crab.owner!==own.crab.owner)
+          throw Error('水槽が更新されました。「自分のカニを連れていく」から選び直してください。');
+        trip = new Trip(fresh,release);
+      } catch (e) { release(); throw e; }
+    }
     const automatic = signal.auto && autoReply();
     const current = peer = createPeer(signal.internet);
-    const body = choice.value as Body;
+    const species:Body = own ? own.crab.species ?? 'adult' : choice.value as Body;
     const fail = () => { if (peer === current) end('接続が終了しました。友人から新しい招待を受け取ってください。'); };
     current.onconnectionstatechange = () => {
       if (current !== peer) return;
@@ -261,6 +325,43 @@ answer.onclick = async () => {
       video.srcObject = new MediaStream([e.track]);
     };
     current.ondatachannel = ({ channel: data }) => {
+      if (current===peer && data.label===tripChannel && !travel) {
+        travel = data;
+        const session = trip;
+        const identify = () => { if (session && trip===session) data.send(JSON.stringify(session.t.crab)); };
+        if (data.readyState==='open') identify(); else data.onopen = identify;
+        data.onclose = fail;
+        data.onmessage = e=>{
+          if (current!==peer || trip!==session || typeof e.data!=='string' || e.data.length>16384) return;
+          try {
+            const msg = JSON.parse(e.data);
+            if (Array.isArray(msg.routes)) {
+              const section = get('#destinations');
+              section.hidden = false;
+              section.replaceChildren('水槽めぐり ・ 手ぶらで移動');
+              const route = (name:string,i:number)=>{
+                const b = document.createElement('button');
+                b.textContent = String(name).slice(0,44);
+                b.onclick = () => {
+                  if (data.readyState==='open') data.send('go:'+i);
+                  guide.close();
+                };
+                section.append(b);
+              };
+              msg.routes.slice(0,128).forEach(route);
+              if (msg.routes.length>1) {
+                section.append(document.createElement('br'),'共同作業 ・ 今いる水槽の世話');
+                route('灯り切替',-1); route('＋1℃',-2); route('−1℃',-3);
+              }
+              return;
+            }
+            if (!session || e.data.length>1024) return;
+            session.checkpoint(msg.earned);
+            if (msg.done) end('退出しました。');
+          } catch { end('旅の記録を保存できませんでした。空き容量を確認してください。'); }
+        };
+        return;
+      }
       if (peer !== current || channel || data.label !== channelName) { data.close(); return; }
       channel = data;
       data.onclose = fail;
@@ -273,12 +374,12 @@ answer.onclick = async () => {
           if (automatic && !recovery && typeof m.key === 'string' && /^[a-f0-9]{32}$/.test(m.key))
             recovery = new Recovery(current,m.key,body);
           if (Array.isArray(m.peers)) {
-            const others: Seat[] = (Object.keys(bodies) as Body[]).filter(id=>id!==body && m.peers.includes(id));
+            const others: Seat[] = (seats.slice(1) as SeatId[]).filter(id=>id!==body && m.peers.includes(id));
             panel.roster(['host',...others]);
           }
           sound.update(m);
           const delayed = seq - m.ack > 12;
-          get('#signal').textContent = delayed ? '操作の応答待ち' : String(m.quality || '') + (m.rtt > 0 ? ' ・ '+m.rtt+' ms' : '');
+          get('#signal').textContent = !m.editable ? '見学中 ・ 作業はホストが許可' : delayed ? '操作の応答待ち' : String(m.quality || '') + (m.rtt > 0 ? ' ・ '+m.rtt+' ms' : '');
           const level = m.stage < 0 ? '幼体 残り'+(-m.stage)+'回' : '脱皮 '+m.stage+'回';
           get('#diet span').textContent = (m.soft ? '硬化中' : m.need ? level : '') + '　栄養 '+m.nutrition+(m.need ? ' / '+m.need : '');
           const meter = get<HTMLMeterElement>('meter');
@@ -303,13 +404,14 @@ answer.onclick = async () => {
         if (peer !== current || !stage.hidden) return;
         clearTimeout(expiry);
         form.hidden = true;
-        get('#species').textContent = bodies[body];
-        get('#show').textContent = body === 'shore' ? '踏ん張る' : body === 'soldier' ? '採餌' : body === 'fiddler' ? '招き' : '構え';
-        get('#bury').hidden = body !== 'soldier';
-        try { localStorage.setItem('crab:last-body',body); } catch { /* Optional preference. */ }
+        get('#species').textContent = own ? own.crab.name+' ・ '+body.slice(-1) : bodies[species];
+        const actions:Partial<Record<Body,string>> = {shore:'踏ん張る',soldier:'採餌',fiddler:'招き',swimmer:'遊泳',box:'防御',sponge:'背負う',mosaic:'守る',giant:'砕く'};
+        get('#show').textContent = actions[species] ?? '構え';
+        get('#bury').hidden = !['soldier','box','swimmer'].includes(species);
+        try { if (!own) localStorage.setItem('crab:last-body',body); } catch { /* Optional preference. */ }
         stage.hidden = false;
         panel.roster(['host']);
-        output.textContent = bodies[body] + ' ・ 映像を待っています…';
+        output.textContent = bodies[species] + ' ・ 映像を待っています…';
         void video.play().catch(() => { output.textContent = '画面をタップして再生'; });
         lastStatus = performance.now();
         send();
@@ -368,7 +470,14 @@ window.addEventListener('hashchange', () => {
   history.replaceState(null, '', location.pathname + location.search);
   void check();
 });
-get('#exit').onclick = () => end('退出しました。世界はホストに残ります。');
+get('#cancel-join').onclick = () => end('参加を取り消しました。');
+get('#exit').onclick = () => {
+  if (!trip || travel?.readyState!=='open') return end('退出しました。世界はホストに残ります。');
+  const session = trip;
+  get<HTMLButtonElement>('#exit').disabled = true;
+  travel.send('return');
+  setTimeout(()=>{ if (trip===session) end('退出しました。'); },2000);
+};
 window.addEventListener('pagehide', () => end('再参加には新しい招待が必要です。'));
 stage.addEventListener('pointerdown', () => { if (video.paused) void video.play().catch(() => {}); });
 const guide = get<HTMLDialogElement>('#guide');

@@ -2,28 +2,34 @@
 export const bodies = {
   adult: 'サワガニ・成体', young: 'サワガニ・幼体', large: 'サワガニ・大柄', shore: 'イソガニ・成体',
   fiddler: 'シオマネキ・大鋏', soldier: 'ミナミコメツキガニ・小型',
+  swimmer: 'ガザミ', box: 'トラフカラッパ', sponge: 'カイカムリ', mosaic: 'スベスベマンジュウガニ', giant: 'タスマニアキングクラブ',
 };
+export const travelSeats = ['visit1','visit2','visit3'] as const;
 export type Body = keyof typeof bodies;
+export type SeatId = Body | typeof travelSeats[number];
+export const isTravel = (id: SeatId): id is typeof travelSeats[number] => !Object.hasOwn(bodies,id);
+export const seatLabel = (id: SeatId) => isTravel(id) ? 'お客さん ' + id.slice(-1) : bodies[id];
+export const tripChannel = 'crab-visit-1';
 const page = new URLSearchParams(globalThis.location?.search);
 export const hostMode = page.get('coop') === 'host';
 export const workshopHome = hostMode && page.get('trial') === 'machines' && page.get('home') === '1' && !page.has('start');
 export const joinUrl = 'aquarium.html?coop=join';
-export const channelName = 'claws-v3';
+export const channelName = 'claws-v4';
 
 export const maxGuests = 3;
-export const seats = ['host', ...Object.keys(bodies)] as const;
+export const seats = ['host', ...Object.keys(bodies), ...travelSeats] as const;
 export interface Signal {
-  taken?: Body[];
+  taken?: SeatId[];
   auto?: boolean;
   id: string;
   internet: boolean;
   description: RTCSessionDescriptionInit;
-  body?: Body;
+  body?: SeatId;
   resume?: boolean;
 }
 
 const limit = 32768;
-const prefix = 'crab3.';
+const prefix = 'crab4.';
 export async function pack(signal: Signal) {
   const bytes = new TextEncoder().encode(JSON.stringify(signal));
   if (bytes.length > limit) throw Error('接続情報が長すぎます。不要なネットワークを切ってやり直してください。');
@@ -57,9 +63,9 @@ export async function unpack(text: string, type: 'offer' | 'answer'): Promise<Si
     if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || typeof internet !== 'boolean' ||
       description.type !== type || typeof sdp !== 'string' || !sdp.startsWith('v=0') ||
       sdp.match(/^m=/gm)?.length !== 3 || !/^m=audio /m.test(sdp) || !/^m=video /m.test(sdp) || !/^m=application /m.test(sdp) ||
-      (type === 'answer' && (typeof body !== 'string' || !Object.hasOwn(bodies, body)))) throw error;
+      (type === 'answer' && (typeof body !== 'string' || !seats.slice(1).includes(body)))) throw error;
     return { id, internet, description: { type, sdp }, body, resume: resume === true, auto: auto === true,
-      taken: Array.isArray(taken) ? Object.keys(bodies).filter(k => taken.includes(k)) as Body[] : [] };
+      taken: Array.isArray(taken) ? seats.slice(1).filter(k => taken.includes(k)) as SeatId[] : [] };
   } catch { throw error; }
 }
 

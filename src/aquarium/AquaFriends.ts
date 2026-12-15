@@ -40,6 +40,7 @@ export class AquaFriends {
   readonly bonds = new Map<string,Friendship>();
   readonly tasks = new Map<string,Task>();
   private wave = new Map<NpcCrab,number>();
+  private visitorWave = new Map<NpcCrab,Point>();
   private leader: string;
   private clock = 0;
   grip?: FriendGrip;
@@ -119,6 +120,16 @@ export class AquaFriends {
     return !f || distance(n,f)>NPC_TUNE.foeR;
   }
 
+  // Respond to a nearby visitor without changing the host's bonds or interrupting a task.
+  greetVisitor(at:Point) {
+    for (const id of this.bonds.keys()) {
+      const n = this.npc(id);
+      if (!n || this.tasks.has(id) || this.wave.has(n) || n.mode==='shy' || distance(n,at)>FRIEND_TUNE.greet) continue;
+      this.visitorWave.set(n,{x:at.x,y:at.y,z:at.z});
+      this.wave.set(n,1.6);
+    }
+  }
+
   greet(n:NpcCrab) {
     if (!this.ready(n) || !this.near(n,FRIEND_TUNE.greet)) return this.d.toast('近くまでゆっくり歩いてみよう');
     if (this.wave.has(n) || this.grip?.n===n || this.tasks.has(n.id)) return;
@@ -140,6 +151,7 @@ export class AquaFriends {
       this.grip=undefined;
     }
     this.wave.delete(n);
+    this.visitorWave.delete(n);
     if (n.assistingRescue) {
       n.assistingRescue=false;
       for (const arm of [n.rig.grip,n.rig.gripL]) Object.assign(arm,{on:false,close:0,target:null});
@@ -354,10 +366,10 @@ export class AquaFriends {
     }
     for (const [n,time] of this.wave) {
       if (time<=dt || changed || this.npc(n.id)!==n || n.mode==='shy') {
-        this.wave.delete(n); n.assist=undefined; n.rig.displayTarget=0;
+        this.wave.delete(n); this.visitorWave.delete(n); n.assist=undefined; n.rig.displayTarget=0;
         continue;
       }
-      n.assist={face:p};
+      n.assist={face:this.visitorWave.get(n)??p};
       n.rig.displayTarget=time>.9||time<.55?1:0;
       this.wave.set(n,time-dt);
     }

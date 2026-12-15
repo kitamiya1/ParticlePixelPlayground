@@ -3,6 +3,7 @@ import { bodyVoice, STEP_AUDIO } from '../audio/size';
 
 // Select the same local effects as the main scene. No host desktop audio or save is transferred.
 const actions: Record<string,string> = {
+  threat:'threat',
   enterWater:'enterWater', exitWater:'exitWater', jump:'jump', stroke:'stroke', land:'land-floor',
   swimStart:'swimStart', dig:'dig', fill:'fill', bite:'eat-crunch', finish:'gulp',
 };

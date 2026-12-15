@@ -1,14 +1,14 @@
-import { bodies, type Body } from './Link';
+import { seats, type SeatId } from './Link';
 
-export function shortCode(id: string, taken: Body[]) {
-  const mask = taken.reduce((bits,k)=>bits | (1 << Object.keys(bodies).indexOf(k)),0);
-  return 'meet3.'+id+'.'+mask.toString(16);
+export function shortCode(id: string, taken: SeatId[]) {
+  const mask = taken.reduce((bits,k)=>bits | (1 << seats.indexOf(k)),0);
+  return 'meet4.'+id+'.'+mask.toString(16);
 }
 
 export function readShort(text: string) {
-  const match = /^meet3\.([a-f0-9]{32})\.([a-f0-9]{1,2})$/.exec(text.trim().split('#').pop()!);
+  const match = /^meet4\.([a-f0-9]{32})\.([a-f0-9]{1,4})$/.exec(text.trim().split('#').pop()!);
   if (!match) return null;
-  const taken = (Object.keys(bodies) as Body[]).filter((_,i)=>parseInt(match[2],16)&(1<<i));
+  const taken = (seats.slice(1) as SeatId[]).filter(k=>parseInt(match[2],16)&(1<<seats.indexOf(k)));
   return { id:match[1], taken, internet:true, auto:true };
 }
 
