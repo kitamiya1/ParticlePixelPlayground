@@ -1,5 +1,6 @@
 import type { Mesh, ShaderMaterial } from 'three';
 import { clamp } from '../../core/math';
+import type { FractureSystem } from '../AquaFracture';
 import { AquaCamera } from '../AquaCamera';
 import { LifeGrab } from '../AquaCatch';
 import { baseCreatureSize, CREATURE_SCALE } from '../AquaCreatureSize';
@@ -75,7 +76,18 @@ export class Partner {
     this.notice('ザリガニに押された！ 横へかわそう');
     this.cue('threat');
   }
-  editable = true;
+  private allowed = true;
+  get editable() { return this.allowed; }
+  set editable(value: boolean) {
+    this.allowed = value;
+    if (!value) {
+      this.eat.reset();
+      this.ability.active = this.ability.bury = false;
+      this.ability.unload();
+      for (const hand of this.hands) hand.release();
+      this.selection = undefined;
+    }
+  }
   get label() { return this.visitor ? this.visitor.name+'（'+seatLabel(this.body)+'）' : seatLabel(this.body); }
   readonly crab: CrabController;
   readonly camera: AquaCamera;
@@ -340,7 +352,7 @@ export class Partner {
       growthMultipliers(growth, growth.size, crab.bodyGrowth,this.visitor?.abilities,rearSupportOf(this.visitor?.lost??[]));
       this.shared.moved();
     }
-    if (growth.juv > 0 && crab.grounded && crab.speed < .05 && crab.region === 'tank' && eat.phase === 'idle') {
+    if (this.editable && growth.juv > 0 && crab.grounded && crab.speed < .05 && crab.region === 'tank' && eat.phase === 'idle') {
       eat.nutrition.add('algae', JUV_TUNE.graze*dt);
       this.shared.moved();
     }
@@ -354,8 +366,8 @@ export class Partner {
   }
 
   tips() {
-    if (!this.focus.on || this.focus.w < .95) return [];
-    return this.hands.flatMap((hand,i) => hand.held ? [] : [{
+    if (!this.editable || !this.focus.on || this.focus.w < .95) return [];
+    return this.hands.flatMap((hand,i) => hand.held || hand.disabled ? [] : [{
       p: i ? this.rig.pinchL : this.rig.pinch, r: this.crab.shape.pressRadius[i ? 'L' : 'R'],
       skip: (hand.state === 'closing' ? hand.target : null) ?? hand.justReleased,
     }]);
@@ -379,7 +391,7 @@ export class Partner {
     const oldRadius = world.contactRadius, oldHole = world.dig.radiusScale;
     const skip = props.skipHeld;
     try {
-      if (!this.editable) input = { ...input, left:false, right:false, work:false, eat:false, show:false, bury:false, action:0 };
+      if (!this.editable) input = { ...input, left:false, right:false, work:false, eat:false, show:false, bury:false, molt:false, action:0 };
       if (input.camera > this.cameraRequest) {
         const turns = (input.camera-this.cameraRequest)%3;
         this.cameraRequest = input.camera;
@@ -413,13 +425,14 @@ export class Partner {
         stopped: this.eating, jump: input.jump, dig: input.work && !input.fill && !input.focus && !this.eating,
         graze: amount => { this.eat.nutrition.add('algae', amount); this.shared.changed(); },
       };
+      let swim = false;
       // Use the species implementation, without mounting its local keyboard or lab UI.
       if (this.model) {
         if (input.show && !this.showing) this.ability.toggle();
         if (!input.show) this.ability.active = false;
         if (input.bury && !this.burying) this.ability.sand();
         if (!input.bury) this.ability.bury = false;
-        this.model.prepare(dt, c, rig, this.limbs, world, this.busy, input.show, moving, ctx);
+        swim = this.model.prepare(dt, c, rig, this.limbs, world, this.busy, input.show, moving, ctx);
       } else if (ctx.dig || this.ability.flipping) this.ability.update(dt,c,rig,this.limbs,world,this.busy,moving,ctx);
       if (input.show && !this.showing && !this.busy) this.shared.greet(c);
       this.showing = input.show;
@@ -447,7 +460,7 @@ export class Partner {
       const [ax,az] = this.focus.bodyMove, co = Math.cos(camera.yaw), si = Math.sin(camera.yaw);
       const move = input.focus ? { x: ax*co-az*si, y: -ax*si-az*co } : { x: this.rider?.steer ? 0 : input.x, y: input.y };
       c.update(dt, { move, cameraYaw: camera.yaw, run: !input.focus && input.run,
-        jumpHeld: !input.focus && input.jump, dig: !input.focus && !input.eat && input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
+        jumpHeld: !input.focus && (input.jump || swim), dig: !input.focus && !input.eat && input.work && (c.digRight || c.digLeft), digAim: { x: input.aimX, y: input.aimY },
         face: input.focus ? { x: c.x + Math.sin(c.heading), z: c.z + Math.cos(c.heading) } : target, tow: mergeTow(r.bodyTow, l.bodyTow), lead: true, support: rig.feet?.support });
       for (const event of c.drainEvents()) this.cue(event.kind);
       if (c.speed > .05) this.shared.moved();
@@ -458,6 +471,8 @@ export class Partner {
       for (const g of this.freshHands) { g.crab.x = c.x; g.crab.z = c.z; }
       this.requests = [r.pre(dt, input.right, c, rig), l.pre(dt, input.left, c, rig.left)];
       for (const req of this.requests) if (req) requests.push(req);
+      const rear = this.editable && this.ability.rearGrip(c,dt);
+      if (rear) requests.push(rear);
       this.ride = fieldRider(world, props, c, dt, rig.feet ?? undefined);
     } finally {
       world.contactRadius = oldRadius;
@@ -469,6 +484,10 @@ export class Partner {
   private pose() {
     Object.assign(this.rig.grip, this.hands[0].rigGrip());
     Object.assign(this.rig.gripL, this.hands[1].rigGrip());
+  }
+
+  crush(requests: HoldReq[], fractures: FractureSystem) {
+    return this.editable ? this.ability.crush(this.crab, this.rig, this.requests[0], requests, fractures, this.shared.props) : null;
   }
 
   // FractureSystem transfers up to two grips. Do not strand a third hand, or

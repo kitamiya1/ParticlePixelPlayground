@@ -268,5 +268,5 @@ export function openAlbum(row:StatusIndividual,shelf:Shelf,spots:Spot[],place:st
   document.body.append(root);
   root.showModal();
   if(active)compose();else void list();
-  return {get open(){return root.open;},frame};
+  return {root,get open(){return root.open;},frame};
 }

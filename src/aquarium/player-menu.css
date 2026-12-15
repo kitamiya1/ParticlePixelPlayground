@@ -94,6 +94,20 @@ body.aqua:not(.sea-boot) #loading {
 .sea-range input { grid-column:1/-1; accent-color:#ff946c; height:25px; touch-action:pan-y }
 .sea-playing #menu :is(.audio-btn,.help-btn) { display:none }
 .sea-playing #menu .sea-pause { width:44px; min-height:42px; font:bold 18px/1 sans-serif; background:#063238df; align-self:flex-end }
+.sea-boot :is(#hud,#menu,#place-banner) { visibility:hidden }
+.sea-playing #menu .menu-btn { min-height:42px }
+@media (orientation:landscape) {
+  .sea-playing #place-banner { top:calc(env(safe-area-inset-top) + 66px) }
+  .sea-playing #menu { max-width:calc(100vw - 265px); flex-direction:row; align-items:flex-start }
+}
+@media (orientation:portrait) {
+  .sea-playing #place-banner { left:40%; max-width:58vw; width:max-content }
+}
+@media (max-width:920px) and (orientation:landscape), (max-height:690px) and (orientation:portrait) {
+  .sea-playing #menu :is(.coop:not(.talking),.save:not([data-state=error],[data-state=conflict])) { display:none }
+  .sea-playing #menu { gap:4px }
+  .sea-playing #menu .menu-btn { padding:4px 8px; font-size:12px }
+}
 .sea-hint {
   position:fixed; top:max(18%,85px); left:50%; transform:translate(-50%,-4px); opacity:0;
   width:max-content; max-width:min(65vw,430px); border-radius:20px; padding:10px 18px; transition:.45s;

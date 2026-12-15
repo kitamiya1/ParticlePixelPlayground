@@ -15,7 +15,7 @@ function button(text:string, fn:()=>void) {
 
 export class FriendPanel {
   readonly toggle=button('仲間',()=>this.open(!!this.panel.hidden));
-  private panel=document.createElement('section');
+  readonly panel=document.createElement('section');
   private tag=document.createElement('div');
   visitor?: { enabled:()=>boolean; visiting:()=>boolean; toggle:()=>void };
   private selected='mate';
@@ -23,7 +23,7 @@ export class FriendPanel {
   private markUntil=0;
   private next=0;
 
-  constructor(menu:HTMLElement, private f:AquaFriends, private lab:string) {
+  constructor(menu:HTMLElement, private f:AquaFriends, private lab:string, private releaseInput?:()=>void) {
     this.toggle.className='menu-btn friends';
     this.toggle.title='仲間を呼ぶ・手伝いを頼む（1）';
     this.toggle.onpointerdown=e=>e.stopPropagation();
@@ -36,8 +36,16 @@ export class FriendPanel {
     this.tag.hidden=true;
     document.body.append(this.panel,this.tag);
     for (const t of ['pointerdown','touchstart','wheel','contextmenu']) this.panel.addEventListener(t,e=>e.stopPropagation());
-    document.addEventListener('keydown',e=>{ if (e.key==='Escape' && !this.panel.hidden) this.open(false); });
+    document.addEventListener('keydown',e=>{
+      if (e.key==='Escape' && this.isOpen && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.open(false);
+      }
+    });
   }
+
+  get isOpen() { return !this.panel.hidden; }
 
   open(show=true) {
     if (show) this.selected=this.f.preferred(this.selected)?.id??this.selected;
@@ -45,6 +53,7 @@ export class FriendPanel {
       if (this.f.canSniff) this.f.sniff();
       return;
     }
+    if (show && this.panel.hidden) this.releaseInput?.();
     this.panel.hidden=!show;
     this.toggle.setAttribute('aria-expanded',String(show));
     this.key='';

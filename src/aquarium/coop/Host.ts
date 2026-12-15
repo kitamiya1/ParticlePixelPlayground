@@ -34,7 +34,7 @@ const failed = '直接接続できません。別の Wi-Fi かモバイル回線
 
 export function installRoom(menu: HTMLElement, prepare: (body: SeatId, resume: boolean, visitor?:Passport) => Promise<() => Partner>,
   leave: (partner: Partner) => void, toast: (text: string) => void,
-  scene: { members: Partner[]; crab: CrabController; camera: AquaCamera; world: AquariumWorld;
+  scene: { release: () => void; members: Partner[]; crab: CrabController; camera: AquaCamera; world: AquariumWorld;
     visits: { routes:string[]; visitWith:(c:CrabController,index:number,edit:boolean)=>string } | null }) {
   const trial = new URLSearchParams(location.search).get('trial');
   const button = document.createElement('button');
@@ -89,7 +89,8 @@ export function installRoom(menu: HTMLElement, prepare: (body: SeatId, resume: b
   document.body.append(dialog);
   find('header button').onclick = () => dialog.close();
   dialog.onkeydown = e => e.stopPropagation();
-  button.onclick = () => dialog.showModal();
+  const open = () => { scene.release(); dialog.showModal(); };
+  button.onclick = open;
   const allow = find<HTMLInputElement>('#allow-work');
   if (!hostMode) find('footer a').remove();
   const issue = find<HTMLButtonElement>('#issue'), accept = find<HTMLButtonElement>('#accept');
@@ -215,7 +216,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: SeatId, resume: b
           if (accept.disabled || cancel !== finish || response.id !== id || response.internet !== online) return;
           reply.value = text;
           status.textContent = seatLabel(response.body!)+' から返信が届きました。';
-          if (!dialog.open) dialog.showModal();
+          if (!dialog.open) open();
           accept.focus();
           box?.postMessage('received');
         } catch { /* Unrelated response. */ }
@@ -370,7 +371,7 @@ export function installRoom(menu: HTMLElement, prepare: (body: SeatId, resume: b
   refresh();
   if (hostMode) dialog.showModal();
   return {
-    members,
+    members, dialog, button,
     get member() { return members[0] ?? null; },
     get quality() { return live.get(members[0])?.stream.label; },
     controls: (p: Partner) => live.get(p)!.receiver.read(performance.now()),

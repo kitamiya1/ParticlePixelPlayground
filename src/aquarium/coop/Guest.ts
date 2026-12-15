@@ -1,11 +1,15 @@
 import type { Traveler, Trip } from './Visit';
 import { bodies, seats, travelSeats, tripChannel, type SeatId, deliver, returnUrl, channelName, createPeer, describe, pack, shareCode, stop, unpack, type Body } from './Link';
 import { VoicePanel, remoteInput, type Seat } from './Voice';
+import { keyLabel, readControls } from '../PlayerControls';
+import { GuestPad } from './GuestPad';
 import { GuestSound } from './GuestSound';
 import { postSignal, readShort, requestOffer } from './AutoReply';
 import { Recovery } from './Recovery';
 import './coop.css';
 
+const {map, pad:padSettings} = readControls();
+const label = (letters:string) => [...letters].map(k => keyLabel(map,'Key'+k)).join(' ');
 document.title = 'みんなの水槽 ｜ 参加';
 document.body.className = 'crab-guest';
 document.body.innerHTML = `
@@ -68,10 +72,11 @@ document.body.innerHTML = `
       <header><strong>水槽と操作方法</strong><button>閉じる</button></header>
       <p>左半分で歩き、右半分で視点を動かします。鋏はタップで保持・解除。「掘る」と「食べる」「構え」は長押し。成長に必要な栄養は左上に表示します。</p>
       <section id="destinations" hidden></section>
-      <button id="camera">視点を切り替える（V）</button>
+      <p>パッド　左で移動、右で視点。LT・RT で握り、A で泳ぐ、RB で走る。X で砂、RB＋X で食事。Y で砂の切替か工作、R3 で次の候補。View 長押しで固有動作、L3 長押しで潜砂。B で集中、左右のスティックで両腕、LB・RB と合わせて高さと手首。Menu でこの画面。</p>
+      <button id="camera">視点を切り替える（${label('V')}）</button>
       <p>集中中は左右の画面でそれぞれの腕を動かせます。腕のボタンを上下にずらして高さを、左右にずらして手首を調整します。</p>
-      <p>PC　移動 WASD、鋏 Q / E、作業 F、切替 G、食事 J、構え・固有動作 Y、潜砂 B、工作 U / O、集中 Tab。</p>
-      <p>集中中　左腕 WASD・右腕 矢印、持ち上げ Q / E・PageDown / PageUp、ひねり Z / X・N / M、握る 左Shift・Enter。</p>
+      <p>PC　移動 ${label('WASD')}、鋏 ${label('QE')}、作業 ${label('F')}、切替 ${label('G')}、食事 ${label('J')}、構え・固有動作 ${label('Y')}、潜砂 B、工作 U / O、集中 Tab。</p>
+      <p>集中中　左腕 ${label('WASD')}・右腕 矢印、持ち上げ ${label('QE')}・PageDown / PageUp、ひねり ${label('ZX')}・${label('N')} M、握る 左Shift・Enter。</p>
     </dialog>
   </div>`;
 const get = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -204,6 +209,7 @@ function workbench(next: boolean) {
 get('#attach').onclick = () => workbench(false);
 get('#next').onclick = () => workbench(true);
 const keys = new Set<string>();
+const pad = new GuestPad(padSettings);
 let lastSent = '', sentAt = 0, lastFrame = 0;
 const send = () => {
   if (channel?.readyState !== 'open' || channel.bufferedAmount > 1200) return;
@@ -219,6 +225,7 @@ const send = () => {
     run: controls.run || keys.has('ShiftLeft') || keys.has('ShiftRight'),
     eat: controls.eat || keys.has('KeyJ'), show: controls.show || keys.has('KeyY'), bury: controls.bury || keys.has('KeyB'),
     jump: controls.jump || keys.has('Space'), work: controls.work || keys.has('KeyF') };
+  pad.apply(snapshot);
   const compact = JSON.stringify(snapshot, (_,v) => typeof v === 'number' ? Math.round(v*1000)/1000 : v);
   const now = performance.now();
   if (compact === lastSent && !snapshot.dx && !snapshot.dy && !snapshot.zoom && now-sentAt < 130) return;
@@ -272,6 +279,7 @@ function end(note: string) {
   notice.textContent = note;
   answer.disabled = false;
   keys.clear();
+  pad.reset();
   controls = stop();
   build.hidden = true;
   ticket = 0;
@@ -385,7 +393,7 @@ answer.onclick = async () => {
           const meter = get<HTMLMeterElement>('meter');
           meter.value = m.need ? m.nutrition/m.need : 1;
           meter.hidden = !m.need;
-          get('#molt').hidden = !m.ready;
+          get('#molt').hidden = !m.ready || !m.editable;
           get('#feedback').hidden = !m.message;
           get('#feedback').textContent = m.message || '';
           get('#left').classList.toggle('held', !!m.left);
@@ -416,6 +424,12 @@ answer.onclick = async () => {
         lastStatus = performance.now();
         send();
         sendTimer = window.setInterval(() => {
+          pad.poll(controls.focus, guide.open ? guide : call.open ? call : null, id => {
+            if (id === 'tool' && !build.hidden && ticket) workbench(false);
+            else if (id === 'next') workbench(true);
+            else if (id === 'camera') cycleCamera();
+            else if (id !== 'tool' || !controls.focus) get('#'+id).click();
+          });
           send();
           if (performance.now()-lastStatus > 2500) {
             recovery?.check(performance.now()-lastStatus);
@@ -481,7 +495,18 @@ get('#exit').onclick = () => {
 window.addEventListener('pagehide', () => end('再参加には新しい招待が必要です。'));
 stage.addEventListener('pointerdown', () => { if (video.paused) void video.play().catch(() => {}); });
 const guide = get<HTMLDialogElement>('#guide');
-get('#help').onclick = () => { relax(); guide.showModal(); };
+for (const [id,label] of [['molt','脱皮する'],['speak','声とゲーム音'],['exit','退出']]) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => { guide.close(); get('#'+id).click(); };
+  b.dataset.action = id;
+  guide.append(b);
+}
+get('#help').onclick = () => {
+  relax();
+  guide.querySelector<HTMLElement>('[data-action=molt]')!.hidden = get('#molt').hidden;
+  guide.showModal();
+};
 get('#guide header button').onclick = () => guide.close();
 get('#focus').onclick = () => {
   const active = !controls.focus;
@@ -497,14 +522,16 @@ window.addEventListener('keydown', e => {
   if (stage.hidden || guide.open || call.open || e.metaKey || e.ctrlKey || e.altKey) return;
   if (['Tab','Space','Enter','PageUp','PageDown'].includes(e.code) || e.code.startsWith('Arrow')) e.preventDefault();
   if (e.repeat) return;
-  if (e.code === 'KeyV') cycleCamera();
+  const code = map[e.code] ?? e.code;
+  if (code === 'Escape') get(controls.focus ? '#focus' : '#help').click();
+  else if (code === 'KeyV') cycleCamera();
   else if (e.code === 'KeyU' || e.code === 'KeyO') workbench(e.code === 'KeyO');
-  else if (e.code === 'KeyG' && !controls.focus) get('#tool').click();
+  else if (code === 'KeyG' && !controls.focus) get('#tool').click();
   else if (e.code === 'Tab') get('#focus').click();
-  else keys.add(e.code);
+  else keys.add(code);
   send();
 });
-window.addEventListener('keyup', e => { if (keys.delete(e.code)) send(); });
+window.addEventListener('keyup', e => { if (keys.delete(map[e.code] ?? e.code)) send(); });
 for (const name of ['left','right','run'] as const) {
   const button = get('#' + name);
   button.onclick = () => {
@@ -529,6 +556,7 @@ get('#in').onclick = () => { controls.zoom--; send(); };
 stage.onwheel = e => { if (!guide.open) controls.zoom += Math.sign(e.deltaY); };
 function relax(transmit: boolean | Event = true) {
   keys.clear();
+  pad.reset();
   controls = { ...stop(), camera: controls.camera, left: controls.left, right: controls.right, fill: controls.fill, focus: controls.focus };
   for (const i of stage.querySelectorAll('i')) i.hidden = true;
   for (const name of ['work','jump','run','show','bury','eat','raiseL','raiseR']) get('#'+name).classList.remove('on');

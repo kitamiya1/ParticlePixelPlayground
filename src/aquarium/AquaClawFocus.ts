@@ -837,6 +837,7 @@ export class FocusTouch {
   /** 操作の方式（FTOUCH_TUNE.layout：0 = スティック・1 = 4 本指）と操作領域の大きさを画面へ（開発用設定ボードで変えたときも呼ぶ） */
   applyLayout() {
     const four = FTOUCH_TUNE.layout === 1;
+    if (this.root.classList.contains('four') !== four) this.input.releasePointers();
     this.root.classList.toggle('four', four);
     this.root.classList.toggle('zframe', FTOUCH_TUNE.zoneFrame);
     const button = this.root.querySelector('.flayout')!;
@@ -1021,7 +1022,7 @@ export class FocusTouch {
       const s = this.input.pointerScale;
       let dx = (e.clientX - (r.left + r.width / 2)) * s, dy = (e.clientY - (r.top + r.height / 2)) * s;
       const len = Math.hypot(dx, dy), rr = R();
-      if (!Number.isFinite(len)) return;
+      if (!Number.isFinite(len) || !(rr > 0)) return;
       if (len > rr) {
         dx *= rr / len;
         dy *= rr / len;
@@ -1054,14 +1055,14 @@ export class FocusTouch {
       }
       this.input.claim(e, {
         move: (ev) => id === mine && update(ev),
-        end: () => {
+        end: released => {
           if (id !== mine) return;
           id = -1;
           knob.style.transform = '';
           base.classList.remove('on');
           this.stick[k] = { x: 0, y: 0 };
           const now = performance.now();
-          const tapped = now - t0 < FTOUCH_TUNE.tapMs && moved < FTOUCH_TUNE.tapPx;
+          const tapped = released && now - t0 < FTOUCH_TUNE.tapMs && moved < FTOUCH_TUNE.tapPx;
           if (this.dragGrip[k]) {
             // ダブルタップ + ドラッグの終わり：開く（ロックしていれば閉じたまま）
             this.dragGrip[k] = false;

@@ -126,7 +126,7 @@ export class LineagePanel {
   private padPrev: boolean[] = [];
   private axisLatch = 0;
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, private releaseInput?: () => void) {
     const el = (this.el = document.createElement('div'));
     el.id = 'crab-panel';
     el.innerHTML = `<div class="head"><div class="ttl"></div><button type="button" class="close" aria-label="閉じる">×</button></div><div class="note"></div><div class="rows"></div><div class="keys"></div>`;
@@ -140,17 +140,18 @@ export class LineagePanel {
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen) return;
       const k = e.code;
+      if (e.repeat && !k.startsWith('Arrow')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (k === 'ArrowUp' || k === 'ArrowDown') this.move(k === 'ArrowUp' ? -1 : 1);
       else if (k === 'Enter' || k === 'Space') this.choose();
-      else if (k === 'Escape') this.close();
-      else return;
+      else if (k === 'Escape' || k === 'KeyL' || k === 'KeyP') this.close();
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
     }, true);
   }
 
   /** 開く：title・rows・note。pick = 選んだ行の id（閉じた後に呼ぶ）。sel = はじめに選んでいる行 */
   open(title: string, rows: PanelRow[], pick: (id: string) => void, note = '', sel = 0) {
+    if (!this.isOpen) this.releaseInput?.();
     this.title.textContent = title;
     this.note.textContent = note;
     this.note.style.display = note ? '' : 'none';
@@ -238,9 +239,9 @@ export class LineagePanel {
   }
 
   /** 毎フレーム：ゲームパッド（開いている間の操作・閉じた後に全部離されたか） */
-  pollPad() {
+  pollPad(index = -1) {
     const pads = navigator.getGamepads?.() ?? [];
-    const gp = [...pads].find((p) => p && p.connected);
+    const gp = pads[index]?.connected ? pads[index] : [...pads].find((p) => p && p.connected);
     if (!gp) {
       this.padHold = false;
       return;

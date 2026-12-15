@@ -426,6 +426,6 @@ export function mountVisits(menu:HTMLElement,d:Context) {
     guest.region=d.world.regionAt(guest.x,guest.y+guest.radius,guest.z);
     return label(t)+'　'+waterName(t);
   }
-  return {update,open,discover,get paused(){return dialog.open;}, visitWith,
+  return {update,open,discover,dialog,get paused(){return dialog.open;}, visitWith,
     routes:destinations.map(t=>label(t).slice(0,30)+' ・ '+waterName(t))};
 }

@@ -22,7 +22,11 @@ export const BRAND = {
 
 type Play = {
   connected: () => boolean;
+  visits?: () => void;
+  friends?: () => void;
+  invite?: () => void;
   pauseAllowed: () => boolean;
+  backInGame: () => boolean;
   release: () => void;
   flush: () => Promise<boolean>;
   file: () => void;
@@ -142,7 +146,7 @@ export class AquaFront {
   private coop() {
     const m = this.m;
     m.page('みんなの水槽', this.home);
-    m.note('いつもの水槽で最大' + (maxGuests+1) + '人まで。遊び始めたら「招待」を押してください。');
+    m.note('いつもの水槽で最大' + (maxGuests+1) + '人まで。休憩メニューの「水槽と仲間」から友だちを招待できます。');
     m.button('自分の水槽を選ぶ', () => this.worlds.list(this.worlds.latest ? 'load' : 'new'), 'people');
     m.button('招待を受けて参加', () => location.assign(joinUrl), 'play');
     m.button('以前の協力用の水槽', () => location.assign('?coop=host'), 'people');
@@ -157,7 +161,7 @@ export class AquaFront {
     b.onclick = () => this.pause();
     menu.prepend(b);
     window.addEventListener('keydown', e => {
-      if (this.m.root.open || e.repeat || e.code !== 'Escape' || !game.pauseAllowed()) return;
+      if (this.m.root.open || e.repeat || e.code !== 'Escape' || game.backInGame() || !game.pauseAllowed()) return;
       e.stopImmediatePropagation();
       e.preventDefault();
       this.pause();
@@ -182,6 +186,12 @@ export class AquaFront {
     m.button('遊びに戻る', resume, 'play');
     if (g.canMolt()) m.button('脱皮する', () => { resume(); g.molt(); });
     m.button('水辺の図鑑', () => { resume(); g.journal(); }, 'book');
+    if (g.visits || g.friends || g.invite) m.button('水槽と仲間', () => {
+      m.page('水槽と仲間', this.rest);
+      if (g.visits) m.button('水槽めぐり', () => { resume(); g.visits!(); });
+      if (g.friends) m.button('仲間への指示', () => { resume(); g.friends!(); });
+      if (g.invite) m.button('友だちを招待', () => { resume(); g.invite!(); });
+    }, 'people');
     m.button('遊び方', () => g.guide(), 'book');
     m.button('ヒントを' + (g.hints() ? '休む' : 'もう一度見る'), () => { g.toggleHints(); this.rest(); });
     m.button('オプション', () => this.options.open(this.rest, g.layout && (() => { resume(); g.layout!(); })), 'options');

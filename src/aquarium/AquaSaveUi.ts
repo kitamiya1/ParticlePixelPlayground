@@ -211,6 +211,13 @@ export class SaveMenu {
   readonly panel: HTMLElement;
   readonly alert: HTMLElement;
   private confirmT = 0;
+  onOpen?: () => void;
+  get isOpen() { return this.panel.classList.contains('show'); }
+  back() {
+    const confirm = this.panel.querySelector('[data-k="confirm"]')!;
+    if (confirm.classList.contains('show')) confirm.classList.remove('show');
+    else this.toggle(false);
+  }
 
   constructor(parent: HTMLElement, private readonly d: SaveMenuDeps) {
     const s = d.saver;
@@ -261,6 +268,11 @@ export class SaveMenu {
     this.button.addEventListener('pointerdown', stop);
     this.button.addEventListener('click', () => this.toggle());
     p.querySelector('.close')!.addEventListener('click', () => this.toggle(false));
+    window.addEventListener('keydown', e => {
+      if (!this.isOpen || document.querySelector('dialog[open]')) return;
+      e.stopImmediatePropagation();
+      if (e.code === 'Escape') { e.preventDefault(); if (!e.repeat) this.back(); }
+    }, true);
     q('now').addEventListener('click', async () => {
       if (s.sessionProtected) return d.toast('このページではセーブを保護中です');
       if (s.store.conflict) return d.toast('別のタブと競合しているため、このタブからは保存しません');
@@ -310,7 +322,7 @@ export class SaveMenu {
     });
     const file = q<HTMLInputElement>('file');
     q('import').addEventListener('click', () => {
-      if (s.sessionProtected) return d.toast('読み込むにはページを開き直してください');
+      if (!this.canChange()) return;
       if (!IS_APP) return file.click();
       // アプリ版：OS の「開く」ダイアログで選んで読む（AquaPlatform）
       openTextFile(IMPORT_MAX).then(
@@ -324,18 +336,18 @@ export class SaveMenu {
       if (f) void this.importFile(f);
     });
     q('reset').addEventListener('click', () => {
-      if (s.sessionProtected) return d.toast('初期化するにはページを開き直してください');
+      if (!this.canChange()) return;
       q('confirm').classList.add('show');
       this.confirmT = performance.now();
     });
     q('no').addEventListener('click', () => q('confirm').classList.remove('show'));
     q('yes').addEventListener('click', async () => {
-      if (s.sessionProtected) return;
+      if (!this.canChange()) return;
       // 押し間違い（確認を出した直後の同じ指のタップ）を避ける
       if (performance.now() - this.confirmT < 350) return;
       s.suspended = true;
-      await s.store.reset();
-      location.reload();
+      if (await s.store.reset()) location.reload();
+      else this.changeFailed();
     });
     s.onSaved = () => {
       if (p.classList.contains('show')) this.refresh();
@@ -363,7 +375,11 @@ export class SaveMenu {
   toggle(on = !this.panel.classList.contains('show')) {
     this.panel.classList.toggle('show', on);
     this.panel.querySelector('[data-k="confirm"]')!.classList.remove('show');
-    if (on) this.refresh();
+    if (on) {
+      this.onOpen?.();
+      this.refresh();
+      this.panel.querySelector<HTMLElement>('.close')?.focus();
+    }
   }
 
   refresh() {
@@ -379,7 +395,7 @@ export class SaveMenu {
     stateEl.dataset.state = s.state;
     q('status').textContent = `保存先：${where}　最後の保存：${when}${size}${s.store.knownRev ? `・世代 ${s.store.knownRev}` : ''}${s.state === 'error' ? `　理由：${st.lastError}` : ''}`;
     q('note').textContent = this.d.bootNote ?? '';
-    q('now').toggleAttribute('disabled', !!s.store.conflict || s.store.kind === 'memory');
+    for (const k of ['now','import','reset','yes','altswap']) q(k).toggleAttribute('disabled', !this.canChange());
     q('orphan').hidden = !s.store.info.orphan;
     const alt = s.store.info.alt;
     q('altexport').hidden = q('altswap').hidden = !alt;
@@ -402,6 +418,18 @@ export class SaveMenu {
     void downloadText(encodeSaveFile(data), fileName(data.savedAt, tag), this.d.toast).then((ok) => ok && this.d.toast('書き出しました'));
   }
 
+  private canChange() {
+    const s = this.d.saver;
+    return !s.suspended && !s.store.conflict && s.store.kind !== 'memory';
+  }
+
+  private changeFailed() {
+    const s = this.d.saver;
+    s.suspended = !!s.store.conflict;
+    if (!s.store.conflict) this.d.toast(`保存先へ書けませんでした（${s.store.stats.lastError}）`);
+    this.refresh();
+  }
+
   private async importFile(f: File) {
     if (f.size > IMPORT_MAX) {
       this.d.toast('ファイルが大きすぎます');
@@ -411,7 +439,7 @@ export class SaveMenu {
   }
 
   private async importText(text: string) {
-    if (this.d.saver.sessionProtected) return;
+    if (!this.canChange()) return;
     const r = validateSave(decodeSaveFile(text), this.d.ctx);
     if (!r.ok) {
       // 読めないファイルでは今の保存データに触れない
@@ -420,11 +448,7 @@ export class SaveMenu {
     }
     this.d.saver.suspended = true;
     const ok = await this.d.saver.store.replace(r.data);
-    if (!ok) {
-      this.d.saver.suspended = !!this.d.saver.store.conflict;
-      this.d.toast(`保存先へ書けませんでした（${this.d.saver.store.stats.lastError}）`);
-      return;
-    }
+    if (!ok) return this.changeFailed();
     location.reload();
   }
 }

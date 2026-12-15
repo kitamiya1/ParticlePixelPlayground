@@ -149,8 +149,9 @@ export class Input {
 
   constructor(private readonly surface: HTMLElement) {
     window.addEventListener('keydown', (e) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       const code = this.keyMap[e.code] ?? e.code;
+      if (e.repeat && !this.keys.has(code)) return;
       if (!e.repeat && (code === 'ShiftLeft' || code === 'ShiftRight') && !this.isRunning()) this.runPress();
       this.keys.add(code);
       if (!e.repeat && this.actionAllowed?.(code) !== false) this.actions.get(code)?.();
@@ -313,12 +314,18 @@ export class Input {
     p.claim.end(released);
   }
 
+  /** 画面の切り替え時に、古い操作領域の指・マウスをキャンセルする。 */
+  releasePointers() {
+    for (const id of [...this.pointers.keys()]) this.release(id);
+    this.touches.clear();
+    this.pinchDist = 0;
+  }
+
   /** 押している物をすべて終わらせ、画面上の入力・キーを離した状態に戻す */
   releaseAll() {
-    for (const id of [...this.pointers.keys()]) this.release(id);
+    this.releasePointers();
     this.runAt = this.doubleRunAt = -Infinity;
     this.keys.clear();
-    this.touches.clear();
     this.touchMove = { x: 0, y: 0 };
     this.touchRun = this.touchJump = this.touchEat = this.touchDig = this.touchAct = this.touchGrab = false;
     this.touchDigAim = { x: 0, y: 0 };
@@ -328,7 +335,6 @@ export class Input {
     this.eOrigin = null;
     this.qOrigin = null;
     this.mouseL = this.mouseR = false;
-    this.pinchDist = 0;
     for (const f of this.resetHooks) f();
   }
 

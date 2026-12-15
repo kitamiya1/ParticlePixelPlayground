@@ -9,6 +9,7 @@ import { isPhoto } from './AquaAlbum';
 import './journal.css';
 
 type Context=Book & {
+  onBack?:()=>void;
   skins:SawaganiSkins; profile:(id:string)=>void; shelf:ReturnType<SaveStore['album']>;
 };
 const tabs=['生き物','草木','道具と物','訪れた所','実績','寄り道','思い出'];
@@ -50,7 +51,7 @@ export function openJournal(b:Context){
     detail.replaceChildren();detail.scrollTop=0;
   }
   function profile(id:string){
-    button(detail,author(id)+' の個体記録　›',()=>{root.close();b.profile(id);},'tide-link');
+    button(detail,author(id)+' の個体記録　›',()=>{root.close('profile');b.profile(id);},'tide-link');
   }
   function stamp(host:HTMLElement,id:Seal){
     el(host,'span',seals[id][2],'tide-stamp');
@@ -242,14 +243,14 @@ export function openJournal(b:Context){
   root.oncancel=e=>{e.preventDefault();back();};
   root.onkeydown=e=>{
     e.stopPropagation();
-    if(e.code==='KeyY'&&!e.repeat){e.preventDefault();root.close();}
+    if(e.code==='Digit0'&&!e.repeat){e.preventDefault();root.close();}
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();changeTab(e.key==='ArrowLeft'?-1:1);}
     if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!album&&tab!==5&&!list.hidden){
       e.preventDefault();select(index+(e.key==='ArrowUp'?-1:1));
     }
   };
   for(const type of ['keyup','pointerdown','pointerup','wheel','touchstart'])root.addEventListener(type,e=>e.stopPropagation());
-  root.onclose=()=>{reset();viewer.dispose();root.remove();};
+  root.onclose=()=>{reset();viewer.dispose();root.remove();if(!root.returnValue)b.onBack?.();};
   let old:boolean[]|undefined;
   function pad(dt:number,padIndex:number){
     const pads=navigator.getGamepads?.()??[],p=pads[padIndex]??[...pads].find(a=>a?.connected);

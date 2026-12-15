@@ -114,7 +114,7 @@ export class StatusPanel {
         <section class="status-profile" aria-label="個体の状態"></section>
         <section class="status-history" aria-label="生活履歴"></section>
       </div>
-      <footer class="status-pad">RB 図鑑　← → 個体　A 期間　Y 家系図　X 仲間の指示　↑ ↓ スクロール　B 閉じる</footer>`;
+      <footer class="status-pad">LB 写真　RB 図鑑　← → 個体　A 期間　Y 家系図　X 仲間の指示　↑ ↓ スクロール　B 閉じる</footer>`;
     document.body.appendChild(el);
     this.select = el.querySelector('select')!;
     this.scroll = el.querySelector('.status-scroll')!;
@@ -439,7 +439,12 @@ export class StatusPanel {
     } else append(combat, 'p', unknownOrNone);
   }
 
-  resetPad(){this.previousButtons=[];}
+  /** 子画面で押していたボタンだけを引き継ぎ、戻った直後の新しい入力は拾う。 */
+  resetPad() {
+    const pad = navigator.getGamepads?.()[this.padIndex];
+    this.previousButtons = pad?.buttons.map(b => b.pressed) ?? [];
+    this.axisLatched = Math.abs(pad?.axes[0] ?? 0) > .3;
+  }
 
   pollPad(dt: number, index: number) {
     if (!this.isOpen && !this.padHold) return;
@@ -478,10 +483,15 @@ export class StatusPanel {
       this.select.selectedIndex = (this.select.selectedIndex + dir + this.rows.length) % this.rows.length;
       this.render();
     }
+    const current = this.rows[this.select.selectedIndex];
+    if (edge(4) && !buttons[9] && current) { this.names.album?.(current); return; }
     if(edge(5)){this.names.journal?.();return;}
     if (edge(0)) this.setPeriod(this.period === 'lifetime' ? 'sinceMolt' : 'lifetime');
     const tree = this.profile.querySelector('details');
-    if (edge(3) && tree) tree.open = !tree.open;
+    if (edge(3) && tree) {
+      tree.open = !tree.open;
+      tree.scrollIntoView({block:'nearest'});
+    }
     const order = this.profile.querySelector<HTMLSelectElement>('.status-order select');
     if (edge(2) && order) {
       order.selectedIndex = (order.selectedIndex + 1) % order.length;
