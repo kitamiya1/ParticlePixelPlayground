@@ -412,7 +412,12 @@ const FADE_T = 0.8;
 
 /** 抜いた・ちぎった水草のかけら（円盤の集まり + 軽い物理の物） */
 export class WeedPieces {
-  readonly list: { prop: Prop; mesh: THREE.Mesh; die: number }[] = [];
+  readonly list: { prop: Prop; mesh: THREE.Object3D; die: number; dispose?: () => void }[] = [];
+  /**
+   * 円盤の無い植物（配布キットの水草：KitPlants）のかけら：株の模型をかけらの形にして返す（つかみ点 at が原点）。
+   * bind で物を渡すと、根ごと抜いた株は放した所に植え直せる（移植）
+   */
+  meshPiece: ((i: number, cutY: number | null, at: readonly number[]) => { mesh: THREE.Object3D; semi: V3; dispose: () => void; bind: (prop: Prop) => void } | null) | null = null;
   private n = 0;
   private readonly q = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
@@ -454,6 +459,7 @@ export class WeedPieces {
    */
   spawn(d: Detach, claw: GrabSystem): Prop | null {
     const T = this.field.table, S = PLANT_PULL[T.kind[d.i]];
+    if (!this.field.discsOf(d.i).length && this.meshPiece) return this.spawnMesh(d, claw);
     // 曲がり（切り離す前に読む：detach で消える）
     const offG = this.field.offsetAt(d.i, this.field.stemHeight(d.i, ...d.at));
     const all = this.field.detach(d.i, d.cutY, k => {
@@ -497,11 +503,44 @@ export class WeedPieces {
     return held;
   }
 
+  /** 円盤の無い株（配布キットの水草）：株の模型のかけらを挟ませる。抜いた株は丸ごと、ちぎったら上の部分 */
+  private spawnMesh(d: Detach, claw: GrabSystem): Prop | null {
+    const T = this.field.table, S = PLANT_PULL[T.kind[d.i]];
+    const made = this.meshPiece!(d.i, d.cutY, d.at);
+    this.field.detach(d.i, d.cutY, () => 0);
+    if (!made) return null;
+    const mass = S.mass * (d.cutY === null ? 1 : 0.6);
+    const prop = new Prop(`weed${this.n++}`, 'weed', 1, [d.at[0], d.at[1], d.at[2]], 0, { semi: made.semi, mass, name: S.name });
+    prop.food = { kind: 'plant', size: Math.min(2.5, Math.max(0.4, mass / 0.05)) };
+    made.mesh.matrixAutoUpdate = false;
+    this.list.push({ prop, mesh: made.mesh, die: -1, dispose: made.dispose });
+    this.stats.spawned++;
+    claw.forceHold(prop, d.at);
+    made.bind(prop);
+    this.update(0);
+    return prop;
+  }
+
+  /** かけらの描く物を外す */
+  private drop(w: { mesh: THREE.Object3D; dispose?: () => void }) {
+    if (w.dispose) w.dispose();
+    else this.surfel.removePiece(w.mesh as THREE.Mesh);
+  }
+
+  /** 植え直したかけら（物）を、食べた・消えた数に数えずに外す（KitPlants の移植） */
+  discard(prop: Prop) {
+    const j = this.list.findIndex((w) => w.prop === prop);
+    if (j < 0) return;
+    this.drop(this.list[j]);
+    this.list.splice(j, 1);
+    this.props.remove(prop);
+  }
+
   /** 食べ終えたかけらを取り除く（物・円盤） */
   remove(prop: Prop) {
     const j = this.list.findIndex((w) => w.prop === prop);
     if (j < 0) return;
-    this.surfel.removePiece(this.list[j].mesh);
+    this.drop(this.list[j]);
     this.list.splice(j, 1);
     this.props.remove(prop);
     this.stats.eaten++;
@@ -529,7 +568,7 @@ export class WeedPieces {
         else {
           w.die += dt;
           if (w.die >= FADE_T) {
-            this.surfel.removePiece(mesh);
+            this.drop(w);
             const k = this.props.props.indexOf(prop);
             if (k >= 0) this.props.props.splice(k, 1);
             this.list.splice(j, 1);
@@ -546,6 +585,8 @@ export class WeedPieces {
       this.s.set(sc, sc, sc);
       mesh.matrix.compose(this.v, this.q, this.s);
       mesh.matrixWorld.copy(mesh.matrix);
+      // 模型のかけら（KitPlants）：子の世界の行列も
+      if (w.dispose) mesh.updateMatrixWorld(true);
     }
   }
 }

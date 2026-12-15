@@ -48,19 +48,32 @@ export function redBeeMode(params: URLSearchParams): RedBeeMode {
 const FISH_CAP = 512;
 
 /** 同居する別種の群れの模型の上限（群れの数 + 開発用に足せる分） */
-const GROUP_CAP = 64;
+export const GROUP_CAP = 64;
+
+/** 配布キットの魚の種か（旧の小魚の形しかない種・試作は false） */
+export function isKitFish(sp: string): sp is (typeof KIT_FISH_IDS)[number] {
+  return (KIT_FISH_IDS as readonly string[]).includes(sp);
+}
+
+/**
+ * 配布キットの魚を 1 種読み、本編の描画の形（CreatureModel）にする。失敗は undefined（旧の形のまま）。
+ * 起動時（loadCreatureModels）と、後から出た種（開発用の生成・生き物検証場の切り替え：AquariumRenderer.kitWanted）で共通
+ */
+export function loadKitFishModel(params: URLSearchParams, diag: (message: string) => void, sp: SwimSpecies, capacity: number, length: number = CREATURE_SCALE.fish.model): Promise<CreatureModel | undefined> {
+  const maxTex = Number(params.get('kittex')) || 512;
+  return loadKitFishKit(sp, `${import.meta.env.BASE_URL}creature-kit/fish/`).then((f): CreatureModel => {
+    const m = kitFishModel(f, { length, capacity, maxTex });
+    return { define: 'KIT_FISH', glsl: m.glsl, geo: m.geo, lo: m.lo, uniforms: m.uniforms, doubleSide: true, geoScale: m.uniforms.kuXf.value.x, school: m.school, length: m.length };
+  }).catch(e => { diag(`fish model ${sp} failed, using legacy mesh: ${e}`); return undefined; });
+}
 
 /** groups：同じ水槽に同居する別種の群れの種（AquaPopulation の fishGroups） */
 /** loach：水槽に底魚の枠のドジョウがいる（配布の dojou の模型を読む） */
 export async function loadCreatureModels(params: URLSearchParams, diag: (message: string) => void, groups: readonly SwimSpecies[] = [], loach = false): Promise<CreatureModels> {
   const base = `${import.meta.env.BASE_URL}creature-kit/`;
   const id = KIT_FISH_IDS.find(key => key === params.get('kitfish')) ?? 'medaka';
-  const maxTex = Number(params.get('kittex')) || 512;
   // 読み込み失敗は種ごとに旧模型へ戻す。エビが失敗してもメダカを維持する。
-  const kit = (sp: SwimSpecies, capacity: number, length: number = CREATURE_SCALE.fish.model) => loadKitFishKit(sp, `${base}fish/`).then((f): CreatureModel => {
-    const m = kitFishModel(f, { length, capacity, maxTex });
-    return { define: 'KIT_FISH', glsl: m.glsl, geo: m.geo, lo: m.lo, uniforms: m.uniforms, doubleSide: true, geoScale: m.uniforms.kuXf.value.x, school: m.school, length: m.length };
-  }).catch(e => { diag(`fish model ${sp} failed, using legacy mesh: ${e}`); return undefined; });
+  const kit = (sp: SwimSpecies, capacity: number, length: number = CREATURE_SCALE.fish.model) => loadKitFishModel(params, diag, sp, capacity, length);
   const target = params.get('trial') === 'lab' ? params.get('species') ?? '' : null;
   const fish = target === null || target === 'fish' ? kit(id, FISH_CAP) : undefined;
   const extra = [...new Set(groups)].filter(sp => sp !== id);

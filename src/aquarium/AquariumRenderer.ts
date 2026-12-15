@@ -35,6 +35,7 @@ import type { SplatPointSet } from '../render/shared/PointSet';
 import { SurfelRenderer } from '../render/surfel/SurfelRenderer';
 import type { RenderSettings } from '../settings';
 import type { AquaCamera } from './AquaCamera';
+import { GROUP_CAP } from './AquaModelTrial';
 import { BOTTOM_BODY, BOTTOM_KINDS, LOACH_DIG, LOACH_WAVE, type BottomFishLife, type BottomKind } from './AquaBottomFish';
 import { STROKE_TUNE } from './FrogStroke';
 import { SWIM_WAVE_SLOTS, type SwimmerSurfaceEvent } from './SwimmerSurface';
@@ -1026,6 +1027,12 @@ export class AquariumRenderer {
    * 模型が読めなかった種は従来の形。個体の大きさは AquaLife.fishSize（種の倍率 × 個体差）
    */
   private readonly fishBatches: { species: SwimSpecies; mesh: THREE.InstancedMesh; model?: CreatureModel; n: number }[] = [];
+  /**
+   * 模型を読んでいない種が描かれた（開発用の生成・生き物検証場の種の切り替え・後から足した水槽など）。
+   * main が読み込み、attachFishModel / attachBottomKit で差し込む（読むまでは旧の形）。起動時に居なかった種も同じ経路
+   */
+  readonly kitWanted = new Set<SwimSpecies | 'loach'>();
+  private fishTri?: TriMesh;
   /** 別の水槽（比較用水槽など）：小魚を主水槽と同じ束で描く */
   private tankFish: readonly TankInstance[] = [];
   /** 底魚を配布キットの魚で描く種（ドジョウ）と、速さ・曲がる速さを出すための前のフレームの位置と向き */
@@ -1404,6 +1411,7 @@ export class AquariumRenderer {
       if (world.stand.lab && !kinds.includes('takahaya')) kinds.push('takahaya');
       // 読み込んだ模型の種は、今いなくても束を作る（生き物検証場や開発用の生成で後から出る魚を旧の形で描かない）
       for (const sp of Object.keys(explore.fishModels ?? {}) as SwimSpecies[]) if (!kinds.includes(sp)) kinds.push(sp);
+      this.fishTri = explore.fishMesh;
       for (const sp of kinds) {
         const model = explore.fishModels?.[sp] ?? (sp === main ? explore.fishModel : undefined);
         const cap = all.reduce((n, a) => n + a.f.filter(f => a.L.fishKind(f) === sp).length, 0) + (sp === main || sp === 'takahaya' || explore.fishModels?.[sp] ? DEBUG_EXTRA : 4);
@@ -1623,6 +1631,45 @@ export class AquariumRenderer {
 
   /** 配布キット・glb の骨つきの形を、本編の光（meshFragment）で描く材質（レッドビー・アカハライモリの可動版） */
   /** イモリの可動版（NewtRig）を描く。起動の後に読み込んだ物も差し込める（イモリが現れた時に main が読む） */
+  /** 後から読んだ小魚の模型を差し込む：その種の旧の形の束を外し、模型の束に置き換える（無ければ足す） */
+  attachFishModel(sp: SwimSpecies, model: CreatureModel) {
+    const i = this.fishBatches.findIndex((b) => b.species === sp);
+    if (i >= 0 && this.fishBatches[i].model) return;
+    const cap = GROUP_CAP;
+    const mesh = this.creatureMesh(this.fishTri!, cap, true, {}, model);
+    mesh.count = 0;
+    const batch = { species: sp, mesh, model, n: 0 };
+    if (i >= 0) {
+      this.dropInstMesh(this.fishBatches[i].mesh);
+      this.fishBatches[i] = batch;
+    } else this.fishBatches.push(batch);
+  }
+
+  /** 後から読んだ底魚の模型（ドジョウの配布の dojou）を差し込む */
+  attachBottomKit(kind: BottomKind, model: CreatureModel) {
+    if (this.bottomKit.has(kind)) return;
+    const old = this.bottomMeshes.get(kind);
+    const cap = GROUP_CAP;
+    const mesh = this.creatureMesh(this.fishTri!, cap, true, {}, model);
+    mesh.count = 0;
+    if (old) this.dropInstMesh(old);
+    this.bottomMeshes.set(kind, mesh);
+    this.bottomKit.set(kind, model);
+  }
+
+  /** インスタンスの束を外す（粗い形の束・詳細度の予定も） */
+  private dropInstMesh(im: THREE.InstancedMesh) {
+    const li = this.instLods.findIndex((l) => l.base === im);
+    if (li >= 0) {
+      for (const c of this.instLods[li].lods) this.meshScene.remove(c);
+      this.instLods.splice(li, 1);
+    }
+    const si = this.instLodSpecs.findIndex((x) => x.im === im);
+    if (si >= 0) this.instLodSpecs.splice(si, 1);
+    this.meshScene.remove(im);
+    (im.material as THREE.Material).dispose();
+  }
+
   attachNewtRig(rig: NewtRig) {
     if (this.newtRig) return;
     this.newtRig = rig;
@@ -1630,11 +1677,11 @@ export class AquariumRenderer {
     this.meshScene.add(rig.group);
   }
 
-  private kitMaterial(o: Parameters<KitMaterialMaker>[0]): THREE.Material {
+  kitMaterial(o: Parameters<KitMaterialMaker>[0]): THREE.Material {
     return new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...o.uniforms },
       defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', KIT_SHRIMP: '', ...o.defines },
-      vertexShader: KIT_SHRIMP_VERT,
+      vertexShader: o.vertex ?? KIT_SHRIMP_VERT,
       fragmentShader: meshFragment,
       vertexColors: !!o.vertexColors,
       side: o.side ?? THREE.FrontSide,
@@ -1849,6 +1896,7 @@ export class AquariumRenderer {
       const kit = this.bottomKit.get(kind), school = kit?.school;
       for (const f of this.bottomLife.fish) {
         if (f.kind !== kind || !this.bottomLife.active(f)) continue;
+        if (!kit && kind === 'loach') this.kitWanted.add('loach');
         this.e4.set(-f.pitch, f.heading, 0, 'YXZ');
         this.q4.setFromEuler(this.e4);
         this.m4.compose(this.v4.set(f.x, f.y, f.z), this.q4, this.s4.setScalar(f.size));
@@ -1882,7 +1930,8 @@ export class AquariumRenderer {
     for (const b of this.fishBatches) b.n = 0;
     // 別の水槽の個体は水槽の位置と向き（y 軸の回り）で世界へ移す
     for (const [Lf, tank] of [[L, undefined] as const, ...this.tankFish.map(t => [t.life, t] as const)]) for (const f of Lf.fish) {
-      const kind = Lf.fishKind(f), batch = this.fishBatches.find((b) => b.species === kind) ?? this.fishBatches[0];
+      const kind = Lf.fishKind(f), own = this.fishBatches.find((b) => b.species === kind), batch = own ?? this.fishBatches[0];
+      if (!own?.model && Lf.fishActive(f)) this.kitWanted.add(kind);
       const i = batch.n, mesh = batch.mesh;
       if (i >= mesh.instanceMatrix.count) continue;
       batch.n++;

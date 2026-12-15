@@ -47,7 +47,9 @@ import { AquaCamera, type CamView } from './AquaCamera';
 import { AquaCreative, CreativeBoard, type CreativeMode, type Destination } from './AquaCreative';
 import { nextView, VIEW_ICON, VIEW_LABEL, ViewPicker, ViewToast } from './AquaCamPicker';
 import { AquaLife, SHRIMP_GRIP_Y } from './AquaLife';
-import { loadCreatureModels } from './AquaModelTrial';
+import { GROUP_CAP, isKitFish, loadCreatureModels, loadKitFishModel } from './AquaModelTrial';
+import { KitPlantView, registerKitPlants } from './KitPlants';
+import { currentAt } from './AquaCurrent';
 import { BOTTOM_KINDS, BottomFishLife } from './AquaBottomFish';
 import { buildFrog } from './frogModel';
 import { STROKE_TUNE } from './FrogStroke';
@@ -298,6 +300,8 @@ async function boot() {
   }
 
   const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (!!trial || labTrial || devModeFromUrl());
+  // 配布キットの水草（未配置の原型と、配置データの株）。読み込みは置いた種だけ（KitPlantView）
+  registerKitPlants();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
     (await import('./MachineParts')).registerMachineParts();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
@@ -537,6 +541,8 @@ async function boot() {
   const newtRig = params.get('newt') === 'old' || (population.count('newt') <= 0 && !(labTrial && params.get('species') === 'newt')) ? undefined
     : await NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).catch((e) => { diag(`イモリの可動版を読めない：${e}`); return undefined; });
   let newtRigLoading = !!newtRig;
+  // 起動後に読み込みを頼んだ配布キットの種（1 種 1 回）
+  const kitAsked = new Set<string>();
   // 主水槽のエビは標準でレッドビーの習性（AquaRedBee。保存は変えない。?redbee=prev・off では前の動き）
   life.redBee = !!redBee;
   life.fishSpecies = fishSpecies;
@@ -695,6 +701,11 @@ async function boot() {
   const focus = new ClawFocus(world, props, rig, crab, camera, grab, grabL);
   // 第 5 段階：水草を挟む・引く・抜く・ちぎる（かけらはそのまま挟んで運べる）と、エビ・小魚を捕まえる（左右の鋏とも）
   const weeds = new WeedPieces(plantField, view.surfel, props);
+  // 配布キットの水草（KitPlants）：フィールドエディターで置いた株と、検証場の見本（?kitplants=）。しなり・抜く・移植は上と同じ仕組み
+  const kitPlantView = new KitPlantView(view.meshScene, (o) => view.kitMaterial(o), plantField, plants.kitPlants, world, (x, y, z, out) => currentAt(x, y, z, out));
+  if (plants.kitPlants.length) void kitPlantView.load(diag).then(() => diag(`kit plants ${kitPlantView.stats.plants} tris=${kitPlantView.stats.tris}`));
+  weeds.meshPiece = (i, cutY, at) => kitPlantView.piece(i, cutY, at);
+  kitPlantView.replanted = (prop) => weeds.discard(prop as Prop);
   const onDetach = (G: GS) => (d: Detach) => {
     const T = plantField.table;
     // 抜けた：根元の砂が舞う。ちぎれた：小さな泡。どちらも短い音
@@ -5427,6 +5438,7 @@ async function boot() {
       }
       updatePlants(dt);
       weeds.update(dt);
+      kitPlantView.update();
       updateTug(dt);
       if (draw) {
         showGrabHint();
@@ -5507,6 +5519,14 @@ async function boot() {
       if (!newtRig && !newtRigLoading && params.get('newt') !== 'old' && newts.animals.some((f) => newts.active(f))) {
         newtRigLoading = true;
         NewtRig.load(`${import.meta.env.BASE_URL}creature-kit/ffish/newt.glb`).then((r) => view.attachNewtRig(r)).catch((e) => diag(`イモリの可動版を読めない：${e}`));
+      }
+      // 小魚・ドジョウも同じ：起動時に居なかった種（開発用の生成・生き物検証場の種の切り替え・後から足した水槽）は、描かれた時に配布の模型を読む
+      for (const sp of view.kitWanted) {
+        if (kitAsked.has(sp)) continue;
+        kitAsked.add(sp);
+        if (sp === 'loach') {
+          if (params.get('loach') !== 'old') void loadKitFishModel(params, diag, 'dojou', GROUP_CAP, CREATURE_SCALE.loach.model).then((m) => m && view.attachBottomKit('loach', m));
+        } else if (isKitFish(sp)) void loadKitFishModel(params, diag, sp, GROUP_CAP).then((m) => m && view.attachFishModel(sp, m));
       }
       if (newts.update(dt, threat, undefined, plantField, fresh, equip.pellets, eatPellet)) saver.markMoved();
       bottomLife.aerated = !!equip.airOn && air.curK > 0.05;
@@ -6090,7 +6110,7 @@ async function boot() {
       }, 2500);
     }, 4000);
   }
-  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { visits, tanks, getAbility:()=>ability, archive, computer, room, machines, machineUI, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS,
+  (window as unknown as Record<string, unknown>).__aqua = Object.assign(debug, { visits, tanks, getAbility:()=>ability, archive, computer, room, machines, machineUI, COMPARE, compareBoard, lineage, switchCrab, openBreed, captureBody, world, crab, rig, camera, view, settings, input, spots, finds, tracker, life, bottomLife, newts, frogs, resetDiscovery, goto, places, sump: SUMP, save: { store, saver, menu: saveMenu, ctx: saveCtx, gather, restore: restoreInfo, loaded }, help, viewport, buddy, toggleBuddy, worms, grab, grabL, eat, algae, eatClaws, knock, plantField, kitPlantView, pushers, plantSet: plants.set, fieldBodies, weeds, plantGrabR, plantGrabL, lifeGrabR, lifeGrabL, fresh, freshGrabR, freshGrabL, props, decor, touchUi, focus, focusTouch, marks, blocks, resetBlocks: () => resetBlocks(props, blocks), setFocus: (on: boolean) => setFocus(on), focusCtls, setView, cycleView, toggleClose, picker, viewToast, moveLatch: () => moveLatch, uiPrefs, audio, audioMenu, pad, buildMs, bootMs, dev, perf, board, hudLayout, RUNTIME, autoQ, applyRender, resetAutoQ, toggleFocusCam, drawStats, effectiveFpsCap, gpu, diagLog, buildPhases: built.ms, plantMs: plants.ms, plantCounts: plants.counts, plantTimes: plants.times, dbgTools, growth, startMolt, sheds, setMolts, molt, fallErode, sandFlow, sandMod: AquaSandMod, stirMod: AquaStirMod, enemy, limbs, corpses, sandBack, death, killActive, killNpc, finishDeath, equip, equipView, air, airView, flex, AIR_TUNE, AIR_STATS, fxLoad, SCALE, SCALE_STATS, SIM, SIM_STATS,
     // 検査用：家の時計（プレイ秒）を読む・合わせる。窓の光と時刻の表示もその場で合わせる
     homeTime: { get: () => playTime, set: (t: number) => { playTime = Math.max(0, t); lastHomeMinute = -1; updateHomeTime(playTime); } } });
 }

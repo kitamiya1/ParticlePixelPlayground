@@ -84,6 +84,12 @@ varying vec3 vRest;
 varying vec3 vRestN;
 varying float vKitA;
 varying vec2 vKitUv;
+#ifdef KIT_CLIP
+varying float vKitClip;
+#endif
+#ifdef KIT_MASK
+uniform float uKitCut;
+#endif
 `;
 
 /** meshFragment の本体（KIT_SHRIMP）：殻の写真の投影（キットの shellMaterial と同じ式）、透明度はディザ。base・n を書き換える */
@@ -93,6 +99,18 @@ export const KIT_SHRIMP_FRAG = /* glsl */ `
 #ifdef KIT_TEX
     // 配布の glb のテクスチャの色そのまま（アカハライモリの可動版：NewtRig）
     base = texture2D(uKitMap, vKitUv).rgb;
+#endif
+#ifdef KIT_CLIP
+    // ちぎった水草（KitPlants）：切った高さの片側だけ
+    if (vKitClip < 0.0) discard;
+#endif
+#ifdef KIT_TEX_VC
+    // 配布の水草（KitPlants）：テクスチャ × 頂点色（くぼみの陰）。葉の切り抜きは配布の alphaCutoff
+    vec4 kitT = texture2D(uKitMap, vKitUv);
+    base = kitT.rgb * vColor;
+#ifdef KIT_MASK
+    if (kitT.a < uKitCut) discard;
+#endif
 #endif
 #ifdef KIT_SHELL
     vec3 rn = normalize(vRestN);
@@ -115,7 +133,7 @@ export const KIT_SHRIMP_FRAG = /* glsl */ `
 `;
 
 /** 本編の材質を作る関数（AquariumRenderer が meshFragment と光の uniforms で作る） */
-export type KitMaterialMaker = (o: { defines: Record<string, string>; uniforms: Record<string, THREE.IUniform>; vertexColors?: boolean; side?: THREE.Side }) => THREE.Material;
+export type KitMaterialMaker = (o: { defines: Record<string, string>; uniforms: Record<string, THREE.IUniform>; vertexColors?: boolean; side?: THREE.Side; vertex?: string }) => THREE.Material;
 
 /** 1 匹ぶんの本編の状態（AquaLife の Shrimp から） */
 export interface HerdShrimp {

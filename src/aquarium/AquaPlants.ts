@@ -145,6 +145,17 @@ export class PlantField {
     tex.needsUpdate = true;
   }
 
+  /** 抜いた株を別の所に植え直す（移植。KitPlants）：根元を移して立て、抜いた・ちぎった印を消す */
+  replant(i: number, p: readonly number[]) {
+    this.moveRoot(i, p, [0, 1, 0]);
+    this.attachedUp.delete(i);
+    this.removed[i] = 0;
+    this.cutH[i] = this.table.height[i];
+    this.clear(i);
+    this.active.delete(i);
+    this.bendTex.needsUpdate = true;
+  }
+
   /** 株の軸に沿う高さを、根元の y を基準にした従来の値で返す。 */
   stemHeight(i: number, x: number, y: number, z: number): number {
     const up = this.attachedUp.get(i), r = this.table.root, j = i * 3;
