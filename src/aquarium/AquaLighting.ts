@@ -54,6 +54,13 @@ export function ambientInvRadiusSq() {
   return LIGHT_TUNE.ambientRange >= 10 ? 0 : 1/(LIGHT_TUNE.ambientRange*METRE)**2;
 }
 
+/** 色 a に色 b を掛ける（0xffffff は a のまま） */
+function tintColor(a: number, b: number): number {
+  if (b === 0xffffff) return a;
+  const ch = (s: number) => Math.round(((a >> s) & 255) * ((b >> s) & 255) / 255) << s;
+  return ch(16) | ch(8) | ch(0);
+}
+
 function rgb(c: number): V3 {
   return [(c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255];
 }
@@ -141,6 +148,8 @@ export class LightRemote implements GrabCreature {
 export class AquaLighting {
   /** 本編の窓光だけを変える。手動の照明設定・スイッチの保存値には掛けない。 */
   windowGain = 1;
+  /** 本編の窓光の色味（時刻と天気。AquaHomeTime.houseClock）。調整の窓の色に掛ける。0xffffff = そのまま */
+  windowTint = 0xffffff;
   readonly rockers = new Map<string, SwitchRocker>();
   readonly remotes = new Map<string, LightRemote>();
   readonly lamps: RoomSource[] = [];
@@ -277,7 +286,7 @@ export class AquaLighting {
   refresh() {
     const T = LIGHT_TUNE;
     this.refreshTank();
-    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,this.windowGain,T.ambientColor,...this.on].join(',');
+    const key = [T.roomRange,T.roomPower,T.roomColor,T.windowRange,T.windowPower,T.windowColor,this.windowGain,this.windowTint,T.ambientColor,...this.on].join(',');
     if (key === this.key) return;
     this.key = key;
     this.ambientLuma = luma(rgb(T.ambientColor));
@@ -318,7 +327,7 @@ export class AquaLighting {
         power: this.isOn(l.id) ? T.roomPower : 0, color: T.roomColor, kind: 'room',
       }]),
       ...this.windows.map((w, i): [string, LightSource] => ['window'+i, {
-        ...w, radius: T.windowRange*METRE, power: T.windowPower*this.windowGain, color: T.windowColor, kind: 'window',
+        ...w, radius: T.windowRange*METRE, power: T.windowPower*this.windowGain, color: tintColor(T.windowColor, this.windowTint), kind: 'window',
       }]),
       ...[...this.fixtures.lights()].map((part): [string,LightSource] => {
         const panel = tankPanel(part);
