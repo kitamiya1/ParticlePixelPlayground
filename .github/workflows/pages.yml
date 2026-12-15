@@ -73,6 +73,9 @@ jobs:
       revision: ${{ steps.commit.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: 検査済みの配置だけを main に反映
         id: commit
         run: |

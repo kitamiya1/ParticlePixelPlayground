@@ -2,9 +2,9 @@ import './FieldStudio.css';
 import { draftChangedElsewhere, draftOrigin, FIELD_STANDARD, FIELD_STUDIO, historyWarning, parseLayout, type FieldLayout } from './AquaField';
 import { archive, canonical, differences, versions, type Revision } from './FieldHistory';
 import * as remote from './FieldRemote';
+import { readLandscape } from './LandscapeData';
 
 const ticketKey = 'aqua.fieldStudio.request';
-const settings = remote.github+'/settings/variables/actions';
 const tokenPage = 'https://github.com/settings/personal-access-tokens/new?expires_in=30&name=CrabField';
 let drafts = '', publisher = '';
 const date = (t:number|string) => new Date(t).toLocaleString('ja-JP');
@@ -133,7 +133,8 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     action('本人確認して接続',async()=>{
       const token = input.value.trim();
       input.value='';
-      await remote.authenticate(token);
+      if (cloud) await remote.verifyVault(token);
+      else await remote.authenticate(token);
       if (id!==page) return;
       if (cloud) drafts=token; else publisher=token;
       home();
@@ -148,14 +149,11 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
   function access() {
     screen('接続と初期設定','ファイルでの受け渡しには設定不要です');
     node('h3','端末間の共有');
-    node('p','本人の GitHub に CrabFieldDrafts を作成します。Private（非公開）を選び、main を使用します。既にある場合は接続だけ行います。');
-    link('非公開の保存先を作成 ↗','https://github.com/new?name=CrabFieldDrafts&visibility=private');
+    node('p','非公開の CrabFieldDrafts に接続すると、別端末で「共有した案」から復元できます。');
     action(drafts?'共有を解除':'共有に接続',()=>{ if (drafts) { drafts=''; home(); } else connect(true); });
     node('h3','正式公開');
-    node('p','初回のみ本人が Repository variables に FIELD_PUBLISH_ENABLED を追加して値を true にします。続いて Pages の「Run workflow」を main で実行し、配信を待ってください。');
-    link('GitHub 設定 ↗',settings);
-    link('Pages を再配信 ↗',remote.github+'/actions/workflows/pages.yml');
-    node('p','任意で下の接続を行うと、エディターから直接依頼できます。');
+    node('p','通常は「正式公開」の後、本人の GitHub で確認番号を照合して Create を押します。直接公開に接続した場合は、この画面の確認で送信します。');
+    link('接続・復旧の手順 ↗',remote.github+'/blob/main/docs/aquarium/field-editor/studio.md');
     action(publisher?'直接公開を解除':'直接公開に接続',()=>{ if (publisher) { publisher=''; home(); } else connect(false); });
   }
   function track(ticket:remote.Ticket,manual?:{title:string;body:string}) {
@@ -206,7 +204,20 @@ export function openStudio(current:()=>FieldLayout,restore:(data:string,base:str
     for (const change of changes) {
       const kind = !change.before?'追加':!change.after?'解除':'変更';
       const row = details(kind+' · '+change.key);
-      node('code','前　'+(change.before??'指定なし')+'\n後　'+(change.after??'指定なし'),row);
+      const terrain = (s?:string)=>s && JSON.parse(s)?.a?.landscape;
+      const oldBed=terrain(change.before), newBed=terrain(change.after);
+      let target=row;
+      if (oldBed!==newBed) {
+        const a=readLandscape(oldBed), b=readLandscape(newBed);
+        const keys = new Set([...a.cells.keys(),...b.cells.keys()]);
+        const count = [...keys].filter(k=>a.cells.get(k)!==b.cells.get(k)).length;
+        row.open=true;
+        node('p','高さ・底質の変更 '+count+' マス ／ 穴の区間 '+a.cuts.length+' → '+b.cuts.length+
+          ' ／ 小石・落ち葉など '+a.details.length+' → '+b.details.length,row);
+        target=node('details','',row);
+        node('summary','配置データの詳細',target);
+      }
+      node('code','前　'+(change.before??'指定なし')+'\n後　'+(change.after??'指定なし'),target);
     }
     node('p','開始地点・水槽の削除・既存の生き物と物の重なりを試遊で確認してください。配置とメモは公開 Issue と正式ファイルに残ります。個人用の保存配置は変わりません。');
     message('下書きを試遊してから確定してください');
