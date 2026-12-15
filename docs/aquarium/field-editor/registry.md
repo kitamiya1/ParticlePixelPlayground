@@ -147,6 +147,8 @@ defineFieldProp({
 
 小物のうち質量を設定したものだけ「固定する」を解除できる。反映後は既存の剛体・把持を利用する。動く状態では静止時と登攀・支持の条件が異なる。関節のある固定模型では「取っ手の抵抗」「手を離すと閉じる」も設定できる。プレイ中の可動部は把持・描画・接触・登攀範囲が連動する。照明・流れ・水域は既存の機能付き設備を使う。
 
+実物スキャンの物（2026-12-15。[自然物 12 点](../nature-scans/report.md)・[配置素材 50 点](../prop-scans/report.md)）は `StudyNature.scanned(id)` で形を組み、行は `StudyScanProps` のように `HouseholdRow` で足す。当たりは焼き込んだ距離の格子（`ScanMesh.gridSdf`、中空の物は壁の厚みだけ）を使い、材質・質量・浮力・摩擦は表 `SCAN_PROPS` に書けば `HouseholdTrial` の既定値へ入る。物ごとの分岐は足さない。
+
 [道具の試し場と接続例](../workshop.md)は `aquarium.html?trial=workshop`。ひもの接続先を `prop:trial-serviceBox#grip` にすると、取っ手に追従し、ひもを張ると扉を引ける。軟質ホースの片端を `pipe:ret#outlet` にすると給水管の流れをホースの先に移す。
 
 ## 比較用の配置

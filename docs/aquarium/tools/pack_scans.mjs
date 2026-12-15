@@ -1,5 +1,6 @@
 // bake_scans.py の出力（scans.json）を本編のデータへ分ける。
 //   node docs/aquarium/tools/pack_scans.mjs <scans.json>
+//   node docs/aquarium/tools/pack_scans.mjs <propScans.json> propScans   … 追加の配置素材を src/aquarium/scan/propScans.json だけに書く（小石は触らない）
 // - 小石の 8 種（pebble0〜7）→ src/aquarium/scan/pebbleScans.ts（景色の小石が同期で使う）
 // - 配置用の自然物 → src/aquarium/scan/natureScans.json（ScanMesh.loadNatureScans が別のチャンクで読む）
 import fs from 'node:fs';
@@ -8,7 +9,15 @@ import path from 'node:path';
 const src = process.argv[2];
 if (!src) throw new Error('scans.json を指定してください');
 const all = JSON.parse(fs.readFileSync(src, 'utf8'));
-const keep = ({ tris, verts, min, max, pos, col, idx, ell }) => (ell ? { tris, verts, min, max, pos, col, idx, ell } : { tris, verts, min, max, pos, col, idx });
+const keep = ({ tris, verts, min, max, pos, col, idx, ell, grid }) => ({ tris, verts, min, max, pos, col, idx, ...(ell && !grid ? { ell } : {}), ...(grid ? { grid } : {}) });
+const chunk = process.argv[3];
+if (chunk) {
+  const out = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, keep(v)]));
+  const file = path.resolve('src/aquarium/scan', chunk + '.json');
+  fs.writeFileSync(file, JSON.stringify(out));
+  console.log(chunk, Object.keys(out).length, 'tris', Object.values(out).reduce((a, r) => a + r.tris, 0), 'bytes', fs.statSync(file).size);
+  process.exit(0);
+}
 const pebbles = Object.keys(all).filter(k => /^pebble\d$/.test(k)).sort().map(k => keep(all[k]));
 const nature = Object.fromEntries(Object.entries(all).filter(([k]) => !/^pebble\d$/.test(k)).map(([k, v]) => [k, keep(v)]));
 const dir = path.resolve('src/aquarium/scan');

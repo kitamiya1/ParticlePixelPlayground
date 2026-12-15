@@ -4,6 +4,7 @@ import type { Point } from './StudyParts';
 import { interiorStudies } from './StudyInterior';
 import { careStudies } from './StudyCare';
 import { natureStudies } from './StudyNature';
+import { scanPropStudies } from './StudyScanProps';
 
 const ink=0x1e2731, rubber=0x394655, steel=0x95a5b4, ivory=0xe9e7df, ice=0xc8d8d9,
   sea=0x378a91, led=0x7af2cc, brass=0xdcad59, orange=0xe17640;
@@ -180,5 +181,6 @@ export const modernStudies:HouseholdRow[]=[
   ['powerStrip','延長コード・電源タップ','生活用品','本体幅',236,'五口、元スイッチ、コードと二極プラグ。',b=>power(b,true)],
   ...careStudies,
   ...natureStudies,
+  ...scanPropStudies,
   ...interiorStudies,
 ];

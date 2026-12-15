@@ -1,11 +1,12 @@
 // 実物スキャンの自然物（2026-12-15）。Poly Haven の CC0 1.0 のスキャンを Blender で軽くし、元の色と陰影を頂点色へ焼いた（ScanMesh）。
-// 標本室・フィールドエディター（prop:trial-<id>、新規配置で置く）・物理（固定を外すと把持・浮沈）に、同じ形と楕円体の当たり判定を使う。
+// 標本室・フィールドエディター（prop:trial-<id>、新規配置で置く）・物理（固定を外すと把持・浮沈）に、同じ形と当たり判定（楕円体の和。
+// 配置素材 50 点 StudyScanProps は焼き込んだ距離の格子）を使う。
 // 寸法は mm、底面の中央が原点。出典・元の大きさ・縮めた理由は docs/aquarium/nature-scans/report.md。
-import { natureScan } from './ScanMesh';
+import { gridSdf, natureScan } from './ScanMesh';
 import type { Assembly, HouseholdRow } from './StudyHousehold';
 
-/** スキャンの三角形と、当たり判定の楕円体を組み立てに入れる */
-function scanned(id: string) {
+/** スキャンの三角形と、当たり判定（距離の格子があればそれ、なければ楕円体の和）を組み立てに入れる */
+export function scanned(id: string) {
   return (b: Assembly) => {
     const s = natureScan(id);
     if (!s) {
@@ -19,6 +20,14 @@ function scanned(id: string) {
       b.mb.vertex(s.pos[i * 3], s.pos[i * 3 + 1], s.pos[i * 3 + 2], s.nrm[i * 3], s.nrm[i * 3 + 1], s.nrm[i * 3 + 2],
         s.col[i * 3], s.col[i * 3 + 1], s.col[i * 3 + 2], 1, 0);
     for (let t = 0; t < s.idx.length; t += 3) b.mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
+    if (s.grid) {
+      // 2026-12-15 の追加素材：焼き込んだ距離の格子。植木鉢・長靴などは壁の厚みだけが当たりで、口から中へ入れる
+      // 外接箱は描いた形の範囲（格子は余白を持つので広すぎる）。殻は厚みの半分だけ外へ
+      const g = s.grid, pad = g.half + 0.5;
+      b.panels.push({ box: { min: s.min.map(v => v - pad) as [number, number, number], max: s.max.map(v => v + pad) as [number, number, number] },
+        bone: 0, sdf: gridSdf(g) });
+      return;
+    }
     for (const e of s.ell) {
       // 傾いた楕円体の外接箱：各世界軸への半径の射影
       const half = [0, 1, 2].map(i => Math.hypot(e[3 + i] * e[12], e[6 + i] * e[13], e[9 + i] * e[14]));
