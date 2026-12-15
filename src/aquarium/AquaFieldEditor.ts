@@ -183,6 +183,9 @@ import { openStudio } from './FieldStudio';
 export class FieldEditor {
   active = false;
   private draft: FieldLayout = migrateLayout(loadDraft());
+  get displayLayout(){return this.active?this.draft:FIELD.layout;}
+  displayEntry(id:string){return this.active?this.byId.get(id)?.e:FIELD_REG.get(id);}
+  displayVersion=0;
   private undoS: string[] = [];
   private redoS: string[] = [];
   private objs: FObj[] = [];
@@ -594,6 +597,7 @@ export class FieldEditor {
   }
 
   private refreshAll() {
+    this.displayVersion++;
     if (this.active) this.applyLive();
     this.buildList();
     for (const id of this.previews.keys()) if (!this.byId.has(id)) {
@@ -1230,6 +1234,7 @@ export class FieldEditor {
     if (on === this.active) return;
     if(!on)this.closeLandscape();
     this.active = on;
+    this.displayVersion++;
     const V = this.C.view;
     document.body.classList.toggle('aq-field', on);
     if (on) {

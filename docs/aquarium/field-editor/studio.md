@@ -1,5 +1,7 @@
 # iPhone でフィールドを制作する
 
+[写真・動画・GLB の取り込みと素材を含む公開](media.md)。新しい素材があるときは公開用 ZIP を保存して、本人が GitHub で公開依頼の末尾に添付します。添付した時点で公開されます。
+
 [画面上で直接編集する](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?studio=1)ときは、左上の「制作・保存」から下記の制作画面を開けます。「試遊」で足場を指定し、「編集に戻る」で同じ視点から再開できます。[操作ガイド](workspace.md)
 
 **スマホでの最短手順**　「地形」や「追加」で編集 → 「試遊」で足場をタップ → 「編集に戻る」 → 「制作・保存」 → 「名前を付けて保存・履歴・共有・正式公開」 → 「変更を確認して公開」 → 「正式公開」 → GitHub で確認番号を照合して Create。制作画面に戻り、公開状況と正式版を確認します。試遊に使った下書きは自動保存されます。名前付きの版を残す場合は公開前に保存してください。
@@ -18,7 +20,7 @@
 
 本人限定の正式公開と非公開の共有先は設定済みです。通常の正式公開には Safari で GitHub に本人としてログインします。専用トークンは不要です。停止する場合は [Actions の変数](https://github.com/kitamiya1/ParticlePixelPlayground/settings/variables/actions) で `FIELD_PUBLISH_ENABLED` を false にして [Pages の配信](https://github.com/kitamiya1/ParticlePixelPlayground/actions/workflows/pages.yml) の Run workflow を main で実行します。再開は true に戻して同様に配信します。
 
-この許可は本人が開いた正式公開用 Issue に限り、公開検査の後で Actions が本リポジトリの Contents を書けるようにします。GitHub の権限単位はリポジトリです。書き込み先は処理内で `src/aquarium/fieldStandard.json` だけに固定します。**Actions の既定権限を変更する必要はありません。**
+この許可は本人が開いた正式公開用 Issue に限り、公開検査の後で Actions が本リポジトリの Contents を書けるようにします。GitHub の権限単位はリポジトリです。書き込み先は `src/aquarium/fieldStandard.json`、`src/aquarium/fieldMedia.json` と `public/field-media/<SHA-256>.bin` に限定します。**Actions の既定権限を変更する必要はありません。**
 
 **PC と iPhone の共有**は「ファイルに保存」で iCloud Drive などに .aqua を置き、別の端末で「ファイルから復元」できます。共有先ではファイル名を分けてください。Safari のサイトデータ削除や容量不足に備え、端末外にも残してください。
 

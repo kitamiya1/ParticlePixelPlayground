@@ -37,6 +37,8 @@ const combat = [
 
 const field = group('制作');
 field('studio','フィールド制作','配置・検査・試遊。下書きは端末に自動保存','?studio=1',[],'別保存');
+field('media','素材ライブラリ','写真・動画・GLB を取り込み、フィールドに配置','?studio=1&panel=media',[],'別保存');
+field('media-lab','素材の試し場','テレビ・リモコン・本と物理操作を専用の下書きで試す','?studio=1&mediaLab=1',[],'別保存');
 field('terrain','地形・自然を編集','制作中の地形・植生・水辺を開く','?studio=1&panel=terrain',[],'別保存');
 field('publish','保存・共有・正式公開','履歴と復元。共有・公開には別途 GitHub 本人確認','?studio=1&panel=save',[],'別保存');
 field('catalog','フィールドエディター','従来の一覧・配置検索・JSON 入出力','?tools=field&editor=1',[],'別保存');

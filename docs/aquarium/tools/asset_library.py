@@ -83,7 +83,7 @@ def selected(name):
                 or re.fullmatch(r'(nature-scans|prop-scans|household|creature-fish1216|creature-roster|creature-model-method|creature-batch|redbee|kit-plants|fish-swim)/report.md', doc))
     return (p.suffix.lower() in MEDIA
             or name.startswith(('public/creature-kit/', 'src/vendor/creature-kit/', SRC+'crabLab/', SRC+'home/', SRC+'scan/', SRC+'audio/'))
-            or name == 'householdAssets.mjs'
+            or name in ('householdAssets.mjs', SRC+'fieldMedia.json')
             or name.startswith(SRC) and re.search(
                 r'^(Study|Kit|Machine|Household|Apartment|AmphibiousMotion|CreatureMotion|Aqua(Audio|Plant|Decor|CrabBody|Cray|Tank|FieldProps|Equip|AirView|WormView|FlexView|Creature|BottomFish)|Aquarium(Build|StandBuild)|ScanMesh|CrabBody|HabitatPlants|FieldMaterials|fieldInventory)|(?:Model|Rig|Mesh)\.ts$', p.name))
 
@@ -248,6 +248,7 @@ def annotate(rows, config, meta, issues):
     releases = read(src+'audio/releases.json')
     local = bool(config['sources'])
     ledger = meta[doc+'model-ledger.md']
+    field_media = json.loads(meta.get(src+'fieldMedia.json', '{}'))
     kits = read(src+'home/kits.json')
     definitions = meta[src+'StudyKits.ts']
     plants = dict(re.findall(r"id:\s*'(\w+)'.*?label:\s*'([^']+)'", meta[src+'KitPlantDefs.ts']))
@@ -346,6 +347,10 @@ def annotate(rows, config, meta, issues):
         path = Path(n)
         stem = path.stem
         spec = config['sources'].get(n.split('/')[0], {})
+        if n.startswith('main/public/field-media/') and stem in field_media:
+            item = field_media[stem]
+            r.update(name='フィールド素材 '+stem[:10], category='取り込み素材', stage='ゲーム用',
+                     family=stem, use='フィールドエディター', status='正式公開', license=item['terms'])
         cat = r.setdefault('category', classify(n, spec.get('group'), catalog))
         if n.endswith(('.glb', '.gltf')):
             for link in r.pop('links', []):

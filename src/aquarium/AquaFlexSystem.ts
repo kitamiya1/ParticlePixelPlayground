@@ -15,6 +15,10 @@ import { attrOf, registerField, unregisterField } from './AquaField';
 
 export class FlexSystem {
   readonly bodies=new Map<string,FlexBody>();
+  sheetSurface(id:string){
+    const body=this.bodies.get(id);
+    return body&&this.views.get(body)?.sheetSurface();
+  }
   readonly stats={physics:0,draw:0,nodes:0,sleeping:0,steps:0};
   puff=false;
   private readonly hoses=new Map<FlexBody,ReturnHose>();
@@ -108,6 +112,14 @@ export class FlexSystem {
         if(joint){
           pin.update=v=>{for(let i=0;i<3;i++)v[i]=joint.center[i]};
           pin.pull=joint.pull;
+        }
+        if(!joint&&anchor==='grip'){
+          const body=this.props.fieldBodies.get(fid);
+          if(body){
+            pin.body=body;
+            const local=this.props.toLocal(body,pin.at);
+            pin.update=v=>this.props.toWorld(body,local,v);
+          }
         }
         continue;
       }

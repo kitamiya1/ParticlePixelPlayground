@@ -29,6 +29,7 @@ const defaults = (): AudioPrefs => ({ volume: .7, muted: false, mix: { sfx: 1, a
 export class AquaAudio {
   ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  get mediaOutput(){return this.master;}
   private output: GainNode | null = null;
   bank: SoundBank | null = null;
   private track: Voice | null = null;
