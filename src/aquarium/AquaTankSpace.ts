@@ -137,13 +137,17 @@ export class TankInstance {
     return this.world.insideTank(lx, lz, 0) && ly >= -tolerance && ly <= this.world.bounds.topY + tolerance;
   }
 
-  step(dt: number, time: number, threat: Threat, tier: 0 | 1 | 2, frame: number) {
+  step(dt: number, time: number, threat: Threat, tier: 0 | 1 | 2, frame: number, others: readonly Threat[] = []) {
     const step = this.clock.step(dt, tier, 0, frame);
     if (!step) return false;
     const elapsed = time - this.lastStep;
     this.lastStep = time;
     const [x, y, z] = this.toLocal(threat.x, threat.y, threat.z);
-    this.life.update(step, { ...threat, x, y, z }, elapsed, !!this.lamp.gain);
+    const visitors = others.map(t=>{
+      const [x,y,z] = this.toLocal(t.x,t.y,t.z);
+      return {...t,x,y,z};
+    });
+    this.life.update(step, { ...threat, x, y, z }, elapsed, !!this.lamp.gain, visitors);
     advance(this.garden,elapsed,this.life);
     this.sand.update(step);
     this.world.dig.measureStep(1);
@@ -265,7 +269,7 @@ export class TankSpace {
     return type === 'climb' && d === initial ? Infinity : d;
   }
 
-  update(dt: number, p: Threat) {
+  update(dt: number, p: Threat, others: readonly Threat[] = []) {
     if (dt <= 0) return;
     this.time += dt;
     ++this.frame;
@@ -275,10 +279,11 @@ export class TankSpace {
         this.editedSubstrate = true;
         this.dirty.add(tank.placement.id);
       }
-      return tank.step(elapsed, this.time, p, tier, this.frame);
+      return tank.step(elapsed, this.time, p, tier, this.frame, others);
     };
     const near = (node: Node) => {
-      const distance = envelope(node.box, p.x, p.y, p.z);
+      let distance = envelope(node.box, p.x, p.y, p.z);
+      for (const t of others) distance = Math.min(distance,envelope(node.box,t.x,t.y,t.z));
       if (distance >= SIM.far) return;
       if ('tank' in node) {
         if (step(node.tank, dt, simTier(distance))) this.stats.near++;

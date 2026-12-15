@@ -17,7 +17,7 @@ try {
     p.on('pageerror',e=>{ console.log('pageerror',e.message); errors.push(e.message); });
     pages.push(p);
     await p.exposeFunction('localPost',async (topic,body)=>{
-      assert(body.length < 4096 && !body.includes('crab3.') && !body.includes('candidate:'));
+      assert(body.length < 4096 && !body.includes('crab4.') && !body.includes('candidate:'));
       signals++;
       await Promise.all(pages.map(q=>q.evaluate(([topic,body])=>{
         if(window.socket?.topic===topic) window.socket.emit('message',body);
@@ -96,13 +96,13 @@ try {
     await host.locator('#exchange').waitFor();
     if (auto) await host.locator('#manual').waitFor();
     const url = await host.locator('#exchange textarea').first().inputValue();
-    if (auto) assert(url.includes('#meet3.') && url.length<150);
+    if (auto) assert(url.includes('#meet4.') && url.length<150);
     await p.goto(url);
     if (count > 1) await p.waitForFunction(()=>document.querySelector('option[value=adult]')?.disabled);
     await p.locator('#offer select').selectOption(body);
     await p.locator('#answer').tap();
     await p.locator('#answer-box').waitFor();
-    if (auto) await host.waitForFunction(()=>document.querySelectorAll('#exchange textarea')[1].value.startsWith('crab3.'));
+    if (auto) await host.waitForFunction(()=>document.querySelectorAll('#exchange textarea')[1].value.startsWith('crab4.'));
     else await host.locator('#exchange textarea').last().fill(await p.locator('#answer-box textarea').inputValue());
     await host.locator('#accept').click();
     await p.waitForFunction(()=>document.querySelector('video').videoWidth>0 && document.querySelector('video').currentTime>.1);
@@ -186,7 +186,7 @@ try {
   await host.waitForFunction(()=>window.__aqua.room.members.length===2 && window.__aqua.grab.partners.length===4);
   await join(b,'young',3);
   await host.locator('.menu-btn.coop').click();
-  await host.locator('#participants button').nth(1).click();
+  await host.locator('#participants .visitor').nth(1).getByRole('button',{name:'退出'}).click();
   await c.locator('#offer').waitFor();
   assert.equal(await host.evaluate(()=>window.__aqua.room.members.map(p=>p.body).join()),'adult,young');
   const checks = await a.evaluate(async()=>{

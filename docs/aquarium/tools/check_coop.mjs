@@ -252,6 +252,15 @@ try {
       console.log('固有動作', body);
       await exit();
     }
+    for (const species of ['swimmer','box','sponge','mosaic','giant']) {
+      await host.locator('.menu-btn.coop').click();
+      await paired(species);
+      assert.equal(await host.evaluate(()=>window.__aqua.room.member.ability.id),species);
+      await guest.keyboard.down('y');
+      await host.waitForFunction(()=>window.__aqua.room.member.showing);
+      await guest.keyboard.up('y');
+      await exit();
+    }
     const saved = await host.evaluate(async () => {
       const a = window.__aqua;
       a.save.saver.markImportant();
@@ -261,13 +270,16 @@ try {
     assert(saved[0] > 0 && !saved[1] && saved[2].includes('ppp-aquarium-coop') && !saved[2].includes('ppp-aquarium'));
     const last = await position();
     await host.goto(base);
-    await host.waitForFunction(() => window.__aqua, null, { timeout: 90000 });
+    await host.getByRole('button',{name:'はじめから',exact:true}).click({timeout:90000});
+    await host.locator('.sea-world').first().click();
+    await host.getByRole('button',{name:'自由に始める'}).click();
+    await ready();
     const solo = await host.evaluate(async () => {
       const a = window.__aqua;
       a.save.saver.markImportant();
       return [a.save.loaded.status, !!a.room, await a.save.saver.flush(), a.save.store.conflict];
     });
-    assert.deepEqual(solo.slice(0, 3), ['empty', false, true]);
+    assert.deepEqual(solo.slice(0, 3), ['empty', true, true]);
     assert(!solo[3]);
     console.log('一人用セーブ分離 OK');
     await host.goto(base + '?coop=host');

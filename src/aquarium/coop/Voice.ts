@@ -1,7 +1,7 @@
-import { bodies, seats, type Body } from './Link';
+import { seatLabel, seats, type SeatId } from './Link';
 
-export type Seat = 'host' | Body;
-export const nickname = (seat: Seat) => seat === 'host' ? 'ホスト' : bodies[seat].split('・')[0] +
+export type Seat = 'host' | SeatId;
+export const nickname = (seat: Seat) => seat === 'host' ? 'ホスト' : seatLabel(seat).split('・')[0] +
   (seat === 'young' ? '幼' : seat === 'large' ? '大' : '');
 
 export class VoicePanel {

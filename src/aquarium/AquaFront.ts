@@ -21,6 +21,7 @@ export const BRAND = {
 };
 
 type Play = {
+  connected: () => boolean;
   pauseAllowed: () => boolean;
   release: () => void;
   flush: () => Promise<boolean>;
@@ -140,9 +141,10 @@ export class AquaFront {
   private coop() {
     const m = this.m;
     m.page('みんなの水槽', this.home);
-    m.note('ひとり用とは別の水槽で、最大' + (maxGuests+1) + '人まで。ふたりで棒を挟んで、息を合わせて運んでみましょう。');
-    m.button('友だちを招く', () => location.assign('?coop=host'), 'people');
+    m.note('いつもの水槽で最大' + (maxGuests+1) + '人まで。遊び始めたら「招待」を押してください。');
+    m.button('自分の水槽を選ぶ', () => this.worlds.list(this.worlds.latest ? 'load' : 'new'), 'people');
     m.button('招待を受けて参加', () => location.assign(joinUrl), 'play');
+    m.button('以前の協力用の水槽', () => location.assign('?coop=host'), 'people');
     m.button('協力工作机を開く', () => location.assign('?coop=host&trial=machines&home=1'), 'add');
     m.note('招く人は水槽を開いたまま、信頼できる友だちに招待リンクを送ります。通話は参加後に「声」から。マイクは最初はオフです。');
   }
@@ -175,6 +177,7 @@ export class AquaFront {
     const m = this.m, g = this.game!;
     const resume = () => m.close();
     m.page('ひとやすみ　水槽 ' + this.slot, resume);
+    if (g.connected()) m.note('友だちが参加中です。メニューを開いても時間は進みます。タイトルに戻ると通信を終了します。');
     m.button('遊びに戻る', resume, 'play');
     if (g.canMolt()) m.button('脱皮する', () => { resume(); g.molt(); });
     m.button('遊び方', () => g.guide(), 'book');
