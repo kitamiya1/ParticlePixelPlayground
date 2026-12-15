@@ -34,6 +34,7 @@ export function dimensions(a:(key:string)=>FieldAttrValue){
 }
 export function registerMedia(){
   defineFieldProp({id:mediaProp,label:'素材パネル・立体',cat:'取り込み素材',catalogOnly:true,attrs,pivot:[0,0,0],
+    shapeDefaults:{profile:''},
     note:'素材ライブラリで差し替え・画質・再生を調整。固定を外すと把持可能。ひもの接続点は #grip。',
     shape(a){
       const {size,center,hit}=dimensions(a);

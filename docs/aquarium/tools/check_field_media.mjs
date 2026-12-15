@@ -101,11 +101,12 @@ try{
         const book=equip.joints.get('prop:trial-book~1');
         return {arms:book?.hands.length,solid:!!model?.field?.samples.length,mass:model?.mass,
           paper:!!flex.sheetSurface('flex:paper~1')?.attributes.uv,
+          tapered:model.field.sd(.3,.45,.3)>0&&model.field.sd(0,0,0)<=0,
           clearance:world.staticContactSolid(crab.x,crab.y+crab.radius,crab.z),
           center:model?.p,player:[crab.x,crab.y,crab.z]};
       });
       console.log('physical placement',physics);
-      assert.ok(physics.solid&&physics.arms>0&&physics.mass>0&&physics.paper&&physics.clearance>.05);
+      assert.ok(physics.solid&&physics.arms>0&&physics.mass>0&&physics.tapered&&physics.paper&&physics.clearance>.05);
       await p.waitForTimeout(1500);
       await shot('play');
       await tap('↩ 編集に戻る');

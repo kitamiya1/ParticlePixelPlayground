@@ -148,12 +148,18 @@ export async function bake(file:File){
     const f=out.frame(0);
     for(let band=0;band<5;band++){
       const b=[1,1,0,0];
-      for(let i=0;i<f.length;i+=9){
-        const y=[f[i+1],f[i+4],f[i+7]].map(n=>n/32767*5);
-        if(Math.max(...y)<band||Math.min(...y)>band+1)continue;
-        for(let j=i;j<i+9;j+=3){
-          b[0]=Math.min(b[0],f[j]/32767);b[1]=Math.min(b[1],f[j+2]/32767);
-          b[2]=Math.max(b[2],f[j]/32767);b[3]=Math.max(b[3],f[j+2]/32767);
+      const include=(x:number,z:number)=>{
+        b[0]=Math.min(b[0],x/32767);b[1]=Math.min(b[1],z/32767);
+        b[2]=Math.max(b[2],x/32767);b[3]=Math.max(b[3],z/32767);
+      };
+      // Clip long triangle edges to the slab, so a point at the tip cannot widen the base.
+      for(let i=0;i<f.length;i+=9)for(let j=i;j<i+9;j+=3){
+        const k=j===i+6?i:j+3,y=f[j+1]*5/32767,end=f[k+1]*5/32767;
+        if(y>=band&&y<=band+1)include(f[j],f[j+2]);
+        if(y===end)continue;
+        for(let edge=band;edge<=band+1;edge++){
+          const t=(edge-y)/(end-y);
+          if(t>0&&t<1)include(f[j]+(f[k]-f[j])*t,f[j+2]+(f[k+2]-f[j+2])*t);
         }
       }
       profile.push(b.map(x=>+x.toFixed(3)));
