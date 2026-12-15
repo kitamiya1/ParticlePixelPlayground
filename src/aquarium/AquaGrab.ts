@@ -382,6 +382,11 @@ export class Prop {
   save = false;
   /** 動かない物（検証エリアの石の床）：起きない・挟めない。当たり判定（dist）にだけ入る */
   fixed = false;
+  /**
+   * 生き物が背負っている（ヤドカリの殻。AquaHermit）：物理で進めず、背負った生き物が毎回置く。鋏で挟まれたら背負った側が外し（null）、
+   * 物理の物に戻る（中の生き物は殻に乗って運ばれる）
+   */
+  carrier: object | null = null;
   /** 水槽の外・固体の中にいる時間（長く続いたら置いた所へ戻す） */
   lostT = 0;
   /** 置いた所（戻す先） */
@@ -1307,7 +1312,7 @@ export class PropSystem {
       n++;
       const f = n / total;
       for (const pr of moving) {
-        if (!pr.awake || this.assembly.has(pr)) continue;
+        if (!pr.awake || this.assembly.has(pr) || pr.carrier) continue;
         const his = byProp.get(pr);
         const hs: HoldStep[] | null = his
           ? his.map((i) => {

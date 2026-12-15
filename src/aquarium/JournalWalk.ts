@@ -1,3 +1,4 @@
+import type { HermitLife } from './AquaHermit';
 import type { TenagaLife } from './AquaTenaga';
 import { Vector3, type Camera } from 'three';
 import { FIELD_REG, effXf, hiddenField, editOf, pivotOf, xfBox, xfMatrix, type BoxLike, type V3 } from './AquaField';
@@ -20,7 +21,7 @@ import type { WormSystem } from './AquaWorm';
 
 type Walk={
   camera:Camera; crab:CrabController; world:AquariumWorld; tanks:TankSpace; life:AquaLife;
-  bottomLife:BottomFishLife; fresh:FreshLife; frogs:FrogLife; newts:NewtLife; tenagas:TenagaLife; worms:WormSystem;
+  bottomLife:BottomFishLife; fresh:FreshLife; frogs:FrogLife; newts:NewtLife; tenagas:TenagaLife; hermits:HermitLife; worms:WormSystem;
   plantField:PlantField; lineage:Lineage; props:PropSystem; tracker:DiscoveryTracker; homeGarden:Garden;
   foe:{present:boolean;x:number;y:number;z:number};
 };
@@ -133,6 +134,7 @@ export function journalWalk(j:FieldJournal,d:Walk){
       for(const f of d.newts.animals)if(!f.debug&&d.newts.active(f))near('life:newt',f.x,f.y,f.z);
       for(const f of d.frogs.animals)if(!f.debug&&d.frogs.active(f))near('life:frog',f.x,f.y,f.z);
       for(const f of d.tenagas.animals)if(!f.debug&&d.tenagas.active(f))near('life:tenaga',f.x,f.y,f.z);
+      for(const f of d.hermits.animals)if(!f.debug&&d.hermits.active(f))near('life:hermit',f.x,f.y,f.z);
       for(const list of [d.fresh.larvae,d.fresh.mayflies,d.fresh.snails,d.fresh.planaria])
         for(const f of list)if(!f.debug&&d.fresh.active(f)&&!f.eat&&f.state!=='hidden')near('life:'+f.kind,f.x,f.y,f.z);
       if(d.foe.present)near('life:crayfish',d.foe.x,d.foe.y,d.foe.z);

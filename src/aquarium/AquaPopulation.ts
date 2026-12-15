@@ -29,6 +29,7 @@ export const SPECIES = {
   crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'], realm: 'water' },
   // 2026-12-16（docs/aquarium/creature-shrimp-hermit/report.md）。標準の水槽にはいない：フィールドエディターで出現地点を置く
   tenaga: { name: 'テナガエビ', model: 'テナガエビ（Macrobrachium nipponense）の雄', habitat: ['fresh', 'brackish'], realm: 'water' },
+  hermit: { name: 'ホンヤドカリ', model: 'ホンヤドカリ（Pagurus filholi）。巻貝の空の殻を背負う', habitat: ['brackish', 'marine'], realm: 'water' },
 } as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[]; realm: Realm }>;
 export type SpeciesId = keyof typeof SPECIES;
 

@@ -77,6 +77,8 @@ import { sandFlowRef } from './AquaSand';
 import { InstLod, MeshCells, meanEdge, pickLevel, SCALE, SCALE_STATS, ScaleView, simTier, ZONES } from './AquaScale';
 import type { NewtRig } from './NewtRig';
 import { TENAGA_BODY, type TenagaLife } from './AquaTenaga';
+import { APERTURE, TILT, type HermitLife } from './AquaHermit';
+import { buildHermitParts, CLAW_L, CLAW_R, HERMIT_JOINTS, type HermitPart } from './hermitModel';
 import type { SurfelCell } from '../render/surfel/SurfelRenderer';
 
 import { swimmerColor } from './crabLab/SwimmerColor';
@@ -199,6 +201,9 @@ function maskBones(src: readonly THREE.Matrix4[], mask: number): THREE.Matrix4[]
 }
 
 /** E 側のメッシュ：aMisc = (日照, 細かな明暗の強さ)。光は画素ごと（方式 E と同じ考え方） */
+const _hB = new THREE.Matrix4(), _hJ = new THREE.Matrix4(), _hK = new THREE.Matrix4(), _hC = new THREE.Matrix4();
+const _hq = new THREE.Quaternion(), _hq2 = new THREE.Quaternion(), _hq3 = new THREE.Quaternion(), _he = new THREE.Euler();
+const _hv = new THREE.Vector3(), _hp = new THREE.Vector3(), _hs = new THREE.Vector3(), _hx = new THREE.Vector3(1, 0, 0);
 const meshVertex = /* glsl */ `
 #ifdef CRAB_PHOTO
 varying vec2 vCrabUV;
@@ -1093,6 +1098,9 @@ export class AquariumRenderer {
   private tenagaHerd?: KitShrimpHerd;
   private tenagaLife?: TenagaLife;
   private readonly tenagaList: HerdShrimp[] = [];
+  /** ヤドカリ（部位ごとのインスタンス。居る時に作る）。体は背負った殻の口から決める（殻は挟める物として描く） */
+  private hermitLife?: HermitLife;
+  private hermitMeshes?: Record<HermitPart, THREE.InstancedMesh>;
   /** 群れを読んだ時の体長（世界の単位。個体の倍率 = 今の大きさ ÷ これ） */
   private tenagaLen = 1;
   private readonly bottomLife: BottomFishLife;
@@ -1695,6 +1703,71 @@ export class AquariumRenderer {
     this.tenagaLife = life;
   }
 
+  attachHermits(life: HermitLife) { this.hermitLife = life; }
+
+  private drawHermits() {
+    const H = this.hermitLife;
+    if (!H) return;
+    const live = H.animals.filter((h) => H.active(h));
+    if (!this.hermitMeshes) {
+      if (!live.length) return;
+      const tri = buildHermitParts(), cap = H.animals.length + DEBUG_EXTRA;
+      const per: Record<HermitPart, number> = { body: 1, abd: 1, arm: 2, claw: 2, legA: 4, legB: 4 };
+      this.hermitMeshes = Object.fromEntries((Object.keys(tri) as HermitPart[]).map((k) => {
+        const im = this.creatureMesh(tri[k], cap * per[k], false);
+        const ia = im.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
+        for (let i = 0; i < cap * per[k]; i++) ia.setXY(i, 0, 1);
+        (im.material as THREE.ShaderMaterial).uniforms.uCharLift.value = 0.12;
+        return [k, im];
+      })) as Record<HermitPart, THREE.InstancedMesh>;
+    }
+    const M = this.hermitMeshes, n: Record<HermitPart, number> = { body: 0, abd: 0, arm: 0, claw: 0, legA: 0, legB: 0 };
+    const B = _hB, J = _hJ, K = _hK, q = _hq, e = _he, v = _hv;
+    const put = (k: HermitPart, m: THREE.Matrix4) => {
+      const cap = M[k].instanceMatrix.count;
+      if (n[k] < cap) M[k].setMatrixAt(n[k]++, m);
+    };
+    const joint = (base: THREE.Matrix4, x: number, y: number, z: number, yaw: number, pitch: number, s = 1, out = J) =>
+      out.multiplyMatrices(base, K.compose(v.set(x, y, z), q.setFromEuler(e.set(pitch, yaw, 0, 'YXZ')), _hs.setScalar(s)));
+    for (const h of live) {
+      // 体の向き：殻があれば殻の口と向き（殻の傾き TILT を戻す）、無ければ体の向き
+      const pr = h.shell, s = h.size;
+      if (pr) {
+        const pq = _hq3.set(pr.q[0], pr.q[1], pr.q[2], pr.q[3]);
+        const sq = _hq2.copy(pq).multiply(q.setFromAxisAngle(_hx, -TILT));
+        const ap = v.set(APERTURE[0] * pr.scale, APERTURE[1] * pr.scale, APERTURE[2] * pr.scale).applyQuaternion(pq);
+        B.compose(_hp.set(pr.p[0] + ap.x, pr.p[1] + ap.y, pr.p[2] + ap.z), sq, _hs.setScalar(s));
+        B.multiply(K.makeTranslation(0, -.02, .22));
+      } else B.compose(_hp.set(h.x, h.y, h.z), q.setFromEuler(e.set(h.pitch, h.heading, 0, 'YXZ')), _hs.setScalar(s));
+      const r = h.retract, back = -1.25 * r;
+      put('body', joint(B, 0, -.05 * r, back, 0, 0));
+      if (h.bare > .3) put('abd', joint(B, 0, 0, back, 0, 0));
+      // 鋏：右（−x）が大きい。引っ込むと大きい鋏で殻の口をふさぐ。調べる時は前・下へ伸ばして口を探る
+      for (const side of [-1, 1]) {
+        const big = side < 0, k = big ? CLAW_R : CLAW_L, j = HERMIT_JOINTS.arm[big ? 0 : 1];
+        const probe = h.probe * (big ? .6 : 1);
+        const armYaw = -side * (.25 - .15 * probe) - side * .5 * r, armPitch = .35 + .45 * probe - .2 * r;
+        joint(B, side * Math.abs(j[0]), j[1], j[2] + back * (big ? .62 : .9), armYaw, armPitch, k, J);
+        put('arm', J);
+        put('claw', _hC.copy(J).multiply(K.compose(v.set(0, 0, .55), q.setFromEuler(e.set(-.25 + .2 * probe + .5 * r, side * (.7 - .5 * probe) * (1 - .4 * r), 0, 'YXZ')), _hs.setScalar(1))));
+      }
+      // 歩脚：左右 2 対。歩くと交互に振る（同じ側の前後・左右で半周期ずらす）
+      const walk = h.activity < 0 ? 1 : 0;
+      for (const side of [-1, 1]) for (let i = 0; i < 2; i++) {
+        const [jx, jy, jz] = HERMIT_JOINTS.legs[i], ph = h.phase + i * Math.PI + (side > 0 ? Math.PI / 2 : 0);
+        const swing = walk * .28 * Math.sin(ph), lift = walk * Math.max(0, Math.cos(ph)) * .25;
+        joint(B, side * jx, jy, jz + back, side * (i ? 1.75 : 1.05) + swing, -.35 - lift - .5 * r, 1, J);
+        put('legA', J);
+        put('legB', _hC.copy(J).multiply(K.compose(v.set(0, 0, .75), q.setFromEuler(e.set(1.17 - .3 * lift + .4 * r, 0, 0, 'YXZ')), _hs.setScalar(1))));
+      }
+    }
+    for (const k of Object.keys(M) as HermitPart[]) {
+      M[k].count = n[k];
+      M[k].visible = n[k] > 0;
+      M[k].instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private drawTenaga(dt: number) {
     const herd = this.tenagaHerd, T = this.tenagaLife;
     if (!herd || !T) return;
@@ -2036,6 +2109,7 @@ export class AquariumRenderer {
       this.shrimpMesh.count = 0;
     }
     this.drawTenaga(dt);
+    this.drawHermits();
     const sa = this.shrimpMesh.geometry.getAttribute('iAnim') as THREE.InstancedBufferAttribute;
     if (!herd) L.shrimp.forEach((s, i) => {
       this.e4.set(0, s.heading, 0, 'YXZ');

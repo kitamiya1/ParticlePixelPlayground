@@ -8,6 +8,7 @@
 // - 直近の操作入力と内部状態の記録（10 回 / 秒・30 秒分）：不具合報告の JSON（state.debugLog）に入れる
 // - デバッグ表示（DEBUG_VIEW。開発用設定ボード「デバッグ表示」で個別に入 / 切）：画面全体の透明な Canvas に描く。全部切なら Canvas を隠して何もしない
 
+import { HERMIT_STATES, shellFit, type HermitLife } from './AquaHermit';
 import { TENAGA_BODY, TENAGA_STATES, TenagaGrip, type TenagaLife } from './AquaTenaga';
 import { FROG_BODY, FROG_STATES, FrogGrip, type FrogLife } from './AquaFrog';
 import { NEWT_BODY, NEWT_STATES, NewtGrip, type NewtLife } from './AquaNewt';
@@ -74,6 +75,7 @@ export interface DebugCtx {
   newts: NewtLife;
   frogs: FrogLife;
   tenagas: TenagaLife;
+  hermits: HermitLife;
   worms: WormSystem;
   buddy: BuddySystem;
   crab: CrabController;
@@ -201,6 +203,13 @@ export const SPAWN_DEFS: SpawnDef[] = [
       c.addCreature(grip);
       return { label: SPECIES.tenaga.name, pos: () => [f.x, f.y, f.z], status: () => f.held ? '抵抗' : TENAGA_STATES[f.state],
         place: (px, pz) => c.tenagas.place(f, px, pz), drop: () => { c.dropCreature(grip); c.tenagas.remove(f); } };
+    } },
+  { id: 'hermit', label: '生き物：ホンヤドカリ（予備の殻 3 つ）', group: 'hermit', radius: size => 1.6 * size * CREATURE_SIZE.hermit,
+    make: (c, x, _y, z, size, k) => {
+      const h = c.hermits.spawn(x, z, size, `test-hermit-${k}`, c.crab.heading + Math.PI, true, 1.1 - .3 * (k % 2), 3);
+      if (!h) return null;
+      return { label: SPECIES.hermit.name, pos: () => [h.x, h.y, h.z], status: () => HERMIT_STATES[h.state] + (h.shell ? `・殻 ${shellFit(h, h.shell).toFixed(2)} 倍` : '・殻なし'),
+        place: (px, pz) => c.hermits.place(h, px, pz), drop: () => c.hermits.remove(h) };
     } },
   { id: 'frog', label: '生き物：トウキョウダルマガエル', group: 'frog', radius: size => FROG_BODY.half * size * CREATURE_SIZE.frog,
     make: (c, x, _y, z, size, k) => {
@@ -636,6 +645,9 @@ export class DebugTools {
     if (kind === 'newt') for (const f of C.newts.animals) if (C.newts.active(f)) {
       line(f.id,f.held ? '把持' : NEWT_STATES[f.state],f.contact.recovery,f.held || f.state==='rest' || f.state==='breathe');
     }
+    if (kind === 'hermit') for (const h of C.hermits.animals) if (C.hermits.active(h)) {
+      line(h.id,HERMIT_STATES[h.state],h.contact.recovery,h.state!=='walk' && h.state!=='seek' && h.state!=='naked');
+    }
     if (kind === 'tenaga') for (const f of C.tenagas.animals) if (C.tenagas.active(f)) {
       line(f.id,f.held ? '把持' : TENAGA_STATES[f.state],f.contact.recovery,f.held || f.state==='hide' || f.state==='display' || f.state==='eat');
     }
@@ -896,6 +908,9 @@ export class DebugOverlay {
     const C = this.c, L = C.life, cr = C.crab, R = 7;
     for (const f of C.newts.animals) if (C.newts.active(f) && this.near(f.x,f.z,R)) {
       this.label([f.x,f.y+.16,f.z], `アカハライモリ・${f.held ? '抵抗' : NEWT_STATES[f.state]}`);
+    }
+    for (const h of C.hermits.animals) if (C.hermits.active(h) && this.near(h.x,h.z,R)) {
+      this.label([h.x,h.y+.12,h.z], `ホンヤドカリ・${HERMIT_STATES[h.state]}${h.shell ? `・殻 ${shellFit(h, h.shell).toFixed(2)}` : ''}`);
     }
     for (const f of C.tenagas.animals) if (C.tenagas.active(f) && this.near(f.x,f.z,R)) {
       this.label([f.x,f.y+.16,f.z], `テナガエビ・${f.held ? '抵抗' : TENAGA_STATES[f.state]}`);
