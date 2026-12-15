@@ -343,6 +343,9 @@ export class CrabController {
   /** 空中・水中にいる時間 */
   airTime = 0;
   bodyGrowth = GROWTH_MUL;
+  /** Computed per individual before integration. 1 leaves ordinary movement intact. */
+  footing = 1;
+  strideFactor = 1;
   limbGrowth = LIMB_MUL;
   abilities: Pick<typeof ABILITY, 'sandBridge' | 'landJump'> = ABILITY;
 
@@ -1267,6 +1270,7 @@ export class CrabController {
       }
       // 挟んでいる物が重いほど遅く歩く
       if (inp.tow) maxSpeed *= inp.tow.slow;
+      if (!ride) maxSpeed *= this.strideFactor;
       // 低速の歩き方：倒し量が小さい間（出入りにすき間）。走る・泳ぐ・掘る・壁の上・向きを決められている間（集中モード・巣穴）では使わない
       const SL = SLOW_TUNE;
       this.slowWalk = SL.on && this.grounded && !this.swimming && !digging && !ride && !inp.run && !inp.face && !this.pulling && hasInput && mag < (this.slowWalk ? SL.exit : SL.enter);
@@ -1344,8 +1348,9 @@ export class CrabController {
       }
       // 挟んでいる物の反作用（管の中は水の流れに任せる）
       if (inp.tow && !ride) {
-        this.vx += inp.tow.ax * dt;
-        this.vz += inp.tow.az * dt;
+        const brace = this.grounded && !ride ? this.footing : 1;
+        this.vx += inp.tow.ax * dt / brace;
+        this.vz += inp.tow.az * dt / brace;
         if (!this.grounded) this.vy += inp.tow.ay * dt;
       }
 
@@ -1378,7 +1383,7 @@ export class CrabController {
         // （水槽の中の開いた水の流れ（エアレーション・滝の着水点。AquaCurrent）：体が大きいほど受けにくく、接地中は脚で踏ん張って
         //   横は弱く・縦は受けない。上昇流で成体が水面まで持ち上がらない：沈む強さが上昇流の寄せる強さよりずっと大きい）
         const open = !!fl.open, grip = open && this.grounded && !this.swimming;
-        const kf = 1 - Math.exp(-fl.k * (open ? (grip ? 0.22 : 1) * Math.min(1.4, 0.24 / Math.max(0.12, this.radius)) : 1) * dt);
+        const kf = 1 - Math.exp(-fl.k * (open ? (grip ? 0.22 / this.footing : 1) * Math.min(1.4, 0.24 / Math.max(0.12, this.radius)) : 1) * dt);
         this.vx += (fl.vx - this.vx) * kf;
         this.vz += (fl.vz - this.vz) * kf;
         this.md.flow[0] = fl.vx;

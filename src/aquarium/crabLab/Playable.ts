@@ -16,17 +16,18 @@ import { swimPose } from './Swimmer';
 import { tubucaWave, type Wave } from './TubucaWave';
 import { mountPlayControls } from './PlayControls';
 
-const actions = {
-  fiddler: '招き', swimmer: '遊泳', sponge: '背負い脚', shore: '踏ん張る',
-  box: '防御', soldier: '採餌', mosaic: '鋏をしまう', giant: '大鋏で砕く',
-};
-export type PlayId = keyof typeof actions;
+import { CrabAbility, actions, type AbilityContext, type CrabSpecies } from '../CrabAbility';
+import type { AquariumRenderer } from '../AquariumRenderer';
+import { sandColumn } from './SandColumn';
+
+export type PlayId = Exclude<CrabSpecies, 'sawagani'>;
 
 // The main controller supplies displacement, floor contacts and both grips.
 // Only the selected scan loads. No second simulation or saved species state.
 export async function playable(params: URLSearchParams) {
   const id = params.get('play') as PlayId;
-  if (!id || !Object.hasOwn(actions, id)) return null;
+  if (!id || params.get('play')==='sawagani' || !Object.hasOwn(actions, id)) return null;
+  const skill=new CrabAbility(id);
   const data = await loadSpecimen(id, true);
   const profile = travelProfiles[id], water = new Travel(profile);
   const blue = id === 'swimmer' && params.get('color') === 'blue';
@@ -35,7 +36,8 @@ export async function playable(params: URLSearchParams) {
   const scale = mm * WORLD_PER_MM / STUDY_SCALE[id].model;
   const motion = { phase: 0, control: 0, amount: 0, wave: undefined as Wave | undefined };
   let chains = data.chains, tri = data.tri, unit = scale;
-  let time = 0, special = false, sand = false, depth = 0, yaw = 0, paddle = 1;
+  let depth = 0, yaw = 0, paddle = 1, poseTime = 0;
+  let school:ReturnType<typeof sandColumn>|undefined;
   let refresh = (_width: number, _action: boolean, _sand: boolean, _note: string) => {};
   const point = new Vector3(), delta = new Matrix4(), tmp = new Matrix4();
 
@@ -138,32 +140,32 @@ export async function playable(params: URLSearchParams) {
   }
 
   function prepare(dt: number, c: CrabController, rig: CrabRig, parts: Limbs,
-    world: AquariumWorld, busy: boolean, display: boolean, moving: boolean) {
+    world: AquariumWorld, busy: boolean, display: boolean, moving: boolean, ctx?:AbilityContext) {
     const working = busy || c.climbing || c.frameMode;
     paddle = .5 * (+parts.has('L3') + +parts.has('R3'));
-    if (working || (id==='swimmer' && (!paddle || c.submerged<.25 || c.swimStamina===0))) special = false;
     travel.swim = !!profile.swim && paddle > 0;
-    const onSand = (id==='swimmer'||id==='soldier') && c.grounded && Math.abs(world.sandSolid(c.x,c.y,c.z)) < .09 * unit;
-    if (moving || working || !onSand || !parts.has('clawR') || !parts.has('clawL')) sand = false;
-    depth = clamp(depth + dt * (sand ? .55 : -1.55), 0, 1);
-    if (working || !c.grounded) depth = 0;
+    if(school) skill.group=school(dt,c,skill.active,skill.depth);
+    skill.update(dt,c,rig,parts,world,busy,moving,ctx);
+    const special=skill.active;
+    depth=skill.depth;
     const available = (id!=='fiddler' && id!=='giant') || parts.has('clawR');
-    if (!available) special=false;
     const use = !working && !depth && available && (special || display);
-    time = use ? time + dt : 0;
-    motion.phase += dt;
+    poseTime = use ? poseTime+dt : 0;
+    const time=skill.elapsed || poseTime;
+    motion.phase = id==='giant'&&special ? skill.elapsed : motion.phase+dt;
     motion.control = working ? 1 : Math.max(0, motion.control - dt * 5);
     motion.wave = id === 'fiddler' && use && parts.has('clawR') ? tubucaWave(time) : undefined;
+    if(motion.wave) skill.signal=motion.wave.arm;
     const target = use && id !== 'swimmer' ? 1 : 0;
-    motion.amount = working ? 0 : motion.amount + (target - motion.amount) * (1 - Math.exp(-8*dt));
+    const rear=!!skill.cargo || id==='shore'&&special;
+    motion.amount = working&&!rear ? 0 : motion.amount + ((rear?1:target) - motion.amount) * (1 - Math.exp(-8*dt));
     if (motion.wave) motion.amount = motion.wave.body;
     rig.displayTarget = motion.wave ? .67 * motion.wave.body : display && id !== 'box' && id !== 'mosaic' ? 1 : 0;
     // 大鋏を構える間は脚先を前へ寄せて踏ん張る（脚の向きのずらし。体高は変えない）。
     if (id === 'giant') rig.stanceOffset = .12 * motion.amount;
     if (id === 'mosaic') rig.stanceOffset = -.34 * motion.amount;
     if (id === 'soldier' && use) motion.phase = time;
-    refresh(mm * unit / scale, special, sand, depth ? (sand ? '砂に潜る' : '浮上') :
-      c.state==='swim' ? '遊泳中' : onSand ? '砂地' : c.climbing ? '登攀中' : '');
+    refresh(mm * unit / scale, special, skill.bury, skill.note);
     return special && id === 'swimmer' && !working && paddle > 0;
   }
 
@@ -208,7 +210,7 @@ export async function playable(params: URLSearchParams) {
     }
   }
 
-  function start(world: AquariumWorld, c: CrabController, lab: CreatureLab, resetCamera: () => void) {
+  function start(world: AquariumWorld, c: CrabController, lab: CreatureLab, resetCamera: () => void, view:AquariumRenderer) {
     // Find a real sand patch with sufficient clearance in the existing tank.
     const r = c.radius;
     let best = Infinity, startPoint: number[]|undefined;
@@ -234,17 +236,18 @@ export async function playable(params: URLSearchParams) {
     }
     if (startPoint) {
       c.teleport(startPoint[0],startPoint[2],startPoint[1]+.02);
-      c.heading=0;
     }
+    c.heading=0;
     resetCamera();
+    if(id==='soldier') school=sandColumn(world,view,c,chains,unit,tri,travel);
     refresh = mountPlayControls(id, actions, blue, mm, {
-      special: () => { special = !special; sand = false; },
-      sand: () => { sand = !sand; special = false; },
+      special: skill.toggle, sand: skill.sand,
       lock: () => travel.lock = !travel.lock,
+      lure:kind=>lab.lure(kind),
       resetCamera,
     });
   }
 
-  return { id, register, scale, mm, color: blue ? '青色版' : id==='mosaic' || id==='giant' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
+  return { id, skill, register, scale, mm, color: blue ? '青色版' : id==='mosaic' || id==='giant' ? 'クラシック' : '原本色', name: specimens[id][0], support: profile.support, shape,
     mesh: () => tri, prepare, finish, start };
 }

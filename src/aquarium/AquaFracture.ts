@@ -249,6 +249,22 @@ export class FractureSystem {
     return events;
   }
 
+  /** One closing claw loads both jaws. Use the same material budget, fragments
+   * and grip handoff as pulling. The contact is measured in world space. */
+  crush(body: Prop, at: V3, normal: V3, force: number, holds: readonly HoldReq[]) {
+    const piece = this.pieces.get(body);
+    if (!piece || piece.cuts.length >= MAX_CUTS || this.pieces.size-this.roots.size >= EXTRA_BODIES) return null;
+    const {root, center, cuts, volume} = piece;
+    const point = this.props.toLocal(body, at);
+    if (body.field!.sd(...point) > .04 || this.count(root) >= root.material.maxPieces()
+      || force < root.material.strength()*clamp((volume/root.volume)**.35,.52,1)) return null;
+    const n = qrot(qconj(body.q), ...unit(normal));
+    // Bias the crack towards the contact while cutting through the interior.
+    const d = dot(n,center) + dot(n,point)*.32;
+    const cut: CutSave = {n,d,rough:clamp(root.grain*.36,.008,.022),seed:cuts.length*31+3,sign:1};
+    return this.split(piece, {cut,amount:1,point}, holds.filter(h=>h.prop===body));
+  }
+
   private count(root: Root) {
     let n = 0;
     for (const p of this.pieces.values()) if (p.root === root) n++;

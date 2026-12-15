@@ -209,6 +209,7 @@ export class EnemySystem {
   private readonly bodyBuf = [0, 0, 0];
 
   /** ザリガニへ渡すカニの状態 */
+  defense?: Pick<CrabSense, 'concealment' | 'deflect'>;
   private buildSense(run: boolean): CrabSense {
     const { crab } = this.d;
     const size = this.d.size(), soft = this.d.soft();
@@ -222,7 +223,8 @@ export class EnemySystem {
     return {
       x: crab.x, y: crab.y, z: crab.z, cy: crab.y + crab.radius, r: crab.radius, speed: crab.speed,
       display: this.d.rig.display,
-      inTank: crab.region === 'tank', size, soft, parts, pull, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
+      concealment: this.defense?.concealment, deflect: this.defense?.deflect,
+      inTank: crab.region === 'tank', size, soft, parts, pull: pull * crab.footing, mass: CRAB_MASS * size * size * GROWTH_MUL.bulk,
       grippingCray: this.gripR.held || this.gripL.held,
     };
   }

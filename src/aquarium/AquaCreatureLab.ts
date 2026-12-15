@@ -100,7 +100,7 @@ export interface LabCtx {
   world: AquariumWorld;
   plants: PlantField;
   population: TankPopulation;
-  crab: { x: number; y: number; z: number; heading: number };
+  crab: { x: number; y: number; z: number; heading: number; radius:number };
   /** ?trial=lab（保存なしの検証場）。true の時だけ水槽の環境を切り替える */
   labMode: boolean;
   /** いる個体の位置（自然・生成。いなければ空） */
@@ -128,6 +128,22 @@ export class CreatureLab {
   private tickT = 0;
   private lastHtml = '';
   constructor(private readonly c: LabCtx) {}
+
+  /** Optional encounters in the unsaved species trial. Keep the player,
+   * the current grips and the chosen substrate where they are. */
+  lure(kind:'fish'|'shrimp'|'crayfish'){
+    const C=this.c;
+    if(!C.labMode||!C.ready()) return;
+    const c=C.crab, h=c.heading, d=c.radius+(kind==='crayfish'?1.9:1.1);
+    const x=c.x+d*Math.sin(h), z=c.z+d*Math.cos(h);
+    if(kind==='crayfish'){
+      if(C.where(kind).length){C.toast('外敵はすでに水槽内にいます');return;}
+      if(!C.singleton(kind,x,z,h+Math.PI)) C.toast('前方に広い砂地が必要です');
+      return;
+    }
+    const def=this.list.find(s=>s.id===kind)?.spawn;
+    if(def) C.tools.spawn(def,3,1,{x,z});
+  }
 
   get label() {
     return HABITAT_LABEL[this.c.population.habitat] + 'ラボ';

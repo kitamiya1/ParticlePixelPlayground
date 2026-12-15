@@ -187,6 +187,8 @@ export function registerAquaTunables(P: DevParams, h: TuneHooks) {
     windowPower: { label: '窓明かりの明るさ', cat: light, group: '窓', min: 0, max: .7, step: .02 },
     windowColor: { label: '窓明かりの色', cat: light, group: '窓', kind: 'color', min: 0, max: 0xffffff },
     windowRange: { label: '窓明かりが届く範囲', cat: light, group: '窓', min: 1, max: 4, step: .1, unit: 'm' },
+    nightRoom: { label: '夜の部屋の暗さ', cat: light, group: '夜', min: 0, max: .9, step: .01, desc: '家の時計の夜に、カニから離れた部屋の明るさ補正を弱める割合。0 で昼と同じ' },
+    nightNear: { label: '夜も見やすく保つ範囲', cat: light, group: '夜', min: .5, max: 4, step: .1, unit: 'm', desc: 'カニの周りのこの半径の半分までは昼と同じ明るさ補正。外へなめらかに弱める' },
     response: { label: '生き物の明暗反応の強さ', cat: light, group: '生き物', min: 0, max: 1, step: .05 },
     threshold: { label: '明るさの基準', cat: light, group: '生き物', min: .05, max: .85, step: .01, desc: '水槽照明・窓・物陰を反映した個体位置の照度で判断' },
     showSources: { label: '光源と照射範囲を表示', cat: light, group: '可視化', desc: '発光位置・向き・距離減衰の外周を表示。灰色は消灯中' },
