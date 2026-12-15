@@ -46,7 +46,7 @@ export async function authenticate(token:string) {
 }
 
 // 保存ごとに別パスを作る。既存ファイルの更新（sha 指定）・削除は行わない。
-async function verifyVault(token:string) {
+export async function verifyVault(token:string) {
   await authenticate(token);
   const info = await request(privateRepo,token);
   if (info.private!==true || info.owner.id!==184830508 || info.full_name!==vault)

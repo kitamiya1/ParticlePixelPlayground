@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { packet } from '../../../src/aquarium/FieldRemote.ts';
 import { differences, canonical } from '../../../src/aquarium/FieldHistory.ts';
 import { candidate } from './field_publish.mjs';
+import { readLandscape } from '../../../src/aquarium/LandscapeData.ts';
 
 const owner = {id:184830508};
 const env = {GITHUB_EVENT_NAME:'issues',GITHUB_REF:'refs/heads/main',GITHUB_SHA:'a'.repeat(40),
@@ -13,6 +14,17 @@ const ticket = {head:env.GITHUB_SHA,id:'b'.repeat(16),data:JSON.stringify(layout
 const issue = {user:owner,...await packet(ticket)};
 const event = {action:'opened',sender:owner,repository:{owner,id:1467113258},issue};
 assert.deepEqual(candidate(event,env),layout);
+const bed = '[1,[134225920,1201,1,1503],[],[[2,0,1,0,1,0]]]';
+const withTerrain = {...layout,objects:{...layout.objects,'terrain:substrate':{a:{landscape:bed}}}};
+const request = await packet({...ticket,data:JSON.stringify(withTerrain)});
+const received = candidate({...event,issue:{...issue,...request}},env);
+assert.deepEqual(received,withTerrain);
+const restored = readLandscape(received.objects['terrain:substrate'].a.landscape);
+assert.equal(restored.cells.size,2);
+assert.equal(restored.details.length,1);
+for (const invalid of ['[1,[0,12],[],[]]','[1,[],[[1,2]],[]]','[1,[],[],[[99,0,1,0,1,0]]]']) {
+  assert.throws(()=>readLandscape(invalid));
+}
 assert.deepEqual(candidate({...event,issue:{...issue,body:issue.body.replaceAll('\n','\r\n')}},env),layout);
 for (const change of [{action:'edited'},{sender:{id:2}},{repository:{owner,id:1}},
   {issue:{...issue,user:{id:2}}},{issue:{...issue,title:'公開'}},{issue:{...issue,body:'別の依頼'}}]) {

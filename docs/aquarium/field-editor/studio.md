@@ -2,6 +2,8 @@
 
 [画面上で直接編集する](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?studio=1)ときは、左上の「制作・保存」から下記の制作画面を開けます。「試遊」で足場を指定し、「編集に戻る」で同じ視点から再開できます。[操作ガイド](workspace.md)
 
+**スマホでの最短手順**　「地形」や「追加」で編集 → 「試遊」で足場をタップ → 「編集に戻る」 → 「制作・保存」 → 「名前を付けて保存・履歴・共有・正式公開」 → 「変更を確認して公開」 → 「正式公開」 → GitHub で確認番号を照合して Create。制作画面に戻り、公開状況と正式版を確認します。試遊に使った下書きは自動保存されます。名前付きの版を残す場合は公開前に保存してください。
+
 [制作画面](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=studio) ／ [編集画面](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1) ／ [正式版をセーブなしで確認](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?field=standard&nosave)
 
 ## いつもの手順
@@ -12,9 +14,9 @@
 4. 「正式公開」を押して確定します。接続していなければ「GitHub で確定する」から **kitamiya1** としてログインし、エディターの確認番号と一致することを確認して **Create**。大きな配置の場合のみ、画面に従って依頼文をコピーして本文に貼ります。外から届いた依頼リンクは使わないでください。直接公開に接続済みなら GitHub の画面を経ずに送信します。
 5. 「前回の公開状況」からも確認できます。検査・反映・配信には時間がかかります。「公開済み」は Pages にある配置が一致した場合に表示します。「正式版を確認」は個人配置を無効にしたセーブなしの別画面です。
 
-## 本人の初期設定
+## 設定済みの項目
 
-**正式公開を許可する場合だけ**、[Actions の変数](https://github.com/kitamiya1/ParticlePixelPlayground/settings/variables/actions) → New repository variable → Name に `FIELD_PUBLISH_ENABLED`、Value に `true` → Add variable。[Pages の配信](https://github.com/kitamiya1/ParticlePixelPlayground/actions/workflows/pages.yml)で Run workflow → main → Run workflow。完了後に制作画面を開き直します。Safari で操作欄が見えない時はページメニューからデスクトップ用 Web サイトを表示します。停止時は値を false にして再配信します。
+本人限定の正式公開と非公開の共有先は設定済みです。通常の正式公開には Safari で GitHub に本人としてログインします。専用トークンは不要です。停止する場合は [Actions の変数](https://github.com/kitamiya1/ParticlePixelPlayground/settings/variables/actions) で `FIELD_PUBLISH_ENABLED` を false にして [Pages の配信](https://github.com/kitamiya1/ParticlePixelPlayground/actions/workflows/pages.yml) の Run workflow を main で実行します。再開は true に戻して同様に配信します。
 
 この許可は本人が開いた正式公開用 Issue に限り、公開検査の後で Actions が本リポジトリの Contents を書けるようにします。GitHub の権限単位はリポジトリです。書き込み先は処理内で `src/aquarium/fieldStandard.json` だけに固定します。**Actions の既定権限を変更する必要はありません。**
 
@@ -29,9 +31,9 @@ GitHub の追加権限を本人が許可する場合だけ使います。「接�
 | 非公開で共有 | 本人の **Private** の CrabFieldDrafts だけ。新規なら main、README ありでも可 | Contents の Read and write |
 | 直接公開 | ParticlePixelPlayground だけ | Issues の Read and write |
 
-1. 共有する場合は先に [リポジトリ作成](https://github.com/new) で名前と **Private** を確認します。公開設定のリポジトリへの送信は拒否します。
+1. 「制作・保存」→「名前を付けて保存・履歴・共有・正式公開」→「接続と初期設定」→「共有に接続」→「GitHub で発行」を押します。[非公開の保存先](https://github.com/kitamiya1/CrabFieldDrafts) は作成済みです。公開設定の保存先への送信は拒否します。
 2. 用途別に [Fine-grained token](https://github.com/settings/personal-access-tokens/new) を短い期限で発行します。2 用途を一緒にしないでください。Metadata の自動付与以外は表の権限だけにします。直接公開用は本リポジトリのほかの Issue も操作できるため、不要なら GitHub 画面での確定を使ってください。
-3. 公式 Pages の該当する入力欄にだけ入れ「本人確認して接続」。ページのメモリでのみ保持し、再読み込み・試遊で解除されます。共有には各端末で接続してください。使用後は解除し、不要なものは [GitHub で失効](https://github.com/settings/personal-access-tokens) させます。
+3. Generate token を押して発行し、コピーして公式 Pages の元のタブに戻ります。該当する入力欄にだけ入れ「本人確認して接続」。必要に応じてパスワード管理アプリに保管します。制作画面はページのメモリでのみ保持し、再読み込み・試遊で解除されます。共有には各端末で接続してください。使用後は解除し、不要なものは [GitHub で失効](https://github.com/settings/personal-access-tokens) させます。
 4. 「共有して保存」は名前を付けて端末に保存した後、非公開の保存先に新しい版を追加します。ほかの端末では「共有した案」から選びます。自動保存は端末内のみで、同時に共有した場合も個別の版になります。進行セーブや認証情報は共有しません。
 
 ## 失敗時と巻き戻し
