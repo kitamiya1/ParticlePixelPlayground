@@ -10,7 +10,7 @@ try {
   await server.listen();
   browser=await chromium.launch({channel:process.env.FRIEND_BROWSER||'msedge',headless:true,args:['--enable-unsafe-swiftshader']});
   const base=server.resolvedUrls.local[0]+'aquarium.html?';
-  const cases={rod:'friends=rod',sand:'friends=sand',pedal:'trial=workshop&start=pedal&friends=pedal',lift:'trial=machines&start=lift&friends=lift',save:'field=standard'};
+  const cases={rod:'friends=rod',sand:'friends=sand',pedal:'trial=workshop&start=pedal&friends=pedal',lift:'trial=machines&start=lift&friends=lift',save:'field=standard',host:'coop=host'};
   for (const name of process.argv.length>2?process.argv.slice(2):Object.keys(cases)) {
     const mobile=name==='sand';
     const page=await browser.newPage(mobile?{viewport:{width:844,height:390},isMobile:true,hasTouch:true}:{viewport:{width:980,height:640}});
@@ -45,6 +45,53 @@ try {
         pedal:joint&&[joint.value,joint.press.center],switch:a.machines?.snapshot().controls,toast:document.querySelector('#aqua-toast')?.textContent,
         friends:a.save.gather().lineage.friends,buttons:[...document.querySelectorAll('#friend-panel button')].map(b=>b.innerText).join(',')};
     });
+    if (name==='host') {
+      // Host-only ICE, separate profiles, no external signalling or invite recipient.
+      await page.locator('#invite input').uncheck();
+      await page.locator('#issue').click();
+      await page.locator('#exchange').waitFor();
+      const invite=await page.locator('#exchange textarea').first().inputValue();
+      const guest=await browser.newPage({viewport:{width:844,height:390},isMobile:true,hasTouch:true});
+      guest.on('pageerror',e=>errors.push(e.message));
+      await guest.goto(invite);
+      await guest.waitForFunction(link=>document.querySelector('#offer textarea')?.value===link,invite);
+      await guest.locator('select').selectOption('adult');
+      await guest.locator('#answer').tap();
+      await guest.locator('#answer-box').waitFor();
+      await page.locator('#exchange textarea').last().fill(await guest.locator('#answer-box textarea').inputValue());
+      await page.locator('#accept').click();
+      await page.waitForFunction(()=>window.__aqua.room.member?.crab.grounded);
+      await guest.waitForFunction(()=>document.querySelector('video')?.videoWidth>0);
+      await page.evaluate(()=>{
+        const a=window.__aqua, n=a.lineage.mate, r=a.blocks.find(b=>b.kind==='rod');
+        n.direct('stay');
+        n.ctrl.teleport(r.p[0]-.28,r.p[2]-.37,r.p[1]+.04);
+        n.ctrl.heading=0;
+        a.freeze=true;
+      });
+      await step(35);
+      await page.keyboard.press('2');
+      await page.keyboard.down('e');
+      await step(25);
+      await page.keyboard.press('2');
+      await step(60);
+      const joined=await page.evaluate(()=>{
+        const a=window.__aqua;
+        return [a.grab.partners.length,a.room.member.hands[0].partners.length,a.grab.holding?.holders];
+      });
+      console.log('host + guest + friend',joined);
+      assert.deepEqual(joined,[3,3,2]);
+      await page.keyboard.press('2');
+      await step(3);
+      assert.deepEqual(await page.evaluate(()=>{
+        const a=window.__aqua;
+        return [a.grab.partners.length,a.room.member.hands[0].partners.length,a.grab.holding?.holders];
+      }),[2,2,1]);
+      await page.keyboard.up('e');
+      await guest.close();
+      assert.deepEqual(errors,[]);
+      continue;
+    }
     await page.evaluate(()=>{window.__aqua.freeze=true});
     await step(60);
     console.log(name);
