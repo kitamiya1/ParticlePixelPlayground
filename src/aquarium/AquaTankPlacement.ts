@@ -3,7 +3,7 @@ import { apartmentPlan, APARTMENT, METRE, planPoint } from './ApartmentPlan';
 import { clamp } from '../core/math';
 import { attrOf, clonesOf, editOf, effXf, FIELD, mapPoint, registerField, xfBox, xfMatrix,
   type BoxLike, type FieldAttr, type FieldLayout, type V3 } from './AquaField';
-import { HABITATS, HABITAT_LABEL, TANK_FISH, type Habitat } from './AquaPopulation';
+import { HABITATS, HABITAT_LABEL, TANK_FISH, TANK_FISH_NONE, type Habitat } from './AquaPopulation';
 import { housePoint, mainTankBounds, mainTankPose, HOUSE_FROM_MAIN, MAIN_DIMENSIONS, MAIN_TANK_FIELD_ID, type TankBounds } from './aquaConst';
 
 export const COMPARISON_TANK = 'comparison';
@@ -21,8 +21,12 @@ const attrs: FieldAttr[] = [
   { key: 'circulation', label: '循環ポンプの流速', kind: 'num', def: .7, min: 0, max: 2, step: .05, unit: 'wu/秒' },
   { key: 'habitat', label: '飼育環境', kind: 'enum', def: defaults.habitat, options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]]) },
   ...habitatAttrs,
-  // 承認済みの配布キットの魚を水槽ごとに選ぶ（AquaPopulation.TANK_FISH）。水質が合わない種は出ない
-  { key: 'fish', label: '小魚の種', kind: 'enum', def: 0, options: TANK_FISH.map((f, i) => [i, f.label]) },
+  // 配布キットの魚を水槽ごとに選ぶ（AquaPopulation.TANK_FISH）。水質が合わない種は出ない。
+  // 値は保存済みの配置の番号のまま、一覧では「入れない」を最後に並べる（2026-12-15 に種を後ろへ足したため）
+  { key: 'fish', label: '小魚の種', kind: 'enum', def: 0, options: [
+    ...TANK_FISH.flatMap((f, i): [number, string][] => i === TANK_FISH_NONE ? [] : [[i, f.label]]),
+    [TANK_FISH_NONE, TANK_FISH[TANK_FISH_NONE].label],
+  ] },
 ];
 // 主水槽と同じ居室の床に置く。住戸の壁芯が変わっても、比較用の架台が入口をまたがないようにする。
 const floor = apartmentPlan().filter(f => f.cat === '床・天井').flatMap(f => f.pieces).find(p =>

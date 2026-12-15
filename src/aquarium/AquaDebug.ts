@@ -11,14 +11,15 @@
 import { FROG_BODY, FROG_STATES, FrogGrip, type FrogLife } from './AquaFrog';
 import { NEWT_BODY, NEWT_STATES, NewtGrip, type NewtLife } from './AquaNewt';
 import { BOTTOM_BODY, BOTTOM_KINDS, BOTTOM_STATES, type BottomFishLife } from './AquaBottomFish';
-import { CREATURE_SCALE, CREATURE_SIZE } from './AquaCreatureSize';
+import { CREATURE_SCALE, CREATURE_SIZE, fishScale } from './AquaCreatureSize';
+import { SWIM_STYLE, type SwimSpecies, type SwimStyle } from './AquaSwim';
 import type { DevParams } from '../dev/DevParams';
 import { BUDDY_TUNE, type BuddySystem } from './AquaBuddy';
 import { ARM_REACH, CLAW_TUNE, PROP_KIND, propSd, qrot, type GrabSystem, type Prop, type PropKind, type PropSystem } from './AquaGrab';
 import { LIFE_TUNE, type AquaLife, type Fish, type Shrimp } from './AquaLife';
 import { WORM_TUNE, type Worm, type WormSystem } from './AquaWorm';
 import { FRESH_CAP, FRESH_TUNE, type FreshKind, type FreshLife } from './AquaFresh';
-import { SPECIES, type SpeciesId } from './AquaPopulation';
+import { FISH_KINDS, SPECIES, type SpeciesId } from './AquaPopulation';
 import type { GrabCreature } from './AquaGrab';
 import { TANK } from './aquaConst';
 import { DIG, FILL } from './AquariumDig';
@@ -145,6 +146,9 @@ const propDef = (id: string, label: string, kind: PropKind, base = 1): SpawnDef 
 
 let sandClock = -1e6;
 
+/** 検証場・開発用に生成できる小魚の枠の別種（メダカは「小魚」、ドジョウは底魚の枠 loach で生成する） */
+const KIT_FISH_SPAWN = (Object.keys(FISH_KINDS) as SwimSpecies[]).filter(sp => sp !== 'medaka' && sp !== 'dojou');
+
 /** 生成できる物・生き物（既存の生成処理を呼ぶ。足すときはここへ 1 行） */
 export const SPAWN_DEFS: SpawnDef[] = [
   propDef('block', '積み木', 'block'),
@@ -164,16 +168,20 @@ export const SPAWN_DEFS: SpawnDef[] = [
       return { label: '小魚', critter: c.life.spawnFish(x, Math.min(g + 0.6, TANK.waterY - 0.2), z) };
     },
   },
-  { id: 'takahaya', label: '生き物：タカハヤ', group: 'fish', radius: () => CREATURE_SCALE.takahaya.model * CREATURE_SIZE.takahaya / 2,
-    make: (c,x,y0,z) => {
-      const school = c.life.fish.find(f => f.species === 'takahaya')?.school ?? (c.lab ? 0 : undefined);
+  // 小魚の枠の別種（タカハヤ・配布キットの魚）。同じ種の群れがいればそこへ、検証場では最初の群れへ入れる（行き先は種の泳ぎ方・習性が決める）
+  ...KIT_FISH_SPAWN.map((sp): SpawnDef => ({
+    id: sp, label: `生き物：${FISH_KINDS[sp].name}`, group: 'fish', radius: () => CREATURE_SCALE.fish.model * fishScale(sp) / 2,
+    make: (c, x, y0, z) => {
+      const school = c.life.fish.find(f => f.species === sp)?.school ?? (c.lab ? 0 : undefined);
       if (school === undefined) return null;
-      const y = Math.min(c.world.contactSurfaceBelow(x,y0,z) + .5, TANK.waterY - .2);
-      const f = c.life.spawnFish(x,y,z);
-      f.species = 'takahaya';
+      const st: SwimStyle = SWIM_STYLE[sp], g = c.world.contactSurfaceBelow(x, y0, z), L = CREATURE_SCALE.fish.model * fishScale(sp);
+      // 底の魚・巣穴の魚は底に、ほかは底から少し上に置く（大きな魚も底から 1 まで：生き物検証場が見通せる高さ）
+      const y = st.garden ? c.world.groundAt(x, z) : st.bottom !== undefined ? g + st.bottom * L : Math.min(g + Math.min(1, Math.max(.5, .6 * L)), TANK.waterY - .2);
+      const f = c.life.spawnFish(x, y, z);
+      f.species = sp;
       f.school = school;
-      return { label: 'タカハヤ', critter: f };
-    } },
+      return { label: FISH_KINDS[sp].name, critter: f };
+    } })),
   { id: 'newt', label: '生き物：アカハライモリ', group: 'newt', radius: size => NEWT_BODY.half * size * CREATURE_SIZE.newt,
     make: (c, x, _y, z, size, k) => {
       const f = c.newts.spawn(x,z,size,`test-newt-${k}`,c.crab.heading);

@@ -60,6 +60,8 @@ uniform vec4 kuXf;
 varying vec2 vKitUv;
 varying float kvSf;
 varying float kvTail;
+// 体の後ろを描かない境（本編の軸の z。負なら描かない）：砂の巣穴から体の前だけを出す魚（チンアナゴ）。既定は 1 = すべて描く
+varying float kvClip;
 vec4 kitQ;
 void kitLoad(float row) {
   int r = int(row + 0.5);
@@ -77,6 +79,7 @@ ${body}
   gameP = kitQRot(kitQ, vec3(-fishP.z, fishP.y, fishP.x) * kuXf.x + vec3(0.0, 0.0, kuXf.y));
   gameN = kitQRot(kitQ, vec3(-objectNormal.z, objectNormal.y, objectNormal.x));
   vKitUv = uv;
+  kvClip = 1.0;
   kvSf = flutter.x;
   kvTail = abs(part - 1.0) < 0.5 && flutter.z < -0.5 ? 1.0 : 0.0;
 }
@@ -282,8 +285,10 @@ varying vec2 vKitUv;
 varying float kvPart;
 varying float kvSf;
 varying float kvTail;
-/** 透明度（ひれは SOFT_FINS の式。体・目は 0.5 で切り抜く）。0 なら描かない */
+varying float kvClip;
+/** 透明度（ひれは SOFT_FINS の式。体・目は 0.5 で切り抜く）。0 なら描かない。kvClip < 0（砂の中）も描かない */
 float kitFishAlpha(float a, float dither) {
+  if (kvClip < 0.0) return 0.0;
   if (kvPart > 0.5 && kvPart < 5.5) {
     float k = abs(kvPart - 4.0) < 0.5 ? uKitSoft.y : uKitSoft.x;
     float sa = mix(1.0, k, smoothstep(0.0, mix(uKitSoft.z, uKitSoft.w, kvTail), kvSf)) * clamp(a, 0.0, 1.0);

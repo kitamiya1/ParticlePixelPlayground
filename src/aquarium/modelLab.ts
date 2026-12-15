@@ -507,8 +507,14 @@ const SUBJECTS: Subject[] = [
   {
     id: 'batch', name: 'カニ以外の生き物 12 種（まとめて比較・2026-12-13）', batch: true,
     real: { src: '', caption: `各種のいちばん品質の高い形を同じ動き・同じ向きで並べる（キットの魚は本編の描画、テナガエビ・アオリイカは配布のまま、標本は焼き直した軽量版、イモリは ffish の可動版を配布の動きのまま）。「大きさ」を実寸比にすると基準個体の大きさの差が見える。標本のクレジット：${credits(['crayfish', 'kawanina', 'star'])}`, link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-batch/report.md'] },
-    panels: CREATURE_ROSTER.map(rosterPanel),
+    panels: CREATURE_ROSTER.filter(r => !r.wave).map(rosterPanel),
   },
+  {
+    id: 'fish1215', name: '出会える魚 13 種（配布キット・試作・2026-12-15）', batch: true,
+    real: { src: '', caption: '渓流・池・河口・磯の魚。形・頂点シェーダー・泳ぎ（FishActor）は配布キットのまま、泳ぎ方と習性は本編（AquaSwim・AquaLife）。「大きさ」を実寸比にすると基準個体の差が見える。本編の習性（砂に潜る・石にとまる・膨らむ・巣穴）は生き物検証場で', link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-roster/report.md'] },
+    panels: CREATURE_ROSTER.filter(r => r.wave === '2026-12-15').map(rosterPanel),
+  },
+  ...CREATURE_ROSTER.filter(r => r.wave === '2026-12-15').map(r => kitFishSubject(r.id, r.id)),
   kitFishSubject('dojou', 'dojou'),
   kitFishSubject('guppy', 'guppy'),
   kitFishSubject('cardinal', 'cardinal'),
