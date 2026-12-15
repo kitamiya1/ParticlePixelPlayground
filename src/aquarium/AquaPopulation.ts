@@ -57,6 +57,15 @@ export const FISH_KINDS = {
   gonzui: { name: 'ゴンズイ', habitat: ['marine'] },
   chinanago: { name: 'チンアナゴ', habitat: ['marine'] },
   kyusen: { name: 'キュウセン', habitat: ['marine'] },
+  // 2026-12-16 大きな魚（配布キットの形。docs/aquarium/creature-fish1216/report.md）。錦鯉の 4 品種はコイ（真鯉）と同じ種
+  blackbass: { name: 'ブラックバス', habitat: ['fresh'] },
+  silverarowana: { name: 'シルバーアロワナ', habitat: ['fresh'] },
+  asianarowana: { name: 'アジアアロワナ', habitat: ['fresh'] },
+  magoi: { name: 'コイ', habitat: ['fresh'] },
+  nishikigoi: { name: '錦鯉（大正三色）', habitat: ['fresh'] },
+  koi_kohaku: { name: '錦鯉（紅白）', habitat: ['fresh'] },
+  koi_showa: { name: '錦鯉（昭和三色）', habitat: ['fresh'] },
+  koi_ogon: { name: '錦鯉（黄金）', habitat: ['fresh'] },
 } as const satisfies Record<SwimSpecies, { name: string; habitat: readonly Habitat[] }>;
 
 /** 小魚の枠に同居させる別種の群れ。slots は保存の番号（従来の群れの番号と重ねない）。school は [中心 x, y, z, 広がり x, z, y, 速さ] */
@@ -64,6 +73,8 @@ export interface FishGroup {
   species: SwimSpecies;
   slots: readonly number[];
   school: readonly [number, number, number, number, number, number, number];
+  /** 同じ泳ぎ方の品種を混ぜる（錦鯉：番号の順に品種を回す）。群れの泳ぎ方は species のまま */
+  mix?: readonly SwimSpecies[];
 }
 
 /**
@@ -73,7 +84,7 @@ export interface FishGroup {
  * カクレクマノミは隠れ家のそばの 2 匹、マハゼは底に止まる 2 匹。保存の番号は従来の小魚（0〜23）の後ろ。
  * 資料・寸法・承認の状態は AquaCreatureRoster.ts、理由は docs/aquarium/nature-scans/report.md
  */
-export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; count: number; level: number; speed: number }[] = [
+export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; count: number; level: number; speed: number; mix?: readonly SwimSpecies[] }[] = [
   { species: null, label: '水質に合わせる（淡水はメダカ）', count: 0, level: 0, speed: 0 },
   { species: 'guppy', label: 'グッピー（淡水）', count: 5, level: 0.7, speed: 0.7 },
   { species: 'cardinal', label: 'カージナルテトラ（淡水）', count: 8, level: 0.45, speed: 0.6 },
@@ -97,6 +108,13 @@ export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; c
   { species: 'gonzui', label: 'ゴンズイ 幼魚（海水）', count: 12, level: 0.1, speed: 0.5 },
   { species: 'chinanago', label: 'チンアナゴ（海水・砂底）', count: 5, level: 0, speed: 0 },
   { species: 'kyusen', label: 'キュウセン（海水・砂底）', count: 2, level: 0.2, speed: 0.5 },
+  // 2026-12-16 大きな魚。物陰で待ち伏せるブラックバス（1 匹）、水面のすぐ下を巡るアロワナ（1 匹。単独で同種を追い払う）、
+  // 底をあさるコイの群れ、品種の混ざった錦鯉の池。体が水槽に収まらない時は入れない（tankFishGroup。アロワナは奥行き 9.2 以上）
+  { species: 'blackbass', label: 'ブラックバス 若魚（淡水・池）', count: 1, level: 0.35, speed: 0.4 },
+  { species: 'silverarowana', label: 'シルバーアロワナ 若魚（淡水・熱帯）', count: 1, level: 0.9, speed: 0.35 },
+  { species: 'asianarowana', label: 'アジアアロワナ 紅龍 若魚（淡水・熱帯）', count: 1, level: 0.85, speed: 0.35 },
+  { species: 'magoi', label: 'コイ 真鯉（淡水・池）', count: 3, level: 0.2, speed: 0.5 },
+  { species: 'koi_kohaku', label: '錦鯉 4 品種（淡水・池）', count: 5, level: 0.3, speed: 0.5, mix: ['koi_kohaku', 'nishikigoi', 'koi_showa', 'koi_ogon'] },
 ];
 /** 「入れない」の番号（保存済みの配置で使う値。後ろへ種を足しても変えない） */
 export const TANK_FISH_NONE = 5;
@@ -109,7 +127,7 @@ export function tankFishGroup(choice: number, b: { minX: number; maxX: number; m
   if (depth < bodyLength * 0.8 || Math.min(w, d) < bodyLength * 2.2) return undefined;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const slots = Array.from({ length: f.count }, (_, i) => 24 + i);
-  return { species: f.species, slots, school: [cx, substrate + depth * f.level, cz, w * 0.32, d * 0.3, depth * 0.25, f.speed] };
+  return { species: f.species, slots, school: [cx, substrate + depth * f.level, cz, w * 0.32, d * 0.3, depth * 0.25, f.speed], ...(f.mix ? { mix: f.mix } : {}) };
 }
 
 type PreyKind = 'fish' | 'shrimp';
@@ -170,7 +188,7 @@ export class TankPopulation {
 
   /** 小魚の枠に同居する別種の群れ：その種の水質が今の水槽に合うか（開発用ボードで水質を変えると消える・戻る） */
   allowsFish(species: SwimSpecies): boolean {
-    return this.fishGroups.some(g => g.species === species && g.slots.length > 0) && this.suits(FISH_KINDS[species].habitat, 'water');
+    return this.fishGroups.some(g => (g.species === species || !!g.mix?.includes(species)) && g.slots.length > 0) && this.suits(FISH_KINDS[species].habitat, 'water');
   }
 
   /** 水質と暮らす場所が今の水槽に合うか。陸の種は水質を問わず、水の無い水槽には水の中の種を置かない */

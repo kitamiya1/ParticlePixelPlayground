@@ -72,7 +72,35 @@ export interface SwimStyle {
    * retreat = 近づかれると引っ込む距離（出している長さあたり）。夜は巣穴に入る。一匹が引っ込むと近くの仲間も続く
    */
   garden?: { out: number; retreat: number };
+  // ---- 2026-12-16 大きな魚（ブラックバス・アロワナ・コイ。docs/aquarium/creature-fish1216/report.md）。どれも省略できる共通の性質
+  /** カニを怖がる度合い（逃げ始める距離に掛ける。0 = カニから逃げない・1 = ふつう）。カニより何倍も大きい魚は小さく。省略 = 1 */
+  bold?: number;
+  /**
+   * 待ち伏せの突進（オオクチバス）：定位中、前方 reach 体長以内に入った獲物（本物の餌・カニ）へ一気に突進して吸い込む。
+   * crab = 狙うカニの甲幅の上限（全長あたり。これより大きいカニは狙わない）・spit = 吸い込んだカニを吐き出す強さ（0..1。カニは食べられない）・
+   * cool = 次に狙うまで（秒）
+   */
+  strike?: { reach: number; crab: number; spit: number; cool: number };
+  /** 水面の跳躍（アロワナ）：水面すぐ下で待ち、水面の物を下から狙って体の leap 倍の高さまで跳び上がって取る。水面より上のカニも狙う */
+  leap?: number;
+  /** 底をあさる（コイ）：口を底へ差し込み、砂ごと吸って鰓から出す（濁りの強さ 0..1）。口先に触れたカニを押しのける */
+  grub?: number;
 }
+
+/**
+ * コイ（真鯉・若魚）：底近くを緩い群れで泳ぎ、口を伸ばして底の砂泥ごと吸い込み、餌を選り分けて鰓から泥を出す（濁りが立つ）。
+ * 胃が無く一日中あさる。餌が水面に浮けば水面へ上がってくる。カニは口先で押しのける
+ */
+const CARP: SwimStyle = {
+  cruise: 0.7, cruiseVar: 0.35, hover: 0.1, burst: 10, flee: 4,
+  glide: 0.3, accel: 2, decel: 1.4,
+  turn: 2.2, turnAlarm: 8, turnLag: 0.16,
+  drag: 0.9, rheo: 0.6, hold: 5,
+  depth: [0.08, 0.45], nightDepth: [0.04, 0.25],
+  sep: 1.2, align: 1.5, coh: 4,
+  acts: { school: 0.35, hover: 0.15, forage: 0.5 },
+  surfacePick: 0.12, hunts: 10, gape: 0.1, bold: 0.45, grub: 0.8,
+};
 
 /**
  * メダカ（Oryzias latipes）。資料と値の理由は docs/aquarium/fish-swim/report.md
@@ -306,6 +334,49 @@ export const SWIM_STYLE = {
     acts: { school: 0.2, hover: 0.3, forage: 0.5 },
     surfacePick: 0, hunts: 6, gape: 0.15, bury: { depth: 0.14, hide: 0.6, when: 'rest' },
   },
+  // ---- 2026-12-16 大きな魚（配布キットの形。資料・基準個体・値の理由・未確認点は docs/aquarium/creature-fish1216/report.md）
+  /**
+   * オオクチバス（若魚）：物陰で頭を前へ向けて留まり（定位が主）、近づいた獲物へ一気に突進して大きな口で吸い込む待ち伏せ型。
+   * 大きくなるほど水生昆虫・甲殻類・魚を食べる。カニは怖がらず（bold）、口に入る大きさなら吸い込むが、硬い殻のカニは吐き出す
+   */
+  blackbass: {
+    cruise: 0.8, cruiseVar: 0.4, hover: 0.08, burst: 14, flee: 4,
+    glide: 0.6, accel: 3.4, decel: 2.2,
+    turn: 2.8, turnAlarm: 9, turnLag: 0.12,
+    drag: 0.9, rheo: 0.5, hold: 5,
+    depth: [0.2, 0.6], nightDepth: [0.1, 0.4],
+    sep: 3, align: 0.5, coh: 2,
+    acts: { school: 0.1, hover: 0.65, forage: 0.25 },
+    surfacePick: 0.15, hunts: 7, gape: 0.3, bold: 0.12, strike: { reach: 2.4, crab: 0.26, spit: 0.85, cool: 18 },
+  },
+  /**
+   * シルバーアロワナ（若魚）：水面のすぐ下を体をほとんど曲げずにゆっくり巡回し（上向きの大きな口・下あごのひげ）、
+   * 水面の虫や水面より上の獲物へ下から跳び上がって取る。単独で、同じ種を追い払う
+   */
+  silverarowana: {
+    cruise: 0.55, cruiseVar: 0.3, hover: 0.1, burst: 9, flee: 3.5,
+    glide: 0.35, accel: 1.8, decel: 1.2,
+    turn: 1.6, turnAlarm: 6, turnLag: 0.2,
+    drag: 0.7, rheo: 0.4, hold: 3,
+    depth: [0.85, 0.97], nightDepth: [0.7, 0.92],
+    sep: 3, align: 0.5, coh: 1.5,
+    acts: { school: 0.55, hover: 0.25, forage: 0.2 },
+    surfacePick: 0.95, hunts: 8, gape: 0.25, bold: 0.25, leap: 0.6, territory: 2,
+  },
+  /** アジアアロワナ（紅龍・若魚）：シルバーと同じく水面のすぐ下を巡回し、跳び上がって取る。体高があり、やや深い所も使う */
+  asianarowana: {
+    cruise: 0.5, cruiseVar: 0.3, hover: 0.12, burst: 8, flee: 3.5,
+    glide: 0.35, accel: 1.8, decel: 1.2,
+    turn: 1.7, turnAlarm: 6, turnLag: 0.2,
+    drag: 0.7, rheo: 0.4, hold: 3,
+    depth: [0.75, 0.96], nightDepth: [0.6, 0.9],
+    sep: 3, align: 0.5, coh: 1.5,
+    acts: { school: 0.5, hover: 0.3, forage: 0.2 },
+    surfacePick: 0.9, hunts: 8, gape: 0.25, bold: 0.25, leap: 0.45, territory: 2,
+  },
+  magoi: CARP,
+  // 錦鯉はコイの品種（Cyprinus carpio）。泳ぎ方と習性は真鯉と同じで、色と模様だけが違う（配布キットの 4 品種の形）
+  nishikigoi: CARP, koi_kohaku: CARP, koi_showa: CARP, koi_ogon: CARP,
 } satisfies Record<string, SwimStyle>;
 export type SwimSpecies = keyof typeof SWIM_STYLE;
 

@@ -81,6 +81,10 @@ export const KIT_FISH_SCALE = {
   yamame: { mm: 120, model: .38 }, motsugo: { mm: 70, model: .38 }, kusafugu: { mm: 100, model: .38 },
   bora: { mm: 80, model: .38 }, gonzui: { mm: 70, model: .38 }, chinanago: { mm: 350, model: .38 },
   kyusen: { mm: 150, model: .38 },
+  // 2026-12-16 大きな魚（若魚。成魚はカニの 10〜30 倍になり水槽に収まらない。docs/aquarium/creature-fish1216/report.md）
+  blackbass: { mm: 150, model: .38 }, silverarowana: { mm: 180, model: .38 }, asianarowana: { mm: 180, model: .38 },
+  magoi: { mm: 150, model: .38 }, nishikigoi: { mm: 150, model: .38 }, koi_kohaku: { mm: 150, model: .38 },
+  koi_showa: { mm: 150, model: .38 }, koi_ogon: { mm: 150, model: .38 },
 } as const satisfies Partial<Record<SwimSpecies, { mm: number; model: number }>>;
 type KitFishScaleId = keyof typeof KIT_FISH_SCALE;
 

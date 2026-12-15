@@ -22,6 +22,9 @@ const envelope = (box: BoxLike, x: number, y: number, z: number) => Math.max(
   box.min[0]-x, x-box.max[0], box.min[1]-y, y-box.max[1], box.min[2]-z, z-box.max[2],
 );
 
+/** 別の水槽の魚がカニに触れた時の受け口（main が CrabController.stagger へつなぐ） */
+export const tankCrabHit: { fn?: (kind: import('./AquaLife').CrabHitKind, dx: number, dz: number, power: number) => void } = {};
+
 export class TankInstance {
   readonly world: AquariumWorld;
   garden: Garden;
@@ -86,6 +89,8 @@ export class TankInstance {
     this.life.shrimpAge=s=>age(this.garden,s);
     // 魚が砂を巻き上げる（潜る・跳び出す・巣穴を掘る）：水槽の座標を世界へ直す
     this.life.stirOut = (kind, x, y, z, power) => stir(kind, ...this.toWorld(x, y, z), power);
+    // 大きな魚がカニに触れた（SwimStyle.strike・leap・grub）：押す向きを世界へ直して main へ
+    this.life.crabHit = (kind, dx, dz, power) => { const v = this.toWorldVector(dx, 0, dz); tankCrabHit.fn?.(kind, v[0], v[2], power); };
     this.sand = new SandFlow(this.world, dirty, () => {
       const { point, radius: r } = keep();
       const [x, y, z] = this.toLocal(...point);

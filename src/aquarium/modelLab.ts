@@ -514,7 +514,12 @@ const SUBJECTS: Subject[] = [
     real: { src: '', caption: '渓流・池・河口・磯の魚。形・頂点シェーダー・泳ぎ（FishActor）は配布キットのまま、泳ぎ方と習性は本編（AquaSwim・AquaLife）。「大きさ」を実寸比にすると基準個体の差が見える。本編の習性（砂に潜る・石にとまる・膨らむ・巣穴）は生き物検証場で', link: ['制作の記録', 'https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/creature-roster/report.md'] },
     panels: CREATURE_ROSTER.filter(r => r.wave === '2026-12-15').map(rosterPanel),
   },
-  ...CREATURE_ROSTER.filter(r => r.wave === '2026-12-15').map(r => kitFishSubject(r.id, r.id)),
+  {
+    id: 'fish1216', name: '大きな魚 8 種（ブラックバス・アロワナ・コイと錦鯉。配布キット・試作・2026-12-16）', batch: true,
+    real: { src: '', caption: '池・熱帯の大きな淡水槽の魚。形・頂点シェーダー・泳ぎ（FishActor）は配布キットのまま、泳ぎ方と習性（待ち伏せの突進・水面の跳躍・底をあさる）は本編（AquaSwim・AquaLife.bigFish）。基準個体は若魚（全長 150〜180 mm）' },
+    panels: CREATURE_ROSTER.filter(r => r.wave === '2026-12-16').map(rosterPanel),
+  },
+  ...CREATURE_ROSTER.filter(r => r.wave === '2026-12-15' || r.wave === '2026-12-16').map(r => kitFishSubject(r.id, r.id)),
   kitFishSubject('dojou', 'dojou'),
   kitFishSubject('guppy', 'guppy'),
   kitFishSubject('cardinal', 'cardinal'),

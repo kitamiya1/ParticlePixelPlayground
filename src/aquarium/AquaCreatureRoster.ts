@@ -64,7 +64,7 @@ export interface RosterEntry {
   /** 造形承認後：本編へ置く準備 */
   place?: RosterPlace;
   /** 追加した回（無し = 2026-12-13 の 12 種。比較ページのまとめて比較を回ごとに分ける） */
-  wave?: '2026-12-15';
+  wave?: '2026-12-15' | '2026-12-16';
 }
 
 const KIT = 'https://cda-social.github.io/aquarium/models-gallery.html';
@@ -234,6 +234,39 @@ CREATURE_ROSTER.push(
     '昼は胸びれで泳いで底の小動物を探し、夜は砂の中に全身を潜らせて眠る（近づかれても気づきにくい）',
     '「夜は砂に潜って眠る」は一般的な記載で、今回の調査で一次資料を確かめていない。雌雄で色が違う（配布の形がどちらかは未確認）',
     LAB_PLACE('海水槽（磯の砂地）', 150, 'AquaLife の小魚＋SWIM_STYLE.kyusen（夜は砂の中）')),
+);
+
+// ---- 2026-12-16 大きな魚：配布キット（Fish Kit。CC0）のブラックバス・アロワナ 2 種・コイと錦鯉 4 品種。形・頂点シェーダー・FishActor は配布のまま、
+// 泳ぎ方と習性（待ち伏せの突進・水面の跳躍・底をあさる・カニを怖がらない）を AquaSwim の SWIM_STYLE（strike・leap・grub・bold）と AquaLife.bigFish に足した。
+// 資料・基準個体・値の理由・未確認点は docs/aquarium/creature-fish1216/report.md
+const bigFish = (id: string, ja: string, sci: string, mm: number, measure: string, zone: string, body: string, todo: string, tank: string, system: string): RosterEntry => ({
+  ...kitFish(id, ja, sci, mm, measure, 'fresh', zone, body, todo, LAB_PLACE(tank, mm, system)), wave: '2026-12-16',
+});
+const KOI_BODY = '底近くを緩い群れで泳ぎ、口を伸ばして底の砂泥ごと長く吸い（頭を下げて 0.7〜1.6 秒）、鰓から泥を出す（濁りが立ち、ほかの魚が寄ってくる）。胃が無く一日中あさる。餌粒が浮けば水面へ上がる。口先に触れたカニを押しのける（食べない）。カニから逃げる距離はふつうの 0.45 倍';
+const KOI_TODO = '口の伸び出し（吻の伸出）は配布の口の動きのまま。濁りは共通の砂煙り（AquaStir）で、水全体の濁りは変わらない。品種の色は配布の形のまま（成長で模様は変えない）';
+CREATURE_ROSTER.push(
+  bigFish('blackbass', 'ブラックバス（オオクチバス・若魚）', 'Micropterus salmoides', 150, '全長（2 年目ほどの若魚。キットは 30〜40 cm）', '池・湖の岸の物陰',
+    '物陰で頭を前へ向けて留まり（定位 65%）、口に入る獲物が前方 2.4 体長に来ると C 字の一打ちで突進して大きな口で吸い込む（口に入る大きさ 体長の 0.3）。口に入る大きさのカニにはゆっくり向きを合わせて寄り、吸い込んで硬い殻を吐き出す（カニは前へ押し出されて跳ねる。食べられない）。カニを怖がらない（逃げる距離 0.12 倍）',
+    '小魚（メダカなど）を食べる捕食は未（水槽の魚が減るため）。吸い込みの口の開きは配布の口の動きのまま。特定外来生物（飼育・放流は法律で禁止）であることを図鑑の説明に出していない',
+    '池の淡水槽（物陰のある比較用水槽）', 'AquaLife の小魚＋SWIM_STYLE.blackbass（strike・bold）'),
+  bigFish('silverarowana', 'シルバーアロワナ（若魚）', 'Osteoglossum bicirrhosum', 180, '全長（若魚。キットは 60〜90 cm）', '熱帯の大きな淡水槽の水面近く',
+    '水面のすぐ下（水深の 85〜97%）を体をほとんど曲げずにゆっくり巡回する。水面より上にいる口に入る大きさのカニ（流木・岸・水草の上）の真下へ回り、体の 0.6 倍まで跳び上がって当てて水へ落とす。水面の餌をつつく時もときどき跳ぶ（水槽の縁より上へは跳ばない）。同じ種を追い払う',
+    '水面の虫・陸の生き物を食べる仕組みが本編に無い（跳ぶ相手はカニと水面の餌）。別の水槽は水面の波紋を描かないので、跳ぶ・落ちる水しぶきは主水槽だけ。成長で体が長くなる変化は未',
+    '熱帯の大きな淡水槽（奥行き 9.2 以上。成魚は 1 m 級の水槽が要る）', 'AquaLife の小魚＋SWIM_STYLE.silverarowana（leap・territory・bold）'),
+  bigFish('asianarowana', 'アジアアロワナ（紅龍・若魚）', 'Scleropages formosus（スーパーレッド系統）', 180, '全長（若魚。キットは 50〜70 cm）', '熱帯の大きな淡水槽の上層',
+    'シルバーと同じく水面のすぐ下を巡回し、水面より上のカニへ跳ぶ（体の 0.45 倍まで）。体高がありやや深い所も使う。同じ種を追い払う',
+    'ワシントン条約の附属書 I の種（取引の登録）であることは図鑑に出していない。発色（紅）は配布の形のまま（成長・照明での変化は未）',
+    '熱帯の大きな淡水槽（奥行き 9.2 以上）', 'AquaLife の小魚＋SWIM_STYLE.asianarowana（leap・territory・bold）'),
+  bigFish('magoi', 'コイ（真鯉・若魚）', 'Cyprinus carpio', 150, '全長（若魚。キットは 50〜60 cm）', '池・川の淵の砂泥底', KOI_BODY, KOI_TODO,
+    '池の淡水槽（砂泥の底床）', 'AquaLife の小魚＋SWIM_STYLE.magoi（grub・bold）'),
+  bigFish('koi_kohaku', '錦鯉（紅白・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 30〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
+    '池の淡水槽。比較用水槽の「錦鯉 4 品種」で 4 品種が混ざる', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
+  bigFish('nishikigoi', '錦鯉（大正三色・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 30〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
+    '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
+  bigFish('koi_showa', '錦鯉（昭和三色・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 50〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
+    '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
+  bigFish('koi_ogon', '錦鯉（山吹黄金・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 50〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
+    '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
 );
 
 export const rosterById = (id: string) => CREATURE_ROSTER.find((r) => r.id === id);
