@@ -1552,6 +1552,7 @@ async function boot() {
       lastHomeMinute = minute;
       const clock = houseClock(playTime);
       lighting.windowGain = clock.windowGain;
+      lighting.windowTint = clock.windowTint;
       view.lowLightFloor = .625 + clock.windowGain * .2;
       showHome(clock.label, homeHint(lineage.active.life.lifetime, tracker.visited.size));
     }
@@ -5192,6 +5193,23 @@ async function boot() {
   view.attachInstLods(lodInst);
   for (const nc of lineage.npcs.values()) view.setBonedLods(nc.mesh, npcLodFor(nc.size, nc.dimensions));
   diag(`lod meshes ${(performance.now()-lodStart).toFixed(0)}ms (before play)`);
+  // 水槽灯の照度格子（発光面からの直射・遮光・一次反射）も遊び始める前に焼き切る。
+  // 通常のフレームの分割（1 フレーム約 3 ms）に任せると、最初の数秒は水槽の中が本来の 1/4 ほどの暗さで、焼き終えた瞬間に明るくなる。
+  // 置き物の接地を済ませた後なので、焼いた遮光がそのまま使われる。止まらない時のために上限を設ける。
+  {
+    const lightStart = performance.now();
+    let nextPaint = lightStart;
+    lighting.refresh();
+    while (lighting.tankUpdating && performance.now() - lightStart < 8000) {
+      if (performance.now() >= nextPaint) {
+        loading.textContent = '水槽の光を準備しています…';
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        nextPaint = performance.now() + 32;
+      }
+      lighting.refresh();
+    }
+    diag(`tank light ${(performance.now()-lightStart).toFixed(0)}ms (before play)`);
+  }
   loading.textContent = '描画を準備しています…';
   selftest.mode = await selftestP;
   if (selftest.mode) diag(`selftest ${selftest.mode}`);
