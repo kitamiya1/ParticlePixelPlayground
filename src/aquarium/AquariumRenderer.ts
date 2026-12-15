@@ -1677,11 +1677,11 @@ export class AquariumRenderer {
     this.meshScene.add(rig.group);
   }
 
-  private kitMaterial(o: Parameters<KitMaterialMaker>[0]): THREE.Material {
+  kitMaterial(o: Parameters<KitMaterialMaker>[0]): THREE.Material {
     return new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, uCharLift: { value: 0.14 }, uReceiveBlob: { value: 0 }, ...o.uniforms },
       defines: { PPP_WATER: '', PPP_HOME: '', USE_LIFT: '', KIT_SHRIMP: '', ...o.defines },
-      vertexShader: KIT_SHRIMP_VERT,
+      vertexShader: o.vertex ?? KIT_SHRIMP_VERT,
       fragmentShader: meshFragment,
       vertexColors: !!o.vertexColors,
       side: o.side ?? THREE.FrontSide,
