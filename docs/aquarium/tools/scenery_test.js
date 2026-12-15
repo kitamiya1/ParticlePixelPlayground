@@ -64,5 +64,46 @@ export async function testScenery(a = window.__aqua) {
   const second = startled();
   // 消灯で驚く割合は小さく 0 匹の回もあるので、確かめるのは点灯側（15 匹で 0 匹になる確率は約 0.5%）
   check(fish.length < 4 || second > 0, '水槽灯の点灯で魚が驚く：' + [calm, first, second]);
-  return { room, turned: +turned.toFixed(3), night, dawn, dusk, fish: fish.length, startled: [calm, first, second] };
+  const nightRoom = await testNightRoom(a);
+  const stirred = await testStirGather(a);
+  return { room, turned: +turned.toFixed(3), night, dawn, dusk, fish: fish.length, startled: [calm, first, second], nightRoom, stirred };
+}
+
+// 5) 夜の部屋：昼は画面補正をそのまま（見た目が変わらない）、夜はカニから離れた部屋だけ暗くし、カニの周りは昼と同じ補正を保つ
+//    （家の時計がある通常の本編 ?nosave で。開発用 ?dev では時計が無いので何もしない）
+export async function testNightRoom(a = window.__aqua) {
+  const check = (passed, message) => { if (!passed) throw Error(message); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  if (!a.homeTime) return 'skip';
+  const saved = a.homeTime.get(), u = a.view.uniforms.uHomeNightDim.value;
+  const at = h => a.homeTime.set(((h * 60 - 330 + 1440) % 1440) / 1440 * 720);
+  at(12); await wait(200);
+  const noon = u.x;
+  at(22); await wait(200);
+  const night = u.x, near = Math.sqrt(1 / u.y), floor = a.view.uniforms.uHomeAmbient.value - a.view.lowLightFloor;
+  a.homeTime.set(saved);
+  check(noon === 0, '昼は部屋の明るさ補正をそのまま：' + noon);
+  check(night > 0.3 && night < 0.9, '夜はカニから離れた部屋が暗くなる：' + night);
+  check(floor > -1e-6, 'カニの周りは足元の見やすさの補正を保つ：' + floor);
+  return { noon, night: +night.toFixed(2), near: +near.toFixed(1) };
+}
+
+// 6) 底を掘ると、近くの魚が少し遅れて寄り、掘ったカニから離れた所で舞った粒をつつく。水槽の外の攪拌には寄らない
+export async function testStirGather(a = window.__aqua) {
+  const check = (passed, message) => { if (!passed) throw Error(message); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const { stir } = await import('/src/aquarium/AquaStir.ts');
+  const life = a.life, c = a.crab;
+  if (!life.fishOn || life.fish.length < 4) return 'skip';
+  const before = { ...life.stirStats };
+  stir('crabDig', 400, 0, 400, 0.8);   // 水槽の外
+  check(life.stirStats.spots === before.spots, '水槽の外の攪拌には寄らない');
+  const near = () => life.fish.map(f => Math.hypot(f.x - c.x, f.z - c.z)).sort((p, q) => p - q).slice(0, 4).reduce((s, v) => s + v, 0) / 4;
+  const d0 = near();
+  for (let i = 0; i < 24; i++) { stir('crabDig', c.x + .5, a.world.groundAt(c.x + .5, c.z), c.z, .6); await wait(350); }
+  const d1 = near();
+  const joined = life.stirStats.joined - before.joined;
+  check(joined >= 2, '底を掘ると魚が寄る：' + joined);
+  check(d1 < d0 || d0 < 2.5, '寄った魚が掘った所の近くにいる：' + [d0, d1].map(v => v.toFixed(1)));
+  return { joined, nearest4: [+d0.toFixed(1), +d1.toFixed(1)], picks: life.stirStats.picks - before.picks, ripples: life.stirStats.ripples };
 }

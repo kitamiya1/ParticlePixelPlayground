@@ -23,6 +23,7 @@ import { AquaShafts } from './AquaShafts';
 import { clamp } from '../core/math';
 import { AquaTankLightTextures, tankLightUniforms } from './AquaTankLightTextures';
 import { AMBIENT_CENTRE, ambientInvRadiusSq, LIGHT_CELL, LIGHT_TUNE,  type AquaLighting } from './AquaLighting';
+import { METRE } from './ApartmentPlan';
 import type { TriMesh } from '../render/pixelmesh/MeshBuild';
 import { CharacterRig } from '../render/CharacterRig';
 import { createSharedUniforms } from '../render/ParticleMaterial';
@@ -912,6 +913,8 @@ export const DEBUG_EXTRA = 32;
 export class AquariumRenderer {
   /** 暗い場所でも足元を見分けるための画面補正。生態側の照度計には加えない。 */
   lowLightFloor = 0;
+  /** 家の時計の夜の深さ（0 = 昼・時計の無い場面、1 = 夜）。カニから離れた部屋だけ画面補正を弱める（LIGHT_TUNE.nightRoom） */
+  nightDim = 0;
   readonly renderer: THREE.WebGLRenderer;
   /** （後処理は低解像度で計算する：PixelPipeline.lowPost。RUNTIME.postLow で切り替える） */
   readonly pipeline = Object.assign(new PixelPipeline(), { lowPost: true });
@@ -944,6 +947,7 @@ export class AquariumRenderer {
     uTankScatterPower: { value: new THREE.Vector2() },
     uHomeAmbientColor: { value: new THREE.Color() },
     uHomeAmbientExtent: { value: new THREE.Vector4(...AMBIENT_CENTRE, 0) },
+    uHomeNightDim: { value: new THREE.Vector2() },
     uWaterY: { value: TANK.waterY },
     uTankMin: { value: new THREE.Vector3(TANK.minX, TANK.floorY, TANK.minZ) },
     uTankMax: { value: new THREE.Vector3(TANK.maxX, TANK.topY, TANK.maxZ) },
@@ -2839,8 +2843,12 @@ export class AquariumRenderer {
       u.uHomeLight.value!.needsUpdate = true;
     }
     this.tankTextures.update(this.lighting);
-    u.uHomeAmbient.value = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor);
+    const ambient = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor);
+    u.uHomeAmbient.value = ambient;
     u.uHomeAmbientExtent.value.w = ambientInvRadiusSq();
+    // 夜：カニから離れた部屋では画面補正を LIGHT_TUNE.nightRoom の割合まで弱める（物理の環境光 ambient は下回らない）
+    const far = Math.max(LIGHT_TUNE.ambient, this.lowLightFloor * (1 - this.nightDim * LIGHT_TUNE.nightRoom));
+    u.uHomeNightDim.value.set(ambient > 0 ? 1 - far / ambient : 0, 1 / (LIGHT_TUNE.nightNear * METRE) ** 2);
     const ambientColor = LIGHT_TUNE.ambientColor;
     u.uHomeAmbientColor.value.setRGB((ambientColor >> 16 & 255)/255, (ambientColor >> 8 & 255)/255, (ambientColor & 255)/255);
     u.uTankScatterPower.value.set(LIGHT_TUNE.tankDiffuse, LIGHT_TUNE.tankBounce);

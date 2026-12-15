@@ -19,7 +19,9 @@ export function houseClock(seconds:number) {
   const half=[360,429,346,292][season];
   const daylight=Math.max(0,Math.cos((minute-720)*Math.PI/(2*half)));
   const gain=daylight*(weather==='晴れ' ? 1 : weather==='曇り' ? .62 : .38);
-  return {day,minute,weather,windowGain:.15+Math.round(gain*12)/12,windowTint:windowTint(daylight,minute<720,weather),
+  // 部屋の暗さ（0 = 昼、1 = 夜）：外の光が窓の 45% を切ると暗くなり始める。雨の日中は少し暗い
+  const night=1-Math.min(1,gain/.45);
+  return {day,minute,weather,night,windowGain:.15+Math.round(gain*12)/12,windowTint:windowTint(daylight,minute<720,weather),
     label:seasons[season]+'　'+(day+1)+'日目（'+week[day%7]+'） '+pad(Math.floor(minute/60))+':'+pad(minute%60)+'　'+weather};
 }
 

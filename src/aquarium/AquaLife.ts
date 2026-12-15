@@ -14,6 +14,7 @@ import { DISPLAY_TUNE, perceivedDisplay, type Display } from './AquaThreat';
 import type { AquariumWorld } from './AquariumWorld';
 import { SimClock, simTier } from './AquaScale';
 import { MovementRecovery } from './CreatureMotion';
+import type { SurfaceEmitter } from './SwimmerSurface';
 import { REDBEE_BL, REDBEE_TUNE, redBeeThink, type RedBeeFood, type RedBeeMind } from './AquaRedBee';
 import type { TankPopulation } from './AquaPopulation';
 
@@ -31,6 +32,10 @@ const ZERO3 = [0, 0, 0];
 export interface FishMeal { at(): readonly [number, number, number] | null; eat(): void }
 /** 魚の口に入る餌を探す（中心・気づく距離・口に入る半径）。main が書く */
 export type FishMeals = (x: number, y: number, z: number, reach: number, gape: number) => FishMeal | null;
+/** 底が掘られて舞った所（舞った粒・掘り出された小さな餌）：位置・起きた時刻（AquaLife の時計）・強さ */
+export interface StirSpot { x: number; y: number; z: number; t: number; power: number }
+/** 魚が寄る攪拌（底を掘る・もぐる・崩す。水流・滝・砂の流れのように絶えず起きるものは除く） */
+const STIR_FOOD = new Set(['crabDig', 'crabFill', 'crabKick', 'collapse', 'creatureBurrow', 'loachBurrow', 'loachWiggle', 'forage', 'objectDrag', 'test']);
 
 export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading' | 'pitch'>> {
   recovery?: MovementRecovery;
@@ -48,6 +53,8 @@ export interface Fish extends Partial<Omit<SwimBody, 'x' | 'y' | 'z' | 'heading'
   /** 本物の餌（SWIM_STYLE.hunts の種）：狙っている餌・満腹の残り（秒） */
   meal?: FishMeal;
   fed?: number;
+  /** 寄って行った砂煙り（舞った粒をつつく。AquaLife.stirred） */
+  stir?: StirSpot;
   picks?: number;
   pickT?: number;
   restT?: number;
@@ -185,6 +192,14 @@ export const LIFE_TUNE = {
   fishSpeed: 1, fishFear: 9, shrimpWalk: 0.32, shrimpDart: 3.2, shrimpRest: 1,
   /** 水槽灯を急に点けた・消した瞬間に驚いて跳び出す魚の割合（残りは群れの跳び出しの伝わりで続く）と、反応の遅れの幅（秒） */
   startleOn: 0.3, startleOff: 0.12, startleLag: 0.35,
+  /**
+   * 砂煙りに寄る：底が掘られると、舞った粒や掘り出された小さな餌を目当てに、近くの魚が少し遅れて恐る恐る寄ってつつく
+   * （掘る生き物の後を魚が付いて回る、野外・水槽でよく見る関係）。stirReach = 気づく距離（全長の倍）・stirJoin = 寄る割合・
+   * stirLife = 舞った所を覚えている時間（秒）・stirWary = 掘った生き物から保つ距離（逃げ始める距離の倍）
+   */
+  stirReach: 16, stirJoin: 0.65, stirLife: 12, stirWary: 1.25,
+  /** 水面をつつくと立つ小さな波紋の強さ（0 = 立てない） */
+  pickRipple: 0.22,
 };
 
 export class AquaLife {
@@ -226,6 +241,42 @@ export class AquaLife {
   /** 満腹の長さ（秒。食べた後しばらく本物の餌を追わない） */
   static FED_T = 25;
   private goneT = 0;
+  /** 水面を破る出来事（水面をつついた小さな波紋）。main が本編の水槽の描画へつなぐ（無ければ出さない） */
+  surface?: SurfaceEmitter;
+  /** 最近、底が掘られて舞った所（新しい順に数か所。近い所は 1 つにまとめる） */
+  readonly stirs: StirSpot[] = [];
+  /** 魚が保つ距離を測る相手（直前の更新のカニ） */
+  private wary: Threat | null = null;
+  readonly stirStats = { spots: 0, joined: 0, picks: 0, ripples: 0 };
+
+  /** 底が掘られた・もぐった（AquaStir.stir から）。近くの魚の行動を早めに選び直させ、寄るかどうかを決めさせる */
+  stirred(kind: string, x: number, y: number, z: number, power: number) {
+    const B = this.world.bounds;
+    // この水槽の水の中の出来事だけ（ほかの水槽・陸の上では寄らない）
+    if (!STIR_FOOD.has(kind) || power < 0.15 || !this.fish.length || y > B.waterY || y < B.floorY - 1
+      || x < B.minX || x > B.maxX || z < B.minZ || z > B.maxZ) return;
+    const L = CREATURE_SCALE.fish.model * fishScale(this.fishSpecies);
+    let s = this.stirs.find(o => Math.hypot(o.x - x, o.z - z) < 2.5 * L);
+    if (s) Object.assign(s, { x: (s.x + x) / 2, y: Math.max(s.y, y), z: (s.z + z) / 2, t: this.time, power: Math.max(s.power, power) });
+    else {
+      s = { x, y, z, t: this.time, power };
+      this.stirs.unshift(s);
+      if (this.stirs.length > 4) this.stirs.pop();
+      this.stirStats.spots++;
+    }
+    const reach = LIFE_TUNE.stirReach * L;
+    for (const f of this.fish) {
+      if (f.eat || f.stir || (f.alarm ?? 0) > 0.35 || (f.act !== 'school' && f.act !== 'hover')) continue;
+      if (Math.hypot(f.x - x, f.z - z) < reach) f.actT = Math.min(f.actT ?? 0, 0.4 + this.rng() * 2.6);
+    }
+  }
+
+  /** 覚えている中で、この魚が寄れる舞った所（新しい・近い・掘った相手から離して届く） */
+  private stirFor(f: Fish, L: number): StirSpot | undefined {
+    const reach = LIFE_TUNE.stirReach * L;
+    for (const s of this.stirs) if (this.time - s.t < LIFE_TUNE.stirLife && Math.hypot(f.x - s.x, f.z - s.z) < reach) return s;
+    return undefined;
+  }
 
   /** layout：本編以外（比較ページ）で群れの配置を決める（省略 = 本編・別の水槽の配置） */
   constructor(private readonly world: AquariumWorld, private readonly population: TankPopulation, layout?: readonly SchoolDef[]) {
@@ -559,11 +610,20 @@ export class AquaLife {
   /** 行動を選び直す（メダカ：昼は群泳・定位・採食、夜は低く休む。驚いた後はしばらく固まって泳ぐ） */
   private chooseAct(f: Fish, night: boolean) {
     const r = this.rng(), st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
-    f.tgt = undefined; f.pickT = f.restT = 0;
+    f.tgt = undefined; f.pickT = f.restT = 0; f.stir = undefined;
     // 夜に動く種は、明かりの昼と夜を入れ替えて休む・動く
     if (st.nocturnal) night = !night;
     if ((f.alarm ?? 0) > 0.35) { f.act = 'school'; f.actT = 2 + r * 2; return; }
     if (night) { [f.act, f.actT] = r < 0.85 ? ['rest', 12 + r * 18] : ['hover', 5 + r * 5]; return; }
+    // 底が掘られて粒が舞った：近くの魚は寄って、掘った生き物から少し離れた所で舞った粒をつつく（底の魚は除く）
+    if (st.bottom === undefined && this.stirs.length) {
+      const s = this.stirFor(f, this.fishLength(f));
+      if (s && r < LIFE_TUNE.stirJoin) {
+        f.act = 'forage'; f.actT = 10 + this.rng() * 6; f.picks = 3 + Math.floor(this.rng() * 4); f.stir = s;
+        this.stirStats.joined++;
+        return;
+      }
+    }
     // 本物の餌に気づいたら採食へ（満腹の間は除く）
     if (st.hunts && !(f.fed! > 0) && this.meals) {
       const L = this.fishLength(f), m = this.meals(f.x, f.y, f.z, st.hunts * L, (st.gape ?? 0.1) * L);
@@ -578,6 +638,31 @@ export class AquaLife {
   /** 採食でつつく所：水面（メダカの口は上向き）か、前の底・物の表面。開けた所だけ */
   private forageTarget(f: Fish, L: number): [number, number, number] | undefined {
     const w = this.world, b = w.bounds, rng = this.rng, st: SwimStyle = SWIM_STYLE[f.species ?? this.fishSpecies];
+    const s = f.stir;
+    if (s && this.time - s.t < LIFE_TUNE.stirLife) {
+      // 舞った粒の中（底から少し上、煙りの広がり）。掘った生き物から逃げ始める距離より外に保つ
+      const H = CREATURE_SCALE.fish.model * this.fishHeightSize(f), t = this.wary;
+      const keep = LIFE_TUNE.fleeFish * LIFE_TUNE.stirWary;
+      for (let k = 0; k < 6; k++) {
+        const a = rng() * 6.28, r = (0.4 + rng() * 2.2) * L;
+        let x = s.x + Math.sin(a) * r, z = s.z + Math.cos(a) * r;
+        if (t) {
+          const ox = x - t.x, oz = z - t.z, od = Math.hypot(ox, oz);
+          if (od < keep) {
+            const ux = od > 1e-3 ? ox / od : Math.sin(a), uz = od > 1e-3 ? oz / od : Math.cos(a);
+            x = t.x + ux * keep; z = t.z + uz * keep;
+          }
+        }
+        x = clamp(x, b.minX + 1.5 * L, b.maxX - 1.5 * L);
+        z = clamp(z, b.minZ + 1.5 * L, b.maxZ - 1.5 * L);
+        const g = w.groundAt(x, z);
+        const y = Math.min(b.waterY - 1.2 * H, Math.max(g + 0.6 * H, s.y) + (0.2 + rng() * 1.6) * H);
+        if (w.contactSolid(x, y, z) < 0.45 * H) continue;
+        this.stirStats.picks++;
+        return [x, y, z];
+      }
+      f.stir = undefined;
+    }
     for (let k = 0; k < 6; k++) {
       const a = f.heading + (rng() - 0.5) * 2.2, r = (1.2 + rng() * 2.6) * L;
       const x = clamp(f.x + Math.sin(a) * r, b.minX + 1.5 * L, b.maxX - 1.5 * L);
@@ -598,6 +683,7 @@ export class AquaLife {
     const radius = this.population.schoolRadius;
     const flowing = w.currents.anyFlow();
     this.frameNo++;
+    this.wary = host;
     // 明かりの急な切り替え：暗さに慣れた目に急な点灯は強い刺激で、メダカなどの小魚は一斉に跳び出す（消灯でも一部が驚く）。
     // 一部の魚だけが少しずつ遅れて驚き、残りは下の群れの跳び出しの伝わりで続く
     if (this.lastNight !== undefined && this.lastNight !== night) {
@@ -744,6 +830,11 @@ export class AquaLife {
           const tx = f.tgt[0] - f.x, ty = f.tgt[1] - f.y, tz = f.tgt[2] - f.z, tl = Math.hypot(tx, ty, tz);
           dx += (tx / Math.max(tl, 1e-4)) * 2.5; dy += (ty / Math.max(tl, 1e-4)) * 2.5; dz += (tz / Math.max(tl, 1e-4)) * 2.5;
           turnK = 0.7;
+          // 砂煙りに寄っている間は、掘った生き物の脇を回って近づきすぎない（恐る恐る寄る）
+          if (f.stir) {
+            const keep = LIFE_TUNE.fleeFish * LIFE_TUNE.stirWary, od = Math.hypot(ex, ez);
+            if (od < keep) { const k = (1 - od / keep) * 4 / Math.max(od, 0.05); dx += ex * k; dz += ez * k; }
+          }
           if ((f.pickT ?? 0) > 0) {
             f.pickT! -= dtF; want = 2.4 * L;
             if (f.pickT! <= 0) { f.restT = 0.35 + rng() * 0.6; f.picks = (f.picks ?? 1) - 1; f.tgt = undefined; }
@@ -754,6 +845,12 @@ export class AquaLife {
             // 口（頭の先）が届いたら突く。本物の餌はこの時に食べる
             if (tl < (f.meal ? 0.62 : 0.55) * L) {
               f.pickT = 0.16;
+              // 水面の膜をつついた：口の先に小さな波紋が立つ（メダカは口が上向きで、水面に浮いた物をよくつつく）
+              if (this.surface && LIFE_TUNE.pickRipple > 0 && f.tgt[1] > B.waterY - 1.2 * H) {
+                this.surface({ kind: 'kick', x: f.x + hx * 0.45 * L, z: f.z + hz * 0.45 * L, level: B.waterY, heading: f.heading,
+                  power: LIFE_TUNE.pickRipple, size: 0.9 * L });
+                this.stirStats.ripples++;
+              }
               if (f.meal) { f.meal.eat(); f.meal = undefined; f.fed = AquaLife.FED_T; this.mealStats.eaten++; }
             }
           }
