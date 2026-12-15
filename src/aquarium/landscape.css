@@ -1,10 +1,9 @@
-.ls-studio,.ls-return {
+.ls-return {
   position:fixed;left:max(10px,env(safe-area-inset-left));top:calc(78px + env(safe-area-inset-top));
   background:#153637;color:#eafff6;border:1px solid #8acdb4;padding:10px;
   font:600 13px system-ui;border-radius:18px;z-index:130;cursor:pointer;
 }
-.ls-studio,body.aq-field .ls-return {display:none}
-body.studio-edit.aq-field:not(.landscaping) > button.ls-studio,
+body.aq-field .ls-return {display:none}
 body.studio-edit.aq-field.landscaping > div.landscape-editor {display:block!important}
 body.studio-edit.landscaping #view {pointer-events:auto}
 body.landscaping :is(#studio,#studio-back,#dev-board,#dev-pill,#help,#hud,#menu,#spot-labels){display:none!important}

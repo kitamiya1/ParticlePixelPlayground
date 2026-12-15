@@ -126,7 +126,7 @@ import { FP_TUNE, LOOK_TUNE } from './AquaCamera';
 import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
-import { ARCHIVE, FIELD, FIELD_TRIAL, LANDSCAPE_LAB } from './AquaField';
+import { ARCHIVE, FIELD, FIELD_TRIAL, LANDSCAPE_LAB, STUDIO } from './AquaField';
 import { DAY_SECONDS, homeHint, houseClock, refillBag, visitDue } from './AquaHomeTime';
 import { APARTMENT, planPoint } from './ApartmentPlan';
 import { addTotal, clawWork, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
@@ -271,7 +271,7 @@ async function boot() {
   const lineageTrial = !IS_APP && !ARCHIVE && !FIELD_TRIAL && !hostMode && !meshUi && !practice && !encounter &&
     !crabTrial && !FIELD.test && !FIELD.local && params.has('lineagetrial');
   const journeyTrial=visitWorld && params.has('nosave') && !hostMode && !IS_APP;
-  const noSave = params.has('editor') || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
+  const noSave = STUDIO || params.has('editor') || lineageTrial || ARCHIVE || encounter || !!practice || soundTrial || FIELD.test || FIELD.local || !!crabTrial || meshUi || (!!FIELD_TRIAL && !workshopHome) || params.has('nosave');
   // URL 指定の既存入口（開発、協力、比較、検証、配置など）はそのまま直行。
   const explicitTitle = location.search === '?title';
   const titleRoute = !noSave && !hostMode && (!location.search || explicitTitle) && !await selftestP;
@@ -300,7 +300,7 @@ async function boot() {
     uiPrefs.set({ crabSkin: selected });
   }
 
-  const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (!!trial || labTrial || devModeFromUrl());
+  const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (STUDIO || !!trial || labTrial || devModeFromUrl());
   // 配布キットの水草（未配置の原型と、配置データの株）。読み込みは置いた種だけ（KitPlantView）
   registerKitPlants();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
@@ -1889,7 +1889,7 @@ async function boot() {
   }
   updateHomeTime(playTime);
   if (lineageTrial || encounter || trial || labTrial || practice) help.show('closed');
-  if (meshUi || crabTrial) help.show('closed');
+  if (STUDIO || meshUi || crabTrial) help.show('closed');
   // ページ自体の拡大を防ぐ・気づいて戻す（ゲーム内カメラのズームとは別）。?diag で倍率・指の座標などを画面に出す
   const viewport = new ViewportGuard({
     input,
@@ -4756,7 +4756,7 @@ async function boot() {
       crab.teleport(st.pos[0], st.pos[2], st.pos[1]);
       camera.placeBehind(crab);
     }
-    setTimeout(() => toast('フィールドの編集テスト中：下書きの配置で組み立てています（自動保存は停止。戻すには「フィールド」の「通常のプレイへ戻る」）'), 1500);
+    if (!STUDIO) setTimeout(() => toast('フィールドの編集テスト中：下書きの配置で組み立てています（自動保存は停止。戻すには「フィールド」の「通常のプレイへ戻る」）'), 1500);
   }
   const compareBoard = devOn ? new AquaCompareBoard(view, dev, perf, () => ({ kind: 'test', x: crab.x, y: world.contactSurfaceBelow(crab.x, crab.y + 0.2, crab.z) + 0.03, z: crab.z, power: 1, radius: 0.5 }),
     { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
@@ -4833,7 +4833,7 @@ async function boot() {
     ? (await import('./AquaNurseryView')).mountNursery(tanks.comparison, view,
       FIELD.test || params.has('nosave') || params.has('dev'), () => { input.releaseAll(); pad.clear(); })
     : null;
-  const board = devOn
+  const board = devOn && !STUDIO
     ? new DevBoard(dev, perf, {
         playerSettings: () => audioMenu.toggle(true),
         temporary: !!trial || labTrial, initialCategory: play ? 'カニの移動' : 'カメラ',
@@ -6114,6 +6114,10 @@ async function boot() {
     diag(`first draw ${(performance.now()-first).toFixed(0)}ms`);
   }
   document.querySelector('.sea-arrival')?.remove();
+  if (STUDIO && fieldEd) {
+    input.releaseAll();
+    (await import('./FieldWorkspace')).mountStudio(fieldEd, FIELD.test);
+  }
   loading.remove();
   if (returnNote) toast(returnNote);
   if (front && hints) {

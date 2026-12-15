@@ -1,5 +1,7 @@
 # フィールドエディター（確認モード・基礎編集）— 2026-12-04
 
+[スマホ・PC 用の編集画面を直接開く](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?studio=1) ｜ [タッチ操作、試遊、拡張方法](workspace.md)
+
 設計の考え方は [../field-design.md](../field-design.md)。ここは実装・操作・制限・検証の記録です。
 **新しい物の足し方（共通登録）は [registry.md](registry.md)**（2026-12-04 の汎用化。下の「汎用化」の節）。
 

@@ -30,7 +30,7 @@ type B3 = [boolean, boolean, boolean];
 const NO3: B3 = [false, false, false];
 const ALL3: B3 = [true, true, true];
 
-interface FObj {
+export interface FObj {
   id: string;
   label: string;
   cat: string;
@@ -127,6 +127,15 @@ export interface FieldCtx {
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const f2 = (v: number) => (Math.abs(v) < 5e-3 ? '0' : v.toFixed(2));
+
+export function fieldSearch(query:string) {
+  const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0)+96));
+  const terms=normalize(query).split(/\s+/).filter(Boolean);
+  return (o:FObj)=>{
+    const words=normalize([o.label,o.cat,o.id,o.e.kind].join(' '));
+    return terms.every(t=>words.includes(t));
+  };
+}
 
 function m4(m: M34): THREE.Matrix4 {
   return new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
@@ -231,11 +240,6 @@ export class FieldEditor {
     this.tc.addEventListener('mouseUp', () => { this.buildCollWire(); this.commit(); });
     this.bindPointer();
     this.bindKeys();
-    const terrain=document.createElement('button');
-    terrain.className='ls-studio';
-    terrain.textContent='地形・自然';
-    terrain.onclick=()=>this.openLandscape();
-    document.body.append(terrain);
     if (FIELD.start) this.start = { ...FIELD.start };
     // 組み立て・起動で当ててある live の値（標準、または編集テストの配置）を「前に当てた値」として覚える
     migrateLayout(FIELD.layout);
@@ -394,8 +398,20 @@ export class FieldEditor {
     applyLiveLayout(this.draft, this.C.params, this.lastLive, this.active ? true : undefined);
   }
 
-  private pushUndo() {
-    this.undoS.push(JSON.stringify(this.draft));
+  private studioState?: { ids:string[]; groups:string[][]; saved:boolean };
+  private snapshot() {
+    if(!this.studioState) return JSON.stringify(this.draft);
+    return JSON.stringify({ layout:this.draft, ids:this.studioState?.ids, groups:this.studioState?.groups });
+  }
+  private restoreSnapshot(s:string) {
+    if(!this.studioState){this.draft=parseLayout(s);return;}
+    const state=JSON.parse(s);
+    this.draft=parseLayout(JSON.stringify(state.layout));
+    if (this.studioState) Object.assign(this.studioState,{ids:state.ids,groups:state.groups});
+  }
+
+  private pushUndo(before=this.snapshot()) {
+    this.undoS.push(before);
     let bytes=0;
     for(let i=this.undoS.length-1;i>=0;i--){
       bytes+=this.undoS[i].length;
@@ -406,7 +422,9 @@ export class FieldEditor {
 
   /** 操作の区切り：下書きを保存し、表示を整える */
   private commit(keepInputs = false) {
-    if (!saveDraft(this.draft)) this.C.toast('下書きの競合または容量不足です。「制作」から別名で保存してください');
+    const saved=saveDraft(this.draft);
+    if (this.studioState) this.studioState.saved=saved;
+    if (!saved) this.C.toast('下書きの競合または容量不足です。「制作」から別名で保存してください');
     this.renderPanel(keepInputs);
   }
 
@@ -420,8 +438,8 @@ export class FieldEditor {
   undo() {
     const s = this.undoS.pop();
     if (!s) return this.C.toast('元に戻す操作はありません');
-    this.redoS.push(JSON.stringify(this.draft));
-    this.draft = parseLayout(s);
+    this.redoS.push(this.snapshot());
+    this.restoreSnapshot(s);
     this.refreshAll();
     this.commit();
   }
@@ -429,8 +447,8 @@ export class FieldEditor {
   redo() {
     const s = this.redoS.pop();
     if (!s) return this.C.toast('やり直す操作はありません');
-    this.undoS.push(JSON.stringify(this.draft));
-    this.draft = parseLayout(s);
+    this.undoS.push(this.snapshot());
+    this.restoreSnapshot(s);
     this.refreshAll();
     this.commit();
   }
@@ -643,7 +661,7 @@ export class FieldEditor {
     h.updateMatrixWorld(true);
     tc.setMode(mode);
     [tc.showX, tc.showY, tc.showZ] = axes;
-    if (axes.some(Boolean)) {
+    if (!this.studioState && axes.some(Boolean)) {
       if (tc.object !== h) tc.attach(h);
       helper.visible = true;
     } else {
@@ -735,6 +753,7 @@ export class FieldEditor {
     if (this.collWire) {
       this.collWire.removeFromParent();
       this.collWire.geometry.dispose();
+      (this.collWire.material as THREE.Material).dispose();
       this.collWire = null;
     }
     const o = this.sel;
@@ -891,6 +910,7 @@ export class FieldEditor {
 
   private landscape?:LandscapeEditor;
   private beforeLandscape=false;
+  studioLandscape?:{play:(p?:V3)=>void;close:()=>void};
 
   /** 共通の入口。通常ボードとタッチ用画面で同じ下書き・履歴を使う。 */
   openLandscape(){
@@ -904,7 +924,7 @@ export class FieldEditor {
       commit:l=>this.change(()=>{this.draft=l;}),
       undo:()=>this.undo(),redo:()=>this.redo(),
       close:()=>this.closeLandscape(),
-      play:()=>this.applyAndPlay(),
+      play:()=>this.studioLandscape?this.studioLandscape.play(this.start.pos):this.applyAndPlay(),
       start:p=>{this.start.pos=p;},
       camera:(p,dist,top,yaw)=>{
         this.cam.target.set(...p);
@@ -917,6 +937,7 @@ export class FieldEditor {
     this.landscape.dispose();
     this.landscape=undefined;
     this.tc.enabled=this.active&&this.beforeLandscape;
+    this.studioLandscape?.close();
     this.setCatVis();
     this.renderPanel();
   }
@@ -1050,7 +1071,7 @@ export class FieldEditor {
    *   奥の物も選ばない（地形は選べないが手前を隠す）。ガラス・水・濾過槽のアクリルは登録されていないので邪魔をしない。
    * - 透過（枠線）にした物は、その奥に選べる物が無いときだけ選ぶ（中の物を選ぶための透過）。
    */
-  private pickAt(ray: THREE.Ray): { o: FObj; p: V3 } | null {
+  private pickAt(ray: THREE.Ray, hits?: {o:FObj;t:number}[]): { o: FObj; p: V3 } | null {
     // 描いている範囲の手前の面（断面 = 手前を切る距離。正投影の切らないときは目の後ろ 400 まで描く）から調べる
     // （three のレイの始点は目の位置なので、始点を手前の面へ移す）
     const cam = this.tc.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, fwd = new THREE.Vector3();
@@ -1087,7 +1108,7 @@ export class FieldEditor {
       if (this.deleted(o) || this.hidden(o)) continue;
       const bx = rayBox(O, D, this.curBox(o));
       if (!bx || bx[1] < tMin) continue;
-      const lim = Math.min(tSand + 0.02, best ? best.t : Infinity);
+      const lim = Math.min(tSand + 0.02, best && !hits ? best.t : Infinity);
       if (bx[0] > lim) continue;
       let th = Infinity;
       const ranges = !o.variant && this.ad(o) === 'static' ? FIELD_RANGES.get(o.rangeId) : undefined;
@@ -1118,7 +1139,7 @@ export class FieldEditor {
         for (let i = 0; sd && i < 400 && t <= bx[1] + 0.05; i++) {
           const px = O.x + D.x * t, py = O.y + D.y * t, pz = O.z + D.z * t;
           const d = inv ? sd(...mapPoint(inv, px, py, pz)) * k : sd(px, py, pz);
-          if (d < 0.01 + t * 0.002) {
+          if (d < 0.01 + (this.studioState ? Math.min(t, this.cam.dist) : t) * 0.002) {
             th = t;
             break;
           }
@@ -1126,6 +1147,7 @@ export class FieldEditor {
         }
       }
       if (th > tSand + 0.02) continue;
+      if (Number.isFinite(th)) hits?.push({o,t:th});
       if (this.xray.has(o.id)) {
         if (th < Infinity && (!bestX || th < bestX.t)) bestX = { o, t: th };
       } else if (th < Infinity && (!best || th < best.t)) best = { o, t: th };
@@ -1153,6 +1175,7 @@ export class FieldEditor {
     if (M.line) {
       M.line.removeFromParent();
       M.line.geometry.dispose();
+      (M.line.material as THREE.Material).dispose();
       M.line = null;
     }
     if (!this.active || !M.pts.length) return;
@@ -1182,7 +1205,7 @@ export class FieldEditor {
       this.cam.pitch = Math.asin(clamp(d.y / (d.length() || 1), -0.99, 0.99));
       V.fieldView = { frame: (a, b, c, e) => this.frame(a, b, c, e) };
       V.updateFieldBodies(true);
-      this.tc.enabled = true;
+      this.tc.enabled = !this.studioState;
       this.refreshAll();
     } else {
       for (const id of this.previews.keys()) clearPreview(id);
@@ -1284,9 +1307,187 @@ export class FieldEditor {
 
   // ---------------- キー ----------------
 
+  /** 専用画面と拡張ツール。登録・変換・プレビュー・履歴はボードと同じ経路を使う。 */
+  studio() {
+    const state={ ids:[] as string[], groups:[] as string[][], saved:true };
+    this.studioState=state;
+    this.collOn=false;
+    this.setActive(true);
+    const selected=()=>state.ids.map(id=>this.byId.get(id)).filter((o):o is FObj=>!!o&&!this.deleted(o));
+    const outlines:THREE.Box3Helper[]=[];
+    const highlight=()=>{
+      const list=selected();
+      for (const h of outlines) h.visible=false;
+      list.slice(1).forEach((o,i)=>{
+        if (!outlines[i]) {
+          const h=new THREE.Box3Helper(new THREE.Box3(),0x6dffd1);
+          (h.material as THREE.Material).depthTest=false;
+          this.C.view.overlay.add(h);
+          outlines.push(h);
+        }
+        const b=this.curBox(o), h=outlines[i];
+        h.box.min.fromArray(b.min); h.box.max.fromArray(b.max); h.visible=true;
+      });
+    };
+    const select=(ids:string[])=>{
+      state.ids=[...new Set(ids)];
+      const list=selected();
+      state.ids=list.map(o=>o.id);
+      this.select(list[0]??null);
+      highlight();
+    };
+    const ray=(x:number,y:number)=>{
+      const r=this.ray(x,y), camera=this.tc.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+      const f=camera.getWorldDirection(new THREE.Vector3());
+      const t=(camera.near-r.origin.clone().sub(camera.position).dot(f))/Math.max(.05,r.direction.dot(f));
+      return r.recast(t);
+    };
+    const place=(o:FObj,target?:V3,shift=0)=>{
+      const src=o.id.split('~')[0], base=this.byId.get(src)??o;
+      let n=1;
+      while (this.byId.has(src+'~'+n)||this.draft.clones.some(c=>c.id===src+'~'+n)) n++;
+      const id=src+'~'+n, x=this.dxf(o), p=parentT(src,this.draft), center=boxCenter(base.baseBox);
+      const t=p.map((v,i)=>Math.round(1000*((target ? target[i]-center[i] : o.pivot[i]+x.t[i]-base.pivot[i]+(i===0?shift:0))-v))/1000) as V3;
+      const a=this.draftEntry(o.id)?.a;
+      this.draft.clones.push({id,src,t,...target?{}:{a:a?structuredClone(a):undefined,r:[...x.r],s:[...x.s]}});
+      return id;
+    };
+    // 一時的に選択物の接触面を外し、棚板や岩など現在の下書きの支持面を調べる。
+    const withoutSelection=<T>(fn:()=>T)=>{
+      const list=selected().filter(o=>o.e.adapter==='static' && o.e.sd && o.e.kind!=='terrain');
+      for(const o of list) previewField({...o.e,id:o.id},this.draft,true);
+      try { return fn(); }
+      finally {
+        for(const o of list) {
+          clearPreview(o.id); this.previews.delete(o.id); this.sync(o);
+        }
+      }
+    };
+    const preview=()=>{
+      const list=selected();
+      if(list.some(o=>o.e.adapter==='live'||o.e.layoutBox)) this.applyLive();
+      for(const o of this.objs) if(list.includes(o)||o.e.parent&&list.some(p=>this.isDescendant(o,p))) this.sync(o);
+      if(list.some(o=>o.e.adapter==='pipe')) this.drawPipes();
+      this.updateSelBox(); highlight();
+    };
+    return {
+      state, select, selected, cam:this.cam, ctx:this.C, categories:this.catVis,
+      list:()=>this.objs, find:(id:string)=>this.byId.get(id),
+      visible:(o:FObj)=>!this.deleted(o)&&!this.hidden(o), box:(o:FObj)=>this.curBox(o),
+      xf:(o:FObj)=>this.oxf(o), layout:()=>this.draft, withoutSelection,
+      point:(x:number,y:number)=>this.surfaceHit(ray(x,y)),
+      measure:(pts:V3[])=>{this.measure.pts=pts;this.drawMeasure();},
+      pick:(x:number,y:number,all=false)=>{
+        const hits:{o:FObj;t:number}[]=[];
+        const near=this.pickAt(this.ray(x,y),all?hits:undefined)?.o;
+        return all ? hits.sort((a,b)=>a.t-b.t).map(h=>h.o) : near?[near]:[];
+      },
+      project:(p:V3)=>new THREE.Vector3(...p).project(this.tc.camera),
+      view:(v:Parameters<FieldEditor['setView']>[0])=>this.setView(v),
+      focus:(o:FObj)=>this.focusOn(this.curBox(o)), pan:(x:number,y:number)=>this.pan(x,y),
+      grid:()=>this.toggleGrid(), gridOn:()=>this.grid.visible,
+      layers:()=>this.setCatVis(), collision:()=>this.collOn,
+      toggleCollision:()=>{this.collOn=!this.collOn; this.buildCollWire();},
+      thumbnail:(o:FObj)=>{
+        const meshes=this.copyMeshes(o,false);
+        if(meshes.length)return meshes;
+        const b=o.baseBox;
+        // 形を登録しない出現地点は範囲の縦横比を示す。
+        const g=new THREE.BoxGeometry(...b.max.map((v,i)=>Math.max(.01,v-b.min[i])));
+        return [new THREE.Mesh(g,this.C.view.fieldMeshes.stand.material)];
+      },
+      // 試遊と中断をまたぐ履歴。違う下書きへの巻き戻しを防ぐ。
+      checkpoint:()=>({ layout:this.draft,undo:this.undoS.slice(-24),redo:this.redoS.slice(-24) }),
+      resume:(record:string)=>{
+        const {layout,undo,redo}=JSON.parse(record);
+        const normalize=(l:FieldLayout)=>JSON.stringify(parseLayout(JSON.stringify(l)));
+        if(normalize(layout)!==normalize(this.draft))return;
+        if(!Array.isArray(undo)||!Array.isArray(redo))return;
+        for(const raw of [...undo,...redo]){
+          const s=JSON.parse(raw);
+          parseLayout(JSON.stringify(s.layout));
+          if(!Array.isArray(s.ids)||!Array.isArray(s.groups))return;
+        }
+        this.undoS=undo; this.redoS=redo;
+      },
+      attrs:(o:FObj)=>this.attrDefs(o).map(d=>this.attrRow(o,d)).join(''),
+      input:(e:Event)=>this.onChange(e), action:(e:MouseEvent)=>this.onClick(e),
+      history:()=>({undo:this.undoS.length,redo:this.redoS.length}),
+      undo:()=>this.undo(), redo:()=>this.redo(),
+      change:(fn:(draft:FieldLayout)=>void)=>this.change(()=>fn(this.draft)),
+      create:(o:FObj,target:V3,drop?:()=>number)=>{
+        this.pushUndo();
+        const id=place(o,target);
+        this.refreshAll();
+        select([id]);
+        const clone=selected()[0];
+        if(drop&&clone?.move[1]&&clone.e.adapter==='static'){
+          const dy=drop();
+          if(Number.isFinite(dy)&&Math.abs(dy)<this.cam.dist*.4){
+            const x=this.oxf(clone);
+            this.setXf(clone,{...x,t:[x.t[0],x.t[1]+dy,x.t[2]]});
+            this.refreshAll();
+          }
+        }
+        this.commit();
+      },
+      duplicate:()=>{
+        const list=selected(), boxes=list.map(o=>this.curBox(o));
+        const shift=Math.max(...boxes.map(b=>b.max[0]))-Math.min(...boxes.map(b=>b.min[0]))+.1;
+        let ids:string[]=[];
+        this.change(()=>{
+          ids=list.map(o=>place(o,undefined,shift));
+          for(const group of state.groups.slice()){
+            const copy=group.filter(id=>state.ids.includes(id)).map(id=>ids[state.ids.indexOf(id)]);
+            if(copy.length>1) state.groups.push(copy);
+          }
+        });
+        select(ids);
+      },
+      remove:()=>this.change(()=>{
+        for(const id of state.ids) if(!this.isClone(id)) this.draft.objects[id]={...this.draft.objects[id],deleted:true};
+        this.draft.clones=this.draft.clones.filter(c=>!state.ids.includes(c.id));
+        state.groups=state.groups.map(g=>g.filter(id=>!state.ids.includes(id))).filter(g=>g.length>1);
+        state.ids=[];
+      }),
+      // 画面の移動量は常に開始時から測る。二本目・割り込みは履歴と保存に触れず巻き戻す。
+      begin:()=>{
+        const before=this.snapshot(), list=selected();
+        const roots=list.filter(o=>!list.some(p=>p!==o&&this.isDescendant(o,p)));
+        const items=roots.map(o=>({o,x:o.e.viewTransform?.(this.dxf(o))??this.oxf(o),
+          pts:o.e.adapter==='pipe'?this.pipePts(o.id.slice(5)):null}));
+        if(this.collWire) this.collWire.visible=false;
+        return {
+          move:(delta:V3,angle=0,scale=1)=>{
+            for(const {o,x,pts} of items){
+              if(pts){
+                const name=o.id.slice(5);
+                this.draft.pipes[name]={...this.draft.pipes[name],pts:pts.map(p=>p.map((v,i)=>v+delta[i]) as V3)};
+                continue;
+              }
+              const t=x.t.map((v,i)=>v+(o.move[i]?delta[i]:0)) as V3;
+              const axis=o.rot[1]?1:o.rot.indexOf(true);
+              const r=x.r.map((v,i)=>v+(i===axis?angle:0)) as V3;
+              const s=x.s.map((v,i)=>o.scale[i]?Math.max(.05,v*scale):v) as V3;
+              if(o.e.ops.uniformXZ) s[2]=s[0];
+              const xf={t,r,s};
+              this.setXf(o,o.e.editTransform?.(xf)??xf);
+            }
+            preview();
+          },
+          end:(cancel=false)=>{
+            if(cancel) this.restoreSnapshot(before);
+            else if(this.snapshot()!==before){this.pushUndo(before); this.commit();}
+            this.refreshAll(); highlight();
+          },
+        };
+      },
+    };
+  }
+
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
-      if (!this.active) return;
+      if (!this.active || (this.studioState&&!this.landscape)) return;
       const tg = e.target as HTMLElement | null;
       if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT')) return;
       const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
@@ -1586,7 +1787,7 @@ export class FieldEditor {
   }
 
   /** モバイル用のツールバーからも同じ保存・公開画面を開く。 */
-  openStudio() {
+  openStudio(play=()=>this.applyAndPlay(), restored?:()=>void) {
     openStudio(()=>this.draft,(text,base)=>{
       const next = migrateLayout(parseLayout(text));
       if (!saveDraft(next,base)) throw Error('下書きの競合または容量不足のため復元できません');
@@ -1594,8 +1795,9 @@ export class FieldEditor {
       this.draft = next;
       this.refreshAll();
       this.renderPanel();
+      restored?.();
       this.C.toast('下書きに復元しました');
-    },()=>this.applyAndPlay(),()=>this.openLandscape());
+    },play,()=>this.openLandscape());
   }
 
   private query = '';
@@ -1612,13 +1814,11 @@ export class FieldEditor {
   }
 
   private listHtml(): string {
-    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0)+96));
-    const terms = normalize(this.query).split(/\s+/).filter(Boolean);
+    const matches=fieldSearch(this.query);
     const groups = new Map<string, FObj[]>();
     for (const o of this.objs) {
       if (this.placeable && (!o.e.ops.create || this.isClone(o.id))) continue;
-      const words = normalize(o.label+' '+o.cat+' '+o.id);
-      if (!terms.every(t => words.includes(t))) continue;
+      if (!matches(o)) continue;
       const a = groups.get(o.cat) ?? [];
       a.push(o);
       groups.set(o.cat, a);

@@ -79,6 +79,10 @@ export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
 export const FIELD_STUDIO = !suffix && !query.has('friends') && !query.has('crabtrial');
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
+// 専用画面の試遊は URL を離れた時点で終了。ボードの試遊フラグと通常セーブを変えない。
+export const STUDIO = FIELD_STUDIO && !ARCHIVE && !query.has('coop')
+  && (query.get('studio') === '1' || query.get('studio') === 'play');
+export const STUDIO_START = FIELD_START_KEY + '.studio';
 
 export function emptyLayout(): FieldLayout {
   return { format: 'aqua-field', version: 2, objects: {}, clones: [], pipes: {}, equip: {} };
@@ -286,15 +290,15 @@ export interface FieldStart {
 /** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
   const eligible = !ARCHIVE && (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
-  const test = eligible && readSession(FIELD_TEST_KEY) === '1';
+  const test = STUDIO ? query.get('studio') === 'play' : eligible && readSession(FIELD_TEST_KEY) === '1';
   let local: FieldLayout | null = null;
   try {
-    if (eligible && !test && layoutStorage().getItem(ACTIVE) === '1' && layoutStorage().getItem(SAVED)) local = savedLayout();
+    if (!STUDIO && eligible && !test && layoutStorage().getItem(ACTIVE) === '1' && layoutStorage().getItem(SAVED)) local = savedLayout();
   } catch { /* 保存領域が使えないときも標準で起動する */ }
   let start: FieldStart | null = null;
   if (test) {
     try {
-      start = JSON.parse(readSession(FIELD_START_KEY) ?? 'null') as FieldStart | null;
+      start = JSON.parse(readSession(STUDIO ? STUDIO_START : FIELD_START_KEY) ?? 'null') as FieldStart | null;
     } catch {
       start = null;
     }

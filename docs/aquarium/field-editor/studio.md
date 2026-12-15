@@ -1,5 +1,7 @@
 # iPhone でフィールドを制作する
 
+[画面上で直接編集する](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?studio=1)ときは、左上の「制作・保存」から下記の制作画面を開けます。「試遊」で足場を指定し、「編集に戻る」で同じ視点から再開できます。[操作ガイド](workspace.md)
+
 [制作画面](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=studio) ／ [編集画面](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?dev=1&editor=1) ／ [正式版をセーブなしで確認](https://kitamiya1.github.io/ParticlePixelPlayground/aquarium.html?field=standard&nosave)
 
 ## いつもの手順

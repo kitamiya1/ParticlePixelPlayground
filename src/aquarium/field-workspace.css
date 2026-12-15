@@ -1,0 +1,89 @@
+body.studio-edit > :not(#studio,#app,script,style,.field-studio),body.studio-edit #app > :not(#view,#loading){display:none!important}
+body.studio-edit #view{pointer-events:none}
+#studio,#studio-back {
+  --sea:#102b31ee;--mint:#9cf1d5;--ink:#102d30;--line:#c9ffff2e;
+  --top:max(10px,env(safe-area-inset-top));--base:max(10px,env(safe-area-inset-bottom));
+  --left:max(10px,env(safe-area-inset-left));--right:max(10px,env(safe-area-inset-right));
+  position:fixed;z-index:100; color:#f3fff9;font:600 13px/1.4 system-ui,sans-serif;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;
+}
+#studio-back {top:var(--top);left:50%;transform:translateX(-50%);border:1px solid var(--mint);border-radius:24px;background:var(--sea);padding:12px 20px;cursor:pointer}
+#studio{inset:0;pointer-events:none;--dock:calc(var(--base) + 62px)}
+#studio *{box-sizing:border-box}
+#studio [hidden]{display:none!important}
+#studio :is(button,input,select,.pad,.surface,section){pointer-events:auto}
+#studio :is(button,input,select){
+  font:inherit;min-width:0;min-height:44px;touch-action:manipulation;
+  border:0;border-radius:11px;color:inherit;background:#d0fafa10;
+}
+#studio button{padding:6px 10px;cursor:pointer;white-space:nowrap}
+#studio :is(input,select){background:#092127;color:white;padding:5px;font-size:16px;user-select:text;-webkit-user-select:text}
+#studio button:is(.active,.play),#studio button:active:not(:disabled){color:var(--ink);background:var(--mint)}
+#studio button:disabled{opacity:.42;cursor:default}
+#studio :is(button,input):focus-visible {outline:2px solid #f9cf78}
+#studio small{display:block;color:#abd1c8;font-size:11px;font-weight:500}
+#studio .active small{color:var(--ink)}
+#studio :is(.surface,.pad){position:absolute;touch-action:none;-webkit-touch-callout:none;cursor:grab}
+#studio .surface{inset:0}
+#studio :is(.surface,.pad):active{cursor:grabbing}
+#studio :is(header,nav,.selection,.pad,section,.notice){
+  position:absolute;background:var(--sea);border:1px solid var(--line);padding:4px;
+  box-shadow:0 4px 18px #071a2433;border-radius:16px;
+}
+#studio :is(header,nav,.row,.wrap,.search,.heading,.tools,.fe-attr){display:flex;gap:4px;align-items:center}
+#studio header{top:var(--top);left:var(--left);right:var(--right);max-width:480px;margin:auto}
+#studio header button{min-width:45px;font-size:22px;line-height:1}
+#studio header .brand{margin-right:auto;text-align:left;font-size:14px;background:none;line-height:1.4}
+#studio header .play{font-size:14px;padding:0 16px}
+#studio .notice{top:calc(var(--top) + 62px);left:50%;transform:translateX(-50%);padding:8px 14px;width:max-content;max-width:90%;text-align:center;border-radius:20px;font-size:12px}
+#studio .reticle{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 2px #000}
+#studio nav,#studio .selection{bottom:var(--base);left:var(--left);right:var(--right);max-width:470px;margin:auto}
+#studio nav button,#studio .row button{flex:1;padding:4px}
+#studio nav button:first-child{background:#ffcd79;color:#3a2910;flex:1.25}
+#studio .selection{bottom:var(--dock)}
+#studio .selection .row+.row{margin-top:4px}
+#studio .selection .row:first-child button:first-child{flex:2.4;color:var(--mint);overflow:hidden;text-overflow:ellipsis}
+#studio .pad{right:var(--right);bottom:calc(var(--dock) + 110px);color:#ffda91;padding:16px;border-radius:30px;min-width:106px;text-align:center;border-color:#ffcf7d88}
+#studio:not(.has-target) .tools,#studio.pointing .tools,#studio.open .tools,#studio.quiet :is(header,.tools,.reticle,.notice){display:none}
+#studio.quiet nav{left:auto;opacity:.76}
+#studio section{bottom:var(--dock);left:var(--left);right:var(--right);margin:auto;max-width:470px;max-height:min(55dvh,calc(100dvh - var(--dock) - var(--top) - 60px));display:flex;flex-direction:column;padding:6px 10px 12px;background:#102b31fa}
+#studio .heading{justify-content:space-between;font-size:16px;padding:0 0 6px 6px}
+#studio .heading button{min-width:44px;font-size:20px}
+#studio .content{overflow:auto;overscroll-behavior:contain;min-height:0;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#679791 transparent}
+#studio .content>button{margin:2px;max-width:98%;white-space:normal}
+#studio .wrap,#studio .fe-attr{flex-wrap:wrap}
+#studio :is(.wrap,.row,.search,.fe-attr){margin-bottom:5px}
+#studio .selection .row{margin:0}
+#studio .search input,#studio .row input{width:0;flex:1}
+#studio .search select{max-width:40%}
+#studio .results article{display:flex;position:relative;margin:4px 0;gap:4px}
+#studio .results article button:first-child{flex:1;white-space:normal;text-align:left}
+#studio .results article button+button{width:44px;font-size:20px;color:#ffcf70}
+#studio .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+#studio .tiles article{margin:0;min-width:0}
+#studio .results.tiles article button:first-child{padding:0 0 8px;overflow:hidden;text-align:center;word-break:break-word}
+#studio .tiles article button+button{position:absolute;top:0;right:0;text-shadow:0 1px 3px black;background:transparent}
+#studio canvas{display:block;width:100%;height:90px;object-fit:contain;background:radial-gradient(ellipse,#cce3dc,#759596);margin-bottom:6px;pointer-events:none}
+#studio p{color:#bbd5d2;line-height:1.65;font-size:13px;white-space:pre-line}
+#studio .content label{display:block;margin-top:10px}
+#studio input[type=range]{width:100%;accent-color:var(--mint);touch-action:pan-y}
+#studio .fe-attr{padding:6px 0;border-top:1px solid var(--line)}
+#studio .fe-l{flex-basis:100%}
+#studio .fe-attr input{width:64px;flex:1}
+#studio .fe-attr input[type=checkbox]{flex:none;width:24px}
+#studio .fe-attr input[type=range]{display:none}
+#studio button[data-do^=削除]{color:#ffaf9a}
+@media (orientation:landscape) and (min-width:600px){
+  #studio header{right:auto;width:285px}
+  #studio nav{right:auto;width:min(360px,49vw)}
+  #studio .selection{left:auto;width:min(355px,43vw);bottom:var(--base)}
+  #studio .pad{bottom:calc(var(--base) + 110px)}
+  #studio section{top:var(--top);left:auto;bottom:var(--base);max-height:none;width:min(370px,45vw)}
+  #studio .notice{left:var(--left);transform:none;max-width:46vw}
+  #studio.quiet nav{width:130px}
+}
+@media (max-width:350px),(max-height:360px){
+  #studio{font-size:12px}
+  #studio nav button,#studio .row button{padding:2px}
+  #studio .pad{padding:12px}
+}
