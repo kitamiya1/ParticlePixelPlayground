@@ -374,6 +374,18 @@ export const SWIM_STYLE = {
     acts: { school: 0.5, hover: 0.3, forage: 0.2 },
     surfacePick: 0.9, hunts: 8, gape: 0.25, bold: 0.25, leap: 0.45, territory: 2,
   },
+  /** イシガキカエルウオ（2026-12-16）：浅い礁の岩・生きたサンゴの上に腹びれで止まり、頭を上げて辺りを見る。
+   *  岩の表面の藻を短くついばみ、驚くと岩陰へ跳んで逃げる。同じ種を追い払う（ヨシノボリの石の上の暮らしに近い） */
+  ishigakikaeruuo: {
+    cruise: 0.7, cruiseVar: 0.5, hover: 0.02, burst: 12, flee: 4,
+    glide: 0.9, accel: 5, decel: 4,
+    turn: 3.8, turnAlarm: 10, turnLag: 0.1,
+    drag: 1.0, rheo: 0.6, hold: 8,
+    depth: [0, 0.1], nightDepth: [0, 0.05],
+    sep: 2.5, align: 0, coh: 0,
+    acts: { school: 0, hover: 0.75, forage: 0.25 },
+    surfacePick: 0, bottom: 0.1, perch: 0.85, territory: 3, hunts: 3, gape: 0.08,
+  },
   magoi: CARP,
   // 錦鯉はコイの品種（Cyprinus carpio）。泳ぎ方と習性は真鯉と同じで、色と模様だけが違う（配布キットの 4 品種の形）
   nishikigoi: CARP, koi_kohaku: CARP, koi_showa: CARP, koi_ogon: CARP,

@@ -85,6 +85,8 @@ export const KIT_FISH_SCALE = {
   blackbass: { mm: 150, model: .38 }, silverarowana: { mm: 180, model: .38 }, asianarowana: { mm: 180, model: .38 },
   magoi: { mm: 150, model: .38 }, nishikigoi: { mm: 150, model: .38 }, koi_kohaku: { mm: 150, model: .38 },
   koi_showa: { mm: 150, model: .38 }, koi_ogon: { mm: 150, model: .38 },
+  // イシガキカエルウオ：全長 50 mm の成魚（最大約 60 mm。FishBase・Australian Museum）。配布キットの手順で作った形（docs/aquarium/creature-fish1216/report.md）
+  ishigakikaeruuo: { mm: 50, model: .38 },
 } as const satisfies Partial<Record<SwimSpecies, { mm: number; model: number }>>;
 type KitFishScaleId = keyof typeof KIT_FISH_SCALE;
 

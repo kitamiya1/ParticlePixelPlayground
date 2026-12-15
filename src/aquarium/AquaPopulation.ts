@@ -66,6 +66,7 @@ export const FISH_KINDS = {
   koi_kohaku: { name: '錦鯉（紅白）', habitat: ['fresh'] },
   koi_showa: { name: '錦鯉（昭和三色）', habitat: ['fresh'] },
   koi_ogon: { name: '錦鯉（黄金）', habitat: ['fresh'] },
+  ishigakikaeruuo: { name: 'イシガキカエルウオ', habitat: ['marine'] },
 } as const satisfies Record<SwimSpecies, { name: string; habitat: readonly Habitat[] }>;
 
 /** 小魚の枠に同居させる別種の群れ。slots は保存の番号（従来の群れの番号と重ねない）。school は [中心 x, y, z, 広がり x, z, y, 速さ] */
@@ -115,6 +116,8 @@ export const TANK_FISH: readonly { species: SwimSpecies | null; label: string; c
   { species: 'asianarowana', label: 'アジアアロワナ 紅龍 若魚（淡水・熱帯）', count: 1, level: 0.85, speed: 0.35 },
   { species: 'magoi', label: 'コイ 真鯉（淡水・池）', count: 3, level: 0.2, speed: 0.5 },
   { species: 'koi_kohaku', label: '錦鯉 4 品種（淡水・池）', count: 5, level: 0.3, speed: 0.5, mix: ['koi_kohaku', 'nishikigoi', 'koi_showa', 'koi_ogon'] },
+  // 2026-12-16 イシガキカエルウオ：岩の上に止まる 2 匹（縄張りで離れる）
+  { species: 'ishigakikaeruuo', label: 'イシガキカエルウオ（海水・岩の上）', count: 2, level: 0.1, speed: 0.4 },
 ];
 /** 「入れない」の番号（保存済みの配置で使う値。後ろへ種を足しても変えない） */
 export const TANK_FISH_NONE = 5;

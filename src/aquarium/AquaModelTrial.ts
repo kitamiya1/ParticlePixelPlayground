@@ -24,7 +24,7 @@ export const KIT_FISH_IDS = ['medaka', 'takahaya', 'dojou', 'guppy', 'cardinal',
   'kawamutsu', 'oikawa_male', 'yoshinobori', 'kamatsuka', 'shimadojou', 'donko', 'yamame', 'motsugo',
   'kusafugu', 'bora', 'gonzui', 'chinanago', 'kyusen',
   // 2026-12-16 大きな魚
-  'blackbass', 'silverarowana', 'asianarowana', 'magoi', 'nishikigoi', 'koi_kohaku', 'koi_showa', 'koi_ogon'] as const satisfies readonly SwimSpecies[];
+  'blackbass', 'silverarowana', 'asianarowana', 'magoi', 'nishikigoi', 'koi_kohaku', 'koi_showa', 'koi_ogon', 'ishigakikaeruuo'] as const satisfies readonly SwimSpecies[];
 
 export interface CreatureModels {
   fishModel?: CreatureModel;

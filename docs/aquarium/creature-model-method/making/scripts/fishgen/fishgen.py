@@ -336,6 +336,7 @@ SPECIES = {
     "yaritanago": dict(photo_from="yaritanago_base", name="ヤリタナゴ", length=0.09, width=0.45, body_open=4, snout_keep=True, pect_own=dict(y=0.7, angle=-20), **NEW_FISH, swim=dict(lam=0.95, freq=1.6, amp=0.7, env=[0.02, -0.08, 0.16])),
     "motsugo": dict(name="モツゴ", length=0.08, width=0.6, **NEW_FISH, swim=dict(lam=1.0, freq=2.4, amp=0.72, env=[0.015, -0.07, 0.16])),
     # 2026-12-13 追加（ParticlePixelPlayground の制作手法の検証）：タカハヤ。サワガニと同じ山地の渓流の小魚。Codex の生成画像から
+    "ishigakikaeruuo": dict(name="イシガキカエルウオ", length=0.05, width=0.7, **NEW_FISH, swim=dict(lam=0.9, freq=2.2, amp=0.8, env=[0.02, -0.07, 0.17])),
     "takahaya": dict(name="タカハヤ", length=0.09, width=0.55, **NEW_FISH, swim=dict(lam=1.0, freq=2.2, amp=0.72, env=[0.015, -0.07, 0.16])),
     "medaka": dict(name="メダカ（ヒメダカ）", length=0.035, width=0.6, **NEW_FISH, swim=dict(lam=1.0, freq=2.4, amp=0.72, env=[0.015, -0.07, 0.16])),
     "ayu": dict(name="鮎", length=0.16, width=0.6, **NEW_FISH, swim=dict(lam=1.0, freq=2.4, amp=0.72, env=[0.015, -0.07, 0.16])),

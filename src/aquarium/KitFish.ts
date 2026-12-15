@@ -23,6 +23,8 @@ export const fishKit = (): Promise<Kit> => (kitP ??= import('../vendor/creature-
 /** キットの一覧に無い魚（制作キットの fishgen で作った glb）：ファイル名と種の値（泳ぎの値は近い種から） */
 export const EXTRA_FISH: Record<string, { file: string; species: KitFishSpecies }> = {
   // タカハヤ（通常 10 cm 前後）。泳ぎの値はキットのカワムツ（同じコイ科の渓流魚）と同じ
+  // イシガキカエルウオ（全長 5〜6 cm）。泳ぎの値はキットのヨシノボリ（同じく底に止まって短く跳ぶ小魚）と同じ
+  ishigakikaeruuo: { file: 'ishigakikaeruuo', species: { name: 'イシガキカエルウオ', id: 'ishigakikaeruuo', en: 'Palespotted combtooth blenny', lengthCm: [4, 6], bodyHeight: .2, cruise: .3, burst: 2, glide: .2, hoverPitch: 0, finFlutter: .008, finFlag: .035, finMove: 1 } },
   takahaya: { file: 'takahaya', species: { name: 'タカハヤ', id: 'takahaya', en: 'Amur minnow', lengthCm: [6, 12], bodyHeight: .22, cruise: .45, burst: 2.2, glide: .25, hoverPitch: 0, finFlutter: .008, finFlag: .035, finMove: 1 } },
 };
 

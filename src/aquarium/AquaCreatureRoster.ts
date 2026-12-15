@@ -265,6 +265,14 @@ CREATURE_ROSTER.push(
     '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
   bigFish('koi_showa', '錦鯉（昭和三色・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 50〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
     '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
+  {
+    ...kitFish('ishigakikaeruuo', 'イシガキカエルウオ', 'Ecsenius yaeyamaensis', 50, '全長（成魚。最大約 60 mm）', 'marine', '浅い礁の岩・生きたサンゴの上',
+      '岩の上に腹びれで止まって頭を上げ（定位 75%）、岩の表面を短くついばむ。驚くと岩陰へ跳んで逃げる。同じ種を追い払う（縄張り 3 体長）',
+      '同種の 3D 素材が無いため、配布キットの手順（fishgen）で作った。資料画像は実写（iNaturalist の CC BY・CC BY-SA）と照合した生成画像。岩の穴への出入り・藻の食べ跡は未。サンゴは本編に無い',
+      LAB_PLACE('海水の比較用水槽（岩組み）', 50, 'AquaLife の小魚＋SWIM_STYLE.ishigakikaeruuo（perch・territory）')),
+    wave: '2026-12-16',
+    source: { kind: 'existing', label: '配布キットの手順で作った試作（2026-12-16。資料画像は実写と照合した生成画像）', url: 'docs/aquarium/creature-fish1216/report.md', license: '本プロジェクト' },
+  },
   bigFish('koi_ogon', '錦鯉（山吹黄金・若魚）', 'Cyprinus carpio（改良品種）', 150, '全長（若魚。キットは 50〜60 cm）', '池（観賞池）', KOI_BODY, KOI_TODO,
     '池の淡水槽（錦鯉 4 品種）', 'AquaLife の小魚＋SWIM_STYLE（真鯉と同じ）。FishGroup.mix'),
 );

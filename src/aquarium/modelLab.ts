@@ -493,8 +493,11 @@ const credits = (ids: string[]) => ids.map((id) => rosterById(id)?.source.credit
 function kitFishSubject(id: string, kitName: string): Subject {
   const r = rosterById(id)!;
   return {
-    id, name: `${r.ja}（なちゃっと Fish Kit「${kitName}」・${statusJa(r)}）`, game: r.game,
-    real: { src: `${BASE}fish/${kitName}_head.webp`, caption: `配布キットの頭の写真（目・口・えらぶた）。基準個体 ${r.mm} mm（${r.measure}）。生態：${r.body}`, link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html`] },
+    // 配布キットの目録に無い魚（KitFish.EXTRA_FISH：キットの手順で作った試作）は頭の写真が無く、出典も配布キットではない
+    id, name: r.source.kind === 'kit' ? `${r.ja}（なちゃっと Fish Kit「${kitName}」・${statusJa(r)}）` : `${r.ja}（${r.source.label}・${statusJa(r)}）`, game: r.game,
+    real: r.source.kind === 'kit'
+      ? { src: `${BASE}fish/${kitName}_head.webp`, caption: `配布キットの頭の写真（目・口・えらぶた）。基準個体 ${r.mm} mm（${r.measure}）。生態：${r.body}`, link: ['配布元のギャラリー', `${KIT_SITE}models-gallery.html`] }
+      : { src: '', caption: `基準個体 ${r.mm} mm（${r.measure}）。生態：${r.body}。未：${r.todo}` },
     panels: [
       { label: '旧', note: '従来の小魚（同じ大きさで比較）', kind: 'oldFish', make: oldFish },
       { label: '配布', note: 'fish-kit.js の createFish そのまま', kind: 'kitOrig', make: () => kitOrig(id, `${BASE}fish/`) },
@@ -515,8 +518,8 @@ const SUBJECTS: Subject[] = [
     panels: CREATURE_ROSTER.filter(r => r.wave === '2026-12-15').map(rosterPanel),
   },
   {
-    id: 'fish1216', name: '大きな魚 8 種（ブラックバス・アロワナ・コイと錦鯉。配布キット・試作・2026-12-16）', batch: true,
-    real: { src: '', caption: '池・熱帯の大きな淡水槽の魚。形・頂点シェーダー・泳ぎ（FishActor）は配布キットのまま、泳ぎ方と習性（待ち伏せの突進・水面の跳躍・底をあさる）は本編（AquaSwim・AquaLife.bigFish）。基準個体は若魚（全長 150〜180 mm）' },
+    id: 'fish1216', name: '2026-12-16 の魚 9 種（ブラックバス・アロワナ・コイと錦鯉・イシガキカエルウオ。試作）', batch: true,
+    real: { src: '', caption: '池・熱帯の大きな淡水槽の魚。形・頂点シェーダー・泳ぎ（FishActor）は配布キットのまま、泳ぎ方と習性（待ち伏せの突進・水面の跳躍・底をあさる）は本編（AquaSwim・AquaLife.bigFish）。基準個体は若魚（全長 150〜180 mm）。イシガキカエルウオは同種の素材が無いため配布キットの手順で作った（全長 50 mm）' },
     panels: CREATURE_ROSTER.filter(r => r.wave === '2026-12-16').map(rosterPanel),
   },
   ...CREATURE_ROSTER.filter(r => r.wave === '2026-12-15' || r.wave === '2026-12-16').map(r => kitFishSubject(r.id, r.id)),
