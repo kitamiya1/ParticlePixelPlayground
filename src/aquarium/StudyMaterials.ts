@@ -94,7 +94,9 @@ export async function loadMaterials(id:string, signal:AbortSignal, field=false) 
     for(const image of new Set([...textures].map(t=>t.image)))if(image instanceof ImageBitmap)image.close();
   };
   // 先に m → mm とキット内の横並びを解消。関節の原点・向きは登録済みの mm 座標。
-  const mm=new THREE.Matrix4().makeScale(1000,1000,1000).setPosition(-kit.center,0,0);
+  // 原点：x のずれ（数）または底面の中央 [x, y, z]（kits.json）
+  const c=Array.isArray(kit.center)?kit.center:[kit.center,0,0];
+  const mm=new THREE.Matrix4().makeScale(1000,1000,1000).setPosition(-c[0],-c[1],-c[2]);
   scene.updateMatrixWorld(true);
   try {
     for(const movable of [false,true]){

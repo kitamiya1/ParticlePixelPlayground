@@ -1,6 +1,10 @@
 """No arguments: bake the selected pieces from home/kits.json. Legacy pair:
-python bake_household.py <freegame3d download directory>, from the repository root."""
-import hashlib
+python bake_household.py <freegame3d download directory>, from the repository root.
+Kits marked "glb": false keep the original outside the repository (large textures): download them with
+npx -y freegame3d@1 download model/<kit> --out <dir> --format glb, then set KIT_SRC=<dir>.
+BAKE_ONLY=<kit>,<kit> bakes just those kits. A piece key is a node prefix (KBF_*) or a whole node name (FR_Apple);
+its value is the x offset in mm or [x, y, z] (bottom centre) to subtract."""
+import hashlib, os
 import json, struct, io, pathlib, sys
 import numpy as np
 from PIL import Image
@@ -46,9 +50,9 @@ def subdivide(pos,normal,uv,index):
 
 # Sample just inside each face
 # to avoid neighbouring atlas islands, retaining the baked occlusion.
-def bake(kit,prefix,center,checksum,root=None):
+def bake(kit,prefix,center,checksum,root=None,src=None):
     name=kit if root else 'room-'+kit+'-kit'
-    path=(root or pathlib.Path(sys.argv[1]))/name/(name+'.glb')
+    path=(src or root or pathlib.Path(sys.argv[1]))/name/(name+'.glb')
     assert hashlib.sha256(path.read_bytes()).hexdigest()==checksum
     doc,view,attr=read(path)
     images={}
@@ -60,9 +64,9 @@ def bake(kit,prefix,center,checksum,root=None):
     out=bytearray()
     verts=faces=0
     for node in doc['nodes']:
-        if not node['name'].startswith(prefix+'_'): continue
+        if node['name']!=prefix and not node['name'].startswith(prefix+'_'): continue
         assert not any(k in node for k in ('rotation','scale','matrix'))
-        part=node['name'][len(prefix)+1:].encode('utf8')
+        part=(node['name'][len(prefix)+1:] or 'Body').encode('utf8')
         for prim in doc['meshes'][node['mesh']]['primitives']:
             mat=doc['materials'][prim['material']]
             pbr=mat['pbrMetallicRoughness']
@@ -70,11 +74,11 @@ def bake(kit,prefix,center,checksum,root=None):
             orm=texture(mat['occlusionTexture']) if 'occlusionTexture' in mat else None
             flat=np.array(pbr.get('baseColorFactor',[1,1,1])[:3])**(1/2.2)*255
             a=prim['attributes']
-            pos=(attr(a['POSITION'])+node.get('translation',[0,0,0]))*1000-[center,0,0]
+            pos=(attr(a['POSITION'])+node.get('translation',[0,0,0]))*1000-(center if isinstance(center,list) else [center,0,0])
             normal=attr(a['NORMAL'])
             uv=attr(a['TEXCOORD_0'])
             index=attr(prim['indices']).reshape(-1,3)
-            if prefix in ('RGR','RGC','LT','DT4','FTL','FTF'):
+            if prefix in ('RGR','RGC','LT','DT4','FTL','FTF','NC'):
                 pos,normal,uv,index=subdivide(pos,normal,uv,index)
             samples=np.zeros((len(pos),3))
             counts=np.zeros((len(pos),1))
@@ -101,9 +105,12 @@ def bake(kit,prefix,center,checksum,root=None):
 
 def series():
     root=pathlib.Path('src/aquarium/home')
+    only=[k for k in os.environ.get('BAKE_ONLY','').split(',') if k]
     for name, kit in json.loads((root/'kits.json').read_text()).items():
+        if only and name not in only: continue
+        src=pathlib.Path(os.environ['KIT_SRC']) if kit.get('glb') is False else None
         for prefix, center in kit['pieces'].items():
-            bake(name,prefix,center,kit['sha256'],root)
+            bake(name,prefix,center,kit['sha256'],root,src)
 
 if __name__=='__main__':
     if len(sys.argv)==1:

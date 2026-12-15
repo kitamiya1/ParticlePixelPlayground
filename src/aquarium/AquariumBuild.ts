@@ -25,6 +25,8 @@ import { crabParts } from './crabModel';
 import { PROP_KIND, type PropKind } from './AquaGrab';
 import { mapPoint, recordRange } from './AquaField';
 import { meanEdge } from './AquaScale';
+import { decodeScan, type ScanMesh } from './ScanMesh';
+import { PEBBLE_SCANS } from './scan/pebbleScans';
 
 const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
@@ -447,11 +449,27 @@ function stripCap(T: typeof TANK, mb: MeshBuilder, vert: (x: number, y: number, 
   }
 }
 
-/** 小石：低ポリゴンの楕円体（正二十面体を 1 回分割）を砂の上に散らす */
+/** 実物の石のスキャン 8 種（Poly Haven、CC0。ScanMesh）。景色の小石と挟める石の形・色に使う */
+let pebbleScans: ScanMesh[] | null = null;
+const scannedPebbles = () => pebbleScans ??= PEBBLE_SCANS.map(decodeScan);
+/** 種類ごとの平均の明るさ（焼いた陰影で暗い種を従来の小石の明るさへそろえる） */
+const scanGain = (s: ScanMesh) => {
+  let sum = 0;
+  for (let i = 0; i < s.col.length; i++) sum += s.col[i];
+  return clamp(0.62 / (sum / s.col.length / 255), 0.8, 1.9);
+};
+/** 比べるための従来の小石（`?pebbles=old`：正二十面体の楕円体） */
+const oldPebbles = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('pebbles') === 'old';
+
+/**
+ * 小石：実物の石のスキャン 8 種を、それぞれの楕円体（当たり判定・挟む判定と同じ半径・向き）の箱へ伸縮して砂の上に散らす（2026-12-15）。
+ * 以前は正二十面体の楕円体に色を塗っていた。乱数の使い方は変えない（位置・大きさ・向き・掘った小石の番号が従来と同じ）。
+ * 形の種類は位置から決め、色はスキャンの色に従来の色を少しだけ混ぜて川原の石の幅を残す
+ */
 function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh: TriMesh; list: PebbleInfo[] } {
   const mb = new MeshBuilder();
   const list: PebbleInfo[] = [];
-  const ico = icosphere();
+  const scans = scannedPebbles(), gains = scans.map(scanGain), old = oldPebbles() ? icosphere() : null;
   const colors = ['#a29d94', '#e2ddd3', '#a2805e', '#77716a', '#c9b08a', '#bdb7ad', '#8a7058'].map(hex);
   let placed = 0;
   for (let tries = 0; tries < 6000 && placed < 520; tries++) {
@@ -471,21 +489,46 @@ function buildPebbles(world: AquariumWorld, light: LightGrid, rng: Rng): { mesh:
     const base = colors[Math.floor(rng() * colors.length)];
     const cy = h + ry * 0.35;
     const sun = light.sample(x, cy + 0.1, z);
-    const vid: number[] = [];
-    list.push({ x, y: cy, z, bottom: cy - ry, v0: mb.vertexCount, vn: ico.pos.length, rx, ry, rz, rot });
-    for (const [px, py, pz] of ico.pos) {
-      const bump = 1 + noise3(px * 2 + x, py * 2, pz * 2 + z, 77) * 0.12;
-      const lx = px * rx * bump, ly = py * ry * bump, lz = pz * rz * bump;
-      const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
-      const nx = (px / rx) * cr - (pz / rz) * sr, nz = (px / rx) * sr + (pz / rz) * cr;
-      const vein=Math.max(0,1-5*Math.abs(py+.37*px+.19*pz+.42*Math.sin(x+z)));
-      const shade = .84+.12*py+.16*vein+.6*(bump-1);
-      vid.push(mb.vertex(wx, cy + ly, wz, nx, py / ry, nz, u8(base[0] * shade), u8(base[1] * shade), u8(base[2] * shade), sun, 0.3));
+    if (old) {
+      oldPebble(mb, list, old, x, z, cy, rx, ry, rz, rot, base, sun);
+      placed++;
+      continue;
     }
-    for (const [a, b, c] of ico.tris) mb.triByNormals(vid[a], vid[b], vid[c]);
+    const kind = Math.floor((noise3(x * 3.1, 0.5, z * 3.1, 91) * 0.5 + 0.5) * scans.length * 4) % scans.length, s = scans[kind], gain = gains[kind];
+    // 種類ごとの色の差は残し、従来の色を 3 割混ぜて砂の色と川原の石の幅に寄せる。明るさは石ごとに少し揺らす
+    const tint = 0.9 + (noise3(x * 7, 1.5, z * 7, 93) * 0.5 + 0.5) * 0.22;
+    const v0 = mb.vertexCount, n = s.pos.length / 3;
+    list.push({ x, y: cy, z, bottom: cy - ry, v0, vn: n, rx, ry, rz, rot });
+    for (let i = 0; i < n; i++) {
+      const px = s.pos[i * 3], py = s.pos[i * 3 + 1], pz = s.pos[i * 3 + 2];
+      const lx = px * rx, ly = py * ry, lz = pz * rz;
+      const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
+      const qx = s.nrm[i * 3] / rx, qy = s.nrm[i * 3 + 1] / ry, qz = s.nrm[i * 3 + 2] / rz;
+      const nx = qx * cr - qz * sr, nz = qx * sr + qz * cr;
+      const col = (k: number) => u8(((s.col[i * 3 + k] / 255) * gain * 0.7 + base[k] * 0.3) * tint);
+      mb.vertex(wx, cy + ly, wz, nx, qy, nz, col(0), col(1), col(2), sun, 0.3);
+    }
+    for (let t = 0; t < s.idx.length; t += 3) mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
     placed++;
   }
   return { mesh: mb.finish(), list };
+}
+
+/** 従来の小石 1 個（比べるための `?pebbles=old`。2026-12-15 までの標準） */
+function oldPebble(mb: MeshBuilder, list: PebbleInfo[], ico: ReturnType<typeof icosphere>, x: number, z: number, cy: number,
+  rx: number, ry: number, rz: number, rot: number, base: RGB, sun: number) {
+  const cr = Math.cos(rot), sr = Math.sin(rot), vid: number[] = [];
+  list.push({ x, y: cy, z, bottom: cy - ry, v0: mb.vertexCount, vn: ico.pos.length, rx, ry, rz, rot });
+  for (const [px, py, pz] of ico.pos) {
+    const bump = 1 + noise3(px * 2 + x, py * 2, pz * 2 + z, 77) * 0.12;
+    const lx = px * rx * bump, ly = py * ry * bump, lz = pz * rz * bump;
+    const wx = x + lx * cr - lz * sr, wz = z + lx * sr + lz * cr;
+    const nx = (px / rx) * cr - (pz / rz) * sr, nz = (px / rx) * sr + (pz / rz) * cr;
+    const vein = Math.max(0, 1 - 5 * Math.abs(py + .37 * px + .19 * pz + .42 * Math.sin(x + z)));
+    const shade = .84 + .12 * py + .16 * vein + .6 * (bump - 1);
+    vid.push(mb.vertex(wx, cy + ly, wz, nx, py / ry, nz, u8(base[0] * shade), u8(base[1] * shade), u8(base[2] * shade), sun, 0.3));
+  }
+  for (const [a, b, c] of ico.tris) mb.triByNormals(vid[a], vid[b], vid[c]);
 }
 
 function icosphere(): { pos: [number, number, number][]; tris: [number, number, number][] } {
@@ -1711,21 +1754,26 @@ export function buildPropMeshes(): Record<PropKind, TriMesh> {
       };
       const c0 = hex('#f1dcc0'), c1 = hex('#d88a5a'), c2 = hex('#fbf1de');
       color = (x, y, z, ny) => (ny < -0.5 ? c2 : mixRGB(c0, c1, (Math.sin(Math.atan2(x, z + c * 0.5) * 18) * 0.5 + 0.5) * 0.55 + Math.max(0, -z / c) * 0.25));
+    } else if (kind === 'pebble' || kind === 'stone') {
+      // 挟める小石・重い石（2026-12-15）：実物のスキャン（小石 = 明るい黄土色の石、重い石 = 地衣の付いた灰色の岩）を当たり判定の楕円体の箱へ伸縮する。
+      // 小石は景色の小石より少し明るくして見分けやすさを保つ
+      const s = scannedPebbles()[kind === 'stone' ? 6 : 1], lift = kind === 'pebble' ? 1.12 : 1;
+      const v0 = mb.vertexCount;
+      for (let i = 0; i < s.pos.length / 3; i++) {
+        const q = [s.nrm[i * 3] / a, s.nrm[i * 3 + 1] / b, s.nrm[i * 3 + 2] / c];
+        const ch = (k: number) => Math.min(255, Math.round(s.col[i * 3 + k] * lift));
+        mb.vertex(s.pos[i * 3] * a, s.pos[i * 3 + 1] * b, s.pos[i * 3 + 2] * c, q[0], q[1], q[2], ch(0), ch(1), ch(2), 1, 0);
+      }
+      for (let t = 0; t < s.idx.length; t += 3) mb.triByNormals(v0 + s.idx[t], v0 + s.idx[t + 1], v0 + s.idx[t + 2]);
+      out[kind] = mb.finish();
+      continue;
     } else {
-      // 石：つぶれた楕円体に、ゆるい凹凸。小石は明るい黄土色に斑点（景色の暗い小石と見分けられるように）、重い石は青灰色
-      const bump = kind === 'stone' ? 0.012 : 0.005;
-      sdf = (x, y, z) => sdEllipsoid(x, y, z, 0, 0, 0, a, b, c) - noise3((x / a) * 1.4, (y / a) * 1.4, (z / a) * 1.4, kind === 'stone' ? 31 : 17) * bump;
-      const base = kind === 'stone' ? [hex('#66707a'), hex('#8e989e')] : [hex('#b09068'), hex('#dcc49a')];
-      const fleck = kind === 'stone' ? hex('#3e4448') : hex('#5e5244');
-      color = (x, y, z, ny) => {
-        const m = noise3(x * 40, y * 40, z * 40, 5) * 0.5 + 0.5;
-        let col = mixRGB(base[0], base[1], clamp(m * 1.2 + ny * 0.15, 0, 1));
-        if (noise3(x * 95, y * 95, z * 95, 9) > 0.55) col = mixRGB(col, fleck, 0.6);
-        return col;
-      };
+      // 予備（今は上のどれかに当たる）：つぶれた楕円体
+      sdf = (x, y, z) => sdEllipsoid(x, y, z, 0, 0, 0, a, b, c);
+      color = () => hex('#8e989e');
     }
     const m = Math.max(a, b, c) + 0.03;
-    surfaceNets(sdf, { min: [-m, -m, -m], max: [m, m, m] }, kind === 'stone' ? 0.016 : 0.009, mb, (x, y, z, nx, ny, nz) => {
+    surfaceNets(sdf, { min: [-m, -m, -m], max: [m, m, m] }, 0.009, mb, (x, y, z, nx, ny, nz) => {
       const col = color(x, y, z, ny);
       return mb.vertex(x, y, z, nx, ny, nz, u8(col[0]), u8(col[1]), u8(col[2]), 1, 0);
     });

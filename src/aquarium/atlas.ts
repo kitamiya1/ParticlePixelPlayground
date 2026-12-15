@@ -3,6 +3,7 @@ import { kitSource } from './StudyKits';
 import { modernIds } from './StudyHousehold';
 import { catalog, placeableStudies, type Study } from './StudyCatalog';
 import { samples } from './StudyMaterials';
+import { loadNatureScans } from './ScanMesh';
 import { StudyView, type MaterialReview } from './StudyView';
 
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -329,4 +330,5 @@ function start() {
   }
   requestAnimationFrame(frame);
 }
-try {start();} catch(e){problem(e);}
+// 実物スキャンの自然物は別のチャンク。標本を組み立てる前に読む（失敗しても他の標本は見られる）
+loadNatureScans().catch(problem).finally(()=>{try {start();} catch(e){problem(e);}});

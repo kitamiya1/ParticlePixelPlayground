@@ -2,7 +2,7 @@ import { apartmentPlan, APARTMENT, METRE, planPoint } from './ApartmentPlan';
 import { clamp } from '../core/math';
 import { attrOf, clonesOf, editOf, effXf, FIELD, mapPoint, registerField, xfBox, xfMatrix,
   type BoxLike, type FieldAttr, type FieldLayout, type V3 } from './AquaField';
-import { HABITATS, HABITAT_LABEL, type Habitat } from './AquaPopulation';
+import { HABITATS, HABITAT_LABEL, TANK_FISH, type Habitat } from './AquaPopulation';
 import { housePoint, mainTankBounds, mainTankPose, HOUSE_FROM_MAIN, MAIN_DIMENSIONS, MAIN_TANK_FIELD_ID, type TankBounds } from './aquaConst';
 
 export const COMPARISON_TANK = 'comparison';
@@ -19,6 +19,8 @@ const attrs: FieldAttr[] = [
   { key: 'lampOn', label: '水槽灯', kind: 'bool', def: true },
   { key: 'circulation', label: '循環ポンプの流速', kind: 'num', def: .7, min: 0, max: 2, step: .05, unit: 'wu/秒' },
   { key: 'habitat', label: '飼育環境', kind: 'enum', def: defaults.habitat, options: HABITATS.map((h, i) => [i, HABITAT_LABEL[h]]) },
+  // 承認済みの配布キットの魚を水槽ごとに選ぶ（AquaPopulation.TANK_FISH）。水質が合わない種は出ない
+  { key: 'fish', label: '小魚の種', kind: 'enum', def: 0, options: TANK_FISH.map((f, i) => [i, f.label]) },
 ];
 // 主水槽と同じ居室の床に置く。住戸の壁芯が変わっても、比較用の架台が入口をまたがないようにする。
 const floor = apartmentPlan().filter(f => f.cat === '床・天井').flatMap(f => f.pieces).find(p =>
@@ -44,6 +46,8 @@ export interface TankPlacement {
   habitat: Habitat;
   lampOn: boolean;
   circulation: number;
+  /** 小魚の種（TANK_FISH の番号） */
+  fish: number;
 }
 
 export function tankBox(t: TankBounds): BoxLike {
@@ -97,6 +101,7 @@ function read(layout: FieldLayout, id: string): TankPlacement {
     lampOn: attrOf(id, 'lampOn', true as boolean, layout),
     circulation: clamp(attrOf(id, 'circulation', .7 as number, layout), 0, 2),
     habitat: HABITATS[Math.round(a('habitat', 0, HABITATS.length - 1))],
+    fish: Math.round(clamp(Number(attrOf(id, 'fish', 0 as number, layout)) || 0, 0, TANK_FISH.length - 1)),
   };
 }
 

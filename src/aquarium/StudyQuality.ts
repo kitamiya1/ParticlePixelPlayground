@@ -1,9 +1,10 @@
 import { CREATURE_ROSTER } from './AquaCreatureRoster';
 import { catalog, placeableStudies, type Study } from './StudyCatalog';
-import { kitSource } from './StudyKits';
+import { bakedOnlyIds, kitSource } from './StudyKits';
 import { fabricLimit } from './StudyFabric';
 import { plantAssembly } from './StudyHabitats';
 import { previousFly } from './StudyLand';
+import { natureStudies } from './StudyNature';
 import inventory from './fieldInventory.json';
 
 // 承認は版に付く。標本室の同名の旧模型へ本編の承認を移さない。
@@ -40,6 +41,7 @@ export function previous(row:Study):Study|undefined{
   if(key==='fly'||key==='mosquito')return {...row,id:'old:'+key,build:()=>({tri:previousFly(key==='mosquito')})};
 }
 
+const natureIds=new Set(natureStudies.map(r=>'home:'+r[0]));
 function assess(row:Study):Review {
   const {id,label,group}=row;
   const base={id,label,group:row.world==='pc'?'PC内':group,study:row};
@@ -47,6 +49,10 @@ function assess(row:Study):Review {
     reason:'近景は原本の材質とUV、遠景は頂点色。'+(fabricLimit(id)?'布の起伏を再構成、画像は長辺512。':'可動部別に結合。')};
   if(['home:wc','home:washer'].includes(id))
     return {...base,state:'原本の再選定が必要',result:'保留',reason:'端部のみ加工。陶器の曲面・洗濯槽の開口は仮の箱形で、実寸が合う原本を再選定'};
+  if(bakedOnlyIds.has(id))return {...base,state:'材質保持移植で改善可能',result:'改善',
+    reason:'Free Game 3D Assets（CC0）の原本の色と遮蔽を頂点色へ焼き込み。原本は画像が大きく未収録のため近景の材質版なし'};
+  if(natureIds.has(id))return {...base,state:'材質保持移植で改善可能',result:'改善',
+    reason:'Poly Haven（CC0）の実物スキャンを実寸へ縮め、色と陰影を頂点色へ焼き込み。当たりは楕円体の和、重さ・浮力は材質別'};
   const method=work.get(id);
   if(method)return {...base,state:'独自制作・再構成が必要',result:'改善',reason:method};
   if(row.world==='pc')return {...base,state:'現行品質で問題なし',result:'維持',reason:'仮想世界の意匠を維持。実在種との写実比較の対象外'};
@@ -111,14 +117,15 @@ for(const [id,label,link] of [
 }
 extra('classic:mosaic','スベスベマンジュウガニ','クラシック承認版','維持','承認済み・維持','クラシック系の形状・模様・動作を保護','./crab-lab.html?species=mosaic&rig');
 extra('classic:rock','イワガニ','比較資料','保留','原本の再選定が必要','旧作は独自造形の審査不合格。比較専用','./crab-lab.html?species=rock&rig');
-extra('game:pebble','小石','本編の動的モデル','改善','独自制作・再構成が必要','石ごとに傾斜と位置の異なる鉱物脈を追加');
+extra('game:pebble','小石','本編の動的モデル','改善','材質保持移植で改善可能','景色の小石と持てる小石・石を実物スキャン（Poly Haven CC0）8形状へ置き換え。旧形状は ?pebbles=old','./aquarium.html?pebbles=old');
+extra('game:stone','石','本編の動的モデル','改善','材質保持移植で改善可能','持てる重い石を苔の付いた川石のスキャン（Poly Haven CC0）へ置き換え。当たり・重さは維持');
 for(const [id,label] of Object.entries({redhand:'アカテガニ雌',mitten:'モクズガニ雌',box:'トラフカラッパ'}))
   extra('real:'+id,label,'リアル比較版','維持','保留','部位・動作を別途再審査中。比較データを保護','./crab-lab.html?species='+id+'&rig');
 for(const [id,label] of Object.entries({corpse:'カニの遺体',limb:'欠損部位',molt:'抜け殻',cray:'ザリガニの残骸',snailShell:'カワニナの空殻'}))
   extra('derived:'+id,label,'遺体・殻','維持','保留','生体由来の形と状態を維持。欠損・消費後の近接照合は未実施');
 for(const [id,label] of Object.entries({shell:'二枚貝の殻',spiral:'巻貝の殻'}))
   extra('find:'+id,label,'遺体・殻','改善','独自制作・再構成が必要','成長線を追加。二枚貝には放射状の起伏も反映');
-for(const [id,label] of Object.entries({frog:'カエル',gokai:'ゴカイ',stone:'石',weed:'切れた水草',pellet:'餌粒',block:'積み木',slab:'板',rod:'棒',pillar:'柱',floor:'積み木の床',airstone:'泡の出る石',stem:'有茎草',broadleaf:'広葉の水草',algae:'藻'}))
+for(const [id,label] of Object.entries({frog:'カエル',gokai:'ゴカイ',weed:'切れた水草',pellet:'餌粒',block:'積み木',slab:'板',rod:'棒',pillar:'柱',floor:'積み木の床',airstone:'泡の出る石',stem:'有茎草',broadleaf:'広葉の水草',algae:'藻'}))
   extra('game:'+id,label,'本編の動的モデル','保留','保留','接触・挙動を維持。単体の近接評価と置き換え用の資料が不足');
 
 export function fieldKey(r:Study){

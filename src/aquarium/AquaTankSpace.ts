@@ -2,7 +2,8 @@ import { qmul } from './AquaGrab';
 import { FIELD, FIELD_TRIAL, type BoxLike, xfBox, xfMatrix, type V3 } from './AquaField';
 import { AquaLife, type Threat } from './AquaLife';
 import { COMPARISON_TANK, registerTankPlacements, standBottom, tankBox, tankHardware, tankPlacements, type TankPlacement } from './AquaTankPlacement';
-import { createTankPopulation, HOME_TANK } from './AquaPopulation';
+import { createTankPopulation, HOME_TANK, tankFishGroup, TANK_FISH, TANK_FISH_NONE } from './AquaPopulation';
+import { CREATURE_SCALE, fishScale } from './AquaCreatureSize';
 import type { Study } from './StudyCatalog';
 import { SandFlow } from './AquaSand';
 import { SimClock, simTier, SIM } from './AquaScale';
@@ -71,7 +72,10 @@ export class TankInstance {
     const fits=2*radius+1.5 < Math.min(b.maxX-b.minX,b.maxZ-b.minZ,b.waterY-placement.substrate);
     if(shoal && fish?.world==='home' && fish.school && fish.habitat?.includes(placement.habitat) && fits)this.previewFish=fish;
     const school=this.previewFish?.school ? { count:this.previewFish.school,radius } : undefined;
-    this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,care||(shoal&&!school),school));
+    const kind=TANK_FISH[placement.fish]?.species;
+    const group=kind ? tankFishGroup(placement.fish,b,placement.substrate,CREATURE_SCALE.fish.model*fishScale(kind)) : undefined;
+    this.life = new AquaLife(this.world, createTankPopulation(placement.id,placement.habitat,care||(shoal&&!school),school,
+      { group, none: placement.fish===TANK_FISH_NONE || (!!kind && !group) }));
     this.sand = new SandFlow(this.world, dirty, () => {
       const { point, radius: r } = keep();
       const [x, y, z] = this.toLocal(...point);
