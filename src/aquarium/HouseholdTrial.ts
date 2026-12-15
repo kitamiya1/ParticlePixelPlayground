@@ -86,6 +86,7 @@ export function registerHousehold() {
       note:[
         mass?'標準は固定。「固定する」を外して反映すると物性と把持が有効。':
           id==='spareRing'?'鋏でつかめる素焼きのろ材。':joint?'本体は固定。':'プレイ中は固定。',
+        id==='handheld'||id==='pocketGame'?'空いた鋏で触れると「机の中の海」を遊べます。':
         equipment.includes(id)||['飼育設備','家電','PC・電子機器'].includes(group)?'模型のため通電・通水なし。':'',
         id==='phone'?'0%で平らに開き、100%で折りたたみます。':joint?'開き具合は初期値。固定時は鋏で取っ手を動かせます。':'',
         id==='pencilTin'?'留め金を片方で押すとふたが開きます。もう片方で縁を持つと開き加減を調整できます。':id==='pedalBin'?'踏み板に物を置いても開きます。':'',

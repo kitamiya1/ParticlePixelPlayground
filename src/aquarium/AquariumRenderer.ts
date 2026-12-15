@@ -1,5 +1,6 @@
 import { AquaTankView } from './AquaTankView';
 import type { TankSpace } from './AquaTankSpace';
+import { ARCHIVE } from './AquaField';
 import type { FieldMeshKind } from './AquaField';
 import type { FractureStrain } from './AquaFracture';
 // 水槽ゲームの描画。方式 F v2（Hybrid E+C）と同じ組み立て：
@@ -526,6 +527,24 @@ ${KIT_SHRIMP_FRAG}
     if (uShed.w < 1.5) c += rim * base * (.075 + .065 * thin);
   }
 #endif
+#endif
+#ifdef ARCHIVE_ROCK
+  float edge=pow(1.-abs(dot(n,normalize(cameraPosition-vWorld))),3.);
+  float seam=step(.89,fract(3.*vWorld.y))*(1.-abs(n.y));
+  vec3 tint=mix(vec3(.98,.39,.12),vec3(.45,.37,1.),smoothstep(-12.,4.,vWorld.x));
+  c=vec3(.046,.045,.16)+tint*(.18+.33*max(0.,n.y)+.42*edge+.32*seam);
+#endif
+#ifdef ARCHIVE_BED
+  vec2 uv=vWorld.xz;
+  vec2 wire=abs(fract(uv+.5)-.5)/max(fwidth(uv),vec2(.007));
+  float line=1.-smoothstep(.2,1.2,min(wire.x,wire.y));
+  float r=length(uv-vec2(0.,4.));
+  float ripple=pow(.5+.5*cos(4.*r-2.*uTime),9.);
+  vec3 ink=mix(vec3(.04,.57,.65),vec3(.71,.21,.52),smoothstep(4.,16.,abs(uv.x)));
+  c=vec3(.014,.031,.085)+ink*(.05+.14*c.g+.05*sin(uv.x*.54+uv.y*.27)+.035*ripple);
+  c+=ink*line*(.16+.23*ripple)*(1.-smoothstep(.01,.115,min(fwidth(uv.x),fwidth(uv.y))));
+  c+=ink*.32*(1.-abs(n.y));
+  c*=.45+.55*smoothstep(2.58,3.26,vWorld.y);
 #endif
   gl_FragColor = vec4(c, 1.0);
 }
@@ -1270,6 +1289,10 @@ export class AquariumRenderer {
     worldMat.uniforms.uCutRange = this.cutSandU;
     // 薄い物を越えたカメラが手前を抜く物（岩・流木・枠・部屋の家具・台と濾過槽の中身）。砂・小石・発見物は抜かない
     const cutMat = this.meshMaterial(false, { OCCLUDER_CUT: '' });
+    if(ARCHIVE){
+      worldMat.defines.ARCHIVE_BED='';
+      cutMat.defines.ARCHIVE_ROCK='';
+    }
     this.capMats = [worldMat, cutMat];
     const cuttable = new Set([meshes.rocks, meshes.woods, meshes.frame, meshes.room, meshes.stand]);
     const geos = new Map<TriMesh, THREE.BufferGeometry>();
@@ -1283,8 +1306,9 @@ export class AquariumRenderer {
       tmesh.set(m, mesh);
       this.stats.tris += m.triCount;
     }
+    const partMat=ARCHIVE?this.meshMaterial(false,{OCCLUDER_CUT:''}):cutMat;
     for (const [id, tri] of meshes.fieldBodies) {
-      const mesh = new THREE.Mesh(this.acquireGeo(tri), cutMat);
+      const mesh = new THREE.Mesh(this.acquireGeo(tri), partMat);
       mesh.matrixAutoUpdate = false;
       mesh.frustumCulled = false;
       mesh.userData.compareCommon = true;
@@ -1544,7 +1568,7 @@ export class AquariumRenderer {
       m.position.set(x, cy, z);
       m.rotation.y = ry;
       m.renderOrder = 3;
-      this.alphaScene.add(m);
+      if(!ARCHIVE)this.alphaScene.add(m);
     }
 
     // 配管・濾過槽
