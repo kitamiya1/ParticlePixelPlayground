@@ -56,15 +56,38 @@ try {
     }),['こはく',home.id,home.owner,false,7]);
   };
   try {
+    await guest.evaluate(()=>{
+      localStorage.setItem('ppp-aquarium:player-controls',JSON.stringify({map:{KeyQ:'KeyE',KeyE:'KeyQ'}}));
+    });
     await invite();
-    await guest.keyboard.down('e');
+    await guest.keyboard.down('q');
     await host.waitForFunction(()=>window.__aqua.room.controls(window.__aqua.room.member).right);
     assert.equal(await host.evaluate(()=>window.__aqua.room.member.hands[0].held!=null),false);
     await host.locator('.menu-btn.coop').click();
     await host.locator('#participants .visitor').getByRole('button',{name:'見学中'}).click();
     await host.locator('.crab-room header button').click();
     await host.waitForFunction(()=>window.__aqua.room.member.hands[0].close>.3);
-    await guest.keyboard.up('e');
+    await guest.keyboard.up('q');
+    await guest.bringToFront();
+    await guest.evaluate(()=>{
+      const buttons=Array.from({length:17},()=>({pressed:false,value:0}));
+      window.button=(id,on)=>buttons[id]={pressed:on,value:+on};
+      Object.defineProperty(navigator,'getGamepads',{value:()=>[{index:0,connected:true,buttons,axes:[0,0,0,0]}]});
+    });
+    const pad=async(id,on)=>{
+      await guest.evaluate(([i,b])=>window.button(i,b),[id,on]);
+      await guest.waitForTimeout(140);
+    };
+    await pad(0,false);
+    await pad(7,true);
+    await host.waitForFunction(()=>window.__aqua.room.controls(window.__aqua.room.member).right);
+    await pad(7,false);
+    await pad(9,true);await pad(9,false);
+    await guest.locator('#guide[open]').waitFor();
+    await pad(1,true);await pad(1,false);
+    await guest.locator('#guide[open]').waitFor({state:'hidden'});
+    assert.equal(await guest.locator('#focus').getAttribute('aria-pressed'),'false');
+    console.log('参加側のキー交換・パッドの鋏・メニュー復帰 OK');
     await host.locator('.sea-pause').click();
     const elapsed = await host.evaluate(()=>window.__aqua.room.member.earned.seconds);
     await host.waitForFunction(t=>window.__aqua.room.member.earned.seconds>t+.1,elapsed);
