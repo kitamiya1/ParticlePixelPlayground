@@ -121,7 +121,7 @@ export class HermitLife {
       return registerField({ id, parent: 'tank:home', localToParent: true, kind: 'hermit', label: 'ヤドカリの出現地点', cat: '生き物', adapter: 'static',
         catalogOnly: id === PROTO,
         box: { min: [h.x - 1.5 * size, y, h.z - 1.5 * size], max: [h.x + 1.5 * size, y + 1.2 * size, h.z + 1.5 * size] },
-        ops: { move: [true, false, true], rot: [false, true, false], dup: true, del: true },
+        ops: { move: [true, false, true], rot: [false, true, false], create: true, dup: true, del: true },
         attrs: [{ key: 'size', label: '体の大きさ（甲長 7 mm が 1）', kind: 'num', def: 1, min: .6, max: 1.6, step: .05 },
           { key: 'spares', label: '近くに置く空の殻の数（大きさはいろいろ）', kind: 'int', def: 3, min: 0, max: 6, step: 1 }],
         note: '汽水・海水の水槽だけに出る。背負う殻と、住み替え先の空の殻をまわりに置く。複製で個体を追加。' });

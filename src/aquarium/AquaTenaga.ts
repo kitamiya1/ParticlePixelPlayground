@@ -93,7 +93,7 @@ export class TenagaLife {
       return registerField({ id, parent: 'tank:home', localToParent: true, kind: 'tenaga', label: 'テナガエビの出現地点', cat: '生き物', adapter: 'static',
         catalogOnly: id === PROTO,
         box: { min: [h.x - .25 * size, y, h.z - .5 * size], max: [h.x + .25 * size, y + .3 * size, h.z + .5 * size] },
-        ops: { move: [true, false, true], rot: [false, true, false], dup: true, del: true },
+        ops: { move: [true, false, true], rot: [false, true, false], create: true, dup: true, del: true },
         attrs: [{ key: 'size', label: '体の大きさ（体長 70 mm が 1）', kind: 'num', def: 1, min: .6, max: 1.3, step: .05 },
           { key: 'male', label: '雌雄', kind: 'enum', def: 1, options: [[1, '雄（長い腕）'], [0, '雌']] }],
         note: '昼は物陰に潜み、夜に出る。淡水・汽水の水槽だけに出る。複製で個体を追加。' });

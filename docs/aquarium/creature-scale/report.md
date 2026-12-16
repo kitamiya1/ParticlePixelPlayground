@@ -23,6 +23,8 @@
 | トビケラの幼虫 | ニンギョウトビケラの幼虫は体長10–13 mm [国交省](https://www.cgr.mlit.go.jp/ootagawa/Bio/aquatic/index126.htm) | 12 | 約0.187 | 0.224 → 0.278 |
 | カゲロウの幼虫 | エルモンヒラタカゲロウの幼虫は体長10–15 mm [国交省](https://www.cgr.mlit.go.jp/ootagawa/Bio/aquatic/index096.htm) | 13 | 約0.205 | 0.246 → 0.302 |
 | カワニナ | 殻高20–50 mm [兵庫県立人と自然の博物館](https://www.hitohaku.jp/kawamushi/zukan/sonota/kawanina.html) | 23 | 約0.181 | 0.217 → 0.534 |
+| テナガエビ（2026-12-16） | 体長40–90 mm、雄の第2胸脚は体長を超える [国立環境研究所 琵琶湖の標本](https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57) | 70（体長） | 1.000 | 新規 → 1.624 |
+| ホンヤドカリ（2026-12-16） | 甲長5–10 mm（Wikipedia「ホンヤドカリ」）。殻は甲長の約2.7倍の長さを最良とした（[記録](../creature-shrimp-hermit/report.md)） | 7（甲長） | 1.000 | 新規 → 0.162 |
 | プラナリア（ナミウズムシ） | 体長20–25 mm、大きい個体は約40 mm [旭川にすむウズムシ](https://ataqc.sakura.ne.jp/%E5%9B%B3%E9%91%912018%28%E3%83%9A%E3%83%BC%E3%82%B8%E5%B9%B4%E9%A0%86%29.pdf#page=27) | 22 | 約0.313 | 0.376 → 0.510 |
 
 ## ゲーム内で選んだ体格
