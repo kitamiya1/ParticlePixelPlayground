@@ -27,6 +27,9 @@ export const SPECIES = {
   snail: { name: 'カワニナ', model: '川・水路の巻貝', habitat: ['fresh'], realm: 'water' },
   planaria: { name: 'プラナリア', model: '川の石の下のナミウズムシ', habitat: ['fresh'], realm: 'water' },
   crayfish: { name: 'アメリカザリガニ', model: '水路・池の外来のザリガニ（外敵：AquaCrayfish）', habitat: ['fresh'], realm: 'water' },
+  // 2026-12-16（docs/aquarium/creature-shrimp-hermit/report.md）。標準の水槽にはいない：フィールドエディターで出現地点を置く
+  tenaga: { name: 'テナガエビ', model: 'テナガエビ（Macrobrachium nipponense）の雄', habitat: ['fresh', 'brackish'], realm: 'water' },
+  hermit: { name: 'ホンヤドカリ', model: 'ホンヤドカリ（Pagurus filholi）。巻貝の空の殻を背負う', habitat: ['brackish', 'marine'], realm: 'water' },
 } as const satisfies Record<string, { name: string; model: string; habitat: readonly Habitat[]; realm: Realm }>;
 export type SpeciesId = keyof typeof SPECIES;
 
@@ -192,6 +195,14 @@ export class TankPopulation {
   /** 小魚の枠に同居する別種の群れ：その種の水質が今の水槽に合うか（開発用ボードで水質を変えると消える・戻る） */
   allowsFish(species: SwimSpecies): boolean {
     return this.fishGroups.some(g => (g.species === species || !!g.mix?.includes(species)) && g.slots.length > 0) && this.suits(FISH_KINDS[species].habitat, 'water');
+  }
+
+  /**
+   * 利用者がフィールドエディターで置いた個体（数の設定 counts に無い種の出現地点。テナガエビ・ヤドカリ）：
+   * 数によらず、水質と暮らす場所が今の水槽に合えば出す（開発用ボードで水質を変えると消える・戻る）
+   */
+  placed(id: SpeciesId): boolean {
+    return this.suits(SPECIES[id].habitat, SPECIES[id].realm);
   }
 
   /** 水質と暮らす場所が今の水槽に合うか。陸の種は水質を問わず、水の無い水槽には水の中の種を置かない */

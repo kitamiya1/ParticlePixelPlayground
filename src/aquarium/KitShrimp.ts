@@ -29,6 +29,11 @@ export const shrimpKit = (): Promise<Kit> => (kitP ??= import('../vendor/creatur
 
 /** キットの殻の写真の投影（shrimp-kit.js の PHOTO：画素 = (ax − k·x, by − k·y)、x・y・z は静止姿勢の mm） */
 const PHOTO = { side: { ax: 712, by: 785, k: 55, W: 1942, H: 809 }, top: { ax: 765.2, by: 393, k: 53.46, W: 1983, H: 793 } };
+/**
+ * テナガエビの殻の写真の投影（shrimp-kit.js の 2 つ目の PHOTO と shellMaterial）：横は額角からの距離 dd = 22.7 − x を 3 点の折れ線で画素へ、
+ * 上は ax + k·dd。斜めの写真 body_oblique.webp（1536×1024）と上の写真 body_top.webp（1774×887）
+ */
+const PHOTO_T = { side: { d: [10.5, 34.9, 69.2], px: [700, 985, 1510], by: 609, k: 15.3, W: 1536, H: 1024 }, top: { ax: 690, by: 425, k: 14.36, W: 1774, H: 887 } };
 
 /** 骨つきの形を本編の光で描く頂点シェーダー（three の骨の部品 + meshFragment が読む varying） */
 export const KIT_SHRIMP_VERT = /* glsl */ `
@@ -80,6 +85,7 @@ uniform sampler2D uKitMap;
 uniform vec4 uKitSide;
 uniform vec4 uKitTop;
 uniform vec4 uKitWH;
+uniform vec4 uKitSideA;
 varying vec3 vRest;
 varying vec3 vRestN;
 varying float vKitA;
@@ -124,6 +130,20 @@ export const KIT_SHRIMP_FRAG = /* glsl */ `
     float wt = 1.0 - clamp((base.r - base.g) * 2.0, 0.0, 1.0);
     base = mix(base, base * vec3(0.55, 0.62, 0.72), pow(fr, 2.2) * (0.25 + 0.25 * wt));
 #endif
+#ifdef KIT_SHELL_T
+    // テナガエビの殻（キットの tenaga-shell と同じ式。uKitSide = (d1, px1, by, k)・uKitSideA = (d0, px0, 傾き 1, 傾き 2)）
+    vec3 rn = normalize(vRestN);
+    float dd = 22.7 - vRest.x;
+    float pxS = dd < uKitSide.x ? uKitSide.y + (dd - uKitSide.x) * uKitSideA.z : uKitSide.y + (dd - uKitSide.x) * uKitSideA.w;
+    vec2 uvS = vec2(pxS / uKitWH.x, 1.0 - (uKitSide.z - uKitSide.w * vRest.y) / uKitWH.y);
+    vec2 uvT = vec2((uKitTop.x + uKitTop.z * dd) / uKitWH.z, 1.0 - (uKitTop.y - uKitTop.z * vRest.z) / uKitWH.w);
+    vec4 cS = texture2D(tKitSide, uvS), cT = texture2D(tKitTop, uvT);
+    float wT = smoothstep(0.2, 0.45, rn.y) * cT.a;
+    float wS = (1.0 - wT) * (0.15 + 0.85 * cS.a) + 0.001;
+    base = (cS.rgb * wS + cT.rgb * wT) / (wS + wT);
+    float fr = 1.0 - abs(dot(n, normalize(cameraPosition - vWorld)));
+    base = mix(base, base * vec3(0.62, 0.7, 0.7), pow(fr, 2.2) * 0.35);
+#endif
 #ifdef KIT_FEATHER
     ka *= texture2D(uKitMap, vKitUv).a;
 #endif
@@ -152,6 +172,11 @@ export interface HerdShrimp {
   held?: number;
   /** 陸（水の外）で跳ねている：横倒しの傾き（rad）と跳ねる強さ 0..1（弱るほど一打ちの間が空く） */
   land?: { roll: number; vigor: number };
+  /** テナガエビ：威嚇の強さ 0..1（配布の threat：胴を起こし、長い腕を持ち上げて広げ、鋏を開く） */
+  threat?: number;
+  /** テナガエビ：長い腕の先の行き先（世界の座標。突く・突き合わせる）と鋏を閉じる強さ 0..1 */
+  reach?: readonly [number, number, number];
+  pinch?: number;
 }
 
 interface Drive {
@@ -198,24 +223,42 @@ export class KitShrimpHerd {
   constructor(private readonly kit: Kit, private readonly base: string, readonly worldPerM: number, readonly improved = false, readonly species: KitShrimpId = 'redbee') {
     this.group.scale.setScalar(worldPerM);
     this.group.name = `kit-shrimp-herd-${species}`;
-    if (species !== 'redbee') return;
     const tl = new THREE.TextureLoader();
     const load = (f: string) => {
-      const t = tl.load(`${base}shrimp/${f}`);
+      const t = tl.load(`${base}${f}`);
       t.colorSpace = THREE.NoColorSpace;
       return t;
     };
-    this.sideTex = load('body_side.webp');
-    this.topTex = load('body_top.webp');
+    this.sideTex = load(species === 'redbee' ? 'shrimp/body_side.webp' : 'tenaga/body_oblique.webp');
+    this.topTex = load(species === 'redbee' ? 'shrimp/body_top.webp' : 'tenaga/body_top.webp');
   }
 
   /** 本編の材質で描く（作ってある個体と、これから作る個体の両方） */
   setMaterials(make: KitMaterialMaker) {
-    if (!this.sideTex || !this.topTex) throw new Error(`本編の色の決め方はレッドビーだけ（${this.species} は配布の材質で描く）`);
-    const S = PHOTO.side, T = PHOTO.top;
-    const shell = { tKitSide: { value: this.sideTex }, tKitTop: { value: this.topTex }, uKitSide: { value: new THREE.Vector4(S.ax, S.by, S.k, 0) }, uKitTop: { value: new THREE.Vector4(T.ax, T.by, T.k, 0) }, uKitWH: { value: new THREE.Vector4(S.W, S.H, T.W, T.H) } };
+    if (!this.sideTex || !this.topTex) throw new Error(`殻の写真が無い（${this.species}）`);
     const col = (r: number, g: number, b: number, a: number) => ({ uKitColor: { value: new THREE.Vector4(r, g, b, a) } });
     const app = make({ defines: {}, uniforms: col(1, 1, 1, 1), vertexColors: true });
+    if (this.species === 'tenaga') {
+      // テナガエビ：殻は斜め・上の写真の投影（KIT_SHELL_T）、脚・腕は配布が塗った頂点色、目は黒褐色、毛はキットの色（#d8c5aa・#b8a878）
+      const S = PHOTO_T.side, T = PHOTO_T.top;
+      const shell = { tKitSide: { value: this.sideTex }, tKitTop: { value: this.topTex },
+        uKitSide: { value: new THREE.Vector4(S.d[1], S.px[1], S.by, S.k) },
+        uKitSideA: { value: new THREE.Vector4(S.d[0], S.px[0], (S.px[1] - S.px[0]) / (S.d[1] - S.d[0]), (S.px[2] - S.px[1]) / (S.d[2] - S.d[1])) },
+        uKitTop: { value: new THREE.Vector4(T.ax, T.by, T.k, 0) }, uKitWH: { value: new THREE.Vector4(S.W, S.H, T.W, T.H) } };
+      this.mats = {
+        shell: make({ defines: { KIT_SHELL_T: '' }, uniforms: { ...shell, ...col(1, 1, 1, 1) }, side: THREE.DoubleSide }),
+        app,
+        plate: make({ defines: {}, uniforms: col(1, 1, 1, 1), vertexColors: true, side: THREE.DoubleSide }),
+        eye: make({ defines: {}, uniforms: col(0.16, 0.1, 0.06, 1) }),
+        feather: make({ defines: { KIT_FEATHER: '' }, uniforms: { ...col(0.847, 0.773, 0.667, 0.5), uKitMap: { value: null } }, side: THREE.DoubleSide }),
+        setae: make({ defines: {}, uniforms: col(0.722, 0.659, 0.471, 0.35) }),
+        setaeFine: make({ defines: {}, uniforms: col(0.722, 0.659, 0.471, 0.25) }),
+      };
+      for (const a of this.actors) this.dress(a);
+      return;
+    }
+    const S = PHOTO.side, T = PHOTO.top;
+    const shell = { tKitSide: { value: this.sideTex }, tKitTop: { value: this.topTex }, uKitSide: { value: new THREE.Vector4(S.ax, S.by, S.k, 0) }, uKitTop: { value: new THREE.Vector4(T.ax, T.by, T.k, 0) }, uKitWH: { value: new THREE.Vector4(S.W, S.H, T.W, T.H) } };
     this.mats = {
       shell: make({ defines: { KIT_SHELL: '' }, uniforms: { ...shell, ...col(1, 1, 1, 1) }, side: THREE.DoubleSide }),
       app,
@@ -367,12 +410,36 @@ export class KitShrimpHerd {
       const act = ACT[s.state];
       if (b.act !== act) b.startAct(act);
       b.actLen = 1e9;
+      // テナガエビの威嚇（配布の threat：本編の行動が決める。キットの待ち伏せの計画 planLurk は使わない）
+      const kb = b as unknown as KitArmBody;
+      if (s.threat !== undefined) kb.threat = s.threat;
       a.update(dt);
+      if (s.reach && kb.legs) this.reachArms(a, kb, s, dt);
       // 跳ねている間は本編の高さ（底からの浮き）を足す
       if (s.airborne) o.position.y += Math.max(0, s.y - gc) / S;
       o.scale.setScalar(d.base * s.scale);
       d.seen = true;
     }
+  }
+
+  /**
+   * テナガエビの長い腕（第 2 胸脚・index 1）の先を、本編の座標の点 s.reach へ伸ばす（キットの姿勢を作った後に上書きして脚を組み直す）。
+   * 腕の行き先はエビの物体の座標（o.matrix の内側。群れは inKitSpace で単位の行列）。近い方の腕ほど強く伸ばし、鋏は pinch で閉じる
+   */
+  private reachArms(a: ShrimpActor, b: KitArmBody, s: HerdShrimp, dt: number) {
+    const o = a.object, S = this.worldPerM, r = s.reach!;
+    o.updateMatrix();
+    _inv.copy(o.matrix).invert();
+    _aim.set(r[0] / S, r[1] / S, r[2] / S).applyMatrix4(_inv);
+    for (const leg of b.legs!) {
+      if (!leg.def.chela || leg.index !== 1) continue;
+      const side = Math.sign(leg.side * _aim.z) >= 0 ? 1 : .55;
+      _p.copy(_aim);
+      _p.z += leg.side * 4 * (1 - side);
+      leg.target.lerp(_p, Math.min(1, dt * 16 * side));
+      leg.open += (((s.pinch ?? 0) > .5 ? .03 : .9) - leg.open) * Math.min(1, dt * 14);
+    }
+    b.poseLegs?.();
   }
 
   /** 改善版：底の高さ（本編の座標）。体のまわりの 3×3 の格子を、離れたら測り直して双一次で補う */
@@ -631,6 +698,9 @@ export class KitShrimpHerd {
 
 /** 改善版：体長が画面で何画素から姿勢を毎回作るか（near より大きい）・2 回に 1 回か（far より大きい）。それ以下は 4 回に 1 回 */
 export const REDBEE_PX = { near: 48, far: 18 };
+
+/** キットのエビの体（脚の行き先・威嚇の強さ・脚を組む）。型の宣言に無い部分だけ */
+interface KitArmBody { threat?: number; legs?: { def: { chela: boolean }; index: number; side: number; target: THREE.Vector3; open: number }[]; poseLegs?: () => void }
 
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _aim = new THREE.Vector3(), _vrel = new THREE.Vector3(), _p = new THREE.Vector3();
 

@@ -124,9 +124,9 @@ export const CREATURE_ROSTER: RosterEntry[] = [
   {
     id: 'tenaga', ja: 'テナガエビ', sci: 'Macrobrachium nipponense', mm: 70, measure: '体長（額角先端〜尾節。長い腕を除く）',
     source: { kind: 'kit', label: 'なちゃっと水族館 Squid & Shrimp Kit「tenaga」（骨つき glb・逆運動学）', url: KIT, license: 'CC0 1.0' },
-    habitat: { water: 'fresh', slot: 'new', zone: '石・流木の陰（夜行性）' }, status: 'approved', lab: 'tenaga',
+    habitat: { water: 'fresh', slot: 'new', zone: '石・流木の陰（夜行性）' }, status: 'introduced', lab: 'tenaga', game: 'aquarium.html?trial=lab&species=tenaga',
     body: '配布の骨・脚の逆運動学・長い第2胸脚・触角をそのまま。2026-12-13：倍率つきの群れの中で脚の接地点の座標がずれ、すべての歩脚が原点へ伸びていたのを直した（KitShrimpHerd.inKitSpace）。同日の実機レビューで直した後の歩行と造形を承認',
-    todo: '本編の色の決め方（殻の写真の投影）と習性（夜行性・縄張り・長い腕での威嚇と捕食）が未。カニより大きい捕食者として扱いを決める',
+    todo: '2026-12-16 本編へ導入（AquaTenaga。殻は写真の投影 KIT_SHELL_T、昼は物陰・夜に探餌、カニへ腕を上げる威嚇と鋏の突き、雄どうしの押し合い、尾で後ろへ跳ねる逃避、挟まれると暴れる）。標準の水槽にはいない：フィールドエディターの「テナガエビの出現地点」を置く。残り：レッドビー・小魚の捕食（今は餌の粒・カゲロウの幼虫・プラナリアだけ）',
     place: { tank: '別の淡水槽（湖沼・河川の下流の石や流木の陰。渓流の主水槽はサワガニの住処で、テナガエビの生息域と合わない）', size: '体長 70 mm（サワガニ甲幅の 2.8 倍）。長い第2胸脚はさらに体長ほど張り出す', system: 'KitShrimpHerd（種 tenaga・配布の骨と逆運動学）へ AquaLife のエビの位置・向き・状態を渡す（レッドビーと同じつなぎ方）', need: 'CREATURE_SCALE への種の登録（描画・当たり判定・把持を同じ倍率で）。夜行性・縄張り・長い腕での威嚇と捕食の習性。カニとの捕食・被食。本編の光での殻の色' },
   },
   {

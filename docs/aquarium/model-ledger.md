@@ -128,7 +128,7 @@
 | 和名・ID | 学名 | 提供元・利用条件 | メッシュ・質感 | 骨格・動作 | 難度 | 推奨方式とゲームへの適用 |
 |---|---|---|---|---|---|---|
 | レッドビーシュリンプ `redBee` | *Caridina* sp.（改良品種） | [なちゃっと redbee](https://cda-social.github.io/aquarium/shrimp/redbee.glb) CC0 | 20,984面・横と上の投影、付属肢は頂点色 | 骨付き、脚IK・触角・腹肢、クリップなし | 中 | **主水槽のエビ枠 `shrimp` に正式採用**（2026-12-13）。習性（`AquaRedBee`）と体の上乗せ（`RedBeeBody`）を足した改善版。今後のエビ類の品質基準（[採用基準](creature-model-method/making/README.md#エビ類の採用基準)） |
-| テナガエビ | [*Macrobrachium nipponense*](https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57)（照合種） | [なちゃっと tenaga](https://cda-social.github.io/aquarium/tenaga/tenaga.glb) CC0 | 23,008面・斜めと上の投影 | 骨付き・脚IK、クリップなし | 中 | 同キットを移植。70 mmの原寸を確認し、長い腕の到達と干渉を調整。2026-12-13 同梱し比較ページで配布のまま試作。同日、倍率つきの群れの中で脚の接地点の座標が食い違い、すべての歩脚が原点へ伸びていたのを直した（`KitShrimpHerd.inKitSpace`）。2026-12-13 の実機レビューで直した後の歩行と造形を**承認**（登録表 `approved`）。本編の色の決め方・習性・置く水槽は未 |
+| テナガエビ | [*Macrobrachium nipponense*](https://www.nies.go.jp/biwako_specimens/contents/species.php?spid=57)（照合種） | [なちゃっと tenaga](https://cda-social.github.io/aquarium/tenaga/tenaga.glb) CC0 | 23,008面・斜めと上の投影 | 骨付き・脚IK、クリップなし | 中 | 同キットを移植。70 mmの原寸を確認し、長い腕の到達と干渉を調整。2026-12-13 同梱し比較ページで配布のまま試作。同日、倍率つきの群れの中で脚の接地点の座標が食い違い、すべての歩脚が原点へ伸びていたのを直した（`KitShrimpHerd.inKitSpace`）。2026-12-13 の実機レビューで直した後の歩行と造形を**承認**（登録表 `approved`）。2026-12-16 本編へ導入（殻は写真の投影を本編の材質へ、威嚇・突き・押し合い・逃避。[記録](creature-shrimp-hermit/report.md)）。置く水槽は利用者が決める |
 | アオリイカ／コウイカ | *Sepioteuthis lessoniana* 種群／*Sepia esculenta* | なちゃっと [aori](https://cda-social.github.io/aquarium/squid/aori.json)・[kouika](https://cda-social.github.io/aquarium/squid/kouika.json) CC0 | 各11,012面・背・側・腹の3画像 | 骨・クリップなし、頂点更新 | 中 | 輪郭JSONと発色・ひれ・腕の処理を移植。推進と位置更新は本編で統一。2026-12-13 アオリイカを同梱（`squid-kit.js` は改変なし、疑似餌は同梱しない）。比較ページで配布のまま |
 | アメリカザリガニ 雄 `crayfish` | *Procambarus clarkii* | [ffish](https://sketchfab.com/3d-models/2c8fd6e8f66742c48644fe725241c1a8) CC0 | 1,377,024面・画像5 | 骨未確認・動き0 | 高 | 標本を軽量化し、鋏・歩脚・腹節を分ける。既存の把持・欠損・再生と対応。2026-12-13 Objaverse版（取得版CC BY 4.0）を3万三角形・2048²に軽量化し標本として比較ページへ。同日の実機レビューで造形OK、焼き付けの体色を赤へ寄せた（暖色の画素だけ色相 0.4 倍・彩度 1.35 倍・明るさ 1.15 倍。変更内容として CC BY の表記に含める）。本編は既存の関節つきの形を再利用 |
 | アカハライモリ 雌 `newt` | *Cynops pyrrhogaster* | [ffish](https://sketchfab.com/3d-models/162a62976ebd4b7180db6723564b72ab) CC0 | 23,030面・画像2 | 骨 97・動き 1（取得版で確認） | 中 | 可動版の四肢と尾を既存の遊泳・捕食に合わせ、陸上で接地を確認。2026-12-13 可動版は Objaverse に無く、利用者が Sketchfab から glb を取得。骨 97（四肢の逆運動学の目標つき）・動き 1 本（メダカと組の 12.5 秒。メダカも骨 39 で同じ glb）・テクスチャ 2048² を変えずに比較ページで再生。本編も同じ原本を使い、歩行の接地と遊泳の四肢を調整 |
@@ -166,7 +166,7 @@
 | エビ `shrimp` ／ レッドチェリー `cherry` | *Neocaridina denticulata* 相当 ／ *N. davidi* 系 | 中 | 既存の25／23 mmを維持。主水槽のエビ枠は 2026-12-13 からレッドビー（上の表）。標本室の旧形状とチェリーは種ごとの額角・帯・背筋を照合 |
 | ヤマトヌマエビ `amano` | *Caridina multidentata* | 中 | 45 mmの体型と側面斑を実写から補う。配布エビの変形処理を活用 |
 | ニシキテッポウエビ `pistolShrimp` | *Alpheus bellulus* | 高 | [boxgizmoの科レベル候補](https://sketchfab.com/3d-models/662f6f42afc94b009d967d6a8ac60058) はFree Standard、123,873面・画像3、骨未確認・動き0。種と配布条件の確認まで保留。左右非対称の鋏を個別に扱う |
-| ホンヤドカリ `hermit` ／ スナモグリ `sunamogri` | *Pagurus filholi* ／ *Nihonotrypaea japonica* 相当 | 高 | 前者は殻と腹を分け、後者は現行の穴からの引き抜きに節の変形を合わせる |
+| ホンヤドカリ `hermit` ／ スナモグリ `sunamogri` | *Pagurus filholi* ／ *Nihonotrypaea japonica* 相当 | 高 | 前者は殻と腹を分け、後者は現行の穴からの引き抜きに節の変形を合わせる。2026-12-16 ヤドカリは手続きの部位の形と巻き貝の殻（挟める物）で本編へ（[記録](creature-shrimp-hermit/report.md)）。標本の形との比較は未 |
 | モンハナシャコ `mantis` | *Odontodactylus scyllarus* | 高 | [splasq](https://sketchfab.com/3d-models/69306fe880fb43379b7c2b8cace45263) はFree Standard、852面・画像1、骨未確認・動き1。角張った様式が基準と合わず見送り。眼と捕脚を別に動かす |
 | ミズムシ `isopod` ／ ヨコエビ類 `amphipod` | *Asellus hilgendorfii* ／ Amphipoda | 中 | 扁平な体と側扁した体を区別。歩脚と腹肢の運動を補う |
 | アオウミウシ `seaSlug` | *Hypselodoris festiva* | 中 | [yuma727の菓子表現](https://sketchfab.com/3d-models/306e91f844be4471a399110e4c0e6902) はCC BY、10,240面・画像1、骨未確認・動き0。実物の鰓と触角の根拠に使わない |
@@ -322,7 +322,7 @@
 
 - 水域は下の21点を追加。水槽ごとの同居、共生の行動、餌・水質・繁殖、現場での表示距離は未決。
 - 陸上と室内の10点は下の台帳へ追加。既存のザリガニ・ナマズの大型個体、ムカデ・タコ・ウツボ・モンハナシャコはボス候補に留める。
-- 配置素材（2026-12-15 の 50 点の続き）：生き物のヤドカリ（貝殻の住み替え）・テナガエビの本編導入、ナマズ・カエル・水生昆虫の品質改善は未着手。Poly Haven の苔（moss_01）は透明な板の束で、今の焼き込みでは使えない。
+- 配置素材（2026-12-15 の 50 点の続き）：ヤドカリ（貝殻の住み替え）・テナガエビは 2026-12-16 に本編へ導入。ナマズ・カエル・水生昆虫の品質改善は未着手。Poly Haven の苔（moss_01）は透明な板の束で、今の焼き込みでは使えない。
 - 栽培用の変化、株立ち水草、朽木・腐葉土・貝殻、電源・保温灯・薬浴設備、家電や家具を開いたときの衝突・把持。詳細な候補は統合仕様13章に対応する。
 
 ## 操作比較

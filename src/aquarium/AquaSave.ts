@@ -1,3 +1,5 @@
+import { HERMIT_STATES, type HermitSave } from './AquaHermit';
+import { TENAGA_STATES, type TenagaSave } from './AquaTenaga';
 import { readCrabDevelopment } from './AquaCrabBody';
 import { bodies, hostMode, workshopHome, type Body } from './coop/Link';
 import { speciesOf, visitWorld } from './HabitatPlan';
@@ -145,6 +147,10 @@ export interface TankSave {
   bottomFish: BottomSave[];
   newts: NewtSave[];
   frogs: FrogSave[];
+  /** テナガエビ（2026-12-16。省略可：無い保存はそのまま読む。版は変えない） */
+  tenaga?: TenagaSave[];
+  /** ヤドカリ（2026-12-16。省略可）。背負っている殻の大きさを含む */
+  hermit?: HermitSave[];
 }
 
 /** 栄養（版 3。経験値に相当する蓄積型：合計・種類ごとに得た量・食べ終えた数。時間では減らない） */
@@ -405,6 +411,20 @@ function readAmphibians<S extends string, T extends object>(v: unknown, ctx: Sav
     rows.push({id:s.id, state:s.state as S,x,y,z,heading,pitch,phase,tx,tz,
       ...extra(s),
       timer: Math.min(60,timer), air: Math.min(150,air), satiated: Math.min(60,Math.max(0,satiated))});
+  }
+  return rows;
+}
+
+function readHermits(v: unknown, ctx: SaveContext): HermitSave[] {
+  const rows: HermitSave[] = [];
+  if (!Array.isArray(v)) return rows;
+  for (const s of v) {
+    if (!isObj(s) || typeof s.id !== 'string' || s.id.length > 100 || typeof s.state !== 'string' || !Object.hasOwn(HERMIT_STATES, s.state)) continue;
+    const values = [s.x, s.y, s.z, s.heading, s.timer, s.shell];
+    if (!values.every(n => typeof n === 'number' && Number.isFinite(n))) continue;
+    const [x, y, z, heading, timer, shell] = values as number[];
+    if (!inBox(x, y, z, ctx.tankBox)) continue;
+    rows.push({ id: s.id, state: s.state as HermitSave['state'], x, y, z, heading, timer: Math.min(60, timer), shell: Math.max(0, Math.min(50, shell)) });
   }
   return rows;
 }
@@ -981,6 +1001,8 @@ export function validateSave(input: unknown, ctx: SaveContext): ValidateResult {
         props: readProps(t.props, id, local), crayfish: readCray(t.crayfish, local),
         bottomFish: readBottomFish(t.bottomFish, local), newts: readAmphibians(t.newts, local, NEWT_STATES, () => ({})),
         frogs: readAmphibians(t.frogs, local, FROG_STATES, frogFlight),
+        ...(t.tenaga === undefined ? {} : { tenaga: readAmphibians(t.tenaga, local, TENAGA_STATES, () => ({})) }),
+        ...(t.hermit === undefined ? {} : { hermit: readHermits(t.hermit, local) }),
         ...(t.sandOwed === undefined ? {} : { sandOwed: num(t.sandOwed, 'sandOwed') }),
         ...(t.residents === undefined ? {} : { residents: readResidents(t.residents, local) }),
       };
