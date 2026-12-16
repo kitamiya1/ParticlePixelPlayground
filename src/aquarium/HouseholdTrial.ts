@@ -78,6 +78,7 @@ export function registerHousehold() {
     const {label,joint:part,group,mm:length}=studyById('home','home:'+id)!;
     const joint:StudyJoint|undefined=id==='phone'
       ? {axis:'x',pivot:[0,0,0],amount:172,grip:[0,0,-96],label:'液晶側'}
+      : id==='book'?{axis:'z',pivot:[-64,19,0],amount:165,grip:[64,19,0],label:'表紙'}
       : id==='fan' ? {axis:'y',pivot:[0,26,0],amount:360,grip:[16,26,0],label:'羽根'} : part;
     const mass=portable[id];
     const attrs:FieldAttr[]=joint?[{key:'opening',kind:'num',label:joint.label+(id==='phone'?'の折りたたみ量':'の開き具合'),min:0,max:100,step:1,unit:'%',def:0}]:[];
@@ -98,6 +99,7 @@ export function registerHousehold() {
         mass?'標準は固定。「固定する」を外して反映すると物性と把持が有効。':
           id==='spareRing'?'鋏でつかめる素焼きのろ材。':joint?'本体は固定。':'プレイ中は固定。',
         id==='handheld'||id==='pocketGame'?'空いた鋏で触れると「机の中の海」を遊べます。':
+        id==='tv'||id==='monitor'?'素材から画面を貼ると再生と電源を設定できます。':
         equipment.includes(id)||['飼育設備','家電','PC・電子機器'].includes(group)?'模型のため通電・通水なし。':'',
         id==='phone'?'0%で平らに開き、100%で折りたたみます。':joint?'開き具合は初期値。固定時は鋏で取っ手を動かせます。':'',
         id==='pencilTin'?'留め金を片方で押すとふたが開きます。もう片方で縁を持つと開き加減を調整できます。':id==='pedalBin'?'踏み板に物を置いても開きます。':'',

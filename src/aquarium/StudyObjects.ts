@@ -161,9 +161,9 @@ export function itemParts(kind: Exclude<ObjectKind,'ruler'>) {
     }
   } else if(kind==='book') {
     b.block([0,10,0],[63,8,90],1,(_x,y,z)=>blend(cream,0xa7906b,.24+.18*Math.cos(y*2.97+z*.015)));
-    for(const y of [1,19]) b.block([0,y,0],[65,1.5,92],1,0x323e75);
+    for(const y of [1,19]) b.block([0,y,0],[65,1.5,92],1,0x323e75,y===19?1:0);
     b.block([-64,10,0],[3,10,92],2,0x323e75);
-    b.block([12,21,-38],[36,1,8],1,0xdbac5e);
+    b.block([12,21,-38],[36,1,8],1,0xdbac5e,1);
     b.rod([-27,10,86],[-18,8,108],2,2,0xda5840);
   } else {
     for (const s of [1,-1]) {

@@ -11,7 +11,8 @@ export interface Revision {
 let database: Promise<IDBDatabase> | undefined;
 function open() {
   return database ??= new Promise<IDBDatabase>((resolve,reject)=>{
-    const request = indexedDB.open('aqua.fieldStudio.v1',1);
+    const lab=new URLSearchParams(globalThis.location?.search).has('mediaLab');
+    const request = indexedDB.open('aqua.fieldStudio.v1'+(lab?'.mediaLab':''),1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore('history',{keyPath:'id'}).createIndex('time','time');
     };

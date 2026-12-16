@@ -37,6 +37,8 @@ const combat = [
 
 const field = group('制作');
 field('studio','フィールド制作','配置・検査・試遊。下書きは端末に自動保存','?studio=1',[],'別保存');
+field('media','素材ライブラリ','写真・動画・GLB を取り込み、フィールドに配置','?studio=1&panel=media',[],'別保存');
+field('media-lab','素材の試し場','テレビ・リモコン・本と物理操作を専用の下書きで試す','?studio=1&mediaLab=1',[],'別保存');
 field('terrain','地形・自然を編集','制作中の地形・植生・水辺を開く','?studio=1&panel=terrain',[],'別保存');
 field('publish','保存・共有・正式公開','履歴と復元。共有・公開には別途 GitHub 本人確認','?studio=1&panel=save',[],'別保存');
 field('catalog','フィールドエディター','従来の一覧・配置検索・JSON 入出力','?tools=field&editor=1',[],'別保存');
@@ -85,6 +87,7 @@ room('atlas','標本室','原寸・並列比較・可動部・配置可否','atl
   choose('pixel','ピクセル表示',{'':'展示に従う','1':'あり','0':'なし'})
 ]);
 room('parts','可動部と把持点','電子レンジと引き出しを並べる','atlas.html?id=home:microwave&pair=home:drawers&open=80&grip=1');
+room('asset-library','制作資産','素材台帳・モデル・音源の容量と重複を検索','asset-library.html');
 room('scale','カニの実寸比較','シオマネキとモクズガニを同縮尺で確認','atlas.html?id=home:fiddler&pair=home:mitten&scale=1');
 room('crab','カニ比較室','造形・歩脚・固有動作を観察','crab-lab.html',[
   choose('species','種類',{...crabs,akategani:'アカテガニ AK-01',redhand:'アカテガニ S3',mitten:'モクズガニ',rock:'イワガニ',ranina:'アサヒガニ'}),

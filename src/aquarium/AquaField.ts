@@ -1,4 +1,5 @@
 import { benchLayout } from './MachineBench';
+import {surfaces as mediaSurfaces} from '../media/format';
 import published from './fieldStandard.json';
 import { archive, canonical } from './FieldHistory';
 import { WORLD_PER_MM as mm } from './AquaCreatureSize';
@@ -75,7 +76,9 @@ export const FIELD_TRIAL = trial === 'tide' || trial === 'reef' || trial === 'de
 const water = query.get('water');
 export const SCHOOL_WATER = water === 'marine' || water === 'brackish' ? water : 'fresh';
 const suffix = LANDSCAPE_LAB ? '.trial.landscape' : visitWorld ? '.habitats' : FIELD_TRIAL ? '.trial.' + FIELD_TRIAL + (trial==='shoal' ? '.'+SCHOOL_WATER : '') : '';
-export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix;
+export const MEDIA_LAB = !suffix && query.has('mediaLab') && ['1','play'].includes(query.get('studio')??'') &&
+  !query.has('coop') && !query.has('friends') && !query.has('crabtrial');
+export const FIELD_KEY = 'aqua.fieldLayout.v1' + suffix + (MEDIA_LAB?'.mediaLab':'');
 export const FIELD_STUDIO = !suffix && !query.has('friends') && !query.has('crabtrial');
 export const FIELD_TEST_KEY = 'aqua.fieldTest' + suffix;
 export const FIELD_START_KEY = 'aqua.fieldStart' + suffix;
@@ -93,6 +96,19 @@ export const FIELD_STANDARD = parseLayout(JSON.stringify(published));
 export const SERVICE_TANK = { width:13.92, depth:8.12, height:7.2, water:4.25, substrate:1, glass:.15 };
 
 export function baseLayout(): FieldLayout {
+  if(MEDIA_LAB){
+    const l=emptyLayout();
+    l.note='素材の試し場';
+    for(const id of ['tank:comparison','home:sofa','tilt:ramp','box:books1','box:books2'])l.objects[id]={deleted:true};
+    const put=(name:string,t:V3,s:number)=>{
+      const src='prop:trial-'+name;
+      l.clones.push({src,id:src+'~1',t,s:[s,s,s]});
+    };
+    put('tv',[-26,-12,-3],.37);
+    put('tvRemote',[-24,-11.8,1],.55);
+    put('book',[-28,-12,1],.68);
+    return l;
+  }
   if (FIELD_TRIAL === 'lab') {
     const lab = emptyLayout();
     lab.objects['tank:home'] = { a: { width:48, depth:28 } };
@@ -196,6 +212,7 @@ export function parseLayout(text: string): FieldLayout {
     out.pipes[k] = { pts: pts && pts.length >= 2 ? pts : undefined, inner: typeof p.inner === 'number' && p.inner > 0.05 ? p.inner : undefined };
   }
   for (const [k, v] of Object.entries(j.equip ?? {})) if (typeof v === 'number' && Number.isFinite(v)) out.equip[k as FieldEquipKey] = v;
+  mediaSurfaces(out);
   return out;
 }
 
@@ -289,7 +306,7 @@ export interface FieldStart {
 
 /** 標準へ直接戻れる入口を残し、検証と通常の保存を分離する。 */
 export const FIELD = (() => {
-  const eligible = !ARCHIVE && (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
+  const eligible = !ARCHIVE && !query.has('coop') && (!query.has('nosave') || FIELD_TRIAL === 'lab') && !query.has('crabtrial') && !query.has('friends') && query.get('field') !== 'standard';
   const test = STUDIO ? query.get('studio') === 'play' : eligible && readSession(FIELD_TEST_KEY) === '1';
   let local: FieldLayout | null = null;
   try {

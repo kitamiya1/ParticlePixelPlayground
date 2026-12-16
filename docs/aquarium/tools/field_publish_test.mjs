@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { packet } from '../../../src/aquarium/FieldRemote.ts';
 import { differences, canonical } from '../../../src/aquarium/FieldHistory.ts';
 import { candidate } from './field_publish.mjs';
+import {accepted,splitRequest} from './field_media.mjs';
+import {layer,pack,zip,hash,references} from '../../../src/media/format.ts';
 import { readLandscape } from '../../../src/aquarium/LandscapeData.ts';
 
 const owner = {id:184830508};
@@ -43,3 +45,29 @@ const original = readFileSync(new URL('../../../src/aquarium/fieldStandard.json'
 assert.deepEqual(differences(original,canonical(JSON.parse(original))),[]);
 assert.equal(differences(ticket.data,JSON.stringify({...layout,objects:{}}))[0].key,'objects equip:light');
 console.log('field publish · round trip, owner, ref, race, schema, size and diff OK');
+const image=new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')]);
+const item={id:await hash(image),type:'image/png',bytes:image.size,terms:'test'};
+const mediaLayout=structuredClone(layout);
+const attr=JSON.stringify(layer(item.id));
+mediaLayout.clones.push({id:'prop:media~1',src:'prop:media',a:{picture0:attr}});
+mediaLayout.objects.tv={a:{picture1:attr}};
+assert.equal(references(mediaLayout).get(item.id),2);
+const file=await zip(pack({items:[item]},[image]));
+const msg=await packet({...ticket,data:JSON.stringify(mediaLayout),media:await hash(file)});
+const filename='media-'+ticket.id+'.zip';
+const body=msg.body+'['+filename+'](https://github.com/user-attachments/files/123/'+filename+')';
+const attachment=splitRequest(body);
+assert.deepEqual(candidate({...event,issue:{...issue,body}},env),mediaLayout);
+const additions=await accepted(mediaLayout,{},attachment,async()=>file);
+assert.deepEqual(additions[0].item,item);
+assert.equal(additions.length,1);
+assert.equal(splitRequest(body.replace('github.com','example.org')).digest,undefined);
+await assert.rejects(accepted(layout,{},attachment));
+await assert.rejects(accepted(mediaLayout,{},{}));
+await assert.rejects(accepted(mediaLayout,{},attachment,async()=>file.slice(0,-1)));
+for(const bad of [{...item,terms:''},{...item,type:'text/html'},{...item,id:'../outside'},{...item,name:'private'}]){
+  const data=await zip(pack({items:[bad]},[image]));
+  await assert.rejects(accepted(mediaLayout,{},{...attachment,digest:await hash(data)},async()=>data));
+}
+assert.deepEqual(await accepted(mediaLayout,{[item.id]:item},{}),[]);
+console.log('media · ZIP, digest, duplicate, reference, missing, type, license and host OK');

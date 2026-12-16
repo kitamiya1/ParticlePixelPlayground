@@ -1,6 +1,7 @@
 // Pages のビルド前に、配置ファイルの貼り付け間違い・重複・壊れた変換を検出する。
 import { readFileSync } from 'node:fs';
 import { readLandscape } from '../../../src/aquarium/LandscapeData.ts';
+import {checkMedia} from './field_media.mjs';
 
 const layout = JSON.parse(readFileSync(new URL('../../../src/aquarium/fieldStandard.json', import.meta.url),'utf8'));
 function check(ok, message) {
@@ -33,4 +34,5 @@ for (const [id,p] of Object.entries(layout.pipes)) {
     p.pts.slice(1).every((v,i)=>v.some((n,j)=>Math.abs(n-p.pts[i][j])>1e-6)),id+' の折れ線');
   if ('inner' in p) check(Number.isFinite(p.inner) && p.inner>.05,id+' の半径');
 }
+await checkMedia(layout);
 console.log('fieldStandard.json OK', ids.size);

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!--offline-->
+<script type="module" src="./src/aquarium/hub/access.ts"></script>
+<title>制作資産 ｜ 水槽探検</title>
+<style>
+:root{color-scheme:dark;--paper:#ffefc9;--mint:#9adbc4;--gold:#ffc16d;--ink:#091e26;--line:#34535c}
+body,header *,main *{box-sizing:border-box}
+body{background:var(--ink);color:var(--paper);font:15px/1.6 system-ui,sans-serif;margin:auto;max-width:950px;padding:20px clamp(14px,4vw,36px) 70px}
+header,nav,.flex,.numbers,.filters{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,.flex{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding-bottom:12px}
+a{color:var(--mint);text-underline-offset:4px}
+h1,h2,p{margin:0}h1{font-size:21px}h2{font-size:17px}
+#stamp,small,#note,#count{color:#aed0ce;font-size:13px}#stamp{margin-top:20px}
+.numbers{margin:10px 0 12px;gap:9px 25px}
+.numbers strong{display:block;font-size:clamp(18px,4.8vw,28px);line-height:1.25;font-variant-numeric:tabular-nums}
+.numbers div:first-child strong,.warn{color:var(--gold)}
+button,input,select{font:inherit;color:inherit;cursor:pointer;padding:8px 10px;border:1px solid #4e767b;border-radius:6px;background:#102e37;min-height:44px;min-width:0}
+button:hover,button[aria-pressed=true],button:focus-visible{color:var(--mint);border-color:var(--mint);background:#143d45}
+#groups{display:grid;gap:5px 16px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));margin:16px 0 26px}
+#groups button{border-color:transparent;display:grid;gap:8px;grid-template-columns:auto 1fr auto;align-items:center;font-size:14px}
+#groups button[aria-pressed=true]{border-color:var(--mint)}
+#groups span{height:6px;background:var(--line);border-radius:4px;overflow:hidden}
+i{display:block;background:var(--mint);min-width:2px;height:100%}
+.filters{margin:12px 0;gap:8px}
+input{width:100%;cursor:text}select{flex:auto}label{display:flex;align-items:center;gap:5px}
+input[type=checkbox]{width:18px;min-height:20px;accent-color:var(--mint)}
+details{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;display:grid;grid-template-columns:1fr auto;align-items:center;gap:1px 10px}
+summary small{grid-column:1/-1}summary b:before{content:'＋ ';color:var(--mint)}details[open] summary b:before{content:'− '}
+summary::-webkit-details-marker{display:none}summary span{font-variant-numeric:tabular-nums}
+details p{margin:6px 0;font-size:14px;color:#d1e3d9}
+#more{width:100%;margin:15px 0}body>footer{margin-top:24px;color:#aed0ce;font-size:13px}
+[hidden]{display:none}
+</style>
+<header><h1>水槽探検　制作資産</h1>
+<nav><a href="./atlas.html">標本室</a><a href="./sound-lab.html">試聴室</a>
+<a href="./aquarium.html?studio=1&amp;panel=media">自分の素材</a>
+<a href="https://github.com/kitamiya1/ParticlePixelPlayground/blob/main/docs/aquarium/model-ledger.md">素材台帳</a></nav></header>
+<main>
+<p id="stamp"></p><div class="numbers" id="totals"></div><p id="note"></p>
+<div id="groups" aria-label="分類別の容量"></div>
+<div class="flex"><h2 id="heading">すべての素材</h2><button id="reset">条件を解除</button></div>
+<div class="filters">
+<input id="search" type="search" aria-label="素材検索" placeholder="素材名・ファイル名・ID を検索">
+<select id="stage" aria-label="工程"><option value="">すべての工程</option></select>
+<select id="scope" aria-label="保護と重複"><option value="">すべての状態</option><option value="copies">内容の重複</option></select>
+</div>
+<div class="flex"><p id="count" aria-live="polite"></p><label><input id="unique" type="checkbox" checked>同じ内容をまとめる</label></div>
+<section id="list"></section><button id="more">さらに表示</button>
+</main>
+<footer>容量は 1 MB = 1,000,000 バイト。分類別の容量は同じ内容を最初の分類に一度だけ計上。GLB 内の画像や動きはファイルサイズに含みます。版ごとの採否と利用条件は素材台帳・音響台帳で確認してください。</footer>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+function add(parent,tag,text){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  parent.append(node);
+  return node;
+}
+const format=n=>n.toLocaleString('ja-JP');
+const size=n=>n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(2)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B';
+const sum=rows=>rows.reduce((n,r)=>n+r.bytes,0);
+const all=data.rows.sort((a,b)=>b.bytes-a.bytes);
+const files=all.filter(r=>r.first);
+const bytes=sum(files);
+function metric(title,value){
+  const box=add(el('totals'),'div','');
+  add(box,'small',title);
+  add(box,'strong',value);
+}
+el('stamp').textContent=(data.private?'非公開の保管記録':'GitHub 収録分')+'　'+data.date+' UTC　'+data.revision;
+metric('重複を除く容量',size(bytes));
+metric('固有の内容',format(files.length)+' 件');
+metric('ファイル合計',format(all.length)+' 件');
+if(data.private){
+  document.querySelector('header nav').remove();
+  const risk=files.filter(r=>r.risk);
+  metric('別ディスク未確認',format(risk.length)+' 件');
+  el('note').textContent='照合時点の記録です。main 未収録 '+size(sum(files.filter(r=>!r.main)))+'。参照など要確認 '+data.issues+' 件。';
+  el('scope').add(new Option('別ディスク未確認','risk'));
+  el('scope').add(new Option('main 未収録','local'));
+}else{
+  el('note').textContent='公開リポジトリの制作ファイルを集計。端末内の原本とバックアップ状況は非公開の保管記録で確認できます。';
+}
+for(const s of new Set(all.map(r=>r.stage)))el('stage').add(new Option(s,s));
+let category='',limit=40;
+const totals=new Map();
+for(const r of files)totals.set(r.category,(totals.get(r.category)||0)+r.bytes);
+for(const [name,n] of [...totals].sort((a,b)=>b[1]-a[1])){
+  const btn=add(el('groups'),'button',name);
+  btn.dataset.group=name;
+  add(add(btn,'span',''),'i','').style.width=(n/bytes*100)+'%';
+  add(btn,'b',size(n));
+  btn.onclick=()=>{category=category===name?'':name;render()};
+}
+function render(append=false){
+  if(!append)limit=40;
+  el('heading').textContent=category||'すべての素材';
+  for(const b of el('groups').children)b.setAttribute('aria-pressed',String(category===b.dataset.group));
+  const q=el('search').value.trim().toLowerCase(), scope=el('scope').value, stage=el('stage').value;
+  const seen=new Set();
+  const matches=all.filter(r=>{
+    if(category&&r.category!==category||stage&&r.stage!==stage)return false;
+    if(scope==='risk'&&!r.risk||scope==='local'&&r.main||scope==='copies'&&r.copies<2)return false;
+    if(q&&![r.name,r.file,r.path,r.family,r.category,r.license,r.id,r.status].join(' ').toLowerCase().includes(q))return false;
+    if(el('unique').checked&&seen.has(r.id))return false;
+    seen.add(r.id);
+    return true;
+  });
+  el('count').textContent=format(matches.length)+' 件　'+size(sum(matches));
+  if(!append)el('list').replaceChildren();
+  for(const r of matches.slice(append?limit-40:0,limit)){
+    const detail=add(el('list'),'details',''), head=add(detail,'summary','');
+    add(head,'b',r.name);
+    add(head,'span',size(r.bytes));
+    add(head,'small',[r.category,r.stage,r.copies>1?'同一 '+r.copies+' 件':'',r.protection].filter(Boolean).join('　')).className=r.risk?'warn':'';
+    add(detail,'p',r.path||r.file);
+    add(detail,'p',[r.status,r.family,r.license,r.ai].filter(Boolean).join(' ／ '));
+    if(r.model)add(detail,'p','メッシュ '+r.model.meshes+'　画像 '+r.model.images+'　スキン '+r.model.skins+'　動き '+r.model.animations);
+    add(detail,'small','SHA-256 先頭 '+r.id+'　'+format(r.bytes)+' B'+(data.private?(r.main?'　main 収録':'　main 未収録'):''));
+  }
+  el('more').hidden=matches.length<=limit;
+}
+el('more').onclick=()=>{limit+=40;render(true)};
+for(const id of ['search','scope','stage','unique'])el(id).oninput=()=>render();
+el('reset').onclick=()=>{
+  category=el('search').value=el('scope').value=el('stage').value='';
+  el('unique').checked=true;
+  render();
+};
+render();
+</script>
+</html>

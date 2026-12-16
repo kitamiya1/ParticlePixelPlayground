@@ -76,13 +76,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: 検査済みの配置だけを main に反映
+      - name: 検査済みの配置と参照素材を main に反映
         id: commit
         run: |
           node docs/aquarium/tools/field_publish.mjs
           node docs/aquarium/tools/check_field_standard.mjs
-          git add -- src/aquarium/fieldStandard.json
-          test "$(git diff --cached --name-only)" = src/aquarium/fieldStandard.json
+          git add -- src/aquarium/fieldStandard.json src/aquarium/fieldMedia.json
+          if test -d public/field-media; then git add -- public/field-media; fi
+          git diff --cached --name-only | grep -qx 'src/aquarium/fieldStandard.json'
+          if git diff --cached --name-only | grep -Ev '^(src/aquarium/field(Standard|Media)\.json|public/field-media/[0-9a-f]{64}\.bin)$'; then exit 1; fi
           git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "正式フィールドを更新 (Closes #${{ github.event.issue.number }})"
           git push origin HEAD:refs/heads/main
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

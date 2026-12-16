@@ -1314,6 +1314,10 @@ export class PropSystem {
       for (const pr of moving) {
         if (!pr.awake || this.assembly.has(pr) || pr.carrier) continue;
         const his = byProp.get(pr);
+        if(pr.field?.peel){
+          if(!his){pr.awake=false;continue;}
+          pr.field.peel=false;
+        }
         const hs: HoldStep[] | null = his
           ? his.map((i) => {
             const h = holds[i];

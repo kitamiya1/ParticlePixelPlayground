@@ -129,7 +129,7 @@ import { FP_TUNE, LOOK_TUNE } from './AquaCamera';
 import { PAD_TUNE, registerPadTunables } from './AquaPadMap';
 import { padConfigTab } from './AquaPadConfig';
 import { openTextFile, saveTextFile } from './AquaPlatform';
-import { ARCHIVE, FIELD, FIELD_TRIAL, LANDSCAPE_LAB, STUDIO } from './AquaField';
+import { ARCHIVE, FIELD, FIELD_TRIAL, LANDSCAPE_LAB, MEDIA_LAB, STUDIO } from './AquaField';
 import { DAY_SECONDS, homeHint, houseClock, refillBag, visitDue } from './AquaHomeTime';
 import { APARTMENT, planPoint } from './ApartmentPlan';
 import { addTotal, clawWork, eachPeriod, LifeEnvironment, LifeTransport, lightBand, recordCombat, recordFood, recordMolt, recordVisit, type TravelMode } from './AquaLifeRecord';
@@ -307,6 +307,9 @@ async function boot() {
   const devOn = !ARCHIVE && !hostMode && !meshUi && !crabTrial && !explicitTitle && (STUDIO || !!trial || labTrial || !!tool || devModeFromUrl());
   // 配布キットの水草（未配置の原型と、配置データの株）。読み込みは置いた種だけ（KitPlantView）
   registerKitPlants();
+  const mediaEnabled=devOn||FIELD.layout.clones.some(c=>c.src==='prop:media')||
+    [...FIELD.layout.clones,...Object.values(FIELD.layout.objects)].some(e=>e.a&&Object.keys(e.a).some(k=>k.startsWith('picture')));
+  if(mediaEnabled)(await import('./media/props')).registerMedia();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:kit-')) || Object.keys(FIELD.layout.objects).some(id=>id.startsWith('prop:kit-')))
     (await import('./MachineParts')).registerMachineParts();
   if ((devOn && !labTrial) || FIELD.layout.clones.some(c=>c.src.startsWith('prop:trial-')) ||
@@ -4757,6 +4760,8 @@ async function boot() {
     : null;
   // （自動検証・調べ物用：開発者モードのときだけ window から触れる）
   if (fieldEd) (window as unknown as { __fieldEd?: FieldEditor }).__fieldEd = fieldEd;
+  const media=mediaEnabled?(await import('./media/world')).install(view,world,props,equip,flex,audio,fieldEd,toast,
+    !hostMode&&!params.has('coop')&&!params.has('friends')&&(STUDIO||FIELD.test||FIELD.local||devOn)):null;
   if (creatureLab) (window as unknown as { __creatureLab?: CreatureLab }).__creatureLab = creatureLab;
   if (trial && !FIELD.start?.pos && !(workshopHome && (loaded.status === 'ok' || loaded.status === 'recovered'))) {
     const pos = trial.start(world,tanks);
@@ -4811,6 +4816,16 @@ async function boot() {
   }
   const compareBoard = devOn ? new AquaCompareBoard(view, dev, perf, () => ({ kind: 'test', x: crab.x, y: world.contactSurfaceBelow(crab.x, crab.y + 0.2, crab.z) + 0.03, z: crab.z, power: 1, radius: 0.5 }),
     { get: () => debug.freeze, set: v => { debug.freeze = v; } }, applyRender) : null;
+  if(MEDIA_LAB){
+    lighting.set('fish',true);
+    lighting.set('living',true);
+    view.lowLightFloor=1.06;
+    if(FIELD.test){
+      crab.heading=Math.PI;
+      camera.region=crab.region=world.regionAt(crab.x,crab.y+crab.radius,crab.z);
+      camera.frameSubject(crab,5.8,.42);
+    }
+  }
   if (crabTrial) {
     lighting.set('fish', true);
     view.lowLightFloor = 1.06;
@@ -5086,7 +5101,7 @@ async function boot() {
       if (!statusPanel.isOpen && !debug.freeze && !creative?.mode) crabPanel.pollPad(pad.index);
       if (!statusPanel.isOpen && !statusPanel.padHold && !fieldEd?.active && !crabPanel.isOpen && !crabPanel.padHold && (!debug.freeze || creative?.mode)) pad.poll(dtRaw, !!creative?.mode);
     }
-    if (!room?.member && (front?.paused || visits?.paused || saveMenu.isOpen)) return;
+    if (!room?.member && (front?.paused || visits?.paused || saveMenu.isOpen)) {media?.pause(true);return;}
     if (creative?.mode && !fieldEd?.active) {
       creative.step(Math.min(dtRaw, 0.05), input);
       equip.updatePower(dtRaw);
@@ -5411,7 +5426,10 @@ async function boot() {
         { p: rig.pinch, r: shape.pressRadius.R, skip: grab.holding ?? (grab.state === 'closing' ? grab.target : null) ?? grab.justReleased },
         { p: rig.pinchL, r: shape.pressRadius.L, skip: grabL.holding ?? (grabL.state === 'closing' ? grabL.target : null) ?? grabL.justReleased },
       ].filter((t, i) => (i === 0 ? grab : grabL).state !== 'holding' && limbs.has(i === 0 ? 'clawR' : 'clawL')) : [];
-      if (dt > 0 && death.t < 0 && molt.t < 0 && !creative?.mode && !fieldEd?.active) computer?.press(tips);
+      if (dt > 0 && death.t < 0 && molt.t < 0 && !creative?.mode && !fieldEd?.active) {
+        computer?.press(tips);
+        media?.press(tips);
+      }
       if(machines){
         const ride=crab.grounded?props.fieldAt([crab.x,crab.y,crab.z],.1):null;
         archive?.floatDeck(dt,machines);
@@ -5794,6 +5812,7 @@ async function boot() {
       view.hideBody = hide;
       view.near = near;
     }
+    media?.pause(!!front?.paused||debug.freeze||!!computer?.open);
     view.render(settings, camera, crab, time, renderDt, blend ? alpha : 1, between);
     if (room?.member) room.speakers(view);
     if (album?.open) album.frame(canvas);
@@ -6184,7 +6203,9 @@ async function boot() {
   document.querySelector('.sea-arrival')?.remove();
   if (STUDIO && fieldEd) {
     input.releaseAll();
-    (await import('./FieldWorkspace')).mountStudio(fieldEd, FIELD.test);
+    const workspace=await import('./FieldWorkspace');
+    if(!FIELD.test)workspace.registerStudioTool((await import('./media/tool')).mediaTool);
+    workspace.mountStudio(fieldEd, FIELD.test);
   }
   loading.remove();
   if (returnNote) toast(returnNote);
